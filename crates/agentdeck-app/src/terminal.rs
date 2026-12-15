@@ -196,7 +196,14 @@ impl Session {
     }
 
     /// Draw the terminal filling the available space and handle its input.
-    pub fn ui(&mut self, ui: &mut egui::Ui, colors: &TerminalColors, font_size: f32) {
+    /// `accent`: the pane's color, used for the border (strong when focused).
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        colors: &TerminalColors,
+        font_size: f32,
+        accent: Color32,
+    ) {
         let font = FontId::monospace(font_size);
         let cell = {
             let g = ui
@@ -459,6 +466,18 @@ impl Session {
                 ),
             };
         }
+        // colored border: the pane's color, strong when it has the keyboard
+        let border = if focused {
+            accent
+        } else {
+            accent.gamma_multiply(0.35)
+        };
+        painter.rect_stroke(
+            rect.shrink(0.5),
+            crate::theme::radius(),
+            egui::Stroke::new(if focused { 1.5 } else { 1.0 }, border),
+            egui::StrokeKind::Inside,
+        );
         if content.display_offset > 0 {
             painter.text(
                 rect.right_top() + Vec2::new(-10.0, 8.0),

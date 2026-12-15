@@ -1283,8 +1283,13 @@ impl App {
             }
             let colors = self.theme.colors.terminal.clone();
             let size = self.theme.font.mono.size;
+            let pane_color = t
+                .split_once('/')
+                .and_then(|(_, p)| space.pane(p))
+                .and_then(|p| theme::hex(p.color.as_deref()))
+                .unwrap_or(color);
             if let Some(sess) = self.sessions.get_mut(&t) {
-                sess.ui(ui, &colors, size);
+                sess.ui(ui, &colors, size, pane_color);
             }
             return;
         }

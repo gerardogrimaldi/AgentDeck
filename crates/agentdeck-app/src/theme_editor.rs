@@ -15,6 +15,7 @@ pub struct ThemeDraft {
 }
 
 const FONT_SUGGESTIONS: &[&str] = &[
+    "Segoe UI Variable",
     "default",
     "Segoe UI",
     "Cascadia Code",
@@ -343,9 +344,18 @@ fn color_token(ui: &mut egui::Ui, label: &str, v: &mut String, alpha: bool) {
 fn font_row(ui: &mut egui::Ui, label: &str, id: &str, f: &mut th::FontSpec) {
     ui.label(label);
     ui.horizontal(|ui| {
+        // any installed font by name; the ▾ offers common ones
+        ui.add(
+            egui::TextEdit::singleline(&mut f.family)
+                .desired_width(130.0)
+                .hint_text("font name"),
+        )
+        .on_hover_text(
+            "Any font installed on Windows, e.g. \"JetBrains Mono\". \"default\" = built-in.",
+        );
         egui::ComboBox::from_id_salt(id)
-            .selected_text(f.family.clone())
-            .width(140.0)
+            .selected_text("")
+            .width(18.0)
             .show_ui(ui, |ui| {
                 for s in FONT_SUGGESTIONS {
                     ui.selectable_value(&mut f.family, s.to_string(), *s);
