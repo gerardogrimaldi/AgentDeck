@@ -101,8 +101,20 @@ there as the uninstaller (`--uninstall`). `--silent` runs either without a windo
 
 `.cargo/config.toml` links the C runtime statically on MSVC, so nothing else needs installing.
 
-## Code signing (not done yet)
+## Code signing (SignPath, free for open source)
 
-Unsigned `.exe` files trigger SmartScreen and sometimes Defender false positives. Options for an
-open-source project: SignPath (free for OSS) or Azure Trusted Signing; either plugs into
-`release.yml` as a signing step before *Package*.
+`release.yml` signs with SignPath as soon as the repo has the secret `SIGNPATH_API_TOKEN` and the
+variable `SIGNPATH_ORGANIZATION_ID` (optional: `SIGNPATH_PROJECT_SLUG`, default `agentdeck`;
+`SIGNPATH_POLICY_SLUG`, default `release-signing`). Without them it publishes unsigned, as before.
+
+Order: sign `agentdeck.exe` + `agentdeck-app.exe` (artifact configuration **binaries**) → build
+the installer with the signed programs inside → sign the installer (artifact configuration
+**setup**). Each is a signing request a maintainer approves on SignPath.
+
+To get there:
+1. Apply at <https://signpath.org/apply> (OSS conditions: OSI license, actively maintained,
+   released already, MFA on GitHub and SignPath, the *Code signing policy* section in the README).
+2. In SignPath: add the trusted build system **GitHub.com**, create the project `agentdeck`, the
+   signing policy `release-signing`, and the two artifact configurations (product name `AgentDeck`,
+   product version = the release version).
+3. In GitHub: add the secret and variables above.

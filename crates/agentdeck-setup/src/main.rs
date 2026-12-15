@@ -36,7 +36,7 @@ fn main() -> eframe::Result {
             } else {
                 "AgentDeck Setup"
             })
-            .with_inner_size([620.0, 440.0])
+            .with_inner_size([680.0, 540.0])
             .with_resizable(false)
             .with_decorations(false)
             .with_icon(icon),
@@ -310,7 +310,99 @@ impl eframe::App for Setup {
                 });
             });
 
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(36, 28))).show(ui, |ui| {
+        // buttons pinned to the bottom, so they always show whatever the scaling
+        egui::Panel::bottom("buttons")
+            .exact_size(66.0)
+            .frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin {
+                left: 36,
+                right: 36,
+                top: 12,
+                bottom: 18,
+            }))
+            .show(ui, |ui| {
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| match self.page.clone() {
+                        Page::Welcome => {
+                            if primary(ui, "Continue") {
+                                self.page = Page::Options;
+                            }
+                        }
+                        Page::Options => {
+                            if primary(
+                                ui,
+                                if self.existing.is_some() {
+                                    "Update"
+                                } else {
+                                    "Install"
+                                },
+                            ) {
+                                self.opts.dir = PathBuf::from(self.dir_text.trim());
+                                self.start_work(&ctx);
+                            }
+                            if secondary(ui, "Back") {
+                                self.page = Page::Welcome;
+                            }
+                        }
+                        Page::Working => {}
+                        Page::Done if self.uninstall => {
+                            if primary(ui, "Close") {
+                                ctx.send_viewport_cmd(ViewportCommand::Close);
+                            }
+                        }
+                        Page::Done => {
+                            let label = if self.opts.open_after {
+                                "Open AgentDeck"
+                            } else {
+                                "Close"
+                            };
+                            if primary(ui, label) {
+                                if self.opts.open_after {
+                                    install::launch(&self.opts.dir);
+                                }
+                                ctx.send_viewport_cmd(ViewportCommand::Close);
+                            }
+                        }
+                        Page::Failed(_) => {
+                            if primary(ui, "Try again") {
+                                self.page = if self.uninstall {
+                                    Page::UninstallAsk
+                                } else {
+                                    Page::Options
+                                };
+                            }
+                            if secondary(ui, "Close") {
+                                ctx.send_viewport_cmd(ViewportCommand::Close);
+                            }
+                        }
+                        Page::UninstallAsk => {
+                            let running = install::app_running();
+                            ui.add_enabled_ui(!running, |ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Uninstall")
+                                                .strong()
+                                                .color(Color32::WHITE),
+                                        )
+                                        .fill(RED)
+                                        .min_size(Vec2::new(120.0, 34.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.start_work(&ctx);
+                                }
+                            });
+                            if secondary(ui, "Cancel") {
+                                ctx.send_viewport_cmd(ViewportCommand::Close);
+                            }
+                        }
+                    },
+                );
+            });
+
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin { left: 36, right: 36, top: 24, bottom: 8 })).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             match self.page.clone() {
                 Page::Welcome => {
                     ui.horizontal(|ui| {
@@ -333,18 +425,14 @@ impl eframe::App for Setup {
                         ui.add_space(6.0);
                         ui.label(RichText::new("Development build without the app inside: use AgentDeck-Setup.exe from a release.").color(RED));
                     }
-                    footer(ui, |ui| {
-                        if primary(ui, "Continue") {
-                            self.page = Page::Options;
-                        }
-                    });
                 }
                 Page::Options => {
                     ui.label(RichText::new("Install options").size(20.0).strong());
                     ui.add_space(6.0);
                     ui.label(RichText::new("Location").color(MUTED));
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.dir_text).desired_width(420.0));
+                        let w = (ui.available_width() - 90.0).max(200.0);
+                        ui.add(egui::TextEdit::singleline(&mut self.dir_text).desired_width(w));
                         if ui.button("Reset").on_hover_text("Back to the default folder").clicked() {
                             self.dir_text = install::default_dir().display().to_string();
                         }
@@ -357,15 +445,6 @@ impl eframe::App for Setup {
                         ui.checkbox(&mut self.opts.path, "Add `agentdeck` to the command line (PATH)");
                         ui.checkbox(&mut self.opts.at_login, "Start AgentDeck when I log in to Windows");
                         ui.checkbox(&mut self.opts.open_after, "Open AgentDeck when finished");
-                    });
-                    footer(ui, |ui| {
-                        if primary(ui, if self.existing.is_some() { "Update" } else { "Install" }) {
-                            self.opts.dir = PathBuf::from(self.dir_text.trim());
-                            self.start_work(&ctx);
-                        }
-                        if secondary(ui, "Back") {
-                            self.page = Page::Welcome;
-                        }
                     });
                 }
                 Page::Working => {
@@ -382,26 +461,12 @@ impl eframe::App for Setup {
                     if self.uninstall {
                         ui.label(RichText::new("AgentDeck was removed").size(22.0).strong());
                         ui.label(RichText::new(if self.delete_settings { "Your settings were deleted too." } else { "Your settings are still in Documents\\AgentDeck." }).color(MUTED));
-                        footer(ui, |ui| {
-                            if primary(ui, "Close") {
-                                ctx.send_viewport_cmd(ViewportCommand::Close);
-                            }
-                        });
                     } else {
                         ui.label(RichText::new("AgentDeck is ready").size(22.0).strong());
                         ui.label(RichText::new(format!("Installed in {}", self.opts.dir.display())).color(MUTED));
                         if self.opts.path {
                             ui.label(RichText::new("Open a new terminal to use the `agentdeck` command.").color(MUTED));
                         }
-                        footer(ui, |ui| {
-                            let label = if self.opts.open_after { "Open AgentDeck" } else { "Close" };
-                            if primary(ui, label) {
-                                if self.opts.open_after {
-                                    install::launch(&self.opts.dir);
-                                }
-                                ctx.send_viewport_cmd(ViewportCommand::Close);
-                            }
-                        });
                     }
                 }
                 Page::Failed(e) => {
@@ -410,14 +475,6 @@ impl eframe::App for Setup {
                     ui.add_space(6.0);
                     egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
                         ui.label(RichText::new(e).monospace().color(MUTED));
-                    });
-                    footer(ui, |ui| {
-                        if primary(ui, "Try again") {
-                            self.page = if self.uninstall { Page::UninstallAsk } else { Page::Options };
-                        }
-                        if secondary(ui, "Close") {
-                            ctx.send_viewport_cmd(ViewportCommand::Close);
-                        }
                     });
                 }
                 Page::UninstallAsk => {
@@ -431,19 +488,10 @@ impl eframe::App for Setup {
                     if running {
                         ui.label(RichText::new("AgentDeck is open — close it first (its terminals will end).").color(RED));
                     }
-                    footer(ui, |ui| {
-                        ui.add_enabled_ui(!running, |ui| {
-                            if ui.add(egui::Button::new(RichText::new("Uninstall").strong().color(Color32::WHITE)).fill(RED).min_size(Vec2::new(120.0, 34.0))).clicked() {
-                                self.start_work(&ctx);
-                            }
-                        });
-                        if secondary(ui, "Cancel") {
-                            ctx.send_viewport_cmd(ViewportCommand::Close);
-                        }
-                    });
                     ctx.request_repaint_after(std::time::Duration::from_secs(1));
                 }
             }
+            });
         });
     }
 }
@@ -494,11 +542,4 @@ fn silent(args: &[String], uninstall: bool) -> i32 {
             1
         }
     }
-}
-
-/// Buttons at the bottom right.
-fn footer(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
-    });
 }

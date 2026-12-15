@@ -1,12 +1,26 @@
 name: Release
 
-# Push a tag like v0.1.0 → build on Windows → GitHub Release with a zip of both .exe files.
+# Push a tag like v0.1.0 → build on Windows → (sign with SignPath if configured) →
+# GitHub Release with the installer, a zip of both .exe files, and their SHA-256.
+#
+# Signing (free for open source, SignPath Foundation) turns on by itself once these exist
+# in the repo settings (Settings → Secrets and variables → Actions):
+#   secret   SIGNPATH_API_TOKEN
+#   variable SIGNPATH_ORGANIZATION_ID
+#   variable SIGNPATH_PROJECT_SLUG          (default: agentdeck)
+#   variable SIGNPATH_POLICY_SLUG           (default: release-signing)
+# and in SignPath two artifact configurations: "binaries" (agentdeck.exe + agentdeck-app.exe)
+# and "setup" (AgentDeck setup .exe). Each release then waits for the signing approvals.
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: write
+  actions: read
+
+env:
+  SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
 
 jobs:
   release:
@@ -16,10 +30,65 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --release
       - run: cargo build --release -p agentdeck -p agentdeck-app
-      # the installer embeds the two programs built above
+
+      # --- sign the two programs (they go inside the installer, so first)
+      - name: Upload unsigned programs
+        if: env.SIGN == 'true'
+        id: unsigned-bins
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-binaries
+          path: |
+            target/release/agentdeck.exe
+            target/release/agentdeck-app.exe
+      - name: Sign programs (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'agentdeck' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: binaries
+          github-artifact-id: ${{ steps.unsigned-bins.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-binaries
+      - name: Use signed programs
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: Copy-Item signed-binaries/*.exe target/release/ -Force
+
+      # --- the installer embeds the two programs above
       - run: cargo build --release -p agentdeck-setup
         env:
           AGENTDECK_PAYLOAD_DIR: target/release
+
+      - name: Upload unsigned installer
+        if: env.SIGN == 'true'
+        id: unsigned-setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-setup
+          path: target/release/agentdeck-setup.exe
+      - name: Sign installer (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'agentdeck' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: setup
+          github-artifact-id: ${{ steps.unsigned-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-setup
+      - name: Use signed installer
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: Copy-Item signed-setup/*.exe target/release/agentdeck-setup.exe -Force
+
       - name: Package
         shell: pwsh
         run: |

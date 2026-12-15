@@ -86,6 +86,26 @@ resume a Claude Code / Codex session or start a server, AgentDeck replaces them 
 
 Windows first (Windows Terminal, ConPTY). Written in Rust; Linux/macOS later.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/) *(once our application is approved; until then the
+release files are unsigned and each one has its SHA-256 published next to it)*.
+
+- **Committers and reviewers:** [members of this repository](https://github.com/gerardogrimaldi/AgentDeck/graphs/contributors);
+  changes from outside contributors are reviewed by a maintainer before merging.
+- **Approvers:** [@gerardogrimaldi](https://github.com/gerardogrimaldi) approves every signing request.
+- Releases are built from this repository by GitHub Actions on GitHub-hosted runners
+  ([`release.yml`](.github/workflows/release.yml)); only those builds are signed.
+
+### Privacy
+
+AgentDeck does not collect or send any personal data. The only network requests it makes on its
+own are to **api.github.com / github.com, to check for and download new versions of AgentDeck**
+(Settings → Updates turns that off). Everything else — your spaces, settings and themes — stays in
+`Documents\AgentDeck` on your PC. The programs you run inside AgentDeck (Claude Code, Codex, your
+servers…) connect wherever they normally do; AgentDeck doesn't see or relay their traffic.
+
 ## License
 
 MIT

@@ -214,7 +214,10 @@ impl Session {
         let avail = ui.available_size();
         let (rect, resp) = ui.allocate_exact_size(avail, Sense::click_and_drag());
         let pad = 6.0;
+        let bar_w = 10.0;
         let inner = rect.shrink(pad);
+        let inner =
+            egui::Rect::from_min_max(inner.min, egui::pos2(inner.max.x - bar_w, inner.max.y));
         let cols = ((inner.width() / cell.x).floor() as usize).max(10);
         let lines = ((inner.height() / cell.y).floor() as usize).max(3);
         self.resize(cols, lines, cell);
@@ -276,7 +279,11 @@ impl Session {
             } else if resp.clicked() {
                 term.selection = None;
             }
-            // wheel scrolls the scrollback
+            // mouse wheel, like real terminals:
+            // - the program asked for mouse events → send it wheel events (SGR or classic)
+            // - full-screen program with "alternate scroll" → arrow keys
+            // - otherwise → scroll our own history (never arrows: shells and agents read those
+            //   as "previous command / previous message")
             if resp.hovered() {
                 let dy = ui.input(|i| i.smooth_scroll_delta.y);
                 if dy != 0.0 {
@@ -284,8 +291,40 @@ impl Session {
                     let n = self.scroll_acc.trunc() as i32;
                     if n != 0 {
                         self.scroll_acc -= n as f32;
-                        if term.mode().contains(TermMode::ALT_SCREEN) {
-                            let seq: &[u8] = if n > 0 { b"\x1b[A" } else { b"\x1b[B" };
+                        let mode = *term.mode();
+                        if mode.intersects(TermMode::MOUSE_MODE) {
+                            let (col, row) = ui
+                                .input(|i| i.pointer.hover_pos())
+                                .map(|p| {
+                                    let (pt, _) = point_at(p, 0);
+                                    (pt.column.0 + 1, (pt.line.0 + 1).max(1) as usize)
+                                })
+                                .unwrap_or((1, 1));
+                            let button = if n > 0 { 64 } else { 65 };
+                            for _ in 0..n.unsigned_abs() {
+                                let seq = if mode.contains(TermMode::SGR_MOUSE) {
+                                    format!("\x1b[<{button};{col};{row}M").into_bytes()
+                                } else {
+                                    vec![
+                                        0x1b,
+                                        b'[',
+                                        b'M',
+                                        32 + button as u8,
+                                        (32 + col.min(223)) as u8,
+                                        (32 + row.min(223)) as u8,
+                                    ]
+                                };
+                                self.notifier.notify(seq);
+                            }
+                        } else if mode.contains(TermMode::ALT_SCREEN)
+                            && mode.contains(TermMode::ALTERNATE_SCROLL)
+                        {
+                            let seq: &[u8] = match (n > 0, mode.contains(TermMode::APP_CURSOR)) {
+                                (true, true) => b"\x1bOA",
+                                (true, false) => b"\x1b[A",
+                                (false, true) => b"\x1bOB",
+                                (false, false) => b"\x1b[B",
+                            };
                             for _ in 0..n.unsigned_abs() {
                                 self.notifier.notify(seq.to_vec());
                             }
@@ -466,6 +505,57 @@ impl Session {
                 ),
             };
         }
+        // scrollbar on the right: thumb = what's on screen within the whole history
+        let history = term.grid().history_size();
+        let offset = content.display_offset;
+        drop(term);
+        if history > 0 {
+            let track = egui::Rect::from_min_max(
+                egui::pos2(rect.right() - pad - bar_w + 2.0, rect.top() + pad),
+                egui::pos2(rect.right() - pad, rect.bottom() - pad),
+            );
+            let total = (history + lines) as f32;
+            let thumb_h = (track.height() * lines as f32 / total).max(24.0);
+            let top_frac = (history - offset) as f32 / total; // 0 = oldest at top
+            let thumb_top = track.top()
+                + (track.height() - thumb_h)
+                    * (top_frac / (1.0 - lines as f32 / total).max(0.0001)).clamp(0.0, 1.0);
+            let thumb = egui::Rect::from_min_size(
+                egui::pos2(track.left(), thumb_top),
+                egui::vec2(track.width(), thumb_h),
+            );
+            let bar = ui.interact(track, resp.id.with("scrollbar"), Sense::click_and_drag());
+            let active = bar.hovered() || bar.dragged() || offset > 0;
+            if active {
+                painter.rect_filled(track, 4.0, pal.fg.gamma_multiply(0.06));
+            }
+            painter.rect_filled(
+                thumb.shrink2(egui::vec2(1.0, 0.0)),
+                4.0,
+                pal.fg.gamma_multiply(if bar.dragged() {
+                    0.55
+                } else if active {
+                    0.35
+                } else {
+                    0.18
+                }),
+            );
+            if let Some(p) = bar.interact_pointer_pos() {
+                if bar.dragged() || bar.clicked() {
+                    // pointer position → how far back in history (thumb centered on the pointer)
+                    let frac = ((p.y - track.top() - thumb_h / 2.0)
+                        / (track.height() - thumb_h).max(1.0))
+                    .clamp(0.0, 1.0);
+                    let want = ((1.0 - frac) * history as f32).round() as i32;
+                    let mut t = self.term.lock();
+                    let cur = t.grid().display_offset() as i32;
+                    t.scroll_display(Scroll::Delta(want - cur));
+                }
+            }
+            if bar.hovered() || bar.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
+            }
+        }
         // colored border: the pane's color, strong when it has the keyboard
         let border = if focused {
             accent
@@ -478,11 +568,11 @@ impl Session {
             egui::Stroke::new(if focused { 1.5 } else { 1.0 }, border),
             egui::StrokeKind::Inside,
         );
-        if content.display_offset > 0 {
+        if offset > 0 {
             painter.text(
                 rect.right_top() + Vec2::new(-10.0, 8.0),
                 egui::Align2::RIGHT_TOP,
-                format!("↑ {} lines", content.display_offset),
+                format!("↑ {} lines", offset),
                 FontId::proportional(11.0),
                 pal.fg.gamma_multiply(0.6),
             );
