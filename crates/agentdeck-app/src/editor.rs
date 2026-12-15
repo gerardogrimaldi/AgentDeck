@@ -1,0 +1,1359 @@
+//! Visual editors (milestone 3): space, pane and profiles, shown in a side panel.
+//! Each editor works on a draft; Save applies it to a copy of the config, which core
+//! validates before writing. Problems are shown in the editor and nothing is saved.
+
+use crate::theme;
+use agentdeck_core::edit::{dependents, rename_pane, rename_space};
+use agentdeck_core::util::{is_slug, parse_duration, slugify, split_command};
+use agentdeck_core::*;
+use eframe::egui::{self, Color32, RichText};
+
+pub enum Editor {
+    Space(Box<SpaceDraft>),
+    Pane(Box<PaneDraft>),
+    Profiles(ProfilesDraft),
+}
+
+/// What the editor wants the app to do this frame.
+pub enum Outcome {
+    Keep,
+    Close,
+    /// Save this config (already validated shape-wise; core validates fully).
+    Save(Config, String),
+}
+
+/// Width of text fields in the editor (keeps the side panel from growing).
+const FIELD_W: f32 = 300.0;
+
+const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+// ===================================================================== helpers
+
+fn hex_of(c: Color32) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
+}
+
+fn row(ui: &mut egui::Ui, label: &str, help: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.label(label).on_hover_text(help);
+    add(ui);
+    ui.end_row();
+}
+
+fn text(ui: &mut egui::Ui, s: &mut String, hint: &str) -> egui::Response {
+    ui.add(
+        egui::TextEdit::singleline(s)
+            .hint_text(hint)
+            .desired_width(FIELD_W),
+    )
+}
+
+/// Text field for a duration, red when it doesn't parse.
+fn duration(ui: &mut egui::Ui, s: &mut String) {
+    let ok = parse_duration(s).is_ok();
+    let r = ui.add(
+        egui::TextEdit::singleline(s)
+            .desired_width(90.0)
+            .text_color_opt((!ok).then_some(theme::FAILED)),
+    );
+    if !ok {
+        r.on_hover_text("use e.g. 500ms, 2s, 10m, 1h");
+    }
+}
+
+fn folder_field(ui: &mut egui::Ui, s: &mut String, hint: &str) {
+    ui.horizontal(|ui| {
+        let w = ui.available_width() - 34.0;
+        ui.add(
+            egui::TextEdit::singleline(s)
+                .hint_text(hint)
+                .desired_width(w.max(80.0)),
+        );
+        if ui.button("📁").on_hover_text("Browse…").clicked() {
+            let mut d = rfd::FileDialog::new();
+            let start = agentdeck_core::util::expand(s);
+            if std::path::Path::new(&start).is_dir() {
+                d = d.set_directory(start);
+            }
+            if let Some(p) = d.pick_folder() {
+                *s = p.display().to_string();
+            }
+        }
+    });
+}
+
+fn kv_table(
+    ui: &mut egui::Ui,
+    id: &str,
+    rows: &mut Vec<(String, String)>,
+    key_hint: &str,
+    val_hint: &str,
+) {
+    let mut remove = None;
+    egui::Grid::new(id)
+        .num_columns(3)
+        .spacing([6.0, 4.0])
+        .show(ui, |ui| {
+            for (i, (k, v)) in rows.iter_mut().enumerate() {
+                ui.add(
+                    egui::TextEdit::singleline(k)
+                        .hint_text(key_hint)
+                        .desired_width(120.0),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(v)
+                        .hint_text(val_hint)
+                        .desired_width(170.0),
+                );
+                if ui.small_button("✕").clicked() {
+                    remove = Some(i);
+                }
+                ui.end_row();
+            }
+        });
+    if let Some(i) = remove {
+        rows.remove(i);
+    }
+    if ui.small_button("+ add").clicked() {
+        rows.push((String::new(), String::new()));
+    }
+}
+
+fn header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
+    ui.add_space(10.0);
+    ui.label(RichText::new(title).size(18.0).strong());
+    if !subtitle.is_empty() {
+        ui.label(RichText::new(subtitle).small().color(theme::MUTED));
+    }
+    ui.add_space(6.0);
+}
+
+fn section(ui: &mut egui::Ui, title: &str, open: bool, add: impl FnOnce(&mut egui::Ui)) {
+    egui::CollapsingHeader::new(RichText::new(title).strong())
+        .default_open(open)
+        .show(ui, add);
+}
+
+/// Save / Cancel / Delete footer. Delete needs a second click.
+fn footer(
+    ui: &mut egui::Ui,
+    can_delete: bool,
+    confirm: &mut bool,
+    problems: &[String],
+) -> (bool, bool, bool) {
+    for p in problems {
+        ui.label(RichText::new(format!("• {p}")).color(theme::FAILED).small());
+    }
+    ui.add_space(8.0);
+    let (mut save, mut cancel, mut delete) = (false, false, false);
+    ui.horizontal(|ui| {
+        save = ui
+            .add(
+                egui::Button::new(RichText::new("Save").strong())
+                    .fill(theme::ACCENT.gamma_multiply(0.5)),
+            )
+            .clicked();
+        cancel = ui.button("Cancel").clicked();
+        if can_delete {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if *confirm {
+                    "Click again to delete"
+                } else {
+                    "Delete"
+                };
+                if ui
+                    .add(egui::Button::new(RichText::new(label).color(theme::FAILED)))
+                    .clicked()
+                {
+                    if *confirm {
+                        delete = true;
+                    } else {
+                        *confirm = true;
+                    }
+                }
+            });
+        }
+    });
+    (save, cancel, delete)
+}
+
+// ===================================================================== space
+
+pub struct SpaceDraft {
+    original: Option<String>,
+    id: String,
+    name: String,
+    color: Color32,
+    icon: String,
+    folder: String,
+    tags: String,
+    startup: SpaceStartup,
+    use_when: bool,
+    days: [bool; 7],
+    hours: String,
+    path_exists: String,
+    problems: Vec<String>,
+    confirm_delete: bool,
+    id_touched: bool,
+}
+
+impl SpaceDraft {
+    pub fn new_space(cfg: &Config) -> SpaceDraft {
+        let palette = [
+            "#7E57C2", "#1565C0", "#2E7D32", "#CC7A00", "#00838F", "#AD1457",
+        ];
+        let color =
+            theme::hex(Some(palette[cfg.spaces.len() % palette.len()])).unwrap_or(theme::ACCENT);
+        SpaceDraft {
+            original: None,
+            id: String::new(),
+            name: String::new(),
+            color,
+            icon: String::new(),
+            folder: String::new(),
+            tags: String::new(),
+            startup: SpaceStartup::default(),
+            use_when: false,
+            days: [true, true, true, true, true, false, false],
+            hours: "08:00-20:00".into(),
+            path_exists: String::new(),
+            problems: vec![],
+            confirm_delete: false,
+            id_touched: false,
+        }
+    }
+
+    pub fn edit(s: &Space) -> SpaceDraft {
+        let when = s.startup.when.clone();
+        SpaceDraft {
+            original: Some(s.id.clone()),
+            id: s.id.clone(),
+            name: s.name.clone().unwrap_or_default(),
+            color: theme::hex(s.color.as_deref()).unwrap_or(theme::ACCENT),
+            icon: s.icon.clone().unwrap_or_default(),
+            folder: s.folder.clone().unwrap_or_default(),
+            tags: s.tags.join(", "),
+            startup: s.startup.clone(),
+            use_when: when.is_some(),
+            days: match &when {
+                Some(w) if !w.days.is_empty() => DAYS.map(|d| w.days.iter().any(|x| x == d)),
+                _ => [true; 7],
+            },
+            hours: when
+                .and_then(|w| w.hours)
+                .unwrap_or_else(|| "08:00-20:00".into()),
+            path_exists: s.startup.when_path_exists.clone().unwrap_or_default(),
+            problems: vec![],
+            confirm_delete: false,
+            id_touched: true,
+        }
+    }
+
+    fn build(&self, base: Option<&Space>) -> Space {
+        let mut s = base.cloned().unwrap_or_default();
+        s.id = self.id.trim().to_string();
+        s.name = Some(self.name.trim().to_string()).filter(|x| !x.is_empty());
+        s.color = Some(hex_of(self.color));
+        s.icon = Some(self.icon.trim().to_string()).filter(|x| !x.is_empty());
+        s.folder = Some(self.folder.trim().to_string()).filter(|x| !x.is_empty());
+        s.tags = self
+            .tags
+            .split(',')
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        s.startup = self.startup.clone();
+        s.startup.when = self.use_when.then(|| When {
+            days: if self.days.iter().all(|d| *d) {
+                vec![]
+            } else {
+                DAYS.iter()
+                    .zip(self.days)
+                    .filter(|(_, on)| *on)
+                    .map(|(d, _)| d.to_string())
+                    .collect()
+            },
+            hours: Some(self.hours.trim().to_string()).filter(|h| !h.is_empty()),
+        });
+        s.startup.when_path_exists =
+            Some(self.path_exists.trim().to_string()).filter(|x| !x.is_empty());
+        s
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, cfg: &Config) -> Outcome {
+        let is_new = self.original.is_none();
+        header(
+            ui,
+            if is_new { "New space" } else { "Edit space" },
+            "A space groups the consoles, agents and servers of one project.",
+        );
+
+        egui::Grid::new("space-basic")
+            .num_columns(2)
+            .spacing([10.0, 8.0])
+            .show(ui, |ui| {
+                row(ui, "Name", "Shown in the sidebar", |ui| {
+                    if text(ui, &mut self.name, "e.g. My project").changed() && !self.id_touched {
+                        self.id = slugify(&self.name);
+                    }
+                });
+                row(
+                    ui,
+                    "Id",
+                    "Short unique slug: a-z 0-9 - _ (used by the CLI: agentdeck start <id>)",
+                    |ui| {
+                        if text(ui, &mut self.id, "e.g. my-project").changed() {
+                            self.id_touched = true;
+                        }
+                    },
+                );
+                row(ui, "Color", "Sidebar dot, tab color of its panes", |ui| {
+                    ui.horizontal(|ui| {
+                        egui::color_picker::color_edit_button_srgba(
+                            ui,
+                            &mut self.color,
+                            egui::color_picker::Alpha::Opaque,
+                        );
+                        ui.label(RichText::new(hex_of(self.color)).monospace().small());
+                    });
+                });
+                row(
+                    ui,
+                    "Folder",
+                    "Default working folder for its panes. ~ and %VARS% work.",
+                    |ui| folder_field(ui, &mut self.folder, "~\\code\\my-project"),
+                );
+                row(ui, "Tags", "Comma separated, used by search", |ui| {
+                    text(ui, &mut self.tags, "work, web");
+                });
+                row(
+                    ui,
+                    "Icon",
+                    "Optional icon name (used by themes later)",
+                    |ui| {
+                        text(ui, &mut self.icon, "");
+                    },
+                );
+            });
+
+        ui.add_space(6.0);
+        section(ui, "Startup", true, |ui| {
+            let st = &mut self.startup;
+            ui.checkbox(&mut st.autostart, "Start this space when AgentDeck opens")
+                .on_hover_text(
+                    "Its panes marked autostart are started (Settings → When AgentDeck opens)",
+                );
+            egui::Grid::new("space-startup")
+                .num_columns(2)
+                .spacing([10.0, 8.0])
+                .show(ui, |ui| {
+                    row(
+                        ui,
+                        "Order",
+                        "Lower starts first among autostarted spaces",
+                        |ui| {
+                            ui.add(egui::DragValue::new(&mut st.order).range(-100..=100));
+                        },
+                    );
+                    row(ui, "Delay", "Wait before starting this space", |ui| {
+                        duration(ui, &mut st.delay)
+                    });
+                    row(
+                        ui,
+                        "When opened",
+                        "What happens when you open the space (coming with the app supervisor)",
+                        |ui| {
+                            egui::ComboBox::from_id_salt("on-open")
+                                .selected_text(format!("{:?}", st.on_open))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut st.on_open,
+                                        OnOpen::Nothing,
+                                        "Nothing",
+                                    );
+                                    ui.selectable_value(
+                                        &mut st.on_open,
+                                        OnOpen::AutostartPanes,
+                                        "AutostartPanes",
+                                    );
+                                    ui.selectable_value(&mut st.on_open, OnOpen::All, "All");
+                                });
+                        },
+                    );
+                });
+            ui.add_space(4.0);
+            ui.checkbox(&mut self.use_when, "Only autostart on some days / hours");
+            if self.use_when {
+                ui.horizontal(|ui| {
+                    for (i, d) in DAYS.iter().enumerate() {
+                        ui.toggle_value(&mut self.days[i], *d);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Hours");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.hours)
+                            .desired_width(110.0)
+                            .hint_text("08:00-20:00"),
+                    );
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.label("Skip if this path is missing")
+                    .on_hover_text("e.g. a USB drive or network share");
+            });
+            folder_field(ui, &mut self.path_exists, "(optional)");
+        });
+
+        ui.add_space(8.0);
+        if let Some(orig) = &self.original {
+            if let Some(s) = cfg.space(orig) {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} pane(s)", s.panes.len())).color(theme::MUTED),
+                    );
+                });
+            }
+        }
+        let (save, cancel, delete) = footer(ui, !is_new, &mut self.confirm_delete, &self.problems);
+        if cancel {
+            return Outcome::Close;
+        }
+        if delete {
+            let mut c = cfg.clone();
+            let id = self.original.clone().unwrap_or_default();
+            c.spaces.retain(|s| s.id != id);
+            return Outcome::Save(c, format!("deleted space '{id}'"));
+        }
+        if save {
+            self.problems.clear();
+            let id = self.id.trim().to_string();
+            if !is_slug(&id) {
+                self.problems
+                    .push("Id must be lowercase letters, digits, - or _".into());
+            }
+            if self.original.as_deref() != Some(id.as_str()) && cfg.space(&id).is_some() {
+                self.problems
+                    .push(format!("A space with id '{id}' already exists"));
+            }
+            if !self.problems.is_empty() {
+                return Outcome::Keep;
+            }
+            let mut c = cfg.clone();
+            match self.original.clone() {
+                None => c.spaces.push(self.build(None)),
+                Some(orig) => {
+                    rename_space(&mut c, &orig, &id);
+                    let base = c.space(&id).cloned();
+                    let built = self.build(base.as_ref());
+                    if let Some(s) = c.space_mut(&id) {
+                        *s = built;
+                    }
+                }
+            }
+            return Outcome::Save(c, format!("saved space '{id}'"));
+        }
+        Outcome::Keep
+    }
+
+    pub fn set_problems(&mut self, p: Vec<String>) {
+        self.problems = p;
+    }
+}
+
+// ===================================================================== pane
+
+#[derive(PartialEq, Clone, Copy)]
+enum Mode {
+    Command,
+    Agent,
+    Shell,
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum ReadyKind {
+    None,
+    Port,
+    Url,
+    Output,
+    Delay,
+}
+
+pub struct PaneDraft {
+    space: String,
+    original: Option<String>,
+    id: String,
+    name: String,
+    kind: PaneKind,
+    mode: Mode,
+    command: String,
+    agent: AgentKind,
+    resume: String,
+    model: String,
+    program: String,
+    flags: String,
+    cwd: String,
+    profile: String,
+    own_color: bool,
+    color: Color32,
+    open_in: Option<OpenIn>,
+    env: Vec<(String, String)>,
+    secrets: Vec<(String, String)>,
+    startup: PaneStartup,
+    ready_kind: ReadyKind,
+    ready_value: String,
+    ready_status: String,
+    pre_start: String,
+    other_deps: String,
+    notify: [bool; 3],
+    problems: Vec<String>,
+    confirm_delete: bool,
+    id_touched: bool,
+}
+
+impl PaneDraft {
+    pub fn new_pane(space: &Space) -> PaneDraft {
+        PaneDraft {
+            space: space.id.clone(),
+            original: None,
+            id: String::new(),
+            name: String::new(),
+            kind: PaneKind::Server,
+            mode: Mode::Command,
+            command: String::new(),
+            agent: AgentKind::Claude,
+            resume: String::new(),
+            model: String::new(),
+            program: String::new(),
+            flags: String::new(),
+            cwd: String::new(),
+            profile: String::new(),
+            own_color: false,
+            color: theme::hex(space.color.as_deref()).unwrap_or(theme::ACCENT),
+            open_in: None,
+            env: vec![],
+            secrets: vec![],
+            startup: PaneStartup::default(),
+            ready_kind: ReadyKind::None,
+            ready_value: String::new(),
+            ready_status: String::new(),
+            pre_start: String::new(),
+            other_deps: String::new(),
+            notify: [false; 3],
+            problems: vec![],
+            confirm_delete: false,
+            id_touched: false,
+        }
+    }
+
+    pub fn edit(space: &Space, p: &Pane) -> PaneDraft {
+        let mut d = PaneDraft::new_pane(space);
+        d.original = Some(p.id.clone());
+        d.id = p.id.clone();
+        d.id_touched = true;
+        d.name = p.name.clone().unwrap_or_default();
+        d.kind = p.kind;
+        match (&p.agent, &p.command) {
+            (Some(a), cmd) => {
+                d.mode = Mode::Agent;
+                d.agent = a.kind;
+                d.resume = a.resume.clone().unwrap_or_default();
+                d.model = a.model.clone().unwrap_or_default();
+                d.program = a.program.clone().unwrap_or_default();
+                d.flags = join_args(&a.flags);
+                if let Some(c) = cmd {
+                    d.command = join_args(c);
+                }
+            }
+            (None, Some(c)) => {
+                d.mode = Mode::Command;
+                d.command = join_args(c);
+            }
+            (None, None) => d.mode = Mode::Shell,
+        }
+        d.cwd = p.cwd.clone().unwrap_or_default();
+        d.profile = p.profile.clone().unwrap_or_default();
+        d.own_color = p.color.is_some();
+        if let Some(c) = theme::hex(p.color.as_deref()) {
+            d.color = c;
+        }
+        d.open_in = p.open_in;
+        d.env = p.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        d.secrets = p
+            .env_from
+            .iter()
+            .map(|(k, v)| (k.clone(), v.trim_start_matches("secret:").to_string()))
+            .collect();
+        d.startup = p.startup.clone();
+        if let Some(r) = &p.startup.ready {
+            (d.ready_kind, d.ready_value) = if let Some(x) = r.port {
+                (ReadyKind::Port, x.to_string())
+            } else if let Some(u) = &r.url {
+                (ReadyKind::Url, u.clone())
+            } else if let Some(o) = &r.output {
+                (ReadyKind::Output, o.clone())
+            } else if let Some(x) = &r.delay {
+                (ReadyKind::Delay, x.clone())
+            } else {
+                (ReadyKind::None, String::new())
+            };
+            d.ready_status = r.status.map(|s| s.to_string()).unwrap_or_default();
+        }
+        d.pre_start = p
+            .startup
+            .pre_start
+            .as_ref()
+            .map(|c| join_args(c))
+            .unwrap_or_default();
+        let siblings: Vec<&str> = space.panes.iter().map(|x| x.id.as_str()).collect();
+        d.other_deps = p
+            .startup
+            .depends_on
+            .iter()
+            .filter(|x| !siblings.contains(&x.as_str()))
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        d.startup
+            .depends_on
+            .retain(|x| siblings.contains(&x.as_str()));
+        d.notify = ["crash", "ready", "exit"].map(|n| p.startup.notify.iter().any(|x| x == n));
+        d
+    }
+
+    fn build(&self, base: Option<&Pane>) -> Result<Pane, Vec<String>> {
+        let mut errs = Vec::new();
+        let mut p = base.cloned().unwrap_or_default();
+        p.id = self.id.trim().to_string();
+        p.name = Some(self.name.trim().to_string()).filter(|x| !x.is_empty());
+        p.kind = self.kind;
+        p.command = None;
+        p.agent = None;
+        match self.mode {
+            Mode::Shell => {}
+            Mode::Command => {
+                let c = split_command(&self.command);
+                if c.is_empty() {
+                    errs.push("Command is empty".to_string());
+                }
+                p.command = Some(c);
+            }
+            Mode::Agent => {
+                p.agent = Some(Agent {
+                    kind: self.agent,
+                    program: Some(self.program.trim().to_string()).filter(|x| !x.is_empty()),
+                    resume: Some(self.resume.trim().to_string()).filter(|x| !x.is_empty()),
+                    model: Some(self.model.trim().to_string()).filter(|x| !x.is_empty()),
+                    flags: split_command(&self.flags),
+                });
+                if self.agent == AgentKind::Custom {
+                    p.command = Some(split_command(&self.command));
+                }
+            }
+        }
+        p.cwd = Some(self.cwd.trim().to_string()).filter(|x| !x.is_empty());
+        p.profile = Some(self.profile.clone()).filter(|x| !x.is_empty());
+        p.color = self.own_color.then(|| hex_of(self.color));
+        p.open_in = self.open_in;
+        p.env = self
+            .env
+            .iter()
+            .filter(|(k, _)| !k.trim().is_empty())
+            .map(|(k, v)| (k.trim().to_string(), v.clone()))
+            .collect();
+        p.env_from = self
+            .secrets
+            .iter()
+            .filter(|(k, _)| !k.trim().is_empty())
+            .map(|(k, v)| (k.trim().to_string(), format!("secret:{}", v.trim())))
+            .collect();
+        p.startup = self.startup.clone();
+        p.startup.depends_on.extend(
+            self.other_deps
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+        );
+        p.startup.ready = match self.ready_kind {
+            ReadyKind::None => None,
+            ReadyKind::Port => match self.ready_value.trim().parse::<u16>() {
+                Ok(port) => Some(Ready {
+                    port: Some(port),
+                    ..Default::default()
+                }),
+                Err(_) => {
+                    errs.push("Ready port must be a number 1-65535".into());
+                    None
+                }
+            },
+            ReadyKind::Url => Some(Ready {
+                url: Some(self.ready_value.trim().to_string()),
+                status: self.ready_status.trim().parse().ok(),
+                ..Default::default()
+            }),
+            ReadyKind::Output => Some(Ready {
+                output: Some(self.ready_value.clone()),
+                ..Default::default()
+            }),
+            ReadyKind::Delay => Some(Ready {
+                delay: Some(self.ready_value.trim().to_string()),
+                ..Default::default()
+            }),
+        };
+        p.startup.pre_start = Some(split_command(&self.pre_start)).filter(|c| !c.is_empty());
+        p.startup.notify = ["crash", "ready", "exit"]
+            .iter()
+            .zip(self.notify)
+            .filter(|(_, on)| *on)
+            .map(|(n, _)| n.to_string())
+            .collect();
+        if errs.is_empty() {
+            Ok(p)
+        } else {
+            Err(errs)
+        }
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, cfg: &Config) -> Outcome {
+        let Some(space) = cfg.space(&self.space).cloned() else {
+            return Outcome::Close;
+        };
+        let is_new = self.original.is_none();
+        header(
+            ui,
+            if is_new { "New pane" } else { "Edit pane" },
+            &format!(
+                "in {} — a console, agent or server that opens as a terminal tab",
+                space.display_name()
+            ),
+        );
+
+        egui::Grid::new("pane-basic")
+            .num_columns(2)
+            .spacing([10.0, 8.0])
+            .show(ui, |ui| {
+                row(ui, "Name", "Tab title", |ui| {
+                    if text(ui, &mut self.name, "e.g. api").changed() && !self.id_touched {
+                        self.id = slugify(&self.name);
+                    }
+                });
+                row(ui, "Id", "Unique in the space: a-z 0-9 - _", |ui| {
+                    if text(ui, &mut self.id, "e.g. api").changed() {
+                        self.id_touched = true;
+                    }
+                });
+                row(ui, "Kind", "Affects icon, status and presets", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.kind, PaneKind::Server, "server");
+                        ui.selectable_value(&mut self.kind, PaneKind::Agent, "agent");
+                        ui.selectable_value(&mut self.kind, PaneKind::Console, "console");
+                    });
+                });
+                row(
+                    ui,
+                    "Runs",
+                    "A command, a coding agent, or just a shell",
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .selectable_value(&mut self.mode, Mode::Command, "command")
+                                .clicked()
+                                && self.kind == PaneKind::Agent
+                            {
+                                self.kind = PaneKind::Server;
+                            }
+                            if ui
+                                .selectable_value(&mut self.mode, Mode::Agent, "agent")
+                                .clicked()
+                            {
+                                self.kind = PaneKind::Agent;
+                            }
+                            if ui
+                                .selectable_value(&mut self.mode, Mode::Shell, "shell")
+                                .clicked()
+                            {
+                                self.kind = PaneKind::Console;
+                            }
+                        });
+                    },
+                );
+            });
+
+        ui.add_space(4.0);
+        match self.mode {
+            Mode::Command => {
+                ui.label("Command line");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.command)
+                        .code_editor()
+                        .hint_text("npm run dev")
+                        .desired_width(FIELD_W),
+                );
+            }
+            Mode::Shell => {
+                ui.label(
+                    RichText::new(format!(
+                        "Opens {} (Settings → default shell)",
+                        cfg.settings.default_shell
+                    ))
+                    .color(theme::MUTED),
+                );
+            }
+            Mode::Agent => {
+                egui::Grid::new("pane-agent")
+                    .num_columns(2)
+                    .spacing([10.0, 8.0])
+                    .show(ui, |ui| {
+                        row(ui, "Agent", "Which coding agent", |ui| {
+                            egui::ComboBox::from_id_salt("agent-kind")
+                                .selected_text(match self.agent {
+                                    AgentKind::Claude => "Claude Code",
+                                    AgentKind::Codex => "Codex",
+                                    AgentKind::OllamaClaude => {
+                                        "Claude Code on Ollama (local model)"
+                                    }
+                                    AgentKind::Custom => "Custom program",
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut self.agent,
+                                        AgentKind::Claude,
+                                        "Claude Code",
+                                    );
+                                    ui.selectable_value(&mut self.agent, AgentKind::Codex, "Codex");
+                                    ui.selectable_value(
+                                        &mut self.agent,
+                                        AgentKind::OllamaClaude,
+                                        "Claude Code on Ollama (local model)",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.agent,
+                                        AgentKind::Custom,
+                                        "Custom program",
+                                    );
+                                });
+                        });
+                        if self.agent == AgentKind::Custom {
+                            row(ui, "Command", "The program to run", |ui| {
+                                text(ui, &mut self.command, "aider --model …");
+                            });
+                        } else {
+                            row(
+                                ui,
+                                "Resume",
+                                "Session id or name to resume (empty = new session)",
+                                |ui| {
+                                    text(ui, &mut self.resume, "session id");
+                                },
+                            );
+                            row(
+                                ui,
+                                "Model",
+                                if self.agent == AgentKind::OllamaClaude {
+                                    "Ollama model (required)"
+                                } else {
+                                    "Optional model override"
+                                },
+                                |ui| {
+                                    text(
+                                        ui,
+                                        &mut self.model,
+                                        if self.agent == AgentKind::OllamaClaude {
+                                            "qwen:4bit"
+                                        } else {
+                                            "(default)"
+                                        },
+                                    );
+                                },
+                            );
+                            row(ui, "Flags", "Extra arguments, e.g. --bare", |ui| {
+                                text(ui, &mut self.flags, "--bare");
+                            });
+                            row(
+                                ui,
+                                "Program",
+                                "Path to the agent if it's not on PATH",
+                                |ui| {
+                                    text(ui, &mut self.program, "(on PATH)");
+                                },
+                            );
+                        }
+                    });
+            }
+        }
+
+        ui.add_space(6.0);
+        section(ui, "Where & environment", true, |ui| {
+            egui::Grid::new("pane-env")
+                .num_columns(2)
+                .spacing([10.0, 8.0])
+                .show(ui, |ui| {
+                    row(ui, "Folder", "Empty = the space folder", |ui| {
+                        folder_field(ui, &mut self.cwd, space.folder.as_deref().unwrap_or("~"))
+                    });
+                    row(
+                        ui,
+                        "Profile",
+                        "A named set of env vars (Profiles editor)",
+                        |ui| {
+                            egui::ComboBox::from_id_salt("profile")
+                                .selected_text(if self.profile.is_empty() {
+                                    "(none)".to_string()
+                                } else {
+                                    self.profile.clone()
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.profile, String::new(), "(none)");
+                                    for name in cfg.profiles.keys() {
+                                        ui.selectable_value(&mut self.profile, name.clone(), name);
+                                    }
+                                });
+                        },
+                    );
+                    row(ui, "Color", "Tab color (default: the space color)", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut self.own_color, "own color");
+                            if self.own_color {
+                                egui::color_picker::color_edit_button_srgba(
+                                    ui,
+                                    &mut self.color,
+                                    egui::color_picker::Alpha::Opaque,
+                                );
+                            }
+                        });
+                    });
+                });
+            ui.label("Environment variables");
+            kv_table(ui, "env", &mut self.env, "NAME", "value");
+            ui.label("Secrets").on_hover_text(
+                "Read from Windows Credential Manager when the pane starts; never stored here.\nAdd one with: cmdkey /generic:<credential> /user:agentdeck /pass",
+            );
+            kv_table(
+                ui,
+                "secrets",
+                &mut self.secrets,
+                "ENV_NAME",
+                "credential name",
+            );
+        });
+
+        section(ui, "Startup", true, |ui| {
+            let st = &mut self.startup;
+            ui.checkbox(&mut st.autostart, "Start when its space starts");
+            egui::Grid::new("pane-startup")
+                .num_columns(2)
+                .spacing([10.0, 8.0])
+                .show(ui, |ui| {
+                    row(ui, "Delay", "Wait before starting", |ui| {
+                        duration(ui, &mut st.delay)
+                    });
+                    row(ui, "Depends on", "Start after these panes", |ui| {
+                        ui.vertical(|ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                for other in space
+                                    .panes
+                                    .iter()
+                                    .filter(|p| Some(&p.id) != self.original.as_ref())
+                                {
+                                    let mut on = st.depends_on.contains(&other.id);
+                                    if ui.toggle_value(&mut on, other.display_name()).changed() {
+                                        if on {
+                                            st.depends_on.push(other.id.clone());
+                                        } else {
+                                            st.depends_on.retain(|x| x != &other.id);
+                                        }
+                                    }
+                                }
+                            });
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.other_deps)
+                                    .hint_text("other spaces: space/pane, …")
+                                    .desired_width(FIELD_W),
+                            );
+                        });
+                    });
+                    row(ui, "Wait for", "What the dependencies must reach", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut st.wait_for, WaitFor::Ready, "ready");
+                            ui.selectable_value(&mut st.wait_for, WaitFor::Started, "started");
+                        });
+                    });
+                    row(ui, "Timeout", "Give up waiting for dependencies", |ui| {
+                        duration(ui, &mut st.timeout)
+                    });
+                    row(ui, "Ready when", "How others know this pane is up", |ui| {
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt("ready-kind")
+                                .selected_text(match self.ready_kind {
+                                    ReadyKind::None => "as soon as it runs",
+                                    ReadyKind::Port => "port accepts connections",
+                                    ReadyKind::Url => "URL answers",
+                                    ReadyKind::Output => "output matches",
+                                    ReadyKind::Delay => "after a delay",
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut self.ready_kind,
+                                        ReadyKind::None,
+                                        "as soon as it runs",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.ready_kind,
+                                        ReadyKind::Port,
+                                        "port accepts connections",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.ready_kind,
+                                        ReadyKind::Url,
+                                        "URL answers",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.ready_kind,
+                                        ReadyKind::Output,
+                                        "output matches",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.ready_kind,
+                                        ReadyKind::Delay,
+                                        "after a delay",
+                                    );
+                                });
+                            let hint = match self.ready_kind {
+                                ReadyKind::Port => "5173",
+                                ReadyKind::Url => "http://localhost:3000/health",
+                                ReadyKind::Output => "listening on",
+                                ReadyKind::Delay => "5s",
+                                ReadyKind::None => "",
+                            };
+                            if self.ready_kind != ReadyKind::None {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.ready_value)
+                                        .hint_text(hint)
+                                        .desired_width(200.0),
+                                );
+                            }
+                            if self.ready_kind == ReadyKind::Url {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.ready_status)
+                                        .hint_text("status")
+                                        .desired_width(50.0),
+                                );
+                            }
+                        });
+                    });
+                    row(
+                        ui,
+                        "Before start",
+                        "One-shot command that must succeed first (e.g. npm install)",
+                        |ui| {
+                            text(ui, &mut self.pre_start, "(none)");
+                        },
+                    );
+                });
+        });
+
+        section(ui, "When it stops", false, |ui| {
+            let st = &mut self.startup;
+            egui::Grid::new("pane-restart")
+                .num_columns(2)
+                .spacing([10.0, 8.0])
+                .show(ui, |ui| {
+                    row(ui, "Restart", "What to do when the program exits", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut st.restart, Restart::Never, "never");
+                            ui.selectable_value(&mut st.restart, Restart::OnFailure, "on failure");
+                            ui.selectable_value(&mut st.restart, Restart::Always, "always");
+                        });
+                    });
+                    if st.restart != Restart::Never {
+                        row(ui, "First wait", "Wait before the first restart", |ui| {
+                            duration(ui, &mut st.restart_delay)
+                        });
+                        row(ui, "Backoff", "Multiply the wait after each crash", |ui| {
+                            ui.add(
+                                egui::Slider::new(&mut st.restart_backoff, 1.0..=10.0)
+                                    .step_by(0.5)
+                                    .suffix("×"),
+                            );
+                        });
+                        row(ui, "Max restarts", "Give up after this many…", |ui| {
+                            ui.add(egui::DragValue::new(&mut st.max_restarts).range(0..=1000));
+                        });
+                        row(ui, "…within", "…in this time window", |ui| {
+                            duration(ui, &mut st.restart_window)
+                        });
+                    }
+                    row(ui, "Stop with", "How AgentDeck asks it to stop", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut st.stop_signal, StopSignal::CtrlC, "Ctrl+C");
+                            ui.selectable_value(
+                                &mut st.stop_signal,
+                                StopSignal::CtrlBreak,
+                                "Ctrl+Break",
+                            );
+                            ui.selectable_value(&mut st.stop_signal, StopSignal::Kill, "kill");
+                        });
+                    });
+                    row(ui, "Force after", "Kill if still running after", |ui| {
+                        duration(ui, &mut st.stop_timeout)
+                    });
+                    row(ui, "Notify on", "Show a notification", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut self.notify[0], "crash");
+                            ui.checkbox(&mut self.notify[1], "ready");
+                            ui.checkbox(&mut self.notify[2], "exit");
+                        });
+                    });
+                });
+        });
+
+        ui.add_space(8.0);
+        let mut deps_note = None;
+        if let Some(orig) = &self.original {
+            let d = dependents(cfg, &self.space, orig);
+            if !d.is_empty() {
+                deps_note = Some(format!("Used by: {}", d.join(", ")));
+            }
+        }
+        if let Some(n) = &deps_note {
+            ui.label(RichText::new(n).small().color(theme::MUTED));
+        }
+        let (save, cancel, delete) = footer(ui, !is_new, &mut self.confirm_delete, &self.problems);
+        if cancel {
+            return Outcome::Close;
+        }
+        if delete {
+            let mut c = cfg.clone();
+            let id = self.original.clone().unwrap_or_default();
+            if let Some(s) = c.space_mut(&self.space) {
+                s.panes.retain(|p| p.id != id);
+            }
+            return Outcome::Save(c, format!("deleted pane '{}/{id}'", self.space));
+        }
+        if save {
+            self.problems.clear();
+            let id = self.id.trim().to_string();
+            if !is_slug(&id) {
+                self.problems
+                    .push("Id must be lowercase letters, digits, - or _".into());
+            }
+            if self.original.as_deref() != Some(id.as_str()) && space.pane(&id).is_some() {
+                self.problems
+                    .push(format!("A pane with id '{id}' already exists here"));
+            }
+            let mut c = cfg.clone();
+            if let Some(orig) = self.original.clone() {
+                rename_pane(&mut c, &self.space, &orig, &id);
+            }
+            let base = c.space(&self.space).and_then(|s| s.pane(&id)).cloned();
+            match self.build(base.as_ref()) {
+                Ok(p) => {
+                    if !self.problems.is_empty() {
+                        return Outcome::Keep;
+                    }
+                    if let Some(s) = c.space_mut(&self.space) {
+                        match s.panes.iter_mut().find(|x| x.id == id) {
+                            Some(x) if self.original.is_some() => *x = p,
+                            _ => s.panes.push(p),
+                        }
+                    }
+                    return Outcome::Save(c, format!("saved pane '{}/{id}'", self.space));
+                }
+                Err(e) => {
+                    self.problems.extend(e);
+                    return Outcome::Keep;
+                }
+            }
+        }
+        Outcome::Keep
+    }
+
+    pub fn set_problems(&mut self, p: Vec<String>) {
+        self.problems = p;
+    }
+}
+
+fn join_args(a: &[String]) -> String {
+    a.iter()
+        .map(|x| {
+            if x.is_empty() || x.contains(' ') {
+                format!("\"{x}\"")
+            } else {
+                x.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+// ===================================================================== profiles
+
+pub struct ProfilesDraft {
+    rows: Vec<(String, Vec<(String, String)>)>,
+    problems: Vec<String>,
+}
+
+impl ProfilesDraft {
+    pub fn new(cfg: &Config) -> ProfilesDraft {
+        ProfilesDraft {
+            rows: cfg
+                .profiles
+                .iter()
+                .map(|(n, vars)| {
+                    (
+                        n.clone(),
+                        vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                    )
+                })
+                .collect(),
+            problems: vec![],
+        }
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, cfg: &Config) -> Outcome {
+        header(
+            ui,
+            "Profiles",
+            "Named sets of environment variables, e.g. one CLAUDE_CONFIG_DIR per Claude account. Panes pick one.",
+        );
+        let mut remove = None;
+        for (i, (name, vars)) in self.rows.iter_mut().enumerate() {
+            egui::Frame::new()
+                .fill(theme::CARD)
+                .corner_radius(6.0)
+                .inner_margin(8)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(name)
+                                .hint_text("profile-name")
+                                .desired_width(200.0),
+                        );
+                        if ui.small_button("Remove profile").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                    kv_table(ui, &format!("profile-{i}"), vars, "NAME", "value");
+                });
+            ui.add_space(6.0);
+        }
+        if let Some(i) = remove {
+            self.rows.remove(i);
+        }
+        if ui.button("+ New profile").clicked() {
+            self.rows
+                .push((String::new(), vec![(String::new(), String::new())]));
+        }
+        ui.add_space(10.0);
+        let mut confirm = false;
+        let (save, cancel, _) = footer(ui, false, &mut confirm, &self.problems);
+        if cancel {
+            return Outcome::Close;
+        }
+        if save {
+            let mut c = cfg.clone();
+            c.profiles.clear();
+            for (name, vars) in &self.rows {
+                let name = name.trim().to_string();
+                if name.is_empty() {
+                    continue;
+                }
+                c.profiles.insert(
+                    name,
+                    vars.iter()
+                        .filter(|(k, _)| !k.trim().is_empty())
+                        .map(|(k, v)| (k.trim().to_string(), v.clone()))
+                        .collect(),
+                );
+            }
+            return Outcome::Save(c, "saved profiles".into());
+        }
+        Outcome::Keep
+    }
+
+    pub fn set_problems(&mut self, p: Vec<String>) {
+        self.problems = p;
+    }
+}
+
+impl Editor {
+    pub fn set_problems(&mut self, p: Vec<String>) {
+        match self {
+            Editor::Space(d) => d.set_problems(p),
+            Editor::Pane(d) => d.set_problems(p),
+            Editor::Profiles(d) => d.set_problems(p),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Opening a pane in the editor and saving without changes must not change it.
+    #[test]
+    fn pane_roundtrip_is_lossless() {
+        let cfg: Config = toml::from_str(
+            r##"
+            [profiles.work]
+            X = "1"
+            [[spaces]]
+            id = "s"
+            color = "#112233"
+            [[spaces.panes]]
+            id = "db"
+            command = ["docker", "compose", "up", "db"]
+            [[spaces.panes]]
+            id = "api"
+            name = "API"
+            kind = "server"
+            command = ["npm", "run", "dev", "--", "--port", "3000"]
+            cwd = "C:\\code"
+            profile = "work"
+            color = "#AABBCC"
+            env = { A = "1", B = "two words" }
+            env_from = { TOKEN = "secret:my-token" }
+            [spaces.panes.startup]
+            autostart = true
+            delay = "2s"
+            depends_on = ["db", "other/x"]
+            ready = { url = "http://localhost:3000", status = 200 }
+            restart = "on-failure"
+            max_restarts = 7
+            pre_start = ["npm", "install"]
+            notify = ["crash"]
+            [[spaces.panes]]
+            id = "ai"
+            kind = "agent"
+            agent = { kind = "ollama-claude", model = "m:4bit", resume = "abc", flags = ["--bare", "--strict-mcp-config"], program = "C:\\o\\ollama.exe" }
+            [[spaces.panes]]
+            id = "sh"
+        "##,
+        )
+        .unwrap();
+        let s = cfg.space("s").unwrap();
+        for p in &s.panes {
+            let d = PaneDraft::edit(s, p);
+            let back = d.build(Some(p)).unwrap();
+            assert_eq!(&back, p, "pane {}", p.id);
+        }
+    }
+
+    #[test]
+    fn space_roundtrip_is_lossless() {
+        let cfg: Config = toml::from_str(
+            r##"
+            [[spaces]]
+            id = "s"
+            name = "S"
+            color = "#112233"
+            folder = "~\\x"
+            tags = ["a", "b"]
+            startup = { autostart = true, order = 3, delay = "1s", when = { days = ["mon", "fri"], hours = "09:00-18:00" }, when_path_exists = "D:\\" }
+        "##,
+        )
+        .unwrap();
+        let s = cfg.space("s").unwrap();
+        let back = SpaceDraft::edit(s).build(Some(s));
+        assert_eq!(&back, s);
+    }
+}

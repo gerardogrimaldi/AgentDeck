@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod editor;
 mod palette;
 mod settings;
 mod theme;
@@ -46,6 +47,7 @@ pub struct App {
     palette: palette::Palette,
     message: Option<(String, bool, Instant)>,
     cli: Option<PathBuf>,
+    editor: Option<editor::Editor>,
 
     settings: settings::SettingsWindow,
     /// When to run app-level autostart (after settings.startup.startup_delay).
@@ -77,6 +79,7 @@ impl App {
             palette: palette::Palette::default(),
             message: None,
             cli: launch::cli_exe(),
+            editor: None,
             settings: settings::SettingsWindow::default(),
             pending_autostart: None,
             restore_targets: Vec::new(),
@@ -99,6 +102,15 @@ impl App {
             if let Err(e) = autostart::sync_launch_with_windows(st.launch_with_windows, &exe) {
                 app.note(format!("launch with Windows: {e:#}"), true);
             }
+        }
+        // `--edit <space>[/<pane>]` / `--edit new` / `--edit profiles`: open an editor right away.
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(t) = args
+            .iter()
+            .position(|a| a == "--edit")
+            .and_then(|i| args.get(i + 1))
+        {
+            app.open_editor_for(t);
         }
         let from_login = std::env::args().any(|a| a == "--startup");
         if from_login && st.start_minimized {
@@ -217,6 +229,108 @@ impl App {
         }
     }
 
+    /// Save a whole new config from an editor. Returns the problems if core rejects it.
+    fn save_config(&mut self, c: Config) -> Result<(), Vec<String>> {
+        let Some(h) = self.home.clone() else {
+            return Err(vec!["no config folder".into()]);
+        };
+        match h.save(&c) {
+            Ok(()) => {
+                self.cfg = c;
+                self.config_mtime = std::fs::metadata(h.config_path())
+                    .and_then(|m| m.modified())
+                    .ok();
+                if self
+                    .selected
+                    .as_ref()
+                    .is_none_or(|s| self.cfg.space(s).is_none())
+                {
+                    self.selected = self.cfg.spaces.first().map(|s| s.id.clone());
+                }
+                Ok(())
+            }
+            Err(e) => Err(match e.downcast_ref::<store::ProblemsError>() {
+                Some(p) => p.0.iter().map(|p| p.to_string()).collect(),
+                None => vec![format!("{e:#}")],
+            }),
+        }
+    }
+
+    fn move_space(&mut self, id: &str, delta: isize) {
+        let id = id.to_string();
+        self.edit(|c| {
+            if let Some(i) = c.spaces.iter().position(|s| s.id == id) {
+                let j = (i as isize + delta).clamp(0, c.spaces.len() as isize - 1) as usize;
+                c.spaces.swap(i, j);
+            }
+        });
+    }
+
+    fn move_pane(&mut self, space: &str, pane: &str, delta: isize) {
+        let (space, pane) = (space.to_string(), pane.to_string());
+        self.edit(|c| {
+            if let Some(s) = c.space_mut(&space) {
+                if let Some(i) = s.panes.iter().position(|p| p.id == pane) {
+                    let j = (i as isize + delta).clamp(0, s.panes.len() as isize - 1) as usize;
+                    s.panes.swap(i, j);
+                }
+            }
+        });
+    }
+
+    fn duplicate_pane(&mut self, space: &str, pane: &str) {
+        let (space, pane) = (space.to_string(), pane.to_string());
+        self.edit(|c| {
+            if let Some(s) = c.space_mut(&space) {
+                if let Some(i) = s.panes.iter().position(|p| p.id == pane) {
+                    let mut copy = s.panes[i].clone();
+                    let mut n = 2;
+                    while s.panes.iter().any(|p| p.id == format!("{pane}-{n}")) {
+                        n += 1;
+                    }
+                    copy.id = format!("{pane}-{n}");
+                    copy.name = copy.name.map(|x| format!("{x} {n}"));
+                    s.panes.insert(i + 1, copy);
+                }
+            }
+        });
+    }
+
+    pub fn open_editor_for(&mut self, t: &str) {
+        match t {
+            "new" => self.new_space(),
+            "profiles" => {
+                self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
+                    &self.cfg,
+                )))
+            }
+            _ => {
+                let (sid, pid) = t
+                    .split_once('/')
+                    .map(|(a, b)| (a, Some(b)))
+                    .unwrap_or((t, None));
+                if let Some(space) = self.cfg.space(sid).cloned() {
+                    self.selected = Some(space.id.clone());
+                    self.editor = Some(match pid.and_then(|p| space.pane(p)) {
+                        Some(p) => {
+                            editor::Editor::Pane(Box::new(editor::PaneDraft::edit(&space, p)))
+                        }
+                        None if pid == Some("new") => {
+                            editor::Editor::Pane(Box::new(editor::PaneDraft::new_pane(&space)))
+                        }
+                        None => editor::Editor::Space(Box::new(editor::SpaceDraft::edit(&space))),
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn new_space(&mut self) {
+        self.editor = Some(editor::Editor::Space(Box::new(
+            editor::SpaceDraft::new_space(&self.cfg),
+        )));
+    }
+
     pub fn start(&mut self, target: &str, autostart_only: bool) {
         let Ok(t) = target.parse::<Target>() else {
             return;
@@ -269,21 +383,28 @@ impl App {
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(10.0);
+        ui.label(RichText::new("AgentDeck").size(18.0).strong());
         ui.horizontal(|ui| {
-            ui.label(RichText::new("AgentDeck").size(18.0).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("⚙").on_hover_text("Settings").clicked() {
-                    let st = self.cfg.settings.clone();
-                    self.settings.open(&st);
-                }
-                if ui
-                    .small_button("Ctrl+K")
-                    .on_hover_text("Command palette (Ctrl+K)")
-                    .clicked()
-                {
-                    self.palette.open();
-                }
-            });
+            if ui
+                .small_button("Ctrl+K")
+                .on_hover_text("Command palette")
+                .clicked()
+            {
+                self.palette.open();
+            }
+            if ui
+                .small_button("Profiles")
+                .on_hover_text("Named env sets")
+                .clicked()
+            {
+                self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
+                    &self.cfg,
+                )));
+            }
+            if ui.small_button("⚙ Settings").clicked() {
+                let st = self.cfg.settings.clone();
+                self.settings.open(&st);
+            }
         });
         ui.add_space(6.0);
         ui.add(
@@ -297,6 +418,8 @@ impl App {
 
         let q = self.search.to_lowercase();
         let mut clicked = None;
+        let mut menu: Option<(String, isize)> = None;
+        let mut new_space = false;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -354,12 +477,26 @@ impl App {
                     if resp.clicked() {
                         clicked = Some(s.id.clone());
                     }
-                    resp.on_hover_text(s.folder.clone().unwrap_or_default());
+                    resp.on_hover_text(s.folder.clone().unwrap_or_default()).context_menu(|ui| {
+                        if ui.button("✎ Edit space").clicked() {
+                            menu = Some((s.id.clone(), 0));
+                        }
+                        if ui.button("↑ Move up").clicked() {
+                            menu = Some((s.id.clone(), -1));
+                        }
+                        if ui.button("↓ Move down").clicked() {
+                            menu = Some((s.id.clone(), 1));
+                        }
+                    });
+                }
+                ui.add_space(6.0);
+                if ui.button("+ New space").clicked() {
+                    new_space = true;
                 }
                 if self.cfg.spaces.is_empty() {
                     ui.label(
                         RichText::new(
-                            "No spaces yet.\nAdd one with the CLI:\nagentdeck space add <id>",
+                            "No spaces yet. Create one with + New space\n(or the CLI: agentdeck space add <id>)",
                         )
                         .color(theme::MUTED),
                     );
@@ -367,6 +504,19 @@ impl App {
             });
         if let Some(c) = clicked {
             self.selected = Some(c);
+        }
+        if new_space {
+            self.new_space();
+        }
+        match menu {
+            Some((id, 0)) => {
+                if let Some(s) = self.cfg.space(&id) {
+                    self.editor =
+                        Some(editor::Editor::Space(Box::new(editor::SpaceDraft::edit(s))));
+                }
+            }
+            Some((id, d)) => self.move_space(&id, d),
+            None => {}
         }
     }
 
@@ -382,7 +532,7 @@ impl App {
         };
         let color = theme::hex(space.color.as_deref()).unwrap_or(theme::ACCENT);
 
-        // header
+        // header: title row, then a wrapping row of actions
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::new(6.0, 40.0), Sense::hover());
@@ -395,40 +545,52 @@ impl App {
                         .small(),
                 );
             });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("■ Stop all").clicked() {
-                    self.stop(&sid);
-                }
-                if ui
-                    .button("▸ Autostart panes")
-                    .on_hover_text("Start only panes marked autostart")
-                    .clicked()
-                {
-                    self.start(&sid, true);
-                }
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("▸ Start space").strong())
-                            .fill(theme::darken(color)),
-                    )
-                    .clicked()
-                {
-                    self.start(&sid, false);
-                }
-                let mut auto = space.startup.autostart;
-                if ui
-                    .checkbox(&mut auto, "autostart")
-                    .on_hover_text("Start this space when AgentDeck starts")
-                    .changed()
-                {
-                    let id = sid.clone();
-                    self.edit(|c| {
-                        if let Some(s) = c.space_mut(&id) {
-                            s.startup.autostart = auto;
-                        }
-                    });
-                }
-            });
+        });
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(
+                    egui::Button::new(RichText::new("▸ Start space").strong())
+                        .fill(theme::darken(color)),
+                )
+                .clicked()
+            {
+                self.start(&sid, false);
+            }
+            if ui
+                .button("▸ Autostart panes")
+                .on_hover_text("Start only panes marked autostart")
+                .clicked()
+            {
+                self.start(&sid, true);
+            }
+            if ui.button("■ Stop all").clicked() {
+                self.stop(&sid);
+            }
+            ui.separator();
+            if ui.button("+ Pane").clicked() {
+                self.editor = Some(editor::Editor::Pane(Box::new(editor::PaneDraft::new_pane(
+                    &space,
+                ))));
+            }
+            if ui.button("✎ Edit space").clicked() {
+                self.editor = Some(editor::Editor::Space(Box::new(editor::SpaceDraft::edit(
+                    &space,
+                ))));
+            }
+            let mut auto = space.startup.autostart;
+            if ui
+                .checkbox(&mut auto, "autostart")
+                .on_hover_text("Start this space when AgentDeck starts")
+                .changed()
+            {
+                let id = sid.clone();
+                self.edit(|c| {
+                    if let Some(s) = c.space_mut(&id) {
+                        s.startup.autostart = auto;
+                    }
+                });
+            }
         });
         ui.add_space(10.0);
         ui.separator();
@@ -444,7 +606,7 @@ impl App {
                 if space.panes.is_empty() {
                     ui.label(
                         RichText::new(format!(
-                            "No panes. Add one: agentdeck pane add {sid} <id> --command \"…\""
+                            "No panes yet. Add one with + Pane (or: agentdeck pane add {sid} <id> --command \"…\")"
                         ))
                         .color(theme::MUTED),
                     );
@@ -458,7 +620,13 @@ impl App {
         let state = self.state_of(&target);
         let what = match (&pane.agent, &pane.command) {
             (Some(a), _) => {
-                let mut s = format!("{:?}", a.kind).to_lowercase();
+                let mut s = match a.kind {
+                    AgentKind::Claude => "Claude Code",
+                    AgentKind::Codex => "Codex",
+                    AgentKind::OllamaClaude => "Claude Code on Ollama",
+                    AgentKind::Custom => "custom agent",
+                }
+                .to_string();
                 if let Some(m) = &a.model {
                     s += &format!(" · {m}");
                 }
@@ -491,6 +659,7 @@ impl App {
             facts.push(format!("profile {p}"));
         }
 
+        let mut card_action: Option<u8> = None;
         egui::Frame::new()
             .fill(theme::CARD)
             .corner_radius(8.0)
@@ -527,6 +696,20 @@ impl App {
                     );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.menu_button("⋯", |ui| {
+                            if ui.button("↑ Move up").clicked() {
+                                card_action = Some(1);
+                            }
+                            if ui.button("↓ Move down").clicked() {
+                                card_action = Some(2);
+                            }
+                            if ui.button("⧉ Duplicate").clicked() {
+                                card_action = Some(3);
+                            }
+                        });
+                        if ui.button("✎").on_hover_text("Edit pane").clicked() {
+                            card_action = Some(4);
+                        }
                         if state.is_some() {
                             if ui
                                 .button("■")
@@ -575,6 +758,17 @@ impl App {
                     );
                 }
             });
+        match card_action {
+            Some(1) => self.move_pane(&space.id, &pane.id, -1),
+            Some(2) => self.move_pane(&space.id, &pane.id, 1),
+            Some(3) => self.duplicate_pane(&space.id, &pane.id),
+            Some(4) => {
+                self.editor = Some(editor::Editor::Pane(Box::new(editor::PaneDraft::edit(
+                    space, pane,
+                ))))
+            }
+            _ => {}
+        }
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
@@ -655,6 +849,61 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::symmetric(10, 4)),
             )
             .show(ui, |ui| self.sidebar(ui));
+        if self.editor.is_some() {
+            let mut outcome = editor::Outcome::Keep;
+            egui::Panel::right("editor")
+                .resizable(true)
+                .default_size(500.0)
+                .size_range(380.0..=760.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::BG_ALT)
+                        .inner_margin(egui::Margin::symmetric(14, 4)),
+                )
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_max_width(460.0);
+                            let cfg = self.cfg.clone();
+                            if let Some(ed) = &mut self.editor {
+                                outcome = match ed {
+                                    editor::Editor::Space(d) => d.ui(ui, &cfg),
+                                    editor::Editor::Pane(d) => d.ui(ui, &cfg),
+                                    editor::Editor::Profiles(d) => d.ui(ui, &cfg),
+                                };
+                            }
+                        });
+                });
+            match outcome {
+                editor::Outcome::Keep => {}
+                editor::Outcome::Close => self.editor = None,
+                editor::Outcome::Save(c, msg) => {
+                    let new_space = match &self.editor {
+                        Some(editor::Editor::Space(_)) => c
+                            .spaces
+                            .iter()
+                            .find(|s| self.cfg.space(&s.id).is_none())
+                            .map(|s| s.id.clone()),
+                        _ => None,
+                    };
+                    match self.save_config(c) {
+                        Ok(()) => {
+                            self.editor = None;
+                            if let Some(id) = new_space {
+                                self.selected = Some(id);
+                            }
+                            self.note(msg, false);
+                        }
+                        Err(problems) => {
+                            if let Some(ed) = &mut self.editor {
+                                ed.set_problems(problems);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(18, 4)))
             .show(ui, |ui| {

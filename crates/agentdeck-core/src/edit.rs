@@ -113,6 +113,69 @@ pub fn apply_to_target(cfg: &mut Config, target: &str, ops: &[Op]) -> Result<()>
     Ok(())
 }
 
+/// Rename a space and fix every `depends_on` that points into it ("old/pane").
+pub fn rename_space(cfg: &mut Config, old: &str, new: &str) {
+    if old == new {
+        return;
+    }
+    if let Some(s) = cfg.space_mut(old) {
+        s.id = new.to_string();
+    }
+    for s in &mut cfg.spaces {
+        for p in &mut s.panes {
+            for d in &mut p.startup.depends_on {
+                if let Some(rest) = d.strip_prefix(&format!("{old}/")) {
+                    *d = format!("{new}/{rest}");
+                }
+            }
+        }
+    }
+}
+
+/// Rename a pane and fix `depends_on` references (same-space "old" and "space/old").
+pub fn rename_pane(cfg: &mut Config, space: &str, old: &str, new: &str) {
+    if old == new {
+        return;
+    }
+    if let Some(p) = cfg
+        .space_mut(space)
+        .and_then(|s| s.panes.iter_mut().find(|p| p.id == old))
+    {
+        p.id = new.to_string();
+    }
+    let full_old = format!("{space}/{old}");
+    for s in &mut cfg.spaces {
+        let same = s.id == space;
+        for p in &mut s.panes {
+            for d in &mut p.startup.depends_on {
+                if *d == full_old {
+                    *d = format!("{space}/{new}");
+                } else if same && d == old {
+                    *d = new.to_string();
+                }
+            }
+        }
+    }
+}
+
+/// Panes (as "space/pane") that depend on the given pane.
+pub fn dependents(cfg: &Config, space: &str, pane: &str) -> Vec<String> {
+    let full = format!("{space}/{pane}");
+    let mut out = Vec::new();
+    for s in &cfg.spaces {
+        for p in &s.panes {
+            if p.startup
+                .depends_on
+                .iter()
+                .any(|d| *d == full || (s.id == space && d == pane))
+            {
+                out.push(format!("{}/{}", s.id, p.id));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,5 +228,60 @@ mod tests {
         )
         .is_err());
         assert!(apply_to_target(&mut cfg, "s/p", &[parse_op("nonsense=1").unwrap()]).is_err());
+    }
+
+    #[test]
+    fn renames_fix_dependencies() {
+        let mut cfg: Config = toml::from_str(
+            r#"
+            [[spaces]]
+            id = "a"
+            [[spaces.panes]]
+            id = "db"
+            command = ["x"]
+            [[spaces.panes]]
+            id = "api"
+            command = ["x"]
+            startup = { depends_on = ["db"] }
+            [[spaces]]
+            id = "b"
+            [[spaces.panes]]
+            id = "web"
+            command = ["x"]
+            startup = { depends_on = ["a/db"] }
+        "#,
+        )
+        .unwrap();
+        assert_eq!(dependents(&cfg, "a", "db"), vec!["a/api", "b/web"]);
+        rename_pane(&mut cfg, "a", "db", "postgres");
+        assert_eq!(
+            cfg.space("a")
+                .unwrap()
+                .pane("api")
+                .unwrap()
+                .startup
+                .depends_on,
+            vec!["postgres"]
+        );
+        assert_eq!(
+            cfg.space("b")
+                .unwrap()
+                .pane("web")
+                .unwrap()
+                .startup
+                .depends_on,
+            vec!["a/postgres"]
+        );
+        rename_space(&mut cfg, "a", "core");
+        assert_eq!(
+            cfg.space("b")
+                .unwrap()
+                .pane("web")
+                .unwrap()
+                .startup
+                .depends_on,
+            vec!["core/postgres"]
+        );
+        assert!(crate::validate::validate(&cfg).is_empty());
     }
 }

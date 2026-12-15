@@ -9,3 +9,7 @@ repository.workspace = true
 agentdeck-core = { version = "0.1.0", path = "../agentdeck-core" }
 anyhow = "1.0.105"
 eframe = "0.38.1"
+rfd = "0.18.0"
+
+[dev-dependencies]
+toml = "1.2.3"

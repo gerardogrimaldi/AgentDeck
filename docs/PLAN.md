@@ -167,7 +167,7 @@ Each one ends usable.
 2. ✅ **Window v1** — sidebar of spaces, pane cards, start/stop/status, open in Windows
    Terminal, command palette, live reload. Startup engine: autostart, order, delays,
    depends_on, ready checks, restart/backoff, launch with Windows.
-3. **Visual editors** — space/pane editors, profiles, drag reorder.
+3. ✅ **Visual editors** — space/pane editors, profiles, drag reorder.
 4. **Theming** — tokens, theme files, theme editor with live preview, built-in themes.
 5. **Embedded terminals** — ConPTY + alacritty_terminal in egui, tabs and splits.
 6. **AI** — AGENTS.md generation, MCP server, output reading.

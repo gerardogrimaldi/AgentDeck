@@ -12,6 +12,7 @@ pub enum Action {
     Start(String, bool),
     Stop(String),
     OpenFolder,
+    NewSpace,
 }
 
 impl Action {
@@ -21,6 +22,7 @@ impl Action {
             Action::Start(t, auto) => app.start(t, *auto),
             Action::Stop(t) => app.stop(t),
             Action::OpenFolder => app.open_folder(),
+            Action::NewSpace => app.new_space(),
         }
     }
 }
@@ -74,6 +76,11 @@ pub fn actions(cfg: &Config, running: &BTreeMap<String, PaneLive>) -> Vec<Item> 
             }
         }
     }
+    v.push(Item {
+        label: "New space".into(),
+        hint: "create".into(),
+        action: Action::NewSpace,
+    });
     v.push(Item {
         label: "Open config folder".into(),
         hint: "Documents\\AgentDeck".into(),
