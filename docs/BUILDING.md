@@ -59,3 +59,15 @@ cargo run -p agentdeck-icongen
 
 `build.rs` in the app and the CLI embeds `assets/agentdeck.ico` into the `.exe` (via `windres`
 on the GNU toolchain, `rc.exe` on MSVC); the window uses `assets/icon-256.png`.
+
+## Releasing
+
+Add the notes as `docs/releases/vX.Y.Z.md`, bump `version` in the root `Cargo.toml`, commit, then:
+
+```
+git tag vX.Y.Z
+git push origin vX.Y.Z
+```
+
+`.github/workflows/release.yml` builds on Windows and publishes the GitHub Release with
+`AgentDeck-vX.Y.Z-windows-x64.zip` (both `.exe`, README, LICENSE, INSTALL.md) and its SHA-256.

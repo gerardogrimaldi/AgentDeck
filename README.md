@@ -24,6 +24,11 @@ configure it for you.
 > Ollama models and adds them as panes in one click (`agentdeck discover`, MCP `discover_sessions`).
 > Next: polish — tray icon, global hotkey, installer (milestone 8). See the [plan](docs/PLAN.md).
 
+## Download
+
+Windows x64: grab the zip from [Releases](https://github.com/gerardogrimaldi/AgentDeck/releases/latest),
+unzip, keep both `.exe` files together and run `agentdeck-app.exe`.
+
 ## Quick start
 
 ```

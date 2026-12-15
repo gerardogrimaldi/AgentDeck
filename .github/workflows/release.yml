@@ -1,0 +1,39 @@
+name: Release
+
+# Push a tag like v0.1.0 → build on Windows → GitHub Release with a zip of both .exe files.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release
+      - run: cargo build --release -p agentdeck -p agentdeck-app
+      - name: Package
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}"
+          $dir = "AgentDeck-$v-windows-x64"
+          New-Item -ItemType Directory $dir | Out-Null
+          Copy-Item target/release/agentdeck.exe, target/release/agentdeck-app.exe, README.md, LICENSE $dir
+          Copy-Item docs/RELEASE-INSTALL.md "$dir/INSTALL.md"
+          Compress-Archive -Path $dir -DestinationPath "$dir.zip"
+          (Get-FileHash "$dir.zip" -Algorithm SHA256).Hash.ToLower() + "  $dir.zip" | Out-File -Encoding ascii "$dir.zip.sha256"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}"
+          $notes = "docs/releases/$v.md"
+          if (-not (Test-Path $notes)) { $notes = $null }
+          $files = @("AgentDeck-$v-windows-x64.zip", "AgentDeck-$v-windows-x64.zip.sha256")
+          if ($notes) { gh release create $v $files --title "AgentDeck $v" --notes-file $notes }
+          else { gh release create $v $files --title "AgentDeck $v" --generate-notes }
