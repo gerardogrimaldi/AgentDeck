@@ -45,6 +45,7 @@ crates/agentdeck-core   model, validation, storage, launch, supervisor, import, 
 crates/agentdeck-cli    the `agentdeck` binary (CLI + the exec-pane supervisor)
 crates/agentdeck-app    the window (egui): `agentdeck-app`
 crates/agentdeck-icongen renders assets/agentdeck.svg into the PNGs and .ico
+crates/agentdeck-setup   the installer (embeds both .exe; see below)
 assets/                 the icon (SVG source, PNGs, .ico embedded in both .exe files)
 docs/                   design and reference
 ```
@@ -81,3 +82,27 @@ running program: running `.exe` files can't be overwritten on Windows but can be
 current ones become `*.exe.old-<version>-<time>` and the new ones are copied in (rolled back on
 any error). The window restarts into the new version; old copies are deleted on the next start.
 So **always bump `version` in the root `Cargo.toml`** before tagging, or nobody gets the update.
+
+## The installer
+
+`crates/agentdeck-setup` is `AgentDeck-Setup.exe`. It embeds `agentdeck.exe` and
+`agentdeck-app.exe` at build time from `AGENTDECK_PAYLOAD_DIR` (relative paths are taken from the
+repo root); without it the setup builds with no payload and refuses to install:
+
+```
+cargo build --release -p agentdeck -p agentdeck-app
+AGENTDECK_PAYLOAD_DIR=target/release cargo build --release -p agentdeck-setup
+```
+
+It installs per user (default `%LOCALAPPDATA%\Programs\AgentDeck`) with the same rename-swap as
+the updater, writes shortcuts / user PATH / the uninstall entry under
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\AgentDeck`, and keeps a copy of itself
+there as the uninstaller (`--uninstall`). `--silent` runs either without a window.
+
+`.cargo/config.toml` links the C runtime statically on MSVC, so nothing else needs installing.
+
+## Code signing (not done yet)
+
+Unsigned `.exe` files trigger SmartScreen and sometimes Defender false positives. Options for an
+open-source project: SignPath (free for OSS) or Azure Trusted Signing; either plugs into
+`release.yml` as a signing step before *Package*.

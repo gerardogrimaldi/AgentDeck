@@ -85,7 +85,12 @@ impl Updater {
             .and_then(|files| update::install(&files, &update::install_dir()?, update::CURRENT));
         let _ = std::fs::remove_dir_all(&dir);
         match result {
-            Ok(()) => self.set(State::Ready(av.version), ctx),
+            Ok(()) => {
+                if let Ok(d) = update::install_dir() {
+                    update::refresh_registration(&d, &av.version);
+                }
+                self.set(State::Ready(av.version), ctx)
+            }
             Err(e) => self.set(State::Failed(format!("{e:#}")), ctx),
         }
     }

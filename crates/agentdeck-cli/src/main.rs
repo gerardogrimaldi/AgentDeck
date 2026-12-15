@@ -821,11 +821,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     };
                     let zip = agentdeck_core::update::download(&av, &dir, &progress)?;
                     let files = agentdeck_core::update::extract(&zip, &dir)?;
-                    agentdeck_core::update::install(
-                        &files,
-                        &agentdeck_core::update::install_dir()?,
-                        cur,
-                    )?;
+                    let target = agentdeck_core::update::install_dir()?;
+                    agentdeck_core::update::install(&files, &target, cur)?;
+                    agentdeck_core::update::refresh_registration(&target, &av.version);
                     let _ = std::fs::remove_dir_all(&dir);
                     ok(
                         json,

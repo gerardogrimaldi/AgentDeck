@@ -16,6 +16,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --release
       - run: cargo build --release -p agentdeck -p agentdeck-app
+      # the installer embeds the two programs built above
+      - run: cargo build --release -p agentdeck-setup
+        env:
+          AGENTDECK_PAYLOAD_DIR: target/release
       - name: Package
         shell: pwsh
         run: |
@@ -26,6 +30,9 @@ jobs:
           Copy-Item docs/RELEASE-INSTALL.md "$dir/INSTALL.md"
           Compress-Archive -Path $dir -DestinationPath "$dir.zip"
           (Get-FileHash "$dir.zip" -Algorithm SHA256).Hash.ToLower() + "  $dir.zip" | Out-File -Encoding ascii "$dir.zip.sha256"
+          $setup = "AgentDeck-$v-Setup.exe"
+          Copy-Item target/release/agentdeck-setup.exe $setup
+          (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower() + "  $setup" | Out-File -Encoding ascii "$setup.sha256"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -34,6 +41,6 @@ jobs:
           $v = "${{ github.ref_name }}"
           $notes = "docs/releases/$v.md"
           if (-not (Test-Path $notes)) { $notes = $null }
-          $files = @("AgentDeck-$v-windows-x64.zip", "AgentDeck-$v-windows-x64.zip.sha256")
+          $files = @("AgentDeck-$v-Setup.exe", "AgentDeck-$v-Setup.exe.sha256", "AgentDeck-$v-windows-x64.zip", "AgentDeck-$v-windows-x64.zip.sha256")
           if ($notes) { gh release create $v $files --title "AgentDeck $v" --notes-file $notes }
           else { gh release create $v $files --title "AgentDeck $v" --generate-notes }

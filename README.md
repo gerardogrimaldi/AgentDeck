@@ -26,8 +26,11 @@ configure it for you.
 
 ## Download
 
-Windows x64: grab the zip from [Releases](https://github.com/gerardogrimaldi/AgentDeck/releases/latest),
-unzip, keep both `.exe` files together and run `agentdeck-app.exe`.
+Windows x64: download **`AgentDeck-vX.Y.Z-Setup.exe`** from
+[Releases](https://github.com/gerardogrimaldi/AgentDeck/releases/latest) and run it — per-user, no
+admin rights; it adds shortcuts, the `agentdeck` command, and an entry in *Installed apps* to
+uninstall. (A portable zip is there too.) The files aren't code-signed yet, so SmartScreen may ask
+you to confirm (*More info → Run anyway*); each one has its SHA-256 next to it.
 
 **Updates**: the window looks for a new release when it opens (once a day) and offers
 *Install* → *Restart to update* in the status bar; or run `agentdeck update`. Downloads come only

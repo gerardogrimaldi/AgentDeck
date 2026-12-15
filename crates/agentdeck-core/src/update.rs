@@ -264,6 +264,45 @@ pub fn install(new_files: &[PathBuf], install_dir: &Path, old_version: &str) -> 
     Ok(())
 }
 
+/// If AgentDeck was installed with the setup into `install_dir`, show the new version in
+/// Windows' "Installed apps" (best effort).
+pub fn refresh_registration(install_dir: &Path, version: &str) {
+    #[cfg(windows)]
+    {
+        const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\AgentDeck";
+        let Ok(out) = std::process::Command::new("reg")
+            .args(["query", KEY, "/v", "InstallLocation"])
+            .output()
+        else {
+            return;
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let registered = text
+            .lines()
+            .find(|l| l.contains("InstallLocation"))
+            .and_then(|l| l.split("REG_SZ").nth(1))
+            .map(|v| v.trim().to_lowercase());
+        if registered.as_deref() == Some(install_dir.display().to_string().to_lowercase().as_str())
+        {
+            let _ = std::process::Command::new("reg")
+                .args([
+                    "add",
+                    KEY,
+                    "/v",
+                    "DisplayVersion",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    version,
+                    "/f",
+                ])
+                .output();
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (install_dir, version);
+}
+
 /// Delete `agentdeck*.exe.old*` copies next to the program (skips ones still in use).
 pub fn cleanup_old(install_dir: &Path) -> usize {
     let Ok(rd) = std::fs::read_dir(install_dir) else {
@@ -299,7 +338,9 @@ pub fn update_now(progress: &dyn Fn(u64, u64)) -> Result<Option<String>> {
     let dir = work_dir();
     let zip = download(&av, &dir, progress)?;
     let files = extract(&zip, &dir)?;
-    install(&files, &install_dir()?, CURRENT)?;
+    let target = install_dir()?;
+    install(&files, &target, CURRENT)?;
+    refresh_registration(&target, &av.version);
     let _ = std::fs::remove_dir_all(&dir);
     Ok(Some(av.version))
 }

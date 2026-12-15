@@ -1,5 +1,8 @@
 # Installing AgentDeck (Windows)
 
+Easiest: run **AgentDeck-vX.Y.Z-Setup.exe** from the release page instead of this zip.
+This zip is the portable version:
+
 1. Unzip this folder anywhere, for example `%LOCALAPPDATA%\Programs\AgentDeck`.
 2. Keep `agentdeck.exe` and `agentdeck-app.exe` **in the same folder** — the window uses the CLI
    to run each pane.
