@@ -12,6 +12,7 @@ pub mod schema;
 pub mod secrets;
 pub mod store;
 pub mod supervise;
+pub mod theme;
 pub mod util;
 pub mod validate;
 

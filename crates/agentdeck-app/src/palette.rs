@@ -168,7 +168,11 @@ impl Palette {
                 let sel = i == self.cursor;
                 let r = ui.add(
                     egui::Button::selectable(sel, RichText::new(&item.label))
-                        .right_text(RichText::new(&item.hint).small().color(crate::theme::MUTED))
+                        .right_text(
+                            RichText::new(&item.hint)
+                                .small()
+                                .color(crate::theme::muted()),
+                        )
                         .min_size(egui::vec2(ui.available_width(), 26.0)),
                 );
                 if r.clicked() {
@@ -176,7 +180,7 @@ impl Palette {
                 }
             }
             if hits.is_empty() {
-                ui.label(RichText::new("No matches").color(crate::theme::MUTED));
+                ui.label(RichText::new("No matches").color(crate::theme::muted()));
             }
         });
         if enter {

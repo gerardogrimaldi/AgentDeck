@@ -77,6 +77,10 @@ impl Home {
             &self.schema_dir().join("config.schema.json"),
             &crate::schema::config_schema_json(),
         )?;
+        write_if_changed(
+            &self.schema_dir().join("theme.schema.json"),
+            &crate::theme::schema_json(),
+        )?;
         Ok(())
     }
 

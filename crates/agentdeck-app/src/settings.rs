@@ -35,7 +35,7 @@ impl SettingsWindow {
             ui.label(RichText::new("Settings").size(18.0).strong());
             ui.add_space(8.0);
 
-            ui.label(RichText::new("STARTUP").small().color(theme::MUTED));
+            ui.label(RichText::new("STARTUP").small().color(theme::muted()));
             let st = &mut d.startup;
             ui.checkbox(
                 &mut st.launch_with_windows,
@@ -104,7 +104,7 @@ impl SettingsWindow {
                 });
 
             ui.add_space(10.0);
-            ui.label(RichText::new("DEFAULTS").small().color(theme::MUTED));
+            ui.label(RichText::new("DEFAULTS").small().color(theme::muted()));
             egui::Grid::new("defaults-grid")
                 .num_columns(2)
                 .spacing([12.0, 8.0])
@@ -122,7 +122,7 @@ impl SettingsWindow {
 
             if let Some(e) = &self.error {
                 ui.add_space(6.0);
-                ui.label(RichText::new(e).color(theme::FAILED));
+                ui.label(RichText::new(e).color(theme::failed()));
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {

@@ -4,7 +4,7 @@
 Group them into spaces, configure everything visually, theme every pixel, and let an AI
 configure it for you.
 
-> **Status: milestone 3 — window with visual editors + CLI.** Spaces and panes live in
+> **Status: milestone 4 — window with visual editors and themes + CLI.** Spaces and panes live in
 > `Documents\AgentDeck\agentdeck.toml`. The **AgentDeck window** lists your spaces, shows which
 > panes are running (live), starts/stops them, **creates and edits spaces, panes and profiles in
 > forms** (command or agent, folder picker, env, secrets, colors, every startup option, reorder,
@@ -12,7 +12,9 @@ configure it for you.
 > reloads by itself when the file changes, and handles app startup (autostart spaces, restore last
 > session, launch with Windows, what to do on close). Panes open as colored Windows Terminal tabs,
 > each run by a small supervisor (env, delay, dependencies, pre-start, restart with backoff).
-> Next: themes (milestone 4), then terminals inside the window (milestone 5). See the [plan](docs/PLAN.md).
+> **Themes**: 5 built-in (midnight, daylight, ember, forest, high-contrast), your own as files that
+> can `extends` another, a live theme editor (every color, font, corner, border, spacing, density,
+> zoom, opacity) and `agentdeck theme …` in the CLI. Next: terminals inside the window (milestone 5). See the [plan](docs/PLAN.md).
 
 ## Quick start
 

@@ -12,6 +12,7 @@ pub enum Editor {
     Space(Box<SpaceDraft>),
     Pane(Box<PaneDraft>),
     Profiles(ProfilesDraft),
+    Theme(Box<crate::theme_editor::ThemeDraft>),
 }
 
 /// What the editor wants the app to do this frame.
@@ -20,6 +21,8 @@ pub enum Outcome {
     Close,
     /// Save this config (already validated shape-wise; core validates fully).
     Save(Config, String),
+    /// Write this theme file and switch to it.
+    SaveTheme(Box<agentdeck_core::theme::Theme>),
 }
 
 /// Width of text fields in the editor (keeps the side panel from growing).
@@ -53,7 +56,7 @@ fn duration(ui: &mut egui::Ui, s: &mut String) {
     let r = ui.add(
         egui::TextEdit::singleline(s)
             .desired_width(90.0)
-            .text_color_opt((!ok).then_some(theme::FAILED)),
+            .text_color_opt((!ok).then_some(theme::failed())),
     );
     if !ok {
         r.on_hover_text("use e.g. 500ms, 2s, 10m, 1h");
@@ -122,7 +125,7 @@ fn header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     ui.add_space(10.0);
     ui.label(RichText::new(title).size(18.0).strong());
     if !subtitle.is_empty() {
-        ui.label(RichText::new(subtitle).small().color(theme::MUTED));
+        ui.label(RichText::new(subtitle).small().color(theme::muted()));
     }
     ui.add_space(6.0);
 }
@@ -141,7 +144,11 @@ fn footer(
     problems: &[String],
 ) -> (bool, bool, bool) {
     for p in problems {
-        ui.label(RichText::new(format!("• {p}")).color(theme::FAILED).small());
+        ui.label(
+            RichText::new(format!("• {p}"))
+                .color(theme::failed())
+                .small(),
+        );
     }
     ui.add_space(8.0);
     let (mut save, mut cancel, mut delete) = (false, false, false);
@@ -149,7 +156,7 @@ fn footer(
         save = ui
             .add(
                 egui::Button::new(RichText::new("Save").strong())
-                    .fill(theme::ACCENT.gamma_multiply(0.5)),
+                    .fill(theme::accent().gamma_multiply(0.5)),
             )
             .clicked();
         cancel = ui.button("Cancel").clicked();
@@ -161,7 +168,9 @@ fn footer(
                     "Delete"
                 };
                 if ui
-                    .add(egui::Button::new(RichText::new(label).color(theme::FAILED)))
+                    .add(egui::Button::new(
+                        RichText::new(label).color(theme::failed()),
+                    ))
                     .clicked()
                 {
                     if *confirm {
@@ -202,7 +211,7 @@ impl SpaceDraft {
             "#7E57C2", "#1565C0", "#2E7D32", "#CC7A00", "#00838F", "#AD1457",
         ];
         let color =
-            theme::hex(Some(palette[cfg.spaces.len() % palette.len()])).unwrap_or(theme::ACCENT);
+            theme::hex(Some(palette[cfg.spaces.len() % palette.len()])).unwrap_or(theme::accent());
         SpaceDraft {
             original: None,
             id: String::new(),
@@ -228,7 +237,7 @@ impl SpaceDraft {
             original: Some(s.id.clone()),
             id: s.id.clone(),
             name: s.name.clone().unwrap_or_default(),
-            color: theme::hex(s.color.as_deref()).unwrap_or(theme::ACCENT),
+            color: theme::hex(s.color.as_deref()).unwrap_or(theme::accent()),
             icon: s.icon.clone().unwrap_or_default(),
             folder: s.folder.clone().unwrap_or_default(),
             tags: s.tags.join(", "),
@@ -409,7 +418,7 @@ impl SpaceDraft {
             if let Some(s) = cfg.space(orig) {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(format!("{} pane(s)", s.panes.len())).color(theme::MUTED),
+                        RichText::new(format!("{} pane(s)", s.panes.len())).color(theme::muted()),
                     );
                 });
             }
@@ -528,7 +537,7 @@ impl PaneDraft {
             cwd: String::new(),
             profile: String::new(),
             own_color: false,
-            color: theme::hex(space.color.as_deref()).unwrap_or(theme::ACCENT),
+            color: theme::hex(space.color.as_deref()).unwrap_or(theme::accent()),
             open_in: None,
             env: vec![],
             secrets: vec![],
@@ -795,7 +804,7 @@ impl PaneDraft {
                         "Opens {} (Settings → default shell)",
                         cfg.settings.default_shell
                     ))
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
                 );
             }
             Mode::Agent => {
@@ -1115,7 +1124,7 @@ impl PaneDraft {
             }
         }
         if let Some(n) = &deps_note {
-            ui.label(RichText::new(n).small().color(theme::MUTED));
+            ui.label(RichText::new(n).small().color(theme::muted()));
         }
         let (save, cancel, delete) = footer(ui, !is_new, &mut self.confirm_delete, &self.problems);
         if cancel {
@@ -1218,7 +1227,7 @@ impl ProfilesDraft {
         let mut remove = None;
         for (i, (name, vars)) in self.rows.iter_mut().enumerate() {
             egui::Frame::new()
-                .fill(theme::CARD)
+                .fill(theme::card())
                 .corner_radius(6.0)
                 .inner_margin(8)
                 .show(ui, |ui| {
@@ -1281,6 +1290,7 @@ impl Editor {
             Editor::Space(d) => d.set_problems(p),
             Editor::Pane(d) => d.set_problems(p),
             Editor::Profiles(d) => d.set_problems(p),
+            Editor::Theme(d) => d.set_problems(p),
         }
     }
 }

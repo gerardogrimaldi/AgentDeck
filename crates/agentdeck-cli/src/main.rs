@@ -43,6 +43,9 @@ enum Cmd {
     /// Panes: list, add, remove.
     #[command(subcommand)]
     Pane(PaneCmd),
+    /// Themes: list, use, new, set tokens.
+    #[command(subcommand)]
+    Theme(ThemeCmd),
     /// Named env sets (e.g. CLAUDE_CONFIG_DIR per account).
     #[command(subcommand)]
     Profile(ProfileCmd),
@@ -189,6 +192,29 @@ enum RestartArg {
     Never,
     OnFailure,
     Always,
+}
+
+#[derive(Subcommand)]
+enum ThemeCmd {
+    /// Built-in themes and theme files; marks the one in use.
+    List,
+    /// Switch the window to a theme.
+    Use { name: String },
+    /// Create a theme file from another one (built-in or file).
+    New {
+        name: String,
+        #[arg(long, default_value = "midnight")]
+        from: String,
+    },
+    /// Change tokens of the theme in use (or --theme): `theme set colors.accent=#FF7A1A shape.radius_panel=12`.
+    Set {
+        #[arg(required = true, allow_hyphen_values = true)]
+        tokens: Vec<String>,
+        #[arg(long)]
+        theme: Option<String>,
+    },
+    /// Print a resolved theme (all tokens).
+    Show { name: Option<String> },
 }
 
 #[derive(Subcommand)]
@@ -382,6 +408,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             home.save(&cfg)?;
             ok(json, format!("added pane '{space_id}/{id}'"));
         }
+        Cmd::Theme(t) => theme_cmd(&home, t, json)?,
         Cmd::Profile(ProfileCmd::List) => {
             let cfg = home.load()?;
             out(json, serde_json::to_value(&cfg.profiles)?, || {
@@ -751,4 +778,81 @@ fn exec_pane(home: &Home, target: &Target) -> Result<ExitCode> {
     } else {
         ExitCode::from(code.clamp(1, 255) as u8)
     })
+}
+
+fn theme_cmd(home: &Home, cmd: ThemeCmd, json: bool) -> Result<()> {
+    use agentdeck_core::theme as th;
+    match cmd {
+        ThemeCmd::List => {
+            let cfg = home.load()?;
+            let current = if cfg.settings.theme == "default" {
+                "midnight".to_string()
+            } else {
+                cfg.settings.theme.clone()
+            };
+            let list = th::list(&home.dir);
+            out(
+                json,
+                json!(list
+                    .iter()
+                    .map(|(n, b)| json!({ "name": n, "builtin": b, "active": *n == current }))
+                    .collect::<Vec<_>>()),
+                || {
+                    list.iter()
+                        .map(|(n, b)| {
+                            format!(
+                                "{} {n}{}",
+                                if *n == current { "●" } else { " " },
+                                if *b { "  (built-in)" } else { "" }
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                },
+            );
+        }
+        ThemeCmd::Use { name } => {
+            th::load(&home.dir, &name)?;
+            let mut cfg = home.load()?;
+            cfg.settings.theme = name.clone();
+            home.save(&cfg)?;
+            ok(json, format!("theme '{name}' in use"));
+        }
+        ThemeCmd::New { name, from } => {
+            if th::file_path(&home.dir, &name).exists() {
+                bail!("theme '{name}' already exists");
+            }
+            let mut t = th::load(&home.dir, &from)?;
+            t.name = name.clone();
+            let p = th::save(&home.dir, &t)?;
+            ok(json, format!("created {}", p.display()));
+        }
+        ThemeCmd::Set { tokens, theme } => {
+            let cfg = home.load()?;
+            let name = theme.unwrap_or(cfg.settings.theme.clone());
+            let name = if name == "default" {
+                "midnight".to_string()
+            } else {
+                name
+            };
+            if th::is_builtin(&name) && !th::file_path(&home.dir, &name).exists() {
+                bail!("'{name}' is built-in and read-only; make your own copy first: agentdeck theme new my-theme --from {name}");
+            }
+            let t = th::load(&home.dir, &name)?;
+            let ops: Vec<Op> = tokens.iter().map(|c| parse_op(c)).collect::<Result<_>>()?;
+            let mut new: th::Theme = agentdeck_core::edit::apply(&t, &ops)?;
+            new.name = name.clone();
+            th::save(&home.dir, &new)?;
+            ok(json, format!("theme '{name}' updated"));
+        }
+        ThemeCmd::Show { name } => {
+            let cfg = home.load()?;
+            let name = name.unwrap_or(cfg.settings.theme);
+            let t = th::load(&home.dir, &name)?;
+            out(json, serde_json::to_value(&t)?, || {
+                toml::to_string_pretty(&t).unwrap_or_default()
+            });
+        }
+    }
+    Ok(())
 }

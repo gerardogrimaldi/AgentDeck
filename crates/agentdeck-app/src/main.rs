@@ -7,6 +7,7 @@ mod editor;
 mod palette;
 mod settings;
 mod theme;
+mod theme_editor;
 
 use agentdeck_core::launch;
 use agentdeck_core::live::{Live, PaneLive, State};
@@ -17,11 +18,20 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 fn main() -> eframe::Result {
+    // A see-through window has to be requested before it opens.
+    let see_through = Home::locate()
+        .ok()
+        .and_then(|h| {
+            let cfg = h.load().ok()?;
+            agentdeck_core::theme::load(&h.dir, &cfg.settings.theme).ok()
+        })
+        .is_some_and(|t| t.window.opacity < 0.999);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("AgentDeck")
             .with_inner_size([1100.0, 720.0])
-            .with_min_inner_size([640.0, 400.0]),
+            .with_min_inner_size([640.0, 400.0])
+            .with_transparent(see_through),
         ..Default::default()
     };
     eframe::run_native(
@@ -56,11 +66,14 @@ pub struct App {
     restore_targets: Vec<String>,
     close_dialog: bool,
     allow_close: bool,
+
+    ctx: egui::Context,
+    theme: agentdeck_core::theme::Theme,
+    theme_mtime: Option<SystemTime>,
 }
 
 impl App {
     fn new(ctx: &egui::Context) -> App {
-        theme::apply(ctx);
         let (home, err) = match Home::locate() {
             Ok(h) => (Some(h), None),
             Err(e) => (None, Some(format!("{e:#}"))),
@@ -85,6 +98,9 @@ impl App {
             restore_targets: Vec::new(),
             close_dialog: false,
             allow_close: false,
+            ctx: ctx.clone(),
+            theme: agentdeck_core::theme::Theme::default(),
+            theme_mtime: None,
         };
         if let Some(h) = &app.home {
             if let Err(e) = h.ensure() {
@@ -92,6 +108,7 @@ impl App {
             }
         }
         app.reload();
+        app.load_theme();
         if let Some(h) = &app.home {
             app.restore_targets = h.load_running();
         }
@@ -176,6 +193,34 @@ impl App {
         }
     }
 
+    fn theme_file(&self) -> Option<PathBuf> {
+        self.home
+            .as_ref()
+            .map(|h| agentdeck_core::theme::file_path(&h.dir, &self.cfg.settings.theme))
+    }
+
+    /// Load and apply the theme named in settings (file or built-in).
+    fn load_theme(&mut self) {
+        let Some(h) = self.home.clone() else { return };
+        let name = self.cfg.settings.theme.clone();
+        self.theme_mtime = self
+            .theme_file()
+            .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+        match agentdeck_core::theme::load(&h.dir, &name) {
+            Ok(t) => self.theme = t,
+            Err(e) => {
+                self.note(format!("{e:#} — using the default theme"), true);
+                self.theme = agentdeck_core::theme::Theme::default();
+            }
+        }
+        let editing_theme = matches!(self.editor, Some(editor::Editor::Theme(_)));
+        if !editing_theme {
+            for n in theme::apply(&self.ctx, &self.theme) {
+                self.note(n, true);
+            }
+        }
+    }
+
     /// Reload when the file changed on disk (CLI, AI, editor) — checked once a second.
     fn watch_file(&mut self) {
         if self.last_file_check.elapsed() < Duration::from_secs(1) {
@@ -187,8 +232,19 @@ impl App {
             .and_then(|m| m.modified())
             .ok();
         if m != self.config_mtime {
+            let old_theme = self.cfg.settings.theme.clone();
             self.reload();
             self.note("config reloaded", false);
+            if self.cfg.settings.theme != old_theme {
+                self.load_theme();
+            }
+        }
+        let tm = self
+            .theme_file()
+            .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+        if tm != self.theme_mtime {
+            self.load_theme();
+            self.note("theme reloaded", false);
         }
     }
 
@@ -299,6 +355,7 @@ impl App {
     pub fn open_editor_for(&mut self, t: &str) {
         match t {
             "new" => self.new_space(),
+            "theme" => self.open_theme_editor(),
             "profiles" => {
                 self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
                     &self.cfg,
@@ -322,6 +379,14 @@ impl App {
                     });
                 }
             }
+        }
+    }
+
+    pub fn open_theme_editor(&mut self) {
+        if let Some(h) = &self.home {
+            self.editor = Some(editor::Editor::Theme(Box::new(
+                theme_editor::ThemeDraft::new(h.dir.clone(), &self.theme),
+            )));
         }
     }
 
@@ -383,14 +448,25 @@ impl App {
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(10.0);
-        ui.label(RichText::new("AgentDeck").size(18.0).strong());
-        ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("AgentDeck")
+                .size(theme::heading() * 0.85)
+                .strong(),
+        );
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .small_button("Ctrl+K")
                 .on_hover_text("Command palette")
                 .clicked()
             {
                 self.palette.open();
+            }
+            if ui
+                .small_button("🎨 Theme")
+                .on_hover_text("Colors, fonts, sizes")
+                .clicked()
+            {
+                self.open_theme_editor();
             }
             if ui
                 .small_button("Profiles")
@@ -413,7 +489,7 @@ impl App {
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(8.0);
-        ui.label(RichText::new("SPACES").small().color(theme::MUTED));
+        ui.label(RichText::new("SPACES").small().color(theme::muted()));
         ui.add_space(2.0);
 
         let q = self.search.to_lowercase();
@@ -435,17 +511,17 @@ impl App {
                         .filter(|p| self.running.contains_key(&format!("{}/{}", s.id, p.id)))
                         .count();
                     let selected = self.selected.as_deref() == Some(s.id.as_str());
-                    let color = theme::hex(s.color.as_deref()).unwrap_or(theme::ACCENT);
+                    let color = theme::hex(s.color.as_deref()).unwrap_or(theme::accent());
                     let (rect, resp) = ui
-                        .allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+                        .allocate_exact_size(Vec2::new(ui.available_width(), theme::sidebar_row()), Sense::click());
                     if selected || resp.hovered() {
                         ui.painter().rect_filled(
                             rect,
                             6.0,
                             if selected {
-                                theme::SELECTED
+                                theme::selected()
                             } else {
-                                theme::HOVER
+                                theme::hover()
                             },
                         );
                     }
@@ -456,7 +532,7 @@ impl App {
                         egui::Align2::LEFT_CENTER,
                         s.display_name(),
                         egui::FontId::proportional(14.0),
-                        theme::TEXT,
+                        theme::text(),
                     );
                     let badge = if live > 0 {
                         format!("{live}/{}", s.panes.len())
@@ -469,9 +545,9 @@ impl App {
                         badge,
                         egui::FontId::proportional(12.0),
                         if live > 0 {
-                            theme::RUNNING
+                            theme::running()
                         } else {
-                            theme::MUTED
+                            theme::muted()
                         },
                     );
                     if resp.clicked() {
@@ -498,7 +574,7 @@ impl App {
                         RichText::new(
                             "No spaces yet. Create one with + New space\n(or the CLI: agentdeck space add <id>)",
                         )
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                     );
                 }
             });
@@ -523,14 +599,14 @@ impl App {
     fn space_view(&mut self, ui: &mut egui::Ui) {
         let Some(sid) = self.selected.clone() else {
             ui.centered_and_justified(|ui| {
-                ui.label(RichText::new("Select or create a space").color(theme::MUTED))
+                ui.label(RichText::new("Select or create a space").color(theme::muted()))
             });
             return;
         };
         let Some(space) = self.cfg.space(&sid).cloned() else {
             return;
         };
-        let color = theme::hex(space.color.as_deref()).unwrap_or(theme::ACCENT);
+        let color = theme::hex(space.color.as_deref()).unwrap_or(theme::accent());
 
         // header: title row, then a wrapping row of actions
         ui.add_space(12.0);
@@ -538,10 +614,14 @@ impl App {
             let (r, _) = ui.allocate_exact_size(Vec2::new(6.0, 40.0), Sense::hover());
             ui.painter().rect_filled(r, 3.0, color);
             ui.vertical(|ui| {
-                ui.label(RichText::new(space.display_name()).size(22.0).strong());
+                ui.label(
+                    RichText::new(space.display_name())
+                        .size(theme::heading())
+                        .strong(),
+                );
                 ui.label(
                     RichText::new(space.folder.clone().unwrap_or_else(|| "~".into()))
-                        .color(theme::MUTED)
+                        .color(theme::muted())
                         .small(),
                 );
             });
@@ -608,7 +688,7 @@ impl App {
                         RichText::new(format!(
                             "No panes yet. Add one with + Pane (or: agentdeck pane add {sid} <id> --command \"…\")"
                         ))
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                     );
                 }
             });
@@ -659,115 +739,101 @@ impl App {
             facts.push(format!("profile {p}"));
         }
 
-        let mut card_action: Option<u8> = None;
+        let mut act: Option<CardAct> = None;
+        let running_info = self.running.get(&target).map(|l| {
+            format!(
+                "supervisor pid {} · programs {:?}",
+                l.supervisor_pid, l.child_pids
+            )
+        });
+        let (dot, tip) = match state {
+            Some(State::Running) => (theme::running(), "running"),
+            Some(State::Waiting) => (
+                theme::waiting(),
+                "waiting (delay, dependencies, restart) or showing an error",
+            ),
+            None => (theme::stopped(), "stopped"),
+        };
         egui::Frame::new()
-            .fill(theme::CARD)
-            .corner_radius(8.0)
+            .fill(theme::card())
+            .corner_radius(theme::radius())
             .inner_margin(egui::Margin::symmetric(12, 10))
             .stroke(egui::Stroke::new(
-                1.0,
+                theme::border_width(),
                 if state.is_some() {
                     theme::darken(color)
                 } else {
-                    theme::BORDER
+                    theme::border()
                 },
             ))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let (dot, tip) = match state {
-                        Some(State::Running) => (theme::RUNNING, "running"),
-                        Some(State::Waiting) => (
-                            theme::WAITING,
-                            "waiting (delay, dependencies, restart) or showing an error",
-                        ),
-                        None => (theme::STOPPED, "stopped"),
-                    };
+                // wide cards: buttons on the title row; narrow cards: buttons on their own row
+                let wide = ui.available_width() > 560.0;
+                let title = |ui: &mut egui::Ui| {
                     let (r, resp) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 5.0, dot);
                     resp.on_hover_text(tip);
                     let (r, _) = ui.allocate_exact_size(Vec2::new(4.0, 18.0), Sense::hover());
                     ui.painter().rect_filled(r, 2.0, color);
-                    ui.label(RichText::new(pane.display_name()).strong().size(15.0));
+                    ui.add(
+                        egui::Label::new(RichText::new(pane.display_name()).strong().size(15.0))
+                            .truncate(),
+                    );
                     ui.label(
                         RichText::new(format!("{:?}", pane.kind).to_lowercase())
                             .small()
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     );
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.menu_button("⋯", |ui| {
-                            if ui.button("↑ Move up").clicked() {
-                                card_action = Some(1);
-                            }
-                            if ui.button("↓ Move down").clicked() {
-                                card_action = Some(2);
-                            }
-                            if ui.button("⧉ Duplicate").clicked() {
-                                card_action = Some(3);
-                            }
+                };
+                if wide {
+                    ui.horizontal(|ui| {
+                        title(ui);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            card_controls(ui, state.is_some(), pane.startup.autostart, &mut act);
                         });
-                        if ui.button("✎").on_hover_text("Edit pane").clicked() {
-                            card_action = Some(4);
-                        }
-                        if state.is_some() {
-                            if ui
-                                .button("■")
-                                .on_hover_text("Stop (and its programs)")
-                                .clicked()
-                            {
-                                self.stop(&target);
-                            }
-                        } else if ui
-                            .button("▸")
-                            .on_hover_text("Start (with what it depends on)")
-                            .clicked()
-                        {
-                            self.start(&target, false);
-                        }
-                        let mut auto = pane.startup.autostart;
-                        if ui.checkbox(&mut auto, "autostart").changed() {
-                            let (s, p) = (space.id.clone(), pane.id.clone());
-                            self.edit(|c| {
-                                if let Some(x) = c
-                                    .space_mut(&s)
-                                    .and_then(|s| s.panes.iter_mut().find(|x| x.id == p))
-                                {
-                                    x.startup.autostart = auto;
-                                }
-                            });
-                        }
                     });
-                });
-                ui.label(RichText::new(what).monospace().color(theme::TEXT_DIM));
+                } else {
+                    ui.horizontal(title);
+                }
+                ui.label(RichText::new(what).monospace().color(theme::text_dim()));
                 if !facts.is_empty() {
                     ui.label(
                         RichText::new(facts.join("  ·  "))
                             .small()
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     );
                 }
-                if let Some(l) = self.running.get(&target) {
-                    ui.label(
-                        RichText::new(format!(
-                            "supervisor pid {} · programs {:?}",
-                            l.supervisor_pid, l.child_pids
-                        ))
-                        .small()
-                        .color(theme::MUTED),
-                    );
+                if let Some(info) = &running_info {
+                    ui.label(RichText::new(info).small().color(theme::muted()));
+                }
+                if !wide {
+                    ui.horizontal_wrapped(|ui| {
+                        card_controls(ui, state.is_some(), pane.startup.autostart, &mut act);
+                    });
                 }
             });
-        match card_action {
-            Some(1) => self.move_pane(&space.id, &pane.id, -1),
-            Some(2) => self.move_pane(&space.id, &pane.id, 1),
-            Some(3) => self.duplicate_pane(&space.id, &pane.id),
-            Some(4) => {
+        let (sid, pid) = (space.id.clone(), pane.id.clone());
+        match act {
+            Some(CardAct::Start) => self.start(&target, false),
+            Some(CardAct::Stop) => self.stop(&target),
+            Some(CardAct::Autostart(on)) => self.edit(|c| {
+                if let Some(x) = c
+                    .space_mut(&sid)
+                    .and_then(|s| s.panes.iter_mut().find(|x| x.id == pid))
+                {
+                    x.startup.autostart = on;
+                }
+            }),
+            Some(CardAct::Up) => self.move_pane(&space.id, &pane.id, -1),
+            Some(CardAct::Down) => self.move_pane(&space.id, &pane.id, 1),
+            Some(CardAct::Duplicate) => self.duplicate_pane(&space.id, &pane.id),
+            Some(CardAct::Edit) => {
                 self.editor = Some(editor::Editor::Pane(Box::new(editor::PaneDraft::edit(
                     space, pane,
                 ))))
             }
-            _ => {}
+            None => {}
         }
     }
 
@@ -780,9 +846,9 @@ impl App {
                 .count();
             ui.label(
                 RichText::new(format!("● {running} running")).color(if running > 0 {
-                    theme::RUNNING
+                    theme::running()
                 } else {
-                    theme::MUTED
+                    theme::muted()
                 }),
             );
             ui.separator();
@@ -800,9 +866,9 @@ impl App {
                 if at.elapsed() < Duration::from_secs(8) {
                     ui.separator();
                     ui.label(RichText::new(m).color(if *err {
-                        theme::FAILED
+                        theme::failed()
                     } else {
-                        theme::TEXT_DIM
+                        theme::text_dim()
                     }));
                 }
             }
@@ -836,16 +902,16 @@ impl eframe::App for App {
         egui::Panel::bottom("status")
             .frame(
                 egui::Frame::new()
-                    .fill(theme::BG_ALT)
+                    .fill(theme::bg_alt())
                     .inner_margin(egui::Margin::symmetric(10, 5)),
             )
             .show(ui, |ui| self.status_bar(ui));
         egui::Panel::left("spaces")
             .resizable(true)
-            .default_size(250.0)
+            .default_size(theme::sidebar_width())
             .frame(
                 egui::Frame::new()
-                    .fill(theme::BG_ALT)
+                    .fill(theme::bg_alt())
                     .inner_margin(egui::Margin::symmetric(10, 4)),
             )
             .show(ui, |ui| self.sidebar(ui));
@@ -853,31 +919,56 @@ impl eframe::App for App {
             let mut outcome = editor::Outcome::Keep;
             egui::Panel::right("editor")
                 .resizable(true)
-                .default_size(500.0)
-                .size_range(380.0..=760.0)
+                .default_size(theme::editor_width())
+                .size_range(320.0..=900.0)
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::BG_ALT)
+                        .fill(theme::bg_alt())
                         .inner_margin(egui::Margin::symmetric(14, 4)),
                 )
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.set_max_width(460.0);
+                            ui.set_max_width(theme::editor_width() - 30.0);
                             let cfg = self.cfg.clone();
                             if let Some(ed) = &mut self.editor {
                                 outcome = match ed {
                                     editor::Editor::Space(d) => d.ui(ui, &cfg),
                                     editor::Editor::Pane(d) => d.ui(ui, &cfg),
                                     editor::Editor::Profiles(d) => d.ui(ui, &cfg),
+                                    editor::Editor::Theme(d) => d.ui(ui),
                                 };
                             }
                         });
                 });
             match outcome {
                 editor::Outcome::Keep => {}
-                editor::Outcome::Close => self.editor = None,
+                editor::Outcome::Close => {
+                    let was_theme = matches!(self.editor, Some(editor::Editor::Theme(_)));
+                    self.editor = None;
+                    if was_theme {
+                        self.load_theme(); // drop the preview
+                    }
+                }
+                editor::Outcome::SaveTheme(t) => {
+                    if let Some(h) = self.home.clone() {
+                        match agentdeck_core::theme::save(&h.dir, &t) {
+                            Ok(_) => {
+                                self.editor = None;
+                                let name = t.name.clone();
+                                self.edit(|c| c.settings.theme = name);
+                                self.load_theme();
+                                self.note(format!("theme '{}' saved and in use", t.name), false);
+                            }
+                            Err(e) => {
+                                if let Some(ed) = &mut self.editor {
+                                    ed.set_problems(vec![format!("{e:#}")]);
+                                }
+                            }
+                        }
+                    }
+                }
                 editor::Outcome::Save(c, msg) => {
                     let new_space = match &self.editor {
                         Some(editor::Editor::Space(_)) => c
@@ -905,10 +996,10 @@ impl eframe::App for App {
             }
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(18, 4)))
+            .frame(egui::Frame::new().fill(theme::bg()).inner_margin(egui::Margin::symmetric(18, 4)))
             .show(ui, |ui| {
                 if let Some(e) = self.load_error.clone() {
-                    egui::Frame::new().fill(theme::darken(theme::FAILED)).corner_radius(6.0).inner_margin(10).show(ui, |ui| {
+                    egui::Frame::new().fill(theme::darken(theme::failed())).corner_radius(6.0).inner_margin(10).show(ui, |ui| {
                         ui.label(RichText::new("The config file has a problem — showing the last good version.").strong());
                         ui.label(RichText::new(e).monospace().small());
                     });
@@ -1005,5 +1096,52 @@ impl App {
         if choice != 0 {
             self.close_dialog = false;
         }
+    }
+}
+
+enum CardAct {
+    Start,
+    Stop,
+    Autostart(bool),
+    Up,
+    Down,
+    Duplicate,
+    Edit,
+}
+
+/// The buttons of a pane card. In a right-to-left layout the menu ends up rightmost.
+fn card_controls(ui: &mut egui::Ui, running: bool, autostart: bool, act: &mut Option<CardAct>) {
+    ui.menu_button("⋯", |ui| {
+        if ui.button("↑ Move up").clicked() {
+            *act = Some(CardAct::Up);
+        }
+        if ui.button("↓ Move down").clicked() {
+            *act = Some(CardAct::Down);
+        }
+        if ui.button("⧉ Duplicate").clicked() {
+            *act = Some(CardAct::Duplicate);
+        }
+    });
+    if ui.button("✎").on_hover_text("Edit pane").clicked() {
+        *act = Some(CardAct::Edit);
+    }
+    if running {
+        if ui
+            .button("■")
+            .on_hover_text("Stop (and its programs)")
+            .clicked()
+        {
+            *act = Some(CardAct::Stop);
+        }
+    } else if ui
+        .button("▸")
+        .on_hover_text("Start (with what it depends on)")
+        .clicked()
+    {
+        *act = Some(CardAct::Start);
+    }
+    let mut auto = autostart;
+    if ui.checkbox(&mut auto, "autostart").changed() {
+        *act = Some(CardAct::Autostart(auto));
     }
 }

@@ -1,68 +1,67 @@
 # Theming
 
-> Status: **design**.
+> Status: **implemented** (milestone 4). Terminal colors and `tab_style` are stored now and used
+> by the terminals inside the window (milestone 5).
 
 Every visual of the window is a **token** in a theme file. Themes live in
-`Documents\AgentDeck\themes\<name>.toml`, reload live when saved, and can be edited in
-the built-in theme editor (with live preview). Built-in themes are read-only; duplicate
-one to customize it.
+`Documents\AgentDeck\themes\<name>.toml` and reload live when saved. Built-in themes:
+`midnight` (default), `daylight`, `ember`, `forest`, `high-contrast`. They are read-only; a file
+with the same name overrides one, or make your own copy.
+
+Three ways to change the look:
+
+- **Theme editor** in the window (🎨 Theme): every token with a color picker or slider, previewed
+  live on the whole window; *Save & use* writes the file and switches to it.
+- **CLI**: `agentdeck theme list | use <name> | new <name> --from <name> | set <token>=<value>… | show`
+  e.g. `agentdeck theme set colors.accent=#FF7A1A shape.radius_panel=12 font.ui.family="Segoe UI"`.
+- **The file**: edit it by hand (or let an AI do it); the window picks it up within a second.
+  The full list of tokens is `schema\theme.schema.json` next to your config.
 
 ## Example
 
+Only set what differs; everything else comes from `extends` (or `midnight`).
+
 ```toml
-name    = "midnight"
-extends = "dark"            # optional: inherit everything not set here
+extends = "ember"
 
 [colors]
-bg          = "#0F1117"
-bg_alt      = "#161925"
-surface     = "#1C2030"
-border      = "#2A2F45"
-text        = "#E6E8F0"
-text_muted  = "#8A90A8"
-accent      = "#8B7CF6"
-selection   = "#8B7CF640"
-running     = "#3DDC97"
-idle        = "#F5C04A"
-failed      = "#FF5C7A"
-
-[colors.terminal]           # the 16 ANSI colors + fg/bg/cursor of embedded terminals
-foreground = "#E6E8F0"
-background = "#0F1117"
-cursor     = "#8B7CF6"
-black = "#1C2030"   red = "#FF5C7A"   green = "#3DDC97"   yellow = "#F5C04A"
-blue  = "#5AA9FF"   magenta = "#C78BFF" cyan = "#4FD6E6"  white  = "#E6E8F0"
-# bright_* variants…
+accent    = "#FF66AA"
+selection = "#FF66AA55"     # alpha allowed
 
 [font]
-ui   = { family = "Inter", size = 14 }
-mono = { family = "Cascadia Code", size = 13, ligatures = false }
+ui   = { family = "Segoe UI", size = 15 }       # installed fonts by name, or file = "C:\\path\\font.ttf"
+mono = { family = "Cascadia Code", size = 13 }
 
 [shape]
-radius_window = 10
-radius_panel  = 8
-radius_button = 6
-border_width  = 1
-shadow        = { blur = 18, offset = [0, 6], color = "#00000066" }
+radius_panel = 14
+border_width = 1.5
 
 [layout]
-sidebar_width = 260
-tab_style     = "pill"      # pill | underline | block
-density       = "comfortable" # compact | comfortable | spacious
-spacing       = 8
+density = "compact"          # compact | comfortable | spacious
+sidebar_width = 240
 
 [window]
-opacity  = 1.0              # 0.6 – 1.0
-blur     = false            # Windows acrylic/mica when available
-titlebar = "custom"         # custom | native
+zoom = 1.1
+opacity = 0.92               # see-through; applies after restarting the app
 ```
+
+## Tokens
+
+| Group | Tokens |
+|---|---|
+| `colors` | `bg`, `bg_alt` (sidebar, panels), `surface` (cards), `input`, `border`, `hover`, `selected`, `text`, `text_dim`, `text_muted`, `accent`, `selection`, `button`, `button_hover`, `running`, `waiting`, `stopped`, `failed` |
+| `colors.terminal` | `foreground`, `background`, `cursor`, the 8 ANSI colors and their `bright_*` versions |
+| `font` | `ui` and `mono` (`family`, `size`, optional `file`), `heading_scale`, `ligatures` |
+| `shape` | `radius_window`, `radius_panel`, `radius_button`, `border_width`, `shadow` (`blur`, `offset`, `color`) |
+| `layout` | `sidebar_width`, `editor_width`, `sidebar_row`, `density`, `spacing`, `tab_style` |
+| `window` | `zoom`, `opacity` |
+| top level | `name`, `extends`, `dark` (base for widgets egui draws itself) |
+
+Colors are `#RRGGBB` or `#RRGGBBAA`. Sizes are checked against sensible ranges; an invalid theme
+is not applied and the window says why.
 
 ## Per-space and per-pane colors
 
 A space's `color` tints its sidebar entry, tab bar underline and pane borders; a pane's
-`color` overrides it for its own tab. Tokens can reference them: `accent = "space"`.
+`color` overrides it for its own tab. 
 
-## Token reference
-
-The authoritative list is `schema\theme.schema.json` (generated). The theme editor shows
-every token grouped as above, with a color picker / slider for each.

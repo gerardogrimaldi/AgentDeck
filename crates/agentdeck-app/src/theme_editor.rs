@@ -1,0 +1,362 @@
+//! Theme editor: every token with a color picker / slider, previewed live on the whole window.
+
+use crate::editor::Outcome;
+use crate::theme;
+use agentdeck_core::theme::{self as th, Density, TabStyle, Theme};
+use eframe::egui::{self, RichText};
+use std::path::PathBuf;
+
+pub struct ThemeDraft {
+    home: PathBuf,
+    pub draft: Theme,
+    save_name: String,
+    applied: Option<Theme>,
+    problems: Vec<String>,
+}
+
+const FONT_SUGGESTIONS: &[&str] = &[
+    "default",
+    "Segoe UI",
+    "Cascadia Code",
+    "Cascadia Mono",
+    "Consolas",
+    "Arial",
+    "Calibri",
+    "Verdana",
+    "Tahoma",
+];
+
+impl ThemeDraft {
+    pub fn new(home: PathBuf, current: &Theme) -> ThemeDraft {
+        let save_name =
+            if th::is_builtin(&current.name) && !th::file_path(&home, &current.name).exists() {
+                format!("{}-custom", current.name)
+            } else {
+                current.name.clone()
+            };
+        ThemeDraft {
+            home,
+            draft: current.clone(),
+            save_name,
+            applied: None,
+            problems: vec![],
+        }
+    }
+
+    pub fn set_problems(&mut self, p: Vec<String>) {
+        self.problems = p;
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui) -> Outcome {
+        ui.add_space(10.0);
+        ui.label(RichText::new("Theme").size(18.0).strong());
+        ui.label(
+            RichText::new("Every color, font and size of the window. Changes preview live; Save writes a file in Documents\\AgentDeck\\themes.")
+                .small()
+                .color(theme::muted()),
+        );
+        ui.add_space(6.0);
+
+        // start from another theme
+        ui.horizontal(|ui| {
+            ui.label("Start from");
+            egui::ComboBox::from_id_salt("theme-base")
+                .selected_text(self.draft.name.clone())
+                .show_ui(ui, |ui| {
+                    for (n, builtin) in th::list(&self.home) {
+                        let label = if builtin {
+                            format!("{n}  (built-in)")
+                        } else {
+                            n.clone()
+                        };
+                        if ui.selectable_label(self.draft.name == n, label).clicked() {
+                            match th::load(&self.home, &n) {
+                                Ok(t) => {
+                                    self.save_name = if builtin {
+                                        format!("{n}-custom")
+                                    } else {
+                                        n.clone()
+                                    };
+                                    self.draft = t;
+                                }
+                                Err(e) => self.problems = vec![format!("{e:#}")],
+                            }
+                        }
+                    }
+                });
+        });
+        ui.horizontal(|ui| {
+            ui.label("Save as");
+            ui.add(egui::TextEdit::singleline(&mut self.save_name).desired_width(200.0));
+        });
+        ui.checkbox(
+            &mut self.draft.dark,
+            "Dark theme (base for widgets egui draws itself)",
+        );
+
+        let d = &mut self.draft;
+        section(ui, "Colors", true, |ui| {
+            egui::Grid::new("theme-colors")
+                .num_columns(2)
+                .spacing([10.0, 6.0])
+                .show(ui, |ui| {
+                    let k = &mut d.colors;
+                    let items: [(&str, &mut String, bool); 18] = [
+                        ("Background", &mut k.bg, false),
+                        ("Sidebar / panels", &mut k.bg_alt, false),
+                        ("Cards", &mut k.surface, false),
+                        ("Inputs", &mut k.input, false),
+                        ("Borders", &mut k.border, false),
+                        ("Hover", &mut k.hover, false),
+                        ("Selected", &mut k.selected, false),
+                        ("Accent", &mut k.accent, false),
+                        ("Text", &mut k.text, false),
+                        ("Text dim", &mut k.text_dim, false),
+                        ("Text muted", &mut k.text_muted, false),
+                        ("Text selection", &mut k.selection, true),
+                        ("Buttons", &mut k.button, false),
+                        ("Buttons hover", &mut k.button_hover, false),
+                        ("Running", &mut k.running, false),
+                        ("Waiting", &mut k.waiting, false),
+                        ("Stopped", &mut k.stopped, false),
+                        ("Failed", &mut k.failed, false),
+                    ];
+                    for (label, v, alpha) in items {
+                        color_token(ui, label, v, alpha);
+                        ui.end_row();
+                    }
+                });
+        });
+        section(ui, "Terminal colors", false, |ui| {
+            ui.label(
+                RichText::new("Used by terminals inside the window (milestone 5).")
+                    .small()
+                    .color(theme::muted()),
+            );
+            egui::Grid::new("theme-term")
+                .num_columns(2)
+                .spacing([10.0, 6.0])
+                .show(ui, |ui| {
+                    let t = &mut d.colors.terminal;
+                    let items: [(&str, &mut String); 19] = [
+                        ("Foreground", &mut t.foreground),
+                        ("Background", &mut t.background),
+                        ("Cursor", &mut t.cursor),
+                        ("Black", &mut t.black),
+                        ("Red", &mut t.red),
+                        ("Green", &mut t.green),
+                        ("Yellow", &mut t.yellow),
+                        ("Blue", &mut t.blue),
+                        ("Magenta", &mut t.magenta),
+                        ("Cyan", &mut t.cyan),
+                        ("White", &mut t.white),
+                        ("Bright black", &mut t.bright_black),
+                        ("Bright red", &mut t.bright_red),
+                        ("Bright green", &mut t.bright_green),
+                        ("Bright yellow", &mut t.bright_yellow),
+                        ("Bright blue", &mut t.bright_blue),
+                        ("Bright magenta", &mut t.bright_magenta),
+                        ("Bright cyan", &mut t.bright_cyan),
+                        ("Bright white", &mut t.bright_white),
+                    ];
+                    for (label, v) in items {
+                        color_token(ui, label, v, false);
+                        ui.end_row();
+                    }
+                });
+        });
+        section(ui, "Fonts", true, |ui| {
+            egui::Grid::new("theme-fonts")
+                .num_columns(2)
+                .spacing([10.0, 6.0])
+                .show(ui, |ui| {
+                    font_row(ui, "Interface", "ui-font", &mut d.font.ui);
+                    font_row(ui, "Code", "mono-font", &mut d.font.mono);
+                    ui.label("Headings");
+                    ui.add(egui::Slider::new(&mut d.font.heading_scale, 1.0..=3.0).suffix("×"));
+                    ui.end_row();
+                });
+        });
+        section(ui, "Shape", false, |ui| {
+            egui::Grid::new("theme-shape")
+                .num_columns(2)
+                .spacing([10.0, 6.0])
+                .show(ui, |ui| {
+                    slider(ui, "Window corners", &mut d.shape.radius_window, 0.0..=40.0);
+                    slider(ui, "Card corners", &mut d.shape.radius_panel, 0.0..=40.0);
+                    slider(ui, "Button corners", &mut d.shape.radius_button, 0.0..=40.0);
+                    slider(ui, "Border width", &mut d.shape.border_width, 0.0..=6.0);
+                    slider(ui, "Shadow blur", &mut d.shape.shadow.blur, 0.0..=80.0);
+                    ui.label("Shadow color");
+                    color_button(ui, &mut d.shape.shadow.color, true);
+                    ui.end_row();
+                });
+        });
+        section(ui, "Layout", false, |ui| {
+            egui::Grid::new("theme-layout")
+                .num_columns(2)
+                .spacing([10.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Density");
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut d.layout.density, Density::Compact, "compact");
+                        ui.selectable_value(
+                            &mut d.layout.density,
+                            Density::Comfortable,
+                            "comfortable",
+                        );
+                        ui.selectable_value(&mut d.layout.density, Density::Spacious, "spacious");
+                    });
+                    ui.end_row();
+                    slider(ui, "Spacing", &mut d.layout.spacing, 0.0..=32.0);
+                    slider(
+                        ui,
+                        "Sidebar width",
+                        &mut d.layout.sidebar_width,
+                        160.0..=600.0,
+                    );
+                    slider(
+                        ui,
+                        "Sidebar row height",
+                        &mut d.layout.sidebar_row,
+                        20.0..=80.0,
+                    );
+                    slider(
+                        ui,
+                        "Editor width",
+                        &mut d.layout.editor_width,
+                        320.0..=900.0,
+                    );
+                    ui.label("Terminal tabs");
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut d.layout.tab_style, TabStyle::Pill, "pill");
+                        ui.selectable_value(
+                            &mut d.layout.tab_style,
+                            TabStyle::Underline,
+                            "underline",
+                        );
+                        ui.selectable_value(&mut d.layout.tab_style, TabStyle::Block, "block");
+                    });
+                    ui.end_row();
+                });
+        });
+        section(ui, "Window", false, |ui| {
+            egui::Grid::new("theme-window")
+                .num_columns(2)
+                .spacing([10.0, 6.0])
+                .show(ui, |ui| {
+                    slider(ui, "Zoom", &mut d.window.zoom, 0.5..=3.0);
+                    ui.label("Opacity")
+                        .on_hover_text("See-through window. Applies after restarting AgentDeck.");
+                    ui.add(egui::Slider::new(&mut d.window.opacity, 0.6..=1.0));
+                    ui.end_row();
+                });
+        });
+
+        // live preview
+        if self.applied.as_ref() != Some(&self.draft) {
+            let notes = theme::apply(ui.ctx(), &self.draft);
+            self.problems = notes;
+            self.applied = Some(self.draft.clone());
+        }
+
+        ui.add_space(8.0);
+        for p in &self.problems {
+            ui.label(
+                RichText::new(format!("• {p}"))
+                    .small()
+                    .color(theme::failed()),
+            );
+        }
+        let mut out = Outcome::Keep;
+        ui.horizontal(|ui| {
+            if ui
+                .add(
+                    egui::Button::new(RichText::new("Save & use").strong())
+                        .fill(theme::accent().gamma_multiply(0.5)),
+                )
+                .clicked()
+            {
+                let name = self.save_name.trim().to_string();
+                if th::is_builtin(&name) && !th::file_path(&self.home, &name).exists() {
+                    self.problems =
+                        vec![format!("'{name}' is a built-in theme; pick another name")];
+                } else {
+                    let mut t = self.draft.clone();
+                    t.name = name;
+                    let errs = th::validate(&t);
+                    if errs.is_empty() {
+                        out = Outcome::SaveTheme(Box::new(t));
+                    } else {
+                        self.problems = errs;
+                    }
+                }
+            }
+            if ui
+                .button("Cancel")
+                .on_hover_text("Go back to the theme in use")
+                .clicked()
+            {
+                out = Outcome::Close;
+            }
+        });
+        out
+    }
+}
+
+fn section(ui: &mut egui::Ui, title: &str, open: bool, add: impl FnOnce(&mut egui::Ui)) {
+    egui::CollapsingHeader::new(RichText::new(title).strong())
+        .default_open(open)
+        .show(ui, add);
+}
+
+fn slider(ui: &mut egui::Ui, label: &str, v: &mut f32, r: std::ops::RangeInclusive<f32>) {
+    ui.label(label);
+    ui.add(egui::Slider::new(v, r));
+    ui.end_row();
+}
+
+fn color_button(ui: &mut egui::Ui, v: &mut String, alpha: bool) {
+    let mut col = theme::hex(Some(v)).unwrap_or(eframe::egui::Color32::MAGENTA);
+    let mode = if alpha {
+        egui::color_picker::Alpha::OnlyBlend
+    } else {
+        egui::color_picker::Alpha::Opaque
+    };
+    if egui::color_picker::color_edit_button_srgba(ui, &mut col, mode).changed() {
+        *v = theme::to_hex(col);
+    }
+}
+
+fn color_token(ui: &mut egui::Ui, label: &str, v: &mut String, alpha: bool) {
+    ui.label(label);
+    ui.horizontal(|ui| {
+        color_button(ui, v, alpha);
+        ui.add(
+            egui::TextEdit::singleline(v)
+                .desired_width(78.0)
+                .font(egui::TextStyle::Monospace),
+        );
+    });
+}
+
+fn font_row(ui: &mut egui::Ui, label: &str, id: &str, f: &mut th::FontSpec) {
+    ui.label(label);
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(f.family.clone())
+            .width(140.0)
+            .show_ui(ui, |ui| {
+                for s in FONT_SUGGESTIONS {
+                    ui.selectable_value(&mut f.family, s.to_string(), *s);
+                }
+            });
+        ui.add(
+            egui::DragValue::new(&mut f.size)
+                .range(8.0..=40.0)
+                .suffix(" pt")
+                .speed(0.2),
+        );
+    });
+    ui.end_row();
+}

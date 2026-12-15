@@ -1,39 +1,106 @@
-//! Built-in dark look. Milestone 4 replaces these constants with theme files
-//! (Documents\AgentDeck\themes\*.toml) and a live theme editor.
+//! The active theme at runtime. Every color/size the UI uses comes from here, set from a
+//! `agentdeck_core::theme::Theme` (files in Documents\AgentDeck\themes, built-ins, live edits).
 
-use eframe::egui::{self, Color32};
+use agentdeck_core::theme::{Density, Theme};
+use eframe::egui::{
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, TextStyle,
+};
+use std::sync::{Arc, RwLock};
 
-pub const BG: Color32 = Color32::from_rgb(0x0F, 0x11, 0x17);
-pub const BG_ALT: Color32 = Color32::from_rgb(0x16, 0x19, 0x25);
-pub const CARD: Color32 = Color32::from_rgb(0x1C, 0x20, 0x30);
-pub const BORDER: Color32 = Color32::from_rgb(0x2A, 0x2F, 0x45);
-pub const HOVER: Color32 = Color32::from_rgb(0x20, 0x24, 0x36);
-pub const SELECTED: Color32 = Color32::from_rgb(0x2A, 0x2F, 0x4A);
-pub const TEXT: Color32 = Color32::from_rgb(0xE6, 0xE8, 0xF0);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(0xB8, 0xBD, 0xD0);
-pub const MUTED: Color32 = Color32::from_rgb(0x8A, 0x90, 0xA8);
-pub const ACCENT: Color32 = Color32::from_rgb(0x8B, 0x7C, 0xF6);
-pub const RUNNING: Color32 = Color32::from_rgb(0x3D, 0xDC, 0x97);
-pub const WAITING: Color32 = Color32::from_rgb(0xF5, 0xC0, 0x4A);
-pub const STOPPED: Color32 = Color32::from_rgb(0x4A, 0x50, 0x68);
-pub const FAILED: Color32 = Color32::from_rgb(0xFF, 0x5C, 0x7A);
+#[derive(Clone, Copy)]
+pub struct Pal {
+    pub bg: Color32,
+    pub bg_alt: Color32,
+    pub card: Color32,
+    pub border: Color32,
+    pub hover: Color32,
+    pub selected: Color32,
+    pub text: Color32,
+    pub text_dim: Color32,
+    pub muted: Color32,
+    pub accent: Color32,
+    pub running: Color32,
+    pub waiting: Color32,
+    pub stopped: Color32,
+    pub failed: Color32,
+    pub radius_panel: f32,
+    pub border_width: f32,
+    pub sidebar_width: f32,
+    pub editor_width: f32,
+    pub sidebar_row: f32,
+    pub heading: f32,
+    pub dark: bool,
+}
 
-pub fn apply(ctx: &egui::Context) {
-    ctx.set_visuals(egui::Visuals::dark());
-    ctx.all_styles_mut(|s| {
-        let v = &mut s.visuals;
-        v.panel_fill = BG;
-        v.window_fill = BG_ALT;
-        v.extreme_bg_color = Color32::from_rgb(0x0B, 0x0D, 0x12);
-        v.override_text_color = Some(TEXT);
-        v.selection.bg_fill = ACCENT.gamma_multiply(0.45);
-        v.hyperlink_color = ACCENT;
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x25, 0x2A, 0x3D);
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x30, 0x36, 0x50);
-        v.widgets.active.weak_bg_fill = ACCENT.gamma_multiply(0.6);
-        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        s.spacing.button_padding = egui::vec2(10.0, 5.0);
-    });
+static PAL: RwLock<Option<Pal>> = RwLock::new(None);
+static FONTS_KEY: RwLock<String> = RwLock::new(String::new());
+
+fn pal() -> Pal {
+    PAL.read()
+        .ok()
+        .and_then(|p| *p)
+        .unwrap_or_else(|| palette_of(&Theme::default()))
+}
+
+pub fn bg() -> Color32 {
+    pal().bg
+}
+pub fn bg_alt() -> Color32 {
+    pal().bg_alt
+}
+pub fn card() -> Color32 {
+    pal().card
+}
+pub fn border() -> Color32 {
+    pal().border
+}
+pub fn hover() -> Color32 {
+    pal().hover
+}
+pub fn selected() -> Color32 {
+    pal().selected
+}
+pub fn text() -> Color32 {
+    pal().text
+}
+pub fn text_dim() -> Color32 {
+    pal().text_dim
+}
+pub fn muted() -> Color32 {
+    pal().muted
+}
+pub fn accent() -> Color32 {
+    pal().accent
+}
+pub fn running() -> Color32 {
+    pal().running
+}
+pub fn waiting() -> Color32 {
+    pal().waiting
+}
+pub fn stopped() -> Color32 {
+    pal().stopped
+}
+pub fn failed() -> Color32 {
+    pal().failed
+}
+pub fn radius() -> f32 {
+    pal().radius_panel
+}
+pub fn border_width() -> f32 {
+    pal().border_width
+}
+pub fn sidebar_width() -> f32 {
+    pal().sidebar_width
+}
+pub fn editor_width() -> f32 {
+    pal().editor_width
+}
+pub fn sidebar_row() -> f32 {
+    pal().sidebar_row
+}
+pub fn heading() -> f32 {
+    pal().heading
 }
 
 /// "#RRGGBB" / "#RRGGBBAA" → color.
@@ -47,10 +114,195 @@ pub fn hex(s: Option<&str>) -> Option<Color32> {
     }
 }
 
-pub fn darken(c: Color32) -> Color32 {
-    Color32::from_rgb(
-        (c.r() as f32 * 0.45) as u8,
-        (c.g() as f32 * 0.45) as u8,
-        (c.b() as f32 * 0.45) as u8,
-    )
+pub fn to_hex(c: Color32) -> String {
+    let [r, g, b, a] = c.to_srgba_unmultiplied();
+    if a == 255 {
+        format!("#{r:02X}{g:02X}{b:02X}")
+    } else {
+        format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+    }
+}
+
+fn c(s: &str) -> Color32 {
+    hex(Some(s)).unwrap_or(Color32::MAGENTA)
+}
+
+/// Tint used for "this space's color" fills: darker on dark themes, lighter on light ones.
+pub fn darken(col: Color32) -> Color32 {
+    let k = if pal().dark { 0.45 } else { 0.0 };
+    if pal().dark {
+        Color32::from_rgb(
+            (col.r() as f32 * k) as u8,
+            (col.g() as f32 * k) as u8,
+            (col.b() as f32 * k) as u8,
+        )
+    } else {
+        let mix = |x: u8| (x as f32 + (255.0 - x as f32) * 0.65) as u8;
+        Color32::from_rgb(mix(col.r()), mix(col.g()), mix(col.b()))
+    }
+}
+
+fn with_opacity(col: Color32, o: f32) -> Color32 {
+    let [r, g, b, a] = col.to_srgba_unmultiplied();
+    Color32::from_rgba_unmultiplied(r, g, b, (a as f32 * o) as u8)
+}
+
+fn palette_of(t: &Theme) -> Pal {
+    let k = &t.colors;
+    let o = t.window.opacity.clamp(0.6, 1.0);
+    Pal {
+        bg: with_opacity(c(&k.bg), o),
+        bg_alt: with_opacity(c(&k.bg_alt), o),
+        card: with_opacity(c(&k.surface), o),
+        border: c(&k.border),
+        hover: c(&k.hover),
+        selected: c(&k.selected),
+        text: c(&k.text),
+        text_dim: c(&k.text_dim),
+        muted: c(&k.text_muted),
+        accent: c(&k.accent),
+        running: c(&k.running),
+        waiting: c(&k.waiting),
+        stopped: c(&k.stopped),
+        failed: c(&k.failed),
+        radius_panel: t.shape.radius_panel,
+        border_width: t.shape.border_width,
+        sidebar_width: t.layout.sidebar_width,
+        editor_width: t.layout.editor_width,
+        sidebar_row: t.layout.sidebar_row * t.layout.density.factor().max(0.85),
+        heading: t.font.ui.size * t.font.heading_scale,
+        dark: t.dark,
+    }
+}
+
+fn cr(r: f32) -> CornerRadius {
+    CornerRadius::same(r.clamp(0.0, 255.0) as u8)
+}
+
+/// Apply a theme to the whole UI. Cheap to call often; fonts reload only when they change.
+pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
+    let mut notes = Vec::new();
+    let p = palette_of(t);
+    if let Ok(mut w) = PAL.write() {
+        *w = Some(p);
+    }
+    let k = &t.colors;
+    ctx.set_visuals(if t.dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    });
+    let d = t.layout.density.factor();
+    let sp = t.layout.spacing * d;
+    ctx.all_styles_mut(|s| {
+        let v = &mut s.visuals;
+        v.dark_mode = t.dark;
+        v.panel_fill = p.bg;
+        v.window_fill = p.bg_alt;
+        v.faint_bg_color = p.card;
+        v.extreme_bg_color = c(&k.input);
+        v.override_text_color = Some(p.text);
+        v.selection.bg_fill = c(&k.selection);
+        v.selection.stroke.color = p.text;
+        v.hyperlink_color = p.accent;
+        v.window_stroke.color = p.border;
+        v.window_stroke.width = t.shape.border_width;
+        v.window_corner_radius = cr(t.shape.radius_window);
+        v.menu_corner_radius = cr(t.shape.radius_panel);
+        v.window_shadow = egui::Shadow {
+            offset: [
+                t.shape.shadow.offset[0] as i8,
+                t.shape.shadow.offset[1] as i8,
+            ],
+            blur: t.shape.shadow.blur.clamp(0.0, 255.0) as u8,
+            spread: 0,
+            color: c(&t.shape.shadow.color),
+        };
+        v.popup_shadow = v.window_shadow;
+        let (btn, btn_h) = (c(&k.button), c(&k.button_hover));
+        for (w, fill) in [
+            (&mut v.widgets.inactive, btn),
+            (&mut v.widgets.hovered, btn_h),
+            (&mut v.widgets.active, p.accent.gamma_multiply(0.6)),
+            (&mut v.widgets.open, btn_h),
+        ] {
+            w.weak_bg_fill = fill;
+            w.bg_fill = fill;
+            w.corner_radius = cr(t.shape.radius_button);
+            w.fg_stroke.color = p.text;
+        }
+        v.widgets.noninteractive.bg_stroke.color = p.border;
+        v.widgets.noninteractive.bg_stroke.width = t.shape.border_width;
+        v.widgets.noninteractive.fg_stroke.color = p.text_dim;
+        v.widgets.noninteractive.corner_radius = cr(t.shape.radius_panel);
+        v.widgets.hovered.bg_stroke.color = p.accent.gamma_multiply(0.6);
+        s.spacing.item_spacing = egui::vec2(sp, sp * 0.75);
+        s.spacing.button_padding = egui::vec2(10.0 * d, 5.0 * d);
+        s.spacing.interact_size.y = (22.0 * d).max(18.0);
+        let ui = t.font.ui.size;
+        let mono = t.font.mono.size;
+        s.text_styles = [
+            (TextStyle::Small, FontId::proportional((ui * 0.8).round())),
+            (TextStyle::Body, FontId::proportional(ui)),
+            (TextStyle::Button, FontId::proportional(ui)),
+            (
+                TextStyle::Heading,
+                FontId::proportional(ui * t.font.heading_scale),
+            ),
+            (TextStyle::Monospace, FontId::monospace(mono)),
+        ]
+        .into();
+    });
+    ctx.set_zoom_factor(t.window.zoom.clamp(0.5, 3.0));
+
+    // fonts (only when they change: rebuilding the atlas is expensive)
+    let key = format!(
+        "{:?}|{:?}|{:?}|{:?}",
+        t.font.ui.family, t.font.ui.file, t.font.mono.family, t.font.mono.file
+    );
+    let changed = FONTS_KEY.read().map(|k| *k != key).unwrap_or(true);
+    if changed {
+        let mut defs = FontDefinitions::default();
+        for (spec, family, label) in [
+            (&t.font.ui, FontFamily::Proportional, "ui"),
+            (&t.font.mono, FontFamily::Monospace, "mono"),
+        ] {
+            let path = spec
+                .file
+                .as_deref()
+                .map(|f| std::path::PathBuf::from(agentdeck_core::util::expand(f)))
+                .or_else(|| agentdeck_core::theme::find_font(&spec.family));
+            if let Some(path) = path {
+                match std::fs::read(&path) {
+                    Ok(bytes) => {
+                        let name = format!("theme-{label}");
+                        defs.font_data
+                            .insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
+                        defs.families.entry(family).or_default().insert(0, name);
+                    }
+                    Err(e) => notes.push(format!("font {}: {e}", path.display())),
+                }
+            } else if spec.family != "default" || spec.file.is_some() {
+                notes.push(format!(
+                    "font '{}' not found; using the built-in one",
+                    spec.family
+                ));
+            }
+        }
+        ctx.set_fonts(defs);
+        if let Ok(mut w) = FONTS_KEY.write() {
+            *w = key;
+        }
+    }
+    notes
+}
+
+/// Spacing factor for custom layouts.
+#[allow(dead_code)]
+pub fn density(t: &Theme) -> f32 {
+    match t.layout.density {
+        Density::Compact => 0.75,
+        Density::Comfortable => 1.0,
+        Density::Spacious => 1.3,
+    }
 }
