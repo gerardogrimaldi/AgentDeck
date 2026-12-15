@@ -4,11 +4,13 @@
 Group them into spaces, configure everything visually, theme every pixel, and let an AI
 configure it for you.
 
-> **Status: milestone 1 — core + CLI works** (no window yet). Spaces and panes live in
-> `Documents\AgentDeck\agentdeck.toml`, the `agentdeck` CLI edits them, and `agentdeck start`
-> opens them as colored Windows Terminal tabs, each run by a small supervisor (env, delay,
-> dependencies, pre-start, restart with backoff). The window app comes next.
-> See the [plan](docs/PLAN.md) for milestones.
+> **Status: milestone 2 — window v1 + CLI.** Spaces and panes live in
+> `Documents\AgentDeck\agentdeck.toml`. The **AgentDeck window** lists your spaces, shows which
+> panes are running (live), starts/stops them, toggles autostart, has a Ctrl+K command palette,
+> reloads by itself when the file changes, and handles app startup (autostart spaces, restore last
+> session, launch with Windows, what to do on close). Panes open as colored Windows Terminal tabs,
+> each run by a small supervisor (env, delay, dependencies, pre-start, restart with backoff).
+> Next: visual editors (milestone 3) and themes (milestone 4). See the [plan](docs/PLAN.md).
 
 ## Quick start
 
@@ -21,6 +23,9 @@ agentdeck pane add web api --command "npm run dev" --depends-on db --autostart -
 agentdeck pane add web ai  --agent claude --resume my-session
 agentdeck set web/api startup.max_restarts=10 color=#ff8800
 agentdeck start web                              # one WT window, one colored tab per pane
+agentdeck status                                 # what is running
+agentdeck stop web                               # stop it (supervisor first, then its programs)
+agentdeck-app                                    # the window
 ```
 
 Every command takes `--json`. Building: [docs/BUILDING.md](docs/BUILDING.md).

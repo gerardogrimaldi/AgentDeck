@@ -1,0 +1,149 @@
+//! Settings window: app startup and defaults.
+
+use crate::theme;
+use agentdeck_core::util::parse_duration;
+use agentdeck_core::*;
+use eframe::egui::{self, RichText};
+
+#[derive(Default)]
+pub struct SettingsWindow {
+    pub open: bool,
+    draft: Option<Settings>,
+    error: Option<String>,
+}
+
+pub enum Outcome {
+    None,
+    Save(Settings),
+}
+
+impl SettingsWindow {
+    pub fn open(&mut self, current: &Settings) {
+        self.open = true;
+        self.draft = Some(current.clone());
+        self.error = None;
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) -> Outcome {
+        let Some(d) = self.draft.as_mut() else {
+            return Outcome::None;
+        };
+        let mut outcome = Outcome::None;
+        let mut close = false;
+        let resp = egui::Modal::new(egui::Id::unique("agentdeck-settings")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.label(RichText::new("Settings").size(18.0).strong());
+            ui.add_space(8.0);
+
+            ui.label(RichText::new("STARTUP").small().color(theme::MUTED));
+            let st = &mut d.startup;
+            ui.checkbox(
+                &mut st.launch_with_windows,
+                "Launch AgentDeck when I log in to Windows",
+            );
+            ui.checkbox(&mut st.start_minimized, "Start minimized");
+            egui::Grid::new("startup-grid")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label("When AgentDeck opens");
+                    egui::ComboBox::from_id_salt("on-start")
+                        .selected_text(match st.on_app_start {
+                            OnAppStart::Nothing => "start nothing",
+                            OnAppStart::Autostart => "start autostart spaces",
+                            OnAppStart::Restore => "restore what was running",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut st.on_app_start,
+                                OnAppStart::Nothing,
+                                "start nothing",
+                            );
+                            ui.selectable_value(
+                                &mut st.on_app_start,
+                                OnAppStart::Autostart,
+                                "start autostart spaces",
+                            );
+                            ui.selectable_value(
+                                &mut st.on_app_start,
+                                OnAppStart::Restore,
+                                "restore what was running",
+                            );
+                        });
+                    ui.end_row();
+
+                    ui.label("When AgentDeck closes");
+                    egui::ComboBox::from_id_salt("on-close")
+                        .selected_text(match st.on_app_close {
+                            OnAppClose::KeepRunning => "keep everything running",
+                            OnAppClose::StopAll => "stop everything",
+                            OnAppClose::Ask => "ask",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut st.on_app_close, OnAppClose::Ask, "ask");
+                            ui.selectable_value(
+                                &mut st.on_app_close,
+                                OnAppClose::KeepRunning,
+                                "keep everything running",
+                            );
+                            ui.selectable_value(
+                                &mut st.on_app_close,
+                                OnAppClose::StopAll,
+                                "stop everything",
+                            );
+                        });
+                    ui.end_row();
+
+                    ui.label("Wait before starting");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut st.startup_delay)
+                            .desired_width(80.0)
+                            .hint_text("0s"),
+                    );
+                    ui.end_row();
+                });
+
+            ui.add_space(10.0);
+            ui.label(RichText::new("DEFAULTS").small().color(theme::MUTED));
+            egui::Grid::new("defaults-grid")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label("Shell for console panes");
+                    egui::ComboBox::from_id_salt("shell")
+                        .selected_text(d.default_shell.clone())
+                        .show_ui(ui, |ui| {
+                            for s in ["powershell", "pwsh", "cmd", "bash"] {
+                                ui.selectable_value(&mut d.default_shell, s.to_string(), s);
+                            }
+                        });
+                    ui.end_row();
+                });
+
+            if let Some(e) = &self.error {
+                ui.add_space(6.0);
+                ui.label(RichText::new(e).color(theme::FAILED));
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new("Save").strong()).clicked() {
+                    match parse_duration(&d.startup.startup_delay) {
+                        Ok(_) => {
+                            outcome = Outcome::Save(d.clone());
+                            close = true;
+                        }
+                        Err(e) => self.error = Some(e),
+                    }
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close || resp.should_close() {
+            self.open = false;
+            self.draft = None;
+        }
+        outcome
+    }
+}

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/agentdeck-core", "crates/agentdeck-cli"]
+members = ["crates/agentdeck-core", "crates/agentdeck-cli", "crates/agentdeck-app"]
 
 [workspace.package]
 version = "0.1.0"

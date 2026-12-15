@@ -1,0 +1,195 @@
+//! Ctrl+K command palette: fuzzy search over spaces, panes and actions.
+
+use crate::App;
+use agentdeck_core::live::PaneLive;
+use agentdeck_core::Config;
+use eframe::egui::{self, RichText};
+use std::collections::BTreeMap;
+
+#[derive(Clone)]
+pub enum Action {
+    Select(String),
+    Start(String, bool),
+    Stop(String),
+    OpenFolder,
+}
+
+impl Action {
+    pub fn run(&self, app: &mut App) {
+        match self {
+            Action::Select(s) => app.select(s),
+            Action::Start(t, auto) => app.start(t, *auto),
+            Action::Stop(t) => app.stop(t),
+            Action::OpenFolder => app.open_folder(),
+        }
+    }
+}
+
+pub struct Item {
+    pub label: String,
+    pub hint: String,
+    pub action: Action,
+}
+
+pub fn actions(cfg: &Config, running: &BTreeMap<String, PaneLive>) -> Vec<Item> {
+    let mut v = Vec::new();
+    for s in &cfg.spaces {
+        let name = s.display_name();
+        v.push(Item {
+            label: format!("Go to {name}"),
+            hint: s.id.clone(),
+            action: Action::Select(s.id.clone()),
+        });
+        v.push(Item {
+            label: format!("Start {name}"),
+            hint: "whole space".into(),
+            action: Action::Start(s.id.clone(), false),
+        });
+        v.push(Item {
+            label: format!("Start autostart panes of {name}"),
+            hint: s.id.clone(),
+            action: Action::Start(s.id.clone(), true),
+        });
+        if running.keys().any(|t| t.starts_with(&format!("{}/", s.id))) {
+            v.push(Item {
+                label: format!("Stop {name}"),
+                hint: "all its panes".into(),
+                action: Action::Stop(s.id.clone()),
+            });
+        }
+        for p in &s.panes {
+            let t = format!("{}/{}", s.id, p.id);
+            if running.contains_key(&t) {
+                v.push(Item {
+                    label: format!("Stop {name} › {}", p.display_name()),
+                    hint: t.clone(),
+                    action: Action::Stop(t),
+                });
+            } else {
+                v.push(Item {
+                    label: format!("Start {name} › {}", p.display_name()),
+                    hint: t.clone(),
+                    action: Action::Start(t, false),
+                });
+            }
+        }
+    }
+    v.push(Item {
+        label: "Open config folder".into(),
+        hint: "Documents\\AgentDeck".into(),
+        action: Action::OpenFolder,
+    });
+    v
+}
+
+/// Every character of `needle` appears in order in `hay` (both lowercase).
+pub fn fuzzy(needle: &str, hay: &str) -> bool {
+    let mut it = hay.chars();
+    needle
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .all(|c| it.any(|h| h == c))
+}
+
+#[derive(Default)]
+pub struct Palette {
+    open: bool,
+    query: String,
+    cursor: usize,
+    focus: bool,
+}
+
+impl Palette {
+    pub fn open(&mut self) {
+        self.open = true;
+        self.query.clear();
+        self.cursor = 0;
+        self.focus = true;
+    }
+    pub fn toggle(&mut self) {
+        if self.open {
+            self.open = false;
+        } else {
+            self.open();
+        }
+    }
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Draw; returns the chosen action.
+    pub fn show(&mut self, ctx: &egui::Context, items: &[Item]) -> Option<Action> {
+        let q = self.query.to_lowercase();
+        let hits: Vec<&Item> = items
+            .iter()
+            .filter(|i| {
+                q.is_empty() || fuzzy(&q, &format!("{} {}", i.label, i.hint).to_lowercase())
+            })
+            .take(12)
+            .collect();
+        if self.cursor >= hits.len().max(1) {
+            self.cursor = hits.len().saturating_sub(1);
+        }
+        let mut chosen = None;
+        let (down, up, enter, esc) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowDown),
+                i.key_pressed(egui::Key::ArrowUp),
+                i.key_pressed(egui::Key::Enter),
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+        if down && self.cursor + 1 < hits.len() {
+            self.cursor += 1;
+        }
+        if up && self.cursor > 0 {
+            self.cursor -= 1;
+        }
+        let resp = egui::Modal::new(egui::Id::unique("agentdeck-palette")).show(ctx, |ui| {
+            ui.set_width(520.0);
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .hint_text("Type a space, pane or action…")
+                    .desired_width(f32::INFINITY),
+            );
+            if self.focus {
+                edit.request_focus();
+                self.focus = false;
+            }
+            ui.add_space(6.0);
+            for (i, item) in hits.iter().enumerate() {
+                let sel = i == self.cursor;
+                let r = ui.add(
+                    egui::Button::selectable(sel, RichText::new(&item.label))
+                        .right_text(RichText::new(&item.hint).small().color(crate::theme::MUTED))
+                        .min_size(egui::vec2(ui.available_width(), 26.0)),
+                );
+                if r.clicked() {
+                    chosen = Some(item.action.clone());
+                }
+            }
+            if hits.is_empty() {
+                ui.label(RichText::new("No matches").color(crate::theme::MUTED));
+            }
+        });
+        if enter {
+            if let Some(i) = hits.get(self.cursor) {
+                chosen = Some(i.action.clone());
+            }
+        }
+        if chosen.is_some() || esc || resp.should_close() {
+            self.open = false;
+        }
+        chosen
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn fuzzy_match() {
+        assert!(super::fuzzy("nyb", "start nybblestuff"));
+        assert!(super::fuzzy("st api", "start web › api"));
+        assert!(!super::fuzzy("zz", "start web"));
+    }
+}

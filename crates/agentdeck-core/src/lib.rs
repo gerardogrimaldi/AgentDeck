@@ -2,9 +2,11 @@
 //! launching panes, the per-pane supervisor, import of old launchers.
 //! No UI here; the CLI, the MCP server and the window all use this crate.
 
+pub mod autostart;
 pub mod edit;
 pub mod import;
 pub mod launch;
+pub mod live;
 pub mod model;
 pub mod schema;
 pub mod secrets;

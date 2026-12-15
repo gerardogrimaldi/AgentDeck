@@ -222,6 +222,74 @@ pub fn wt_args(window: &str, specs: &[LaunchSpec], exe: &Path) -> Vec<String> {
     a
 }
 
+/// One Windows Terminal window to open: a space and its tabs.
+#[derive(Debug, Clone, Serialize)]
+pub struct WindowPlan {
+    pub space: String,
+    pub panes: Vec<String>,
+    pub wt_args: Vec<String>,
+    #[serde(skip)]
+    pub specs: Vec<LaunchSpec>,
+}
+
+/// Plan (and unless `dry_run`, open) a target in Windows Terminal: one window per space,
+/// dependencies first. Panes listed in `skip` (already running) are left out.
+/// `exe` is the `agentdeck` CLI that runs `exec-pane` inside each tab.
+pub fn start(
+    cfg: &Config,
+    target: &Target,
+    autostart_only: bool,
+    with_deps: bool,
+    skip: &HashSet<String>,
+    exe: &Path,
+    dry_run: bool,
+) -> Result<Vec<WindowPlan>> {
+    let order = plan_start(cfg, target, autostart_only, with_deps)?;
+    let mut windows: Vec<WindowPlan> = Vec::new();
+    for (s, p) in order {
+        let spec = resolve(cfg, &s, &p)?;
+        if skip.contains(&spec.target) {
+            continue;
+        }
+        match windows.iter_mut().find(|w| w.space == s) {
+            Some(w) => w.specs.push(spec),
+            None => windows.push(WindowPlan {
+                space: s,
+                panes: vec![],
+                wt_args: vec![],
+                specs: vec![spec],
+            }),
+        }
+    }
+    for w in &mut windows {
+        w.panes = w.specs.iter().map(|s| s.target.clone()).collect();
+        w.wt_args = wt_args(&format!("agentdeck-{}", w.space), &w.specs, exe);
+        if !dry_run {
+            std::process::Command::new("wt")
+                .args(&w.wt_args)
+                .spawn()
+                .context("starting Windows Terminal (wt.exe)")?;
+        }
+    }
+    Ok(windows)
+}
+
+/// The `agentdeck` CLI: next to the current program, else on PATH.
+pub fn cli_exe() -> Option<PathBuf> {
+    if let Ok(me) = std::env::current_exe() {
+        if me.file_stem().and_then(|s| s.to_str()) == Some("agentdeck") {
+            return Some(me);
+        }
+        if let Some(dir) = me.parent() {
+            let c = dir.join("agentdeck.exe");
+            if c.is_file() {
+                return Some(c);
+            }
+        }
+    }
+    which("agentdeck", Path::new("."))
+}
+
 /// Find a program on PATH the way cmd does (PATHEXT), so `npm` finds `npm.cmd`.
 pub fn which(program: &str, cwd: &Path) -> Option<PathBuf> {
     let p = Path::new(program);

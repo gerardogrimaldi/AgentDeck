@@ -20,4 +20,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: agentdeck-windows
-          path: target/release/agentdeck.exe
+          path: |
+            target/release/agentdeck.exe
+            target/release/agentdeck-app.exe

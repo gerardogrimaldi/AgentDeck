@@ -118,6 +118,21 @@ impl Home {
         Ok(())
     }
 
+    /// Panes that were running, saved by the app for `on_app_start = "restore"`.
+    pub fn save_running(&self, targets: &[String]) -> Result<()> {
+        let p = self.dir.join("state.json");
+        let text = serde_json::to_string_pretty(&serde_json::json!({ "running": targets }))?;
+        write_if_changed(&p, &text)
+    }
+
+    pub fn load_running(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("state.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| serde_json::from_value(v["running"].clone()).ok())
+            .unwrap_or_default()
+    }
+
     fn backup(&self, path: &Path) -> Result<()> {
         let dir = self.backups_dir();
         fs::create_dir_all(&dir)?;

@@ -164,7 +164,7 @@ Each one ends usable.
 1. ✅ **Core + CLI** — model, config in Documents, validation, atomic save, JSON schema,
    launch a pane in Windows Terminal (colored tab, title, cwd, env). `agentdeck import`
    for `.bat`/`.ps1`. → already replaces the `.bat` files.
-2. **Window v1** — sidebar of spaces, pane cards, start/stop/status, open in Windows
+2. ✅ **Window v1** — sidebar of spaces, pane cards, start/stop/status, open in Windows
    Terminal, command palette, live reload. Startup engine: autostart, order, delays,
    depends_on, ready checks, restart/backoff, launch with Windows.
 3. **Visual editors** — space/pane editors, profiles, drag reorder.

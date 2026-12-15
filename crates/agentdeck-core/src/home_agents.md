@@ -16,6 +16,7 @@ restart on crash", you do it here.
 | `schema/config.schema.json` | JSON Schema of `agentdeck.toml` (generated, always current) |
 | `backups/` | previous versions, one per save, last 20 kept |
 | `agentdeck.toml.error` | present only when the file failed to load: why |
+| `state.json` | what was running (used by on_app_start = "restore") |
 | `themes/` | themes (window app, later) |
 
 ## Prefer the CLI
@@ -32,7 +33,9 @@ agentdeck set <space>[/<pane>] key.path=value …     e.g. startup.restart=on-fa
 agentdeck set settings startup.on_app_start=restore
 agentdeck profile set <name> KEY=value …
 agentdeck rm <space>[/<pane>] --yes
-agentdeck start <space>[/<pane>] [--dry-run]
+agentdeck start <space>[/<pane>] [--dry-run]   skips panes already running
+agentdeck stop <space>[/<pane>] | --all
+agentdeck status [--json]                    running / waiting / stopped per pane
 agentdeck resolve <space>/<pane> --json      what would run (secrets hidden)
 ```
 

@@ -3,7 +3,7 @@
 
 use agentdeck_core::edit::{apply_to_target, parse_op, Op};
 use agentdeck_core::import::import_file;
-use agentdeck_core::launch::{plan_start, resolve, wt_args, LaunchSpec};
+use agentdeck_core::launch::resolve;
 use agentdeck_core::supervise::Supervisor;
 use agentdeck_core::util::split_command;
 use agentdeck_core::*;
@@ -74,6 +74,14 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Stop a running pane, a whole space, or everything (--all).
+    Stop {
+        target: Option<Target>,
+        #[arg(long)]
+        all: bool,
+    },
+    /// What is running now (started by AgentDeck).
+    Status,
     /// Show what a pane would run (secrets hidden).
     Resolve { target: Target },
     /// Import old .bat/.cmd/.ps1 launchers. Prints the result; writes only with --write.
@@ -471,57 +479,101 @@ fn run(cli: Cli) -> Result<ExitCode> {
             dry_run,
         } => {
             let cfg = home.load()?;
-            let order = plan_start(&cfg, &target, autostart_only, !no_deps)?;
-            if order.is_empty() {
-                ok(json, format!("nothing to start in {target}"));
-                return Ok(ExitCode::SUCCESS);
-            }
-            let specs: Vec<LaunchSpec> = order
-                .iter()
-                .map(|(s, p)| resolve(&cfg, s, p))
-                .collect::<Result<_>>()?;
             let exe = std::env::current_exe()?;
-            // one Windows Terminal window per space
-            let mut windows: Vec<(String, Vec<LaunchSpec>)> = Vec::new();
-            for s in specs {
-                let space = s.target.split('/').next().unwrap_or_default().to_string();
-                match windows.iter_mut().find(|(w, _)| *w == space) {
-                    Some((_, v)) => v.push(s),
-                    None => windows.push((space, vec![s])),
-                }
-            }
-            let mut report = Vec::new();
-            for (space, specs) in &windows {
-                let args = wt_args(&format!("agentdeck-{space}"), specs, &exe);
-                if !dry_run {
-                    std::process::Command::new("wt")
-                        .args(&args)
-                        .spawn()
-                        .context("starting Windows Terminal (wt.exe)")?;
-                }
-                report.push(json!({ "space": space, "panes": specs.iter().map(|s| &s.target).collect::<Vec<_>>(), "wt_args": args }));
+            let running = live::Live::new()?.running_targets();
+            let windows = launch::start(
+                &cfg,
+                &target,
+                autostart_only,
+                !no_deps,
+                &running,
+                &exe,
+                dry_run,
+            )?;
+            let skipped: Vec<&String> = running
+                .iter()
+                .filter(|t| t.starts_with(&format!("{}/", target.space)))
+                .collect();
+            if windows.is_empty() {
+                ok(
+                    json,
+                    format!(
+                        "nothing to start in {target} (already running: {})",
+                        skipped.len()
+                    ),
+                );
+                return Ok(ExitCode::SUCCESS);
             }
             out(
                 json,
-                json!({ "ok": true, "dry_run": dry_run, "windows": report }),
+                json!({ "ok": true, "dry_run": dry_run, "windows": windows, "already_running": skipped }),
                 || {
-                    windows
+                    let mut lines: Vec<String> = windows
                         .iter()
-                        .map(|(sp, specs)| {
-                            let list = specs
+                        .map(|w| {
+                            let list = w
+                                .specs
                                 .iter()
                                 .map(|s| format!("  {}  →  {}", s.target, s.argv.join(" ")))
                                 .collect::<Vec<_>>()
                                 .join("\n");
                             format!(
-                                "{}{sp}:\n{list}",
-                                if dry_run { "[dry run] " } else { "started " }
+                                "{}{}:\n{list}",
+                                if dry_run { "[dry run] " } else { "started " },
+                                w.space
                             )
                         })
-                        .collect::<Vec<_>>()
-                        .join("\n")
+                        .collect();
+                    if !skipped.is_empty() {
+                        lines.push(format!(
+                            "already running (skipped): {}",
+                            skipped
+                                .iter()
+                                .map(|s| s.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
+                    }
+                    lines.join("\n")
                 },
             );
+        }
+        Cmd::Stop { target, all } => {
+            let mut l = live::Live::new()?;
+            let n = match (&target, all) {
+                (_, true) => l.stop_space(None),
+                (Some(t), _) if t.pane.is_some() => l.stop(&t.to_string()),
+                (Some(t), _) => l.stop_space(Some(&t.space)),
+                (None, false) => bail!("give a <space>[/<pane>] or --all"),
+            };
+            ok(json, format!("stopped {n} process(es)"));
+        }
+        Cmd::Status => {
+            let cfg = home.load()?;
+            let live = live::Live::new()?.scan();
+            let rows: Vec<_> = cfg
+                .spaces
+                .iter()
+                .flat_map(|s| s.panes.iter().map(move |p| format!("{}/{}", s.id, p.id)))
+                .map(|t| {
+                    let l = live.get(&t);
+                    json!({ "target": t, "state": l.map(|l| l.state), "supervisor_pid": l.map(|l| l.supervisor_pid), "child_pids": l.map(|l| l.child_pids.clone()) })
+                })
+                .collect();
+            out(json, json!(rows), || {
+                rows.iter()
+                    .map(|r| {
+                        let st = r["state"].as_str().unwrap_or("stopped");
+                        let dot = match st {
+                            "running" => "●",
+                            "waiting" => "◐",
+                            _ => "○",
+                        };
+                        format!("{dot} {:<40} {st}", r["target"].as_str().unwrap_or(""))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
         }
         Cmd::Resolve { target } => {
             let cfg = home.load()?;

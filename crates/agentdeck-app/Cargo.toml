@@ -1,0 +1,11 @@
+[package]
+name = "agentdeck-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+agentdeck-core = { version = "0.1.0", path = "../agentdeck-core" }
+anyhow = "1.0.105"
+eframe = "0.38.1"

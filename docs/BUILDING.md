@@ -19,7 +19,8 @@
    cargo build
    cargo test
    cargo clippy --all-targets
-   cargo install --path crates/agentdeck-cli     # puts agentdeck.exe in ~/.cargo/bin
+   cargo install --path crates/agentdeck-cli     # agentdeck.exe (CLI) in ~/.cargo/bin
+   cargo install --path crates/agentdeck-app     # agentdeck-app.exe (window), same folder
    ```
 
 The MSVC toolchain (`x86_64-pc-windows-msvc`) works too if you have the Visual Studio
@@ -41,6 +42,7 @@ agentdeck start demo
 
 ```
 crates/agentdeck-core   model, validation, storage, launch, supervisor, import, secrets
-crates/agentdeck-cli    the `agentdeck` binary
+crates/agentdeck-cli    the `agentdeck` binary (CLI + the exec-pane supervisor)
+crates/agentdeck-app    the window (egui): `agentdeck-app`
 docs/                   design and reference
 ```

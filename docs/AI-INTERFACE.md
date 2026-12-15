@@ -1,8 +1,9 @@
 # AI interface
 
 > Status: **CLI implemented** (milestone 1): `init path get validate schema space pane profile set
-> autostart rm start resolve import`. Still to come: `status`, `output`, `discover`, `theme`,
-> `mcp` (milestones 2–7). The generic `set <target> key.path=value` works on any field,
+> autostart rm start stop status resolve import`. Still to come: `output`, `discover`, `theme`,
+> `mcp` (milestones 3–7). The window reloads within a second when the CLI (or anyone) changes
+> the file. The generic `set <target> key.path=value` works on any field,
 > `+=` appends to a list, `-key` removes a field; target `settings` edits app settings.
 
 AgentDeck is meant to be configured by people **and** by AI agents. Everything the UI can
