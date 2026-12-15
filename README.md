@@ -4,7 +4,7 @@
 Group them into spaces, configure everything visually, theme every pixel, and let an AI
 configure it for you.
 
-> **Status: milestone 6 — MCP server for AI agents, terminals inside the window, visual editors, themes + CLI.** Spaces and panes live in
+> **Status: milestone 7 — discovery of your sessions, MCP server for AI agents, terminals inside the window, visual editors, themes + CLI.** Spaces and panes live in
 > `Documents\AgentDeck\agentdeck.toml`. The **AgentDeck window** lists your spaces, shows which
 > panes are running (live), starts/stops them, **creates and edits spaces, panes and profiles in
 > forms** (command or agent, folder picker, env, secrets, colors, every startup option, reorder,
@@ -20,7 +20,9 @@ configure it for you.
 > matches". Panes can still open in Windows Terminal instead (`open_in`). **AI**: `agentdeck mcp` is an
 > MCP server (`claude mcp add agentdeck -- agentdeck mcp`) with tools to read and change spaces,
 > panes, startup, profiles and themes, start/stop, read a pane's output and open an editor for you.
-> Next: discovery of existing agent sessions (milestone 7). See the [plan](docs/PLAN.md).
+> **Discover** finds your Claude Code sessions (every `~/.claude*` account), Codex sessions and
+> Ollama models and adds them as panes in one click (`agentdeck discover`, MCP `discover_sessions`).
+> Next: polish — tray icon, global hotkey, installer (milestone 8). See the [plan](docs/PLAN.md).
 
 ## Quick start
 

@@ -171,6 +171,14 @@ pub struct ValidateArg {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct AddFoundArg {
+    /// Session id (Claude/Codex) or model name (Ollama) from discover_sessions.
+    pub id: String,
+    /// Space to add it to.
+    pub space: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct ShowArg {
     /// "space", "space/pane", "space/new", "new", "profiles" or "theme".
     pub target: String,
@@ -655,6 +663,39 @@ impl AgentDeckMcp {
             }
         }
         ok(json!({ "ok": true, "theme": name }))
+    }
+
+    #[tool(
+        description = "Claude Code and Codex sessions on this PC (newest first, with their folder and which panes already use them) and local Ollama models."
+    )]
+    async fn discover_sessions(&self) -> Out {
+        match self.load() {
+            Ok(c) => ok(serde_json::to_value(discover::discover(&c)).unwrap_or_default()),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Add a discovered session (or Ollama model) as a pane of a space: resumes it in its folder, with the right Claude config profile."
+    )]
+    async fn add_discovered(&self, Parameters(a): Parameters<AddFoundArg>) -> Out {
+        let mut cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        let Some(f) = discover::discover(&cfg).into_iter().find(|f| f.id == a.id) else {
+            return fail(format!("'{}' was not found (run discover_sessions)", a.id));
+        };
+        let id = match discover::add_to_space(&mut cfg, &f, &a.space) {
+            Ok(i) => i,
+            Err(e) => return fail(e),
+        };
+        match self.save(&cfg) {
+            Ok(()) => {
+                ok(json!({ "ok": true, "pane": format!("{}/{id}", a.space), "title": f.title }))
+            }
+            Err(e) => fail(e),
+        }
     }
 
     #[tool(

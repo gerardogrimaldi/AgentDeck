@@ -13,6 +13,7 @@ pub enum Editor {
     Pane(Box<PaneDraft>),
     Profiles(ProfilesDraft),
     Theme(Box<crate::theme_editor::ThemeDraft>),
+    Discover(Box<crate::discover_panel::DiscoverDraft>),
 }
 
 /// What the editor wants the app to do this frame.
@@ -23,6 +24,8 @@ pub enum Outcome {
     Save(Config, String),
     /// Write this theme file and switch to it.
     SaveTheme(Box<agentdeck_core::theme::Theme>),
+    /// Save this config and keep the panel open (adding several items).
+    SaveKeepOpen(Config, String),
 }
 
 /// Width of text fields in the editor (keeps the side panel from growing).
@@ -1291,6 +1294,7 @@ impl Editor {
             Editor::Pane(d) => d.set_problems(p),
             Editor::Profiles(d) => d.set_problems(p),
             Editor::Theme(d) => d.set_problems(p),
+            Editor::Discover(d) => d.set_problems(p),
         }
     }
 }

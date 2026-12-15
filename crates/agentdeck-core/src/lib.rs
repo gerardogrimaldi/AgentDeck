@@ -3,6 +3,7 @@
 //! No UI here; the CLI, the MCP server and the window all use this crate.
 
 pub mod autostart;
+pub mod discover;
 pub mod edit;
 pub mod import;
 pub mod launch;

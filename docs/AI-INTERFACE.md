@@ -1,7 +1,7 @@
 # AI interface
 
 > Status: **CLI and MCP server implemented** (milestones 1–6): `init path get validate schema space pane profile set
-> autostart rm start stop status resolve import`. Plus `theme list|use|new|set|show`. Plus `mcp` (below). Still to come: `discover` (milestone 7). The window reloads within a second when the CLI (or anyone) changes
+> autostart rm start stop status resolve import`. Plus `theme list|use|new|set|show`. Plus `mcp` (below). Plus `discover [--add N --space S]`. The window reloads within a second when the CLI (or anyone) changes
 > the file. `agentdeck-app --edit <space>[/<pane>|/new] | new | profiles` opens the window with
 > that editor showing, so an agent can hand the person a form instead of editing for them.
 > Panes with `open_in = "embedded"` run inside the window: `agentdeck start`/`stop` ask the open
@@ -84,6 +84,8 @@ args = ["mcp"]
 | `read_pane_output` | last N lines of a pane open in the window |
 | `show_editor` | open an editor in the window so the person can review/fill it in |
 | `list_themes` / `use_theme` / `set_theme_tokens` | look (built-ins are copied to `<name>-custom` before changing) |
+| `discover_sessions` | Claude Code / Codex sessions and Ollama models on this PC, newest first, with folder and panes using them |
+| `add_discovered` | add one as a pane of a space (resumes in its folder, with the right Claude account profile) |
 | `validate` | check a whole config (TOML) without saving |
 
 Safety rules built into the server:

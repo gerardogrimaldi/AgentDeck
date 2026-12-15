@@ -13,6 +13,7 @@ pub enum Action {
     Stop(String),
     OpenFolder,
     NewSpace,
+    Discover,
 }
 
 impl Action {
@@ -23,6 +24,7 @@ impl Action {
             Action::Stop(t) => app.stop(t),
             Action::OpenFolder => app.open_folder(),
             Action::NewSpace => app.new_space(),
+            Action::Discover => app.open_discover(),
         }
     }
 }
@@ -76,6 +78,11 @@ pub fn actions(cfg: &Config, running: &BTreeMap<String, PaneLive>) -> Vec<Item> 
             }
         }
     }
+    v.push(Item {
+        label: "Discover sessions and models".into(),
+        hint: "Claude, Codex, Ollama".into(),
+        action: Action::Discover,
+    });
     v.push(Item {
         label: "New space".into(),
         hint: "create".into(),

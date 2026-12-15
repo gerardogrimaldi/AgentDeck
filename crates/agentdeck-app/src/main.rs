@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod discover_panel;
 mod editor;
 mod palette;
 mod settings;
@@ -391,6 +392,7 @@ impl App {
         match t {
             "new" => self.new_space(),
             "theme" => self.open_theme_editor(),
+            "discover" => self.open_discover(),
             "profiles" => {
                 self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
                     &self.cfg,
@@ -415,6 +417,12 @@ impl App {
                 }
             }
         }
+    }
+
+    pub fn open_discover(&mut self) {
+        self.editor = Some(editor::Editor::Discover(Box::new(
+            discover_panel::DiscoverDraft::new(&self.cfg, self.selected.as_deref()),
+        )));
     }
 
     pub fn open_theme_editor(&mut self) {
@@ -797,6 +805,13 @@ impl App {
                 .clicked()
             {
                 self.open_theme_editor();
+            }
+            if ui
+                .small_button("🔎 Discover")
+                .on_hover_text("Claude/Codex sessions and Ollama models on this PC")
+                .clicked()
+            {
+                self.open_discover();
             }
             if ui
                 .small_button("Profiles")
@@ -1278,10 +1293,16 @@ impl App {
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            // only panes of this config (other AgentDeck configs may run on the PC too)
             let running = self
                 .running
                 .values()
                 .filter(|l| l.state == State::Running)
+                .filter(|l| {
+                    l.target
+                        .split_once('/')
+                        .is_some_and(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)).is_some())
+                })
                 .count();
             ui.label(
                 RichText::new(format!("● {running} running")).color(if running > 0 {
@@ -1398,6 +1419,7 @@ impl eframe::App for App {
                                     editor::Editor::Pane(d) => d.ui(ui, &cfg),
                                     editor::Editor::Profiles(d) => d.ui(ui, &cfg),
                                     editor::Editor::Theme(d) => d.ui(ui),
+                                    editor::Editor::Discover(d) => d.ui(ui, &cfg),
                                 };
                             }
                         });
@@ -1411,6 +1433,14 @@ impl eframe::App for App {
                         self.load_theme(); // drop the preview
                     }
                 }
+                editor::Outcome::SaveKeepOpen(c, msg) => match self.save_config(c) {
+                    Ok(()) => self.note(msg, false),
+                    Err(problems) => {
+                        if let Some(ed) = &mut self.editor {
+                            ed.set_problems(problems);
+                        }
+                    }
+                },
                 editor::Outcome::SaveTheme(t) => {
                     if let Some(h) = self.home.clone() {
                         match agentdeck_core::theme::save(&h.dir, &t) {

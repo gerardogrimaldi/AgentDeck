@@ -99,6 +99,14 @@ enum Cmd {
         #[arg(long)]
         write: bool,
     },
+    /// Agent sessions and local models found on this PC (Claude Code, Codex, Ollama).
+    /// With --add N --space S: add result number N (or a session id) as a pane of space S.
+    Discover {
+        #[arg(long)]
+        add: Option<String>,
+        #[arg(long)]
+        space: Option<String>,
+    },
     /// Run the MCP server on stdio (for Claude Code, Codex, Hermes…): `claude mcp add agentdeck -- agentdeck mcp`.
     Mcp,
     /// Internal: the supervisor that runs inside each terminal tab.
@@ -734,6 +742,56 @@ fn run(cli: Cli) -> Result<ExitCode> {
             );
         }
         Cmd::ExecPane { target } => return exec_pane(&home, &target),
+        Cmd::Discover { add, space } => {
+            let mut cfg = home.load()?;
+            let found = discover::discover(&cfg);
+            if let Some(which) = add {
+                let space = space.context("--add needs --space <space>")?;
+                let f = which
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| found.get(n.wrapping_sub(1)))
+                    .or_else(|| found.iter().find(|f| f.id == which))
+                    .with_context(|| format!("nothing found as '{which}'"))?
+                    .clone();
+                let id = discover::add_to_space(&mut cfg, &f, &space)?;
+                home.save(&cfg)?;
+                ok(json, format!("added {space}/{id} ({})", f.title));
+                return Ok(ExitCode::SUCCESS);
+            }
+            out(json, serde_json::to_value(&found)?, || {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                found
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| {
+                        let age = if f.modified == 0 {
+                            String::new()
+                        } else {
+                            ago(now.saturating_sub(f.modified))
+                        };
+                        let used = if f.used_by.is_empty() {
+                            String::new()
+                        } else {
+                            format!("  [in {}]", f.used_by.join(", "))
+                        };
+                        format!(
+                            "{:>3}. {:<7} {:<45} {:<8} {}{used}",
+                            i + 1,
+                            format!("{:?}", f.source).to_lowercase(),
+                            f.title.chars().take(45).collect::<String>(),
+                            age,
+                            f.cwd.as_deref().unwrap_or("")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    + "\n\nAdd one: agentdeck discover --add <number> --space <space>"
+            });
+        }
         Cmd::Mcp => {
             home.ensure()?;
             mcp::run(home)?;
@@ -927,4 +985,13 @@ fn theme_cmd(home: &Home, cmd: ThemeCmd, json: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn ago(secs: u64) -> String {
+    match secs {
+        0..=119 => "now".into(),
+        120..=7199 => format!("{}m ago", secs / 60),
+        7200..=172_799 => format!("{}h ago", secs / 3600),
+        _ => format!("{}d ago", secs / 86_400),
+    }
 }

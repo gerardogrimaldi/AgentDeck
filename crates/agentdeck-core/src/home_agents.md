@@ -39,6 +39,8 @@ agentdeck start <space>[/<pane>] [--dry-run]   skips panes already running
 agentdeck stop <space>[/<pane>] [--force] | --all   (inside the window: Ctrl+C first)
 agentdeck status [--json]                    running / waiting / stopped per pane
 agentdeck resolve <space>/<pane> --json      what would run (secrets hidden)
+agentdeck discover [--json]                  Claude/Codex sessions + Ollama models on this PC
+agentdeck discover --add <n|id> --space <s>  add one as a pane
 agentdeck theme list | use <name> | new <name> --from <name> | show
 agentdeck theme set colors.accent=#FF7A1A shape.radius_panel=12   (the theme in use; not built-ins)
 ```
@@ -49,7 +51,8 @@ Editing `agentdeck.toml` by hand is fine too; run `agentdeck validate` afterward
 
 AI agents can also use the MCP server: `claude mcp add agentdeck -- agentdeck mcp`.
 Tools: get_config, list_spaces, upsert_space, upsert_pane, set, set_startup, set_profile,
-delete (confirm: true), start, stop, status, read_pane_output, show_editor, themes, validate.
+delete (confirm: true), start, stop, status, read_pane_output, show_editor, themes, validate,
+discover_sessions, add_discovered.
 
 ## Rules
 

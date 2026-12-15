@@ -171,7 +171,7 @@ Each one ends usable.
 4. ✅ **Theming** — tokens, theme files, theme editor with live preview, built-in themes.
 5. ✅ **Embedded terminals** — ConPTY + alacritty_terminal in egui, tabs and splits.
 6. ✅ **AI** — AGENTS.md generation, MCP server, output reading.
-7. **Discovery + live status** — Claude/Codex/Ollama sessions, running detection.
+7. ✅ **Discovery + live status** — Claude/Codex/Ollama sessions, running detection.
 8. **Polish** — tray icon, global hotkey, restore on start, installer/portable zip.
 
 ## 9. Risks
