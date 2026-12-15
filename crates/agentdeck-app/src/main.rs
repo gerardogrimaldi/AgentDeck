@@ -871,33 +871,38 @@ impl App {
                     }
                     let p = ui.painter();
                     p.circle_filled(rect.left_center() + Vec2::new(14.0, 0.0), 5.0, color);
-                    p.text(
-                        rect.left_center() + Vec2::new(28.0, 0.0),
-                        egui::Align2::LEFT_CENTER,
-                        s.display_name(),
-                        egui::FontId::proportional(14.0),
-                        theme::text(),
-                    );
                     let badge = if live > 0 {
                         format!("{live}/{}", s.panes.len())
                     } else {
                         s.panes.len().to_string()
                     };
-                    p.text(
-                        rect.right_center() - Vec2::new(10.0, 0.0),
-                        egui::Align2::RIGHT_CENTER,
+                    let badge_g = p.layout_no_wrap(
                         badge,
                         egui::FontId::proportional(12.0),
-                        if live > 0 {
-                            theme::running()
-                        } else {
-                            theme::muted()
-                        },
+                        if live > 0 { theme::running() } else { theme::muted() },
                     );
+                    // the name gets what's left between the dot and the counter, cut with "…"
+                    let max_w = (rect.width() - 28.0 - badge_g.size().x - 20.0).max(20.0);
+                    let mut job = egui::text::LayoutJob::simple_singleline(
+                        s.display_name().to_string(),
+                        egui::FontId::proportional(14.0),
+                        theme::text(),
+                    );
+                    job.wrap = egui::text::TextWrapping {
+                        max_width: max_w,
+                        max_rows: 1,
+                        break_anywhere: true,
+                        overflow_character: Some('…'),
+                    };
+                    let name_g = ui.ctx().fonts_mut(|f| f.layout_job(job));
+                    let name_pos = rect.left_center() + Vec2::new(28.0, -name_g.size().y / 2.0);
+                    p.galley(name_pos, name_g, theme::text());
+                    let badge_pos = rect.right_center() - Vec2::new(10.0 + badge_g.size().x, badge_g.size().y / 2.0);
+                    p.galley(badge_pos, badge_g, theme::muted());
                     if resp.clicked() {
                         clicked = Some(s.id.clone());
                     }
-                    resp.on_hover_text(s.folder.clone().unwrap_or_default()).context_menu(|ui| {
+                    resp.on_hover_text(format!("{}\n{}", s.display_name(), s.folder.clone().unwrap_or_default())).context_menu(|ui| {
                         if ui.button("✎ Edit space").clicked() {
                             menu = Some((s.id.clone(), 0));
                         }
