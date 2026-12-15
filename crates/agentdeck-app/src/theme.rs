@@ -231,9 +231,20 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
         v.widgets.noninteractive.fg_stroke.color = p.text_dim;
         v.widgets.noninteractive.corner_radius = cr(t.shape.radius_panel);
         v.widgets.hovered.bg_stroke.color = p.accent.gamma_multiply(0.6);
-        s.spacing.item_spacing = egui::vec2(sp, sp * 0.75);
-        s.spacing.button_padding = egui::vec2(10.0 * d, 5.0 * d);
-        s.spacing.interact_size.y = (22.0 * d).max(18.0);
+        s.spacing.item_spacing = egui::vec2(sp, sp);
+        s.spacing.button_padding = egui::vec2(12.0 * d, 6.0 * d);
+        s.spacing.interact_size.y = (26.0 * d).max(20.0);
+        // roomier menus and popups
+        s.spacing.menu_margin = egui::Margin::same((8.0 * d) as i8);
+        s.spacing.menu_spacing = 4.0 * d;
+        s.spacing.window_margin = egui::Margin::same((20.0 * d) as i8);
+        s.spacing.icon_spacing = 8.0;
+        v.popup_shadow = egui::Shadow {
+            offset: [0, 8],
+            blur: 24,
+            spread: 0,
+            color: Color32::from_black_alpha(110),
+        };
         let ui = t.font.ui.size;
         let mono = t.font.mono.size;
         s.text_styles = [
@@ -300,4 +311,19 @@ pub fn density(t: &Theme) -> f32 {
         Density::Comfortable => 1.0,
         Density::Spacious => 1.3,
     }
+}
+
+/// Frame for dialogs (settings, palette, close): generous padding, panel radius, soft shadow.
+pub fn modal_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(bg_alt())
+        .stroke(egui::Stroke::new(1.0, border()))
+        .corner_radius(radius().max(10.0))
+        .inner_margin(egui::Margin::same(24))
+        .shadow(egui::Shadow {
+            offset: [0, 12],
+            blur: 40,
+            spread: 0,
+            color: Color32::from_black_alpha(140),
+        })
 }

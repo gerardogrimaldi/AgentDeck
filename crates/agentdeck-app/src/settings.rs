@@ -30,12 +30,13 @@ impl SettingsWindow {
         };
         let mut outcome = Outcome::None;
         let mut close = false;
-        let resp = egui::Modal::new(egui::Id::unique("agentdeck-settings")).show(ctx, |ui| {
-            ui.set_width(460.0);
+        let resp = egui::Modal::new(egui::Id::unique("agentdeck-settings")).frame(crate::theme::modal_frame()).show(ctx, |ui| {
+            ui.set_width(520.0);
             ui.label(RichText::new("Settings").size(18.0).strong());
             ui.add_space(8.0);
 
             ui.label(RichText::new("STARTUP").small().color(theme::muted()));
+            ui.add_space(4.0);
             let st = &mut d.startup;
             ui.checkbox(
                 &mut st.launch_with_windows,
@@ -44,7 +45,7 @@ impl SettingsWindow {
             ui.checkbox(&mut st.start_minimized, "Start minimized");
             egui::Grid::new("startup-grid")
                 .num_columns(2)
-                .spacing([12.0, 8.0])
+                .spacing([20.0, 12.0])
                 .show(ui, |ui| {
                     ui.label("When AgentDeck opens");
                     egui::ComboBox::from_id_salt("on-start")
@@ -103,8 +104,9 @@ impl SettingsWindow {
                     ui.end_row();
                 });
 
-            ui.add_space(10.0);
+            ui.add_space(20.0);
             ui.label(RichText::new("UPDATES").small().color(theme::muted()));
+            ui.add_space(4.0);
             ui.checkbox(&mut d.updates.check_on_start, "Look for a new version when AgentDeck opens (once a day)");
             ui.checkbox(&mut d.updates.auto_install, "Install it automatically (used after the next restart)");
             ui.label(
@@ -116,11 +118,12 @@ impl SettingsWindow {
                 .color(theme::muted()),
             );
 
-            ui.add_space(10.0);
+            ui.add_space(20.0);
             ui.label(RichText::new("DEFAULTS").small().color(theme::muted()));
+            ui.add_space(4.0);
             egui::Grid::new("defaults-grid")
                 .num_columns(2)
-                .spacing([12.0, 8.0])
+                .spacing([20.0, 12.0])
                 .show(ui, |ui| {
                     ui.label("Shell for console panes");
                     egui::ComboBox::from_id_salt("shell")

@@ -421,6 +421,10 @@ impl App {
             "new" => self.new_space(),
             "theme" => self.open_theme_editor(),
             "discover" => self.open_discover(),
+            "settings" => {
+                let st = self.cfg.settings.clone();
+                self.settings.open(&st);
+            }
             "profiles" => {
                 self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
                     &self.cfg,
@@ -1772,32 +1776,34 @@ impl App {
     fn close_dialog_ui(&mut self, ctx: &egui::Context) {
         let n = self.running.len();
         let mut choice = 0;
-        let resp = egui::Modal::new(egui::Id::unique("agentdeck-close")).show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.label(RichText::new("Close AgentDeck?").size(17.0).strong());
-            ui.label(format!("{n} pane(s) are running."));
-            let inside = self.sessions.values().filter(|s| !s.exited()).count();
-            if inside > 0 {
-                ui.label(
-                    RichText::new(format!(
-                        "{inside} of them run inside this window and will end with it."
-                    ))
-                    .color(theme::waiting()),
-                );
-            }
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui.button("Keep them running").clicked() {
-                    choice = 1;
+        let resp = egui::Modal::new(egui::Id::unique("agentdeck-close"))
+            .frame(crate::theme::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(RichText::new("Close AgentDeck?").size(17.0).strong());
+                ui.label(format!("{n} pane(s) are running."));
+                let inside = self.sessions.values().filter(|s| !s.exited()).count();
+                if inside > 0 {
+                    ui.label(
+                        RichText::new(format!(
+                            "{inside} of them run inside this window and will end with it."
+                        ))
+                        .color(theme::waiting()),
+                    );
                 }
-                if ui.button("Stop all and quit").clicked() {
-                    choice = 2;
-                }
-                if ui.button("Cancel").clicked() {
-                    choice = 3;
-                }
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Keep them running").clicked() {
+                        choice = 1;
+                    }
+                    if ui.button("Stop all and quit").clicked() {
+                        choice = 2;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        choice = 3;
+                    }
+                });
             });
-        });
         if resp.should_close() && choice == 0 {
             choice = 3;
         }

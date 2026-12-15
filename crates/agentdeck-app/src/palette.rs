@@ -159,37 +159,39 @@ impl Palette {
         if up && self.cursor > 0 {
             self.cursor -= 1;
         }
-        let resp = egui::Modal::new(egui::Id::unique("agentdeck-palette")).show(ctx, |ui| {
-            ui.set_width(520.0);
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .hint_text("Type a space, pane or action…")
-                    .desired_width(f32::INFINITY),
-            );
-            if self.focus {
-                edit.request_focus();
-                self.focus = false;
-            }
-            ui.add_space(6.0);
-            for (i, item) in hits.iter().enumerate() {
-                let sel = i == self.cursor;
-                let r = ui.add(
-                    egui::Button::selectable(sel, RichText::new(&item.label))
-                        .right_text(
-                            RichText::new(&item.hint)
-                                .small()
-                                .color(crate::theme::muted()),
-                        )
-                        .min_size(egui::vec2(ui.available_width(), 26.0)),
+        let resp = egui::Modal::new(egui::Id::unique("agentdeck-palette"))
+            .frame(crate::theme::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(520.0);
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .hint_text("Type a space, pane or action…")
+                        .desired_width(f32::INFINITY),
                 );
-                if r.clicked() {
-                    chosen = Some(item.action.clone());
+                if self.focus {
+                    edit.request_focus();
+                    self.focus = false;
                 }
-            }
-            if hits.is_empty() {
-                ui.label(RichText::new("No matches").color(crate::theme::muted()));
-            }
-        });
+                ui.add_space(6.0);
+                for (i, item) in hits.iter().enumerate() {
+                    let sel = i == self.cursor;
+                    let r = ui.add(
+                        egui::Button::selectable(sel, RichText::new(&item.label))
+                            .right_text(
+                                RichText::new(&item.hint)
+                                    .small()
+                                    .color(crate::theme::muted()),
+                            )
+                            .min_size(egui::vec2(ui.available_width(), 26.0)),
+                    );
+                    if r.clicked() {
+                        chosen = Some(item.action.clone());
+                    }
+                }
+                if hits.is_empty() {
+                    ui.label(RichText::new("No matches").color(crate::theme::muted()));
+                }
+            });
         if enter {
             if let Some(i) = hits.get(self.cursor) {
                 chosen = Some(i.action.clone());
