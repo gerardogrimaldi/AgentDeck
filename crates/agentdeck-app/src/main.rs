@@ -122,6 +122,8 @@ pub struct App {
     /// Tabs closed with × while running: removed once their program has ended.
     close_when_done: HashSet<String>,
     corners_done: bool,
+    /// Diagnostics dialog (agentdeck doctor) when open.
+    doctor: Option<Vec<agentdeck_core::doctor::Check>>,
 
     settings: settings::SettingsWindow,
     /// When to run app-level autostart (after settings.startup.startup_delay).
@@ -168,6 +170,7 @@ impl App {
             sidebar_w: 260.0,
             close_when_done: HashSet::new(),
             corners_done: false,
+            doctor: None,
             settings: settings::SettingsWindow::default(),
             pending_autostart: None,
             restore_targets: Vec::new(),
@@ -366,7 +369,11 @@ impl App {
     }
 
     fn note(&mut self, msg: impl Into<String>, error: bool) {
-        self.message = Some((msg.into(), error, Instant::now()));
+        let msg = msg.into();
+        if let Some(h) = &self.home {
+            agentdeck_core::log::write(&h.dir, if error { "window error" } else { "window" }, &msg);
+        }
+        self.message = Some((msg, error, Instant::now()));
     }
 
     /// Change the config and save it (validated + backed up by core).
@@ -457,6 +464,7 @@ impl App {
             "new" => self.new_space(),
             "theme" => self.open_theme_editor(),
             "discover" => self.open_discover(),
+            "doctor" => self.run_doctor(),
             "settings" => {
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
@@ -1014,6 +1022,8 @@ impl App {
                         ("settings", "Settings"),
                         ("folder", "Open config folder"),
                         ("update", "Check for updates"),
+                        ("doctor", "Diagnostics"),
+                        ("logs", "Open logs"),
                     ] {
                         if ui.button(label).clicked() {
                             menu = Some(key);
@@ -1040,7 +1050,95 @@ impl App {
                 let ctx = ui.ctx().clone();
                 self.updater.check(&ctx, false);
             }
+            Some("doctor") => self.run_doctor(),
+            Some("logs") => self.open_logs(),
             _ => {}
+        }
+    }
+
+    pub fn run_doctor(&mut self) {
+        if let Some(h) = &self.home {
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(|p| p.to_path_buf()));
+            self.doctor = Some(agentdeck_core::doctor::run(h, exe_dir.as_deref()));
+        }
+    }
+
+    pub fn open_logs(&mut self) {
+        if let Some(h) = &self.home {
+            let dir = agentdeck_core::log::path(&h.dir)
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or(h.dir.clone());
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::process::Command::new("explorer").arg(dir).spawn();
+        }
+    }
+
+    fn doctor_ui(&mut self, ctx: &egui::Context) {
+        use agentdeck_core::doctor::Level;
+        let Some(checks) = self.doctor.clone() else {
+            return;
+        };
+        let mut close = false;
+        let resp = egui::Modal::new(egui::Id::unique("agentdeck-doctor"))
+            .frame(theme::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(640.0);
+                ui.label(RichText::new("Diagnostics").size(18.0).strong());
+                ui.label(
+                    RichText::new(
+                        "What AgentDeck needs on this PC. Send this to whoever helps you.",
+                    )
+                    .small()
+                    .color(theme::muted()),
+                );
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical()
+                    .max_height(420.0)
+                    .show(ui, |ui| {
+                        for c in &checks {
+                            let (mark, col) = match c.level {
+                                Level::Ok => ("✓", theme::running()),
+                                Level::Warn => ("!", theme::waiting()),
+                                Level::Fail => ("✗", theme::failed()),
+                            };
+                            ui.horizontal_top(|ui| {
+                                ui.label(RichText::new(mark).strong().color(col));
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(&c.what).strong());
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&c.detail)
+                                                .small()
+                                                .color(theme::text_dim()),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                            });
+                            ui.add_space(4.0);
+                        }
+                    });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Copy").clicked() {
+                        ui.ctx().copy_text(agentdeck_core::doctor::render(&checks));
+                    }
+                    if ui.button("Open logs").clicked() {
+                        self.open_logs();
+                    }
+                    if ui.button("Run again").clicked() {
+                        self.run_doctor();
+                    }
+                    if ui.button("Close").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close || resp.should_close() {
+            self.doctor = None;
         }
     }
 
@@ -1783,6 +1881,9 @@ impl eframe::App for App {
         }
         if self.close_dialog {
             self.close_dialog_ui(ui.ctx());
+        }
+        if self.doctor.is_some() {
+            self.doctor_ui(ui.ctx());
         }
     }
 }

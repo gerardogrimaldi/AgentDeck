@@ -113,6 +113,8 @@ enum Cmd {
         #[arg(long)]
         check: bool,
     },
+    /// Check this PC: programs the panes need, folders, Claude accounts, recent errors.
+    Doctor,
     /// Run the MCP server on stdio (for Claude Code, Codex, Hermes…): `claude mcp add agentdeck -- agentdeck mcp`.
     Mcp,
     /// Internal: the supervisor that runs inside each terminal tab.
@@ -835,6 +837,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
         }
+        Cmd::Doctor => {
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(|p| p.to_path_buf()));
+            let checks = agentdeck_core::doctor::run(&home, exe_dir.as_deref());
+            out(json, serde_json::to_value(&checks)?, || {
+                agentdeck_core::doctor::render(&checks)
+            });
+        }
         Cmd::Mcp => {
             home.ensure()?;
             mcp::run(home)?;
@@ -913,7 +924,11 @@ fn exec_pane(home: &Home, target: &Target) -> Result<ExitCode> {
         // The child gets Ctrl+C from the console too; we only remember it was the user.
         let _ = ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst));
     }
-    let log = |m: &str| eprintln!("\x1b[2m[agentdeck] {m}\x1b[0m");
+    let src = target.to_string();
+    let log = |m: &str| {
+        eprintln!("\x1b[2m[agentdeck] {m}\x1b[0m");
+        agentdeck_core::log::write(&home.dir, &src, m);
+    };
     let result = (|| -> Result<i32> {
         let cfg = home.load()?;
         let pane = target
@@ -939,6 +954,7 @@ fn exec_pane(home: &Home, target: &Target) -> Result<ExitCode> {
             1
         }
     };
+    agentdeck_core::log::write(&home.dir, &src, &format!("ended with exit code {code}"));
     if code != 0 && !interrupted.load(Ordering::SeqCst) {
         log(&format!(
             "exited with {code}. Press Enter to close this tab."

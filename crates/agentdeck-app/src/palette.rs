@@ -14,6 +14,7 @@ pub enum Action {
     OpenFolder,
     NewSpace,
     Discover,
+    Doctor,
 }
 
 impl Action {
@@ -25,6 +26,7 @@ impl Action {
             Action::OpenFolder => app.open_folder(),
             Action::NewSpace => app.new_space(),
             Action::Discover => app.open_discover(),
+            Action::Doctor => app.run_doctor(),
         }
     }
 }
@@ -78,6 +80,11 @@ pub fn actions(cfg: &Config, running: &BTreeMap<String, PaneLive>) -> Vec<Item> 
             }
         }
     }
+    v.push(Item {
+        label: "Diagnostics".into(),
+        hint: "check this PC".into(),
+        action: Action::Doctor,
+    });
     v.push(Item {
         label: "Discover sessions and models".into(),
         hint: "Claude, Codex, Ollama".into(),

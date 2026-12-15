@@ -4,10 +4,12 @@
 
 pub mod autostart;
 pub mod discover;
+pub mod doctor;
 pub mod edit;
 pub mod import;
 pub mod launch;
 pub mod live;
+pub mod log;
 pub mod model;
 pub mod schema;
 pub mod secrets;

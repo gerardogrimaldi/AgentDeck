@@ -18,6 +18,7 @@ restart on crash", you do it here.
 | `agentdeck.toml.error` | present only when the file failed to load: why |
 | `state.json` | what was running (used by on_app_start = "restore") |
 | `state/` | requests from the CLI to the window, and "ready" markers (internal) |
+| `logs/agentdeck.log` | what ran, where, how it ended, errors (for troubleshooting) |
 | `themes/` | your themes (`<name>.toml`); built-ins: midnight, daylight, ember, forest, high-contrast |
 | `schema/theme.schema.json` | every theme token |
 
@@ -42,6 +43,7 @@ agentdeck resolve <space>/<pane> --json      what would run (secrets hidden)
 agentdeck discover [--json]                  Claude/Codex sessions + Ollama models on this PC
 agentdeck discover --add <n|id> --space <s>  add one as a pane
 agentdeck update [--check]                   update AgentDeck from GitHub Releases
+agentdeck doctor [--json]                    check this PC (programs, folders, sessions, errors)
 agentdeck theme list | use <name> | new <name> --from <name> | show
 agentdeck theme set colors.accent=#FF7A1A shape.radius_panel=12   (the theme in use; not built-ins)
 ```
