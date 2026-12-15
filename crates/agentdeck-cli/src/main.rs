@@ -82,6 +82,9 @@ enum Cmd {
         target: Option<Target>,
         #[arg(long)]
         all: bool,
+        /// Kill right away instead of asking politely (Ctrl+C) first.
+        #[arg(long)]
+        force: bool,
     },
     /// What is running now (started by AgentDeck).
     Status,
@@ -506,6 +509,42 @@ fn run(cli: Cli) -> Result<ExitCode> {
             dry_run,
         } => {
             let cfg = home.load()?;
+            // Panes that open inside the window go through the window.
+            let order = launch::plan_start(&cfg, &target, autostart_only, !no_deps)?;
+            let embedded: Vec<String> = order
+                .iter()
+                .filter(|(s, p)| {
+                    launch::resolve(&cfg, s, p).is_ok_and(|x| x.open_in == OpenIn::Embedded)
+                })
+                .map(|(s, p)| format!("{s}/{p}"))
+                .collect();
+            if !embedded.is_empty() && !dry_run {
+                let req = store::Request::Start {
+                    target: target.to_string(),
+                    autostart_only,
+                };
+                if live::app_running() {
+                    home.push_request(&req)?;
+                    ok(
+                        json,
+                        format!("asked the AgentDeck window to start {target}"),
+                    );
+                } else {
+                    let app = std::env::current_exe()?.with_file_name("agentdeck-app.exe");
+                    let mut cmd = std::process::Command::new(&app);
+                    cmd.args(["--start", &target.to_string()]);
+                    if autostart_only {
+                        cmd.arg("--autostart-only");
+                    }
+                    cmd.spawn()
+                        .with_context(|| format!("opening {}", app.display()))?;
+                    ok(
+                        json,
+                        format!("opened the AgentDeck window to start {target}"),
+                    );
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             let exe = std::env::current_exe()?;
             let running = live::Live::new()?.running_targets();
             let windows = launch::start(
@@ -565,7 +604,31 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 },
             );
         }
-        Cmd::Stop { target, all } => {
+        Cmd::Stop { target, all, force } => {
+            // Panes inside the window get a gentle stop there (Ctrl+C, then force after stop_timeout).
+            if let (Some(t), false, false) = (&target, all, force) {
+                let cfg = home.load()?;
+                let embedded = match &t.pane {
+                    Some(p) => launch::resolve(&cfg, &t.space, p)
+                        .is_ok_and(|x| x.open_in == OpenIn::Embedded),
+                    None => cfg.space(&t.space).is_some_and(|s| {
+                        s.panes.iter().any(|p| {
+                            launch::resolve(&cfg, &s.id, &p.id)
+                                .is_ok_and(|x| x.open_in == OpenIn::Embedded)
+                        })
+                    }),
+                };
+                if embedded && live::app_running() {
+                    home.push_request(&store::Request::Stop {
+                        target: t.to_string(),
+                    })?;
+                    ok(
+                        json,
+                        format!("asked the AgentDeck window to stop {t} (use --force to kill now)"),
+                    );
+                    return Ok(ExitCode::SUCCESS);
+                }
+            }
             let mut l = live::Live::new()?;
             let n = match (&target, all) {
                 (_, true) => l.stop_space(None),
@@ -755,6 +818,7 @@ fn exec_pane(home: &Home, target: &Target) -> Result<ExitCode> {
             space: target.space.clone(),
             pane,
             interrupted: interrupted.clone(),
+            ready_dir: Some(home.ready_dir()),
             log: &log,
         }
         .run()

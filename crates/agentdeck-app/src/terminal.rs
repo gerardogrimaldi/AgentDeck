@@ -1,0 +1,736 @@
+//! Terminals inside the window (milestone 5): a ConPTY per pane (via alacritty_terminal),
+//! drawn on an egui painter with the theme's terminal colors and mono font.
+//! Each session runs `agentdeck exec-pane <space>/<pane>`, the same supervisor used in
+//! Windows Terminal tabs, so env, dependencies, pre-start and restart work the same.
+
+use agentdeck_core::theme::TerminalColors;
+use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
+use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, Notifier};
+use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::test::TermSize;
+use alacritty_terminal::term::{Config, Term, TermMode};
+use alacritty_terminal::tty;
+use alacritty_terminal::vte::ansi::{Color as AColor, CursorShape, NamedColor, Rgb};
+use eframe::egui::{self, text::LayoutJob, Color32, FontId, Rect, Sense, TextFormat, Vec2};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone)]
+struct Listener {
+    ctx: egui::Context,
+    exited: Arc<AtomicBool>,
+    title: Arc<Mutex<Option<String>>>,
+    writer: Arc<Mutex<Option<EventLoopSender>>>,
+    clipboard: Arc<Mutex<Option<String>>>,
+}
+
+impl EventListener for Listener {
+    fn send_event(&self, event: Event) {
+        match event {
+            Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange | Event::Bell => {
+            }
+            Event::Title(t) => {
+                if let Ok(mut x) = self.title.lock() {
+                    *x = Some(t);
+                }
+            }
+            Event::ResetTitle => {
+                if let Ok(mut x) = self.title.lock() {
+                    *x = None;
+                }
+            }
+            Event::PtyWrite(s) => {
+                if let Some(w) = self.writer.lock().ok().and_then(|w| w.clone()) {
+                    let _ = w.send(Msg::Input(s.into_bytes().into()));
+                }
+            }
+            Event::ClipboardStore(_, s) => {
+                if let Ok(mut c) = self.clipboard.lock() {
+                    *c = Some(s);
+                }
+            }
+            Event::Exit | Event::ChildExit(_) => self.exited.store(true, Ordering::SeqCst),
+            _ => {}
+        }
+        self.ctx.request_repaint();
+    }
+}
+
+pub struct Session {
+    /// Take keyboard focus on the next frame (new tab, tab switch).
+    pub want_focus: bool,
+    term: Arc<FairMutex<Term<Listener>>>,
+    notifier: Notifier,
+    exited: Arc<AtomicBool>,
+    title: Arc<Mutex<Option<String>>>,
+    clipboard: Arc<Mutex<Option<String>>>,
+    cols: usize,
+    lines: usize,
+    scroll_acc: f32,
+    selecting: bool,
+}
+
+impl Session {
+    /// Start `program args…` in a new ConPTY.
+    pub fn spawn(
+        ctx: &egui::Context,
+        _target: &str,
+        program: &Path,
+        args: &[String],
+        cwd: &Path,
+        env: HashMap<String, String>,
+    ) -> anyhow::Result<Session> {
+        let (cols, lines) = (100usize, 30usize);
+        let exited = Arc::new(AtomicBool::new(false));
+        let title = Arc::new(Mutex::new(None));
+        let writer = Arc::new(Mutex::new(None));
+        let clipboard = Arc::new(Mutex::new(None));
+        let listener = Listener {
+            ctx: ctx.clone(),
+            exited: exited.clone(),
+            title: title.clone(),
+            writer: writer.clone(),
+            clipboard: clipboard.clone(),
+        };
+        let mut env = env;
+        env.insert("TERM".into(), "xterm-256color".into());
+        env.insert("COLORTERM".into(), "truecolor".into());
+        let options = tty::Options {
+            shell: Some(tty::Shell::new(
+                program.display().to_string(),
+                args.to_vec(),
+            )),
+            working_directory: Some(cwd.to_path_buf()),
+            drain_on_exit: true,
+            env,
+            #[cfg(windows)]
+            escape_args: true,
+        };
+        let size = WindowSize {
+            num_lines: lines as u16,
+            num_cols: cols as u16,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let pty = tty::new(&options, size, 0)?;
+        let config = Config {
+            scrolling_history: 10_000,
+            ..Config::default()
+        };
+        let term = Arc::new(FairMutex::new(Term::new(
+            config,
+            &TermSize::new(cols, lines),
+            listener.clone(),
+        )));
+        let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
+        let sender = event_loop.channel();
+        if let Ok(mut w) = writer.lock() {
+            *w = Some(sender.clone());
+        }
+        let _ = event_loop.spawn();
+        Ok(Session {
+            want_focus: true,
+            term,
+            notifier: Notifier(sender),
+            exited,
+            title,
+            clipboard,
+            cols,
+            lines,
+            scroll_acc: 0.0,
+            selecting: false,
+        })
+    }
+
+    pub fn exited(&self) -> bool {
+        self.exited.load(Ordering::SeqCst)
+    }
+
+    pub fn title(&self) -> Option<String> {
+        self.title.lock().ok().and_then(|t| t.clone())
+    }
+
+    pub fn write(&self, bytes: impl Into<Vec<u8>>) {
+        let b: Vec<u8> = bytes.into();
+        if !b.is_empty() && !self.exited() {
+            self.notifier.notify(b);
+        }
+    }
+
+    /// Text of the last `n` lines (screen + scrollback), for "ready when output matches".
+    pub fn recent_text(&self, n: usize) -> String {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let top = grid.screen_lines() as i32 - 1;
+        let from = (top - n as i32 + 1).max(-(grid.history_size() as i32));
+        let mut out = String::new();
+        for l in from..=top {
+            let row = &grid[Line(l)];
+            for c in 0..grid.columns() {
+                out.push(row[Column(c)].c);
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    fn resize(&mut self, cols: usize, lines: usize, cell: Vec2) {
+        if cols == self.cols && lines == self.lines {
+            return;
+        }
+        self.cols = cols;
+        self.lines = lines;
+        self.term.lock().resize(TermSize::new(cols, lines));
+        self.notifier.on_resize(WindowSize {
+            num_lines: lines as u16,
+            num_cols: cols as u16,
+            cell_width: cell.x.round().max(1.0) as u16,
+            cell_height: cell.y.round().max(1.0) as u16,
+        });
+    }
+
+    /// Draw the terminal filling the available space and handle its input.
+    pub fn ui(&mut self, ui: &mut egui::Ui, colors: &TerminalColors, font_size: f32) {
+        let font = FontId::monospace(font_size);
+        let cell = {
+            let g = ui
+                .painter()
+                .layout_no_wrap("MMMMMMMMMM".into(), font.clone(), Color32::WHITE);
+            Vec2::new(g.size().x / 10.0, g.size().y)
+        };
+        let avail = ui.available_size();
+        let (rect, resp) = ui.allocate_exact_size(avail, Sense::click_and_drag());
+        let pad = 6.0;
+        let inner = rect.shrink(pad);
+        let cols = ((inner.width() / cell.x).floor() as usize).max(10);
+        let lines = ((inner.height() / cell.y).floor() as usize).max(3);
+        self.resize(cols, lines, cell);
+
+        let id = resp.id;
+        if resp.clicked() || resp.drag_started() || self.want_focus {
+            resp.request_focus();
+            self.want_focus = false;
+        }
+        let focused = resp.has_focus();
+        if focused {
+            ui.memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    id,
+                    egui::EventFilter {
+                        tab: true,
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        escape: true,
+                    },
+                )
+            });
+        }
+
+        let pal = Palette::new(colors);
+        let point_at = |pos: egui::Pos2, display_offset: usize| -> (Point, Side) {
+            let x = ((pos.x - inner.left()) / cell.x).max(0.0);
+            let y = ((pos.y - inner.top()) / cell.y).max(0.0);
+            let col = (x as usize).min(cols - 1);
+            let line = (y as usize).min(lines - 1) as i32 - display_offset as i32;
+            let side = if x.fract() < 0.5 {
+                Side::Left
+            } else {
+                Side::Right
+            };
+            (Point::new(Line(line), Column(col)), side)
+        };
+
+        // ---------- input
+        {
+            let mut term = self.term.lock();
+            let display_offset = term.grid().display_offset();
+            // selection with the mouse
+            if resp.drag_started() {
+                if let Some(pos) = resp.interact_pointer_pos() {
+                    let (p, side) = point_at(pos, display_offset);
+                    term.selection = Some(Selection::new(SelectionType::Simple, p, side));
+                    self.selecting = true;
+                }
+            } else if resp.dragged() && self.selecting {
+                if let (Some(pos), Some(sel)) =
+                    (resp.interact_pointer_pos(), term.selection.as_mut())
+                {
+                    let (p, side) = point_at(pos, display_offset);
+                    sel.update(p, side);
+                }
+            } else if resp.drag_stopped() {
+                self.selecting = false;
+            } else if resp.clicked() {
+                term.selection = None;
+            }
+            // wheel scrolls the scrollback
+            if resp.hovered() {
+                let dy = ui.input(|i| i.smooth_scroll_delta.y);
+                if dy != 0.0 {
+                    self.scroll_acc += dy / cell.y;
+                    let n = self.scroll_acc.trunc() as i32;
+                    if n != 0 {
+                        self.scroll_acc -= n as f32;
+                        if term.mode().contains(TermMode::ALT_SCREEN) {
+                            let seq: &[u8] = if n > 0 { b"\x1b[A" } else { b"\x1b[B" };
+                            for _ in 0..n.unsigned_abs() {
+                                self.notifier.notify(seq.to_vec());
+                            }
+                        } else {
+                            term.scroll_display(Scroll::Delta(n));
+                        }
+                    }
+                }
+            }
+            if focused {
+                let mode = *term.mode();
+                let selection_text = term.selection_to_string();
+                let events = ui.input(|i| i.events.clone());
+                let mut out: Vec<u8> = Vec::new();
+                for ev in events {
+                    match ev {
+                        egui::Event::Text(t) => out.extend(t.as_bytes()),
+                        egui::Event::Paste(t) => {
+                            let t = t.replace("\r\n", "\r").replace('\n', "\r");
+                            if mode.contains(TermMode::BRACKETED_PASTE) {
+                                out.extend(b"\x1b[200~");
+                                out.extend(t.as_bytes());
+                                out.extend(b"\x1b[201~");
+                            } else {
+                                out.extend(t.as_bytes());
+                            }
+                        }
+                        // egui turns Ctrl+C / Ctrl+X into Copy / Cut
+                        egui::Event::Copy => match &selection_text {
+                            Some(s) if !s.is_empty() => {
+                                ui.ctx().copy_text(s.clone());
+                                term.selection = None;
+                            }
+                            _ => out.push(0x03),
+                        },
+                        egui::Event::Cut => out.push(0x18),
+                        egui::Event::Key {
+                            key,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } => {
+                            if let Some(b) =
+                                key_bytes(key, modifiers, mode.contains(TermMode::APP_CURSOR))
+                            {
+                                out.extend(b);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if !out.is_empty() {
+                    term.scroll_display(Scroll::Bottom);
+                    drop(term);
+                    self.write(out);
+                }
+            }
+        }
+        if let Some(s) = self.clipboard.lock().ok().and_then(|mut c| c.take()) {
+            ui.ctx().copy_text(s);
+        }
+
+        // ---------- paint
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 4.0, pal.bg);
+        let term = self.term.lock();
+        let content = term.renderable_content();
+        let display_offset = content.display_offset as i32;
+        let selection = content.selection;
+        let cursor = content.cursor;
+        let overrides = content.colors;
+
+        let mut rows: Vec<Vec<(char, Color32, Color32, Flags)>> =
+            vec![Vec::with_capacity(cols); lines];
+        for ic in content.display_iter {
+            let row = ic.point.line.0 + display_offset;
+            if row < 0 || row as usize >= lines {
+                continue;
+            }
+            let c = &ic.cell;
+            let mut fg = pal.color(&c.fg, overrides, true, c.flags);
+            let mut bg = pal.color(&c.bg, overrides, false, Flags::empty());
+            if c.flags.contains(Flags::INVERSE) {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            if selection.is_some_and(|s| s.contains(ic.point)) {
+                bg = pal.selection;
+            }
+            if c.flags.contains(Flags::HIDDEN) {
+                fg = bg;
+            }
+            let ch = if c.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                '\u{0}'
+            } else {
+                c.c
+            };
+            rows[row as usize].push((ch, fg, bg, c.flags));
+        }
+        for (r, row) in rows.iter().enumerate() {
+            let y = inner.top() + r as f32 * cell.y;
+            // backgrounds
+            for (ci, (_, _, bg, _)) in row.iter().enumerate() {
+                if *bg != pal.bg {
+                    let x = inner.left() + ci as f32 * cell.x;
+                    painter.rect_filled(
+                        Rect::from_min_size(egui::pos2(x, y), Vec2::new(cell.x + 0.5, cell.y)),
+                        0.0,
+                        *bg,
+                    );
+                }
+            }
+            // text: one galley per row, a section per color run
+            let mut job = LayoutJob::default();
+            let mut run = String::new();
+            let mut run_fmt: Option<TextFormat> = None;
+            for (ch, fg, _, flags) in row {
+                if *ch == '\u{0}' {
+                    continue;
+                }
+                let fmt = TextFormat {
+                    font_id: font.clone(),
+                    color: *fg,
+                    italics: flags.contains(Flags::ITALIC),
+                    underline: if flags.intersects(Flags::ALL_UNDERLINES) {
+                        egui::Stroke::new(1.0, *fg)
+                    } else {
+                        egui::Stroke::NONE
+                    },
+                    strikethrough: if flags.contains(Flags::STRIKEOUT) {
+                        egui::Stroke::new(1.0, *fg)
+                    } else {
+                        egui::Stroke::NONE
+                    },
+                    ..Default::default()
+                };
+                if run_fmt.as_ref() != Some(&fmt) {
+                    if let Some(f) = run_fmt.take() {
+                        job.append(&std::mem::take(&mut run), 0.0, f);
+                    }
+                    run_fmt = Some(fmt);
+                }
+                run.push(if *ch == '\t' { ' ' } else { *ch });
+            }
+            if let Some(f) = run_fmt {
+                job.append(&run, 0.0, f);
+            }
+            if !job.sections.is_empty() {
+                let galley = ui.ctx().fonts_mut(|f| f.layout_job(job));
+                painter.galley(egui::pos2(inner.left(), y), galley, pal.fg);
+            }
+        }
+        // cursor
+        let cur_row = cursor.point.line.0 + display_offset;
+        if cursor.shape != CursorShape::Hidden && (0..lines as i32).contains(&cur_row) {
+            let x = inner.left() + cursor.point.column.0 as f32 * cell.x;
+            let y = inner.top() + cur_row as f32 * cell.y;
+            let r = Rect::from_min_size(egui::pos2(x, y), cell);
+            let _ = match (focused, cursor.shape) {
+                (true, CursorShape::Beam) => painter.rect_filled(
+                    Rect::from_min_size(r.min, Vec2::new(2.0, cell.y)),
+                    0.0,
+                    pal.cursor,
+                ),
+                (true, CursorShape::Underline) => painter.rect_filled(
+                    Rect::from_min_size(
+                        egui::pos2(r.left(), r.bottom() - 2.0),
+                        Vec2::new(cell.x, 2.0),
+                    ),
+                    0.0,
+                    pal.cursor,
+                ),
+                (true, _) => painter.rect_filled(r, 1.0, pal.cursor.gamma_multiply(0.7)),
+                (false, _) => painter.rect_stroke(
+                    r,
+                    1.0,
+                    egui::Stroke::new(1.0, pal.cursor),
+                    egui::StrokeKind::Inside,
+                ),
+            };
+        }
+        if content.display_offset > 0 {
+            painter.text(
+                rect.right_top() + Vec2::new(-10.0, 8.0),
+                egui::Align2::RIGHT_TOP,
+                format!("↑ {} lines", content.display_offset),
+                FontId::proportional(11.0),
+                pal.fg.gamma_multiply(0.6),
+            );
+        }
+        if focused {
+            painter.rect_stroke(
+                rect,
+                4.0,
+                egui::Stroke::new(1.0, pal.cursor.gamma_multiply(0.5)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.notifier.0.send(Msg::Shutdown);
+    }
+}
+
+// ---------------------------------------------------------------- colors
+
+struct Palette {
+    ansi: [Color32; 16],
+    fg: Color32,
+    bg: Color32,
+    cursor: Color32,
+    selection: Color32,
+}
+
+fn hex(s: &str) -> Color32 {
+    crate::theme::hex(Some(s)).unwrap_or(Color32::GRAY)
+}
+
+impl Palette {
+    fn new(t: &TerminalColors) -> Palette {
+        Palette {
+            ansi: [
+                hex(&t.black),
+                hex(&t.red),
+                hex(&t.green),
+                hex(&t.yellow),
+                hex(&t.blue),
+                hex(&t.magenta),
+                hex(&t.cyan),
+                hex(&t.white),
+                hex(&t.bright_black),
+                hex(&t.bright_red),
+                hex(&t.bright_green),
+                hex(&t.bright_yellow),
+                hex(&t.bright_blue),
+                hex(&t.bright_magenta),
+                hex(&t.bright_cyan),
+                hex(&t.bright_white),
+            ],
+            fg: hex(&t.foreground),
+            bg: hex(&t.background),
+            cursor: hex(&t.cursor),
+            selection: hex(&t.cursor).gamma_multiply(0.35),
+        }
+    }
+
+    fn rgb(c: Rgb) -> Color32 {
+        Color32::from_rgb(c.r, c.g, c.b)
+    }
+
+    fn indexed(&self, i: u8) -> Color32 {
+        match i {
+            0..=15 => self.ansi[i as usize],
+            16..=231 => {
+                let i = i - 16;
+                let v = |x: u8| if x == 0 { 0 } else { 55 + x * 40 };
+                Color32::from_rgb(v(i / 36), v((i / 6) % 6), v(i % 6))
+            }
+            _ => {
+                let g = 8 + (i - 232) * 10;
+                Color32::from_rgb(g, g, g)
+            }
+        }
+    }
+
+    fn color(
+        &self,
+        c: &AColor,
+        overrides: &alacritty_terminal::term::color::Colors,
+        fg: bool,
+        flags: Flags,
+    ) -> Color32 {
+        match c {
+            AColor::Spec(rgb) => Self::rgb(*rgb),
+            AColor::Indexed(i) => {
+                let i = if fg && flags.contains(Flags::BOLD) && *i < 8 {
+                    i + 8
+                } else {
+                    *i
+                };
+                overrides[i as usize]
+                    .map(Self::rgb)
+                    .unwrap_or_else(|| self.indexed(i))
+            }
+            AColor::Named(n) => {
+                if let Some(o) = overrides[*n] {
+                    return Self::rgb(o);
+                }
+                let idx = *n as usize;
+                match n {
+                    NamedColor::Foreground | NamedColor::BrightForeground => self.fg,
+                    NamedColor::Background => self.bg,
+                    NamedColor::Cursor => self.cursor,
+                    NamedColor::DimForeground => self.fg.gamma_multiply(0.7),
+                    _ if idx < 16 => {
+                        let i = if fg && flags.contains(Flags::BOLD) && idx < 8 {
+                            idx + 8
+                        } else {
+                            idx
+                        };
+                        self.ansi[i]
+                    }
+                    _ if (NamedColor::DimBlack as usize..=NamedColor::DimWhite as usize)
+                        .contains(&idx) =>
+                    {
+                        self.ansi[idx - NamedColor::DimBlack as usize].gamma_multiply(0.7)
+                    }
+                    _ => {
+                        if fg {
+                            self.fg
+                        } else {
+                            self.bg
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- keys
+
+/// Bytes for keys that don't arrive as text (arrows, Enter, Ctrl+letter…).
+fn key_bytes(key: egui::Key, m: egui::Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
+    use egui::Key as K;
+    let mod_param = 1 + (m.shift as u8) + 2 * (m.alt as u8) + 4 * (m.ctrl as u8);
+    let arrow = |c: char| {
+        if mod_param > 1 {
+            Some(format!("\x1b[1;{mod_param}{c}").into_bytes())
+        } else if app_cursor {
+            Some(format!("\x1bO{c}").into_bytes())
+        } else {
+            Some(format!("\x1b[{c}").into_bytes())
+        }
+    };
+    let tilde = |n: u8| {
+        if mod_param > 1 {
+            Some(format!("\x1b[{n};{mod_param}~").into_bytes())
+        } else {
+            Some(format!("\x1b[{n}~").into_bytes())
+        }
+    };
+    match key {
+        K::Enter => Some(if m.alt {
+            b"\x1b\r".to_vec()
+        } else {
+            b"\r".to_vec()
+        }),
+        K::Backspace => Some(if m.ctrl {
+            vec![0x08]
+        } else if m.alt {
+            b"\x1b\x7f".to_vec()
+        } else {
+            vec![0x7f]
+        }),
+        K::Tab => Some(if m.shift {
+            b"\x1b[Z".to_vec()
+        } else {
+            b"\t".to_vec()
+        }),
+        K::Escape => Some(vec![0x1b]),
+        K::ArrowUp => arrow('A'),
+        K::ArrowDown => arrow('B'),
+        K::ArrowRight => arrow('C'),
+        K::ArrowLeft => arrow('D'),
+        K::Home => arrow('H'),
+        K::End => arrow('F'),
+        K::Insert => tilde(2),
+        K::Delete => tilde(3),
+        K::PageUp => tilde(5),
+        K::PageDown => tilde(6),
+        K::F1 => Some(b"\x1bOP".to_vec()),
+        K::F2 => Some(b"\x1bOQ".to_vec()),
+        K::F3 => Some(b"\x1bOR".to_vec()),
+        K::F4 => Some(b"\x1bOS".to_vec()),
+        K::F5 => tilde(15),
+        K::F6 => tilde(17),
+        K::F7 => tilde(18),
+        K::F8 => tilde(19),
+        K::F9 => tilde(20),
+        K::F10 => tilde(21),
+        K::F11 => tilde(23),
+        K::F12 => tilde(24),
+        _ if m.ctrl && !m.alt => {
+            // Ctrl+letter → control code (Ctrl+C/X/V come as Copy/Cut/Paste events)
+            let name = key.name();
+            let ch = name.chars().next()?;
+            if name.len() == 1 && ch.is_ascii_alphabetic() {
+                Some(vec![(ch.to_ascii_uppercase() as u8) & 0x1f])
+            } else {
+                match key {
+                    K::OpenBracket => Some(vec![0x1b]),
+                    K::Backslash => Some(vec![0x1c]),
+                    K::CloseBracket => Some(vec![0x1d]),
+                    K::Space => Some(vec![0x00]),
+                    _ => None,
+                }
+            }
+        }
+        _ if m.alt && !m.ctrl => {
+            let name = key.name();
+            (name.len() == 1).then(|| {
+                let mut v = vec![0x1b];
+                v.extend(name.to_lowercase().as_bytes());
+                v
+            })
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Key, Modifiers};
+
+    #[test]
+    fn keys() {
+        assert_eq!(
+            key_bytes(Key::Enter, Modifiers::NONE, false).unwrap(),
+            b"\r"
+        );
+        assert_eq!(
+            key_bytes(Key::ArrowUp, Modifiers::NONE, false).unwrap(),
+            b"\x1b[A"
+        );
+        assert_eq!(
+            key_bytes(Key::ArrowUp, Modifiers::NONE, true).unwrap(),
+            b"\x1bOA"
+        );
+        assert_eq!(
+            key_bytes(Key::ArrowLeft, Modifiers::CTRL, false).unwrap(),
+            b"\x1b[1;5D"
+        );
+        assert_eq!(
+            key_bytes(Key::D, Modifiers::CTRL, false).unwrap(),
+            vec![0x04]
+        );
+        assert_eq!(
+            key_bytes(Key::Delete, Modifiers::NONE, false).unwrap(),
+            b"\x1b[3~"
+        );
+        assert_eq!(key_bytes(Key::A, Modifiers::NONE, false), None); // comes as Text
+    }
+
+    #[test]
+    fn palette_256() {
+        let p = Palette::new(&TerminalColors::default());
+        assert_eq!(p.indexed(16), Color32::from_rgb(0, 0, 0));
+        assert_eq!(p.indexed(231), Color32::from_rgb(255, 255, 255));
+        assert_eq!(p.indexed(232), Color32::from_rgb(8, 8, 8));
+    }
+}

@@ -3,7 +3,9 @@
 > Status: **CLI implemented** (milestone 1): `init path get validate schema space pane profile set
 > autostart rm start stop status resolve import`. Plus `theme list|use|new|set|show`. Still to come: `output`, `discover`, `mcp` (milestones 5–7). The window reloads within a second when the CLI (or anyone) changes
 > the file. `agentdeck-app --edit <space>[/<pane>|/new] | new | profiles` opens the window with
-> that editor showing, so an agent can hand the person a form instead of editing for them. The generic `set <target> key.path=value` works on any field,
+> that editor showing, so an agent can hand the person a form instead of editing for them.
+> Panes with `open_in = "embedded"` run inside the window: `agentdeck start`/`stop` ask the open
+> window to do it (or open it), and `stop` is gentle there (Ctrl+C, then force; `--force` kills now). The generic `set <target> key.path=value` works on any field,
 > `+=` appends to a list, `-key` removes a field; target `settings` edits app settings.
 
 AgentDeck is meant to be configured by people **and** by AI agents. Everything the UI can

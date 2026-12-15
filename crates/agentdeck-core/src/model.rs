@@ -64,7 +64,7 @@ impl Default for Settings {
         Settings {
             theme: "default".into(),
             default_shell: "powershell".into(),
-            open_in: OpenIn::WindowsTerminal,
+            open_in: OpenIn::Embedded,
             startup: AppStartup::default(),
         }
     }
@@ -73,9 +73,10 @@ impl Default for Settings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum OpenIn {
-    /// Inside the AgentDeck window (milestone 5; falls back to windows-terminal until then).
-    Embedded,
+    /// A terminal tab inside the AgentDeck window (ends when the window closes).
     #[default]
+    Embedded,
+    /// A colored Windows Terminal tab (keeps running when the window closes).
     WindowsTerminal,
 }
 

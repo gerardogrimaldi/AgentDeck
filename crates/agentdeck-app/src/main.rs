@@ -6,6 +6,7 @@
 mod editor;
 mod palette;
 mod settings;
+mod terminal;
 mod theme;
 mod theme_editor;
 
@@ -58,6 +59,17 @@ pub struct App {
     message: Option<(String, bool, Instant)>,
     cli: Option<PathBuf>,
     editor: Option<editor::Editor>,
+    /// Terminals inside the window, by "space/pane".
+    sessions: BTreeMap<String, terminal::Session>,
+    /// Which tab each space shows: None = overview (cards), Some(target) = a terminal.
+    tabs: std::collections::HashMap<String, Option<String>>,
+    /// Embedded panes asked to stop with Ctrl+C: force-kill after this time.
+    pending_kills: Vec<(String, Instant)>,
+    /// Targets whose `ready.output` already matched.
+    ready_marked: HashSet<String>,
+    last_ready_check: Instant,
+    /// `--start <target>` from the command line, run after autostart.
+    start_arg: Option<(String, bool)>,
 
     settings: settings::SettingsWindow,
     /// When to run app-level autostart (after settings.startup.startup_delay).
@@ -93,6 +105,12 @@ impl App {
             message: None,
             cli: launch::cli_exe(),
             editor: None,
+            sessions: BTreeMap::new(),
+            tabs: std::collections::HashMap::new(),
+            pending_kills: Vec::new(),
+            ready_marked: HashSet::new(),
+            last_ready_check: Instant::now(),
+            start_arg: None,
             settings: settings::SettingsWindow::default(),
             pending_autostart: None,
             restore_targets: Vec::new(),
@@ -128,6 +146,13 @@ impl App {
             .and_then(|i| args.get(i + 1))
         {
             app.open_editor_for(t);
+        }
+        if let Some(t) = args
+            .iter()
+            .position(|a| a == "--start")
+            .and_then(|i| args.get(i + 1))
+        {
+            app.start_arg = Some((t.clone(), args.iter().any(|a| a == "--autostart-only")));
         }
         let from_login = std::env::args().any(|a| a == "--startup");
         if from_login && st.start_minimized {
@@ -408,26 +433,201 @@ impl App {
             return;
         };
         self.scan(true);
-        let running: HashSet<String> = self.running.keys().cloned().collect();
-        match launch::start(&self.cfg, &t, autostart_only, true, &running, &exe, false) {
-            Ok(w) if w.is_empty() => self.note(format!("{target}: already running"), false),
-            Ok(w) => {
-                let n: usize = w.iter().map(|w| w.panes.len()).sum();
-                self.note(format!("started {n} pane(s) of {target}"), false);
+        let mut running: HashSet<String> = self.running.keys().cloned().collect();
+        running.extend(
+            self.sessions
+                .iter()
+                .filter(|(_, s)| !s.exited())
+                .map(|(k, _)| k.clone()),
+        );
+        let order = match launch::plan_start(&self.cfg, &t, autostart_only, true) {
+            Ok(o) => o,
+            Err(e) => return self.note(format!("{e:#}"), true),
+        };
+        // embedded panes: a terminal tab here; the rest: Windows Terminal
+        let mut skip = running.clone();
+        let mut started = 0;
+        let mut last = None;
+        for (s, p) in &order {
+            let tgt = format!("{s}/{p}");
+            if running.contains(&tgt) {
+                continue;
             }
-            Err(e) => self.note(format!("{e:#}"), true),
+            let spec = match launch::resolve(&self.cfg, s, p) {
+                Ok(x) => x,
+                Err(e) => {
+                    self.note(format!("{tgt}: {e:#}"), true);
+                    continue;
+                }
+            };
+            if spec.open_in != OpenIn::Embedded {
+                continue;
+            }
+            skip.insert(tgt.clone());
+            if !spec.cwd.is_dir() {
+                self.note(
+                    format!("{tgt}: folder {} does not exist", spec.cwd.display()),
+                    true,
+                );
+                continue;
+            }
+            if let Some(h) = &self.home {
+                let _ = std::fs::remove_file(h.ready_marker(&tgt));
+            }
+            self.ready_marked.remove(&tgt);
+            let args = vec!["exec-pane".to_string(), tgt.clone()];
+            match terminal::Session::spawn(
+                &self.ctx,
+                &tgt,
+                &exe,
+                &args,
+                &spec.cwd,
+                Default::default(),
+            ) {
+                Ok(sess) => {
+                    self.sessions.insert(tgt.clone(), sess);
+                    started += 1;
+                    last = Some(tgt.clone());
+                }
+                Err(e) => self.note(format!("{tgt}: could not open a terminal: {e:#}"), true),
+            }
+        }
+        let wt = match launch::start(&self.cfg, &t, autostart_only, true, &skip, &exe, false) {
+            Ok(w) => w.iter().map(|w| w.panes.len()).sum(),
+            Err(e) => {
+                self.note(format!("{e:#}"), true);
+                0
+            }
+        };
+        if let Some(l) = last {
+            // show the terminal of what was asked for (or the last one started)
+            let show = if t.pane.is_some() && self.sessions.contains_key(target) {
+                target.to_string()
+            } else {
+                l
+            };
+            self.tabs.insert(t.space.clone(), Some(show));
+        }
+        match (started, wt) {
+            (0, 0) => self.note(format!("{target}: already running"), false),
+            (e, 0) => self.note(format!("started {e} pane(s) of {target}"), false),
+            (0, w) => self.note(
+                format!("started {w} pane(s) of {target} in Windows Terminal"),
+                false,
+            ),
+            (e, w) => self.note(
+                format!("started {e} pane(s) here and {w} in Windows Terminal"),
+                false,
+            ),
         }
         self.last_scan = Instant::now() - Duration::from_millis(1000); // rescan soon
     }
 
+    /// Stop a pane or a whole space. Terminals inside the window get Ctrl+C first (per
+    /// the pane's stop_signal) and are force-killed after stop_timeout.
     pub fn stop(&mut self, target: &str) {
-        let n = match &mut self.live {
-            Some(l) if target.contains('/') => l.stop(target),
-            Some(l) => l.stop_space(Some(target)),
-            None => 0,
+        let targets: Vec<String> = if target.contains('/') {
+            vec![target.to_string()]
+        } else {
+            self.cfg
+                .space(target)
+                .map(|s| {
+                    s.panes
+                        .iter()
+                        .map(|p| format!("{}/{}", s.id, p.id))
+                        .collect()
+                })
+                .unwrap_or_default()
         };
-        self.note(format!("stopped {target} ({n} process(es))"), false);
+        let mut killed = 0;
+        let mut asked = 0;
+        for t in targets {
+            let pane = t
+                .split_once('/')
+                .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)).cloned());
+            let gentle = pane
+                .as_ref()
+                .is_some_and(|p| p.startup.stop_signal != StopSignal::Kill);
+            match self.sessions.get(&t) {
+                Some(sess) if !sess.exited() && gentle => {
+                    sess.write(vec![0x03]);
+                    let wait = pane
+                        .and_then(|p| util::parse_duration(&p.startup.stop_timeout).ok())
+                        .unwrap_or(Duration::from_secs(10));
+                    self.pending_kills.push((t, Instant::now() + wait));
+                    asked += 1;
+                }
+                _ => {
+                    if let Some(l) = &mut self.live {
+                        killed += l.stop(&t);
+                    }
+                }
+            }
+        }
+        if asked > 0 {
+            self.note(
+                format!("asked {asked} pane(s) of {target} to stop (Ctrl+C)"),
+                false,
+            );
+        } else {
+            self.note(format!("stopped {target} ({killed} process(es))"), false);
+        }
         self.scan(true);
+    }
+
+    /// Force-kill embedded panes that ignored Ctrl+C; write ready markers; take CLI requests.
+    fn tick_sessions(&mut self) {
+        let now = Instant::now();
+        let due: Vec<String> = self
+            .pending_kills
+            .iter()
+            .filter(|(_, at)| *at <= now)
+            .map(|(t, _)| t.clone())
+            .collect();
+        self.pending_kills.retain(|(_, at)| *at > now);
+        for t in due {
+            if self.sessions.get(&t).is_some_and(|s| !s.exited()) {
+                if let Some(l) = &mut self.live {
+                    l.stop(&t);
+                }
+            }
+        }
+        if self.last_ready_check.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.last_ready_check = Instant::now();
+        let Some(h) = self.home.clone() else { return };
+        for (t, sess) in &self.sessions {
+            if self.ready_marked.contains(t) {
+                continue;
+            }
+            let Some(pat) = t
+                .split_once('/')
+                .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
+                .and_then(|p| p.startup.ready.as_ref())
+                .and_then(|r| r.output.clone())
+            else {
+                continue;
+            };
+            let Ok(re) = regex::Regex::new(&pat) else {
+                continue;
+            };
+            if re.is_match(&sess.recent_text(300)) {
+                let _ = std::fs::create_dir_all(h.ready_dir());
+                let _ = std::fs::write(h.ready_marker(t), "ready\n");
+                self.ready_marked.insert(t.clone());
+            }
+        }
+        for req in h.take_requests() {
+            match req {
+                store::Request::Start {
+                    target,
+                    autostart_only,
+                } => self.start(&target, autostart_only),
+                store::Request::Stop { target } => self.stop(&target),
+                store::Request::Show { target } => self.open_editor_for(&target),
+            }
+        }
     }
 
     pub fn open_folder(&mut self) {
@@ -672,9 +872,102 @@ impl App {
                 });
             }
         });
-        ui.add_space(10.0);
+        ui.add_space(8.0);
+        // tabs: overview + one per terminal of this space
+        let mut tab = self
+            .tabs
+            .get(&sid)
+            .cloned()
+            .flatten()
+            .filter(|t| self.sessions.contains_key(t));
+        let mut close_tab = None;
+        let mut focus: Option<String> = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui.selectable_label(tab.is_none(), "▦ Overview").clicked() {
+                tab = None;
+            }
+            for (t, sess) in self
+                .sessions
+                .iter()
+                .filter(|(t, _)| t.starts_with(&format!("{sid}/")))
+            {
+                let pid = &t[sid.len() + 1..];
+                let pane = space.pane(pid);
+                let name = pane
+                    .map(|p| p.display_name().to_string())
+                    .unwrap_or_else(|| pid.to_string());
+                let dot = if sess.exited() {
+                    "○"
+                } else if self.state_of(t) == Some(State::Running) {
+                    "●"
+                } else {
+                    "◐"
+                };
+                let label = format!("{dot} {name}");
+                let r = ui.selectable_label(tab.as_deref() == Some(t.as_str()), label);
+                if r.clicked() {
+                    tab = Some(t.clone());
+                    focus = Some(t.clone());
+                }
+                if r.middle_clicked() && sess.exited() {
+                    close_tab = Some(t.clone());
+                }
+                r.on_hover_text(sess.title().unwrap_or_else(|| t.clone()));
+            }
+        });
         ui.separator();
-        ui.add_space(6.0);
+        if let Some(f) = focus.and_then(|f| self.sessions.get_mut(&f)) {
+            f.want_focus = true;
+        }
+        if let Some(c) = close_tab {
+            self.sessions.remove(&c);
+            if tab.as_deref() == Some(c.as_str()) {
+                tab = None;
+            }
+        }
+        self.tabs.insert(sid.clone(), tab.clone());
+
+        if let Some(t) = tab {
+            let exited = self.sessions.get(&t).is_some_and(|s| s.exited());
+            ui.horizontal(|ui| {
+                let st = if exited {
+                    "exited"
+                } else if self.state_of(&t) == Some(State::Running) {
+                    "running"
+                } else {
+                    "waiting"
+                };
+                ui.label(
+                    RichText::new(format!("{t} · {st}"))
+                        .small()
+                        .color(theme::muted()),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if exited {
+                        if ui.small_button("✕ Close").clicked() {
+                            self.sessions.remove(&t);
+                            self.tabs.insert(sid.clone(), None);
+                        }
+                        if ui.small_button("▸ Run again").clicked() {
+                            self.sessions.remove(&t);
+                            self.start(&t, false);
+                        }
+                    } else if ui
+                        .small_button("■ Stop")
+                        .on_hover_text("Ctrl+C, then force after stop_timeout")
+                        .clicked()
+                    {
+                        self.stop(&t);
+                    }
+                });
+            });
+            let colors = self.theme.colors.terminal.clone();
+            let size = self.theme.font.mono.size;
+            if let Some(sess) = self.sessions.get_mut(&t) {
+                sess.ui(ui, &colors, size);
+            }
+            return;
+        }
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -740,6 +1033,7 @@ impl App {
         }
 
         let mut act: Option<CardAct> = None;
+        let has_tab = self.sessions.contains_key(&target);
         let running_info = self.running.get(&target).map(|l| {
             format!(
                 "supervisor pid {} · programs {:?}",
@@ -790,7 +1084,13 @@ impl App {
                     ui.horizontal(|ui| {
                         title(ui);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            card_controls(ui, state.is_some(), pane.startup.autostart, &mut act);
+                            card_controls(
+                                ui,
+                                state.is_some(),
+                                pane.startup.autostart,
+                                has_tab,
+                                &mut act,
+                            );
                         });
                     });
                 } else {
@@ -809,7 +1109,13 @@ impl App {
                 }
                 if !wide {
                     ui.horizontal_wrapped(|ui| {
-                        card_controls(ui, state.is_some(), pane.startup.autostart, &mut act);
+                        card_controls(
+                            ui,
+                            state.is_some(),
+                            pane.startup.autostart,
+                            has_tab,
+                            &mut act,
+                        );
                     });
                 }
             });
@@ -828,6 +1134,9 @@ impl App {
             Some(CardAct::Up) => self.move_pane(&space.id, &pane.id, -1),
             Some(CardAct::Down) => self.move_pane(&space.id, &pane.id, 1),
             Some(CardAct::Duplicate) => self.duplicate_pane(&space.id, &pane.id),
+            Some(CardAct::Open) => {
+                self.tabs.insert(space.id.clone(), Some(target.clone()));
+            }
             Some(CardAct::Edit) => {
                 self.editor = Some(editor::Editor::Pane(Box::new(editor::PaneDraft::edit(
                     space, pane,
@@ -894,6 +1203,12 @@ impl eframe::App for App {
         self.scan(false);
         ui.ctx().request_repaint_after(Duration::from_millis(1000));
         self.handle_close(ui.ctx());
+        self.tick_sessions();
+        if self.pending_autostart.is_none() {
+            if let Some((t, auto)) = self.start_arg.take() {
+                self.start(&t, auto);
+            }
+        }
 
         if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::K)) {
             self.palette.toggle();
@@ -1067,7 +1382,16 @@ impl App {
         let resp = egui::Modal::new(egui::Id::unique("agentdeck-close")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.label(RichText::new("Close AgentDeck?").size(17.0).strong());
-            ui.label(format!("{n} pane(s) are running in Windows Terminal."));
+            ui.label(format!("{n} pane(s) are running."));
+            let inside = self.sessions.values().filter(|s| !s.exited()).count();
+            if inside > 0 {
+                ui.label(
+                    RichText::new(format!(
+                        "{inside} of them run inside this window and will end with it."
+                    ))
+                    .color(theme::waiting()),
+                );
+            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if ui.button("Keep them running").clicked() {
@@ -1107,10 +1431,17 @@ enum CardAct {
     Down,
     Duplicate,
     Edit,
+    Open,
 }
 
 /// The buttons of a pane card. In a right-to-left layout the menu ends up rightmost.
-fn card_controls(ui: &mut egui::Ui, running: bool, autostart: bool, act: &mut Option<CardAct>) {
+fn card_controls(
+    ui: &mut egui::Ui,
+    running: bool,
+    autostart: bool,
+    has_tab: bool,
+    act: &mut Option<CardAct>,
+) {
     ui.menu_button("⋯", |ui| {
         if ui.button("↑ Move up").clicked() {
             *act = Some(CardAct::Up);
@@ -1124,6 +1455,9 @@ fn card_controls(ui: &mut egui::Ui, running: bool, autostart: bool, act: &mut Op
     });
     if ui.button("✎").on_hover_text("Edit pane").clicked() {
         *act = Some(CardAct::Edit);
+    }
+    if has_tab && ui.button("⌨").on_hover_text("Show its terminal").clicked() {
+        *act = Some(CardAct::Open);
     }
     if running {
         if ui

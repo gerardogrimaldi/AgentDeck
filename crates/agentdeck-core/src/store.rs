@@ -122,6 +122,53 @@ impl Home {
         Ok(())
     }
 
+    /// Folder of "ready" markers written by the window when a pane's output matches
+    /// `ready.output`; the supervisor of a dependent pane waits for the marker.
+    pub fn ready_dir(&self) -> PathBuf {
+        self.dir.join("state").join("ready")
+    }
+
+    pub fn ready_marker(&self, target: &str) -> PathBuf {
+        self.ready_dir().join(target.replace('/', "__"))
+    }
+
+    /// Ask a running window to do something (the CLI uses this for embedded panes).
+    pub fn push_request(&self, req: &Request) -> Result<()> {
+        let dir = self.dir.join("state").join("requests");
+        fs::create_dir_all(&dir)?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = dir.join(format!("{now}.tmp"));
+        fs::write(&tmp, serde_json::to_string(req)?)?;
+        fs::rename(&tmp, dir.join(format!("{now}.json")))?;
+        Ok(())
+    }
+
+    /// Requests waiting for the window, oldest first (removed as they are read).
+    pub fn take_requests(&self) -> Vec<Request> {
+        let dir = self.dir.join("state").join("requests");
+        let Ok(rd) = fs::read_dir(&dir) else {
+            return Vec::new();
+        };
+        let mut files: Vec<PathBuf> = rd
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
+            .collect();
+        files.sort();
+        files
+            .into_iter()
+            .filter_map(|p| {
+                let r = fs::read_to_string(&p)
+                    .ok()
+                    .and_then(|t| serde_json::from_str(&t).ok());
+                let _ = fs::remove_file(&p);
+                r
+            })
+            .collect()
+    }
+
     /// Panes that were running, saved by the app for `on_app_start = "restore"`.
     pub fn save_running(&self, targets: &[String]) -> Result<()> {
         let p = self.dir.join("state.json");
@@ -159,6 +206,22 @@ impl Home {
         }
         Ok(())
     }
+}
+
+/// Something the CLI asks the open window to do.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "action", rename_all = "kebab-case")]
+pub enum Request {
+    Start {
+        target: String,
+        autostart_only: bool,
+    },
+    Stop {
+        target: String,
+    },
+    Show {
+        target: String,
+    },
 }
 
 /// Parse TOML text into a validated Config.

@@ -22,6 +22,8 @@ pub struct Supervisor<'a> {
     pub pane: String,
     /// Set by the Ctrl+C handler: the user stopped it, don't restart.
     pub interrupted: Arc<AtomicBool>,
+    /// Where the window writes "ready" markers for `ready.output` (None = treat as started).
+    pub ready_dir: Option<std::path::PathBuf>,
     pub log: &'a dyn Fn(&str),
 }
 
@@ -123,9 +125,26 @@ impl Supervisor<'_> {
                 continue;
             }
             if ready.output.is_some() {
-                (self.log)(&format!(
-                    "{ds}/{dp}: output checks need the AgentDeck app; treating as started"
-                ));
+                let Some(dir) = &self.ready_dir else {
+                    (self.log)(&format!(
+                        "{ds}/{dp}: output checks need the AgentDeck window; treating as started"
+                    ));
+                    continue;
+                };
+                let marker = dir.join(format!("{ds}__{dp}"));
+                loop {
+                    if marker.exists() {
+                        (self.log)(&format!("{ds}/{dp} is ready"));
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        bail!(
+                            "timed out after {} waiting for {ds}/{dp} output",
+                            st.timeout
+                        );
+                    }
+                    self.sleep(Duration::from_millis(300))?;
+                }
                 continue;
             }
             let addr = match (&ready.port, &ready.url) {
@@ -247,6 +266,7 @@ mod tests {
             space: "s".into(),
             pane: "p".into(),
             interrupted: Arc::new(AtomicBool::new(false)),
+            ready_dir: None,
             log: &log,
         };
         assert_eq!(sup.run().unwrap(), 3);

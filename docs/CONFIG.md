@@ -36,7 +36,7 @@ version = 1
 [settings]
 theme = "midnight"
 default_shell = "pwsh"            # pwsh | powershell | cmd | bash | <path>
-open_in = "embedded"              # embedded | windows-terminal
+open_in = "embedded"              # embedded (tab in the window, default) | windows-terminal
 
 [settings.startup]                # full reference: STARTUP.md
 launch_with_windows = false
@@ -104,7 +104,7 @@ startup = { autostart = true, on_open = "autostart-panes", order = 10 }
 | `env_from` | table | `{}` | `NAME = "secret:<credential name>"` — read from Windows Credential Manager at launch; store it with `cmdkey /generic:<credential name> /user:agentdeck /pass` |
 | `profile` | string | — | merges a named env set |
 | `color`, `icon` | string | space's | tab color / icon |
-| `open_in` | enum | settings | `embedded` or `windows-terminal` |
+| `open_in` | enum | settings | `embedded`: a terminal tab inside the AgentDeck window — it ends when the window closes. `windows-terminal`: a colored Windows Terminal tab that keeps running on its own |
 | `startup` | table | all off | autostart, delay, `depends_on`, `ready` check, restart policy and backoff, stop behavior, pre-start command, notifications — see [STARTUP.md](STARTUP.md) |
 
 Spaces also have a `startup` table (autostart on app start, behavior on open/close,

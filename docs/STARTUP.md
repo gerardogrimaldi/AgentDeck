@@ -7,8 +7,11 @@
 > `max_restarts`/`restart_window`, and `env_from` secrets. The window app (milestone 2) adds app-level
 > startup: `launch_with_windows`, `start_minimized`, `on_app_start` (nothing / autostart / restore),
 > `on_app_close` (keep-running / stop-all / ask), `startup_delay`, space `order`, `when` and
-> `when_path_exists`. Still to come: `stop_signal`/`stop_timeout` (stop is a kill for now),
-> `notify`, `max_parallel_starts`, space `on_open`/`on_close`, `ready.output`.
+> `when_path_exists`. Milestone 5 (terminals in the window) adds: `ready.output` (the window
+> watches the pane's output and marks it ready; dependents wait for that), and `stop_signal` /
+> `stop_timeout` for embedded panes (Ctrl+C first, kill after the timeout; `kill` stops at once).
+> Still to come: `notify`, `max_parallel_starts`, space `on_open`/`on_close`; panes in Windows
+> Terminal are still stopped with a kill.
 
 What starts, when, in what order, and what happens when it dies. Configurable at three
 levels — **app**, **space**, **pane** — each overriding the one above. Everything here is

@@ -17,6 +17,7 @@ restart on crash", you do it here.
 | `backups/` | previous versions, one per save, last 20 kept |
 | `agentdeck.toml.error` | present only when the file failed to load: why |
 | `state.json` | what was running (used by on_app_start = "restore") |
+| `state/` | requests from the CLI to the window, and "ready" markers (internal) |
 | `themes/` | your themes (`<name>.toml`); built-ins: midnight, daylight, ember, forest, high-contrast |
 | `schema/theme.schema.json` | every theme token |
 
@@ -35,7 +36,7 @@ agentdeck set settings startup.on_app_start=restore
 agentdeck profile set <name> KEY=value …
 agentdeck rm <space>[/<pane>] --yes
 agentdeck start <space>[/<pane>] [--dry-run]   skips panes already running
-agentdeck stop <space>[/<pane>] | --all
+agentdeck stop <space>[/<pane>] [--force] | --all   (inside the window: Ctrl+C first)
 agentdeck status [--json]                    running / waiting / stopped per pane
 agentdeck resolve <space>/<pane> --json      what would run (secrets hidden)
 agentdeck theme list | use <name> | new <name> --from <name> | show

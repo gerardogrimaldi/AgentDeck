@@ -127,6 +127,21 @@ impl Live {
     }
 }
 
+/// Is the AgentDeck window open (for this user)?
+pub fn app_running() -> bool {
+    let Ok(mut sys) = System::new() else {
+        return false;
+    };
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    let me = std::process::id();
+    sys.processes().iter().any(|(pid, p)| {
+        pid.as_u32() != me
+            && p.name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case("agentdeck-app.exe")
+    })
+}
+
 /// `[…agentdeck(.exe), "exec-pane", "space/pane"]` → "space/pane".
 fn exec_pane_target(cmd: &[std::ffi::OsString]) -> Option<String> {
     let first = cmd.first()?.to_string_lossy().to_ascii_lowercase();
