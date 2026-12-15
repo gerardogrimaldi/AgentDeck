@@ -33,7 +33,11 @@ fn main() -> eframe::Result {
             .with_title("AgentDeck")
             .with_inner_size([1100.0, 720.0])
             .with_min_inner_size([640.0, 400.0])
-            .with_transparent(see_through),
+            .with_transparent(see_through)
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon-256.png"))
+                    .unwrap_or_default(),
+            ),
         ..Default::default()
     };
     eframe::run_native(

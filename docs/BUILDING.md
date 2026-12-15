@@ -44,5 +44,18 @@ agentdeck start demo
 crates/agentdeck-core   model, validation, storage, launch, supervisor, import, secrets
 crates/agentdeck-cli    the `agentdeck` binary (CLI + the exec-pane supervisor)
 crates/agentdeck-app    the window (egui): `agentdeck-app`
+crates/agentdeck-icongen renders assets/agentdeck.svg into the PNGs and .ico
+assets/                 the icon (SVG source, PNGs, .ico embedded in both .exe files)
 docs/                   design and reference
 ```
+
+## The icon
+
+`assets/agentdeck.svg` is the source. After changing it, regenerate the PNGs and the `.ico`:
+
+```
+cargo run -p agentdeck-icongen
+```
+
+`build.rs` in the app and the CLI embeds `assets/agentdeck.ico` into the `.exe` (via `windres`
+on the GNU toolchain, `rc.exe` on MSVC); the window uses `assets/icon-256.png`.

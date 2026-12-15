@@ -1,0 +1,10 @@
+[package]
+publish = false
+name = "agentdeck-icongen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+resvg = "0.51.0"
