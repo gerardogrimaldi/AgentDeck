@@ -793,11 +793,13 @@ impl App {
         }
         ui.add_space(6.0);
         let mut menu: Option<&str> = None;
+        // measured before the row, so the row never asks for more than the sidebar has
+        let field_w = (ui.available_width() - 48.0).max(60.0);
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.search)
                     .hint_text("Filter spaces…")
-                    .desired_width(ui.available_width() - 34.0),
+                    .desired_width(field_w),
             );
             ui.menu_button("⋯", |ui| {
                 for (key, label) in [
@@ -1411,6 +1413,7 @@ impl eframe::App for App {
             egui::Panel::left("spaces")
                 .resizable(true)
                 .default_size(theme::sidebar_width())
+                .size_range(180.0..=600.0)
                 .frame(
                     egui::Frame::new()
                         .fill(theme::bg_alt())
