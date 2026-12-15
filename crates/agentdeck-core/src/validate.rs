@@ -1,0 +1,397 @@
+//! Validation: everything that serde can't check by itself.
+//! Returns every problem found, each with a path like `spaces[my-game].panes[api].startup.delay`.
+
+use crate::model::*;
+use crate::util::{is_color, is_slug, parse_duration};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Problem {
+    pub path: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.path, self.message)
+    }
+}
+
+struct V {
+    problems: Vec<Problem>,
+}
+
+impl V {
+    fn err(&mut self, path: impl Into<String>, msg: impl Into<String>) {
+        self.problems.push(Problem {
+            path: path.into(),
+            message: msg.into(),
+        });
+    }
+    fn dur(&mut self, path: String, s: &str) {
+        if let Err(e) = parse_duration(s) {
+            self.err(path, e);
+        }
+    }
+    fn color(&mut self, path: String, c: &Option<String>) {
+        if let Some(c) = c {
+            if !is_color(c) {
+                self.err(
+                    path,
+                    format!("'{c}' is not a color (use #RRGGBB or #RRGGBBAA)"),
+                );
+            }
+        }
+    }
+}
+
+pub fn validate(cfg: &Config) -> Vec<Problem> {
+    let mut v = V {
+        problems: Vec::new(),
+    };
+
+    if cfg.version != CONFIG_VERSION {
+        v.err(
+            "version",
+            format!(
+                "unsupported version {} (this build reads {CONFIG_VERSION})",
+                cfg.version
+            ),
+        );
+    }
+
+    let st = &cfg.settings.startup;
+    v.dur("settings.startup.startup_delay".into(), &st.startup_delay);
+    if st.max_parallel_starts == 0 {
+        v.err("settings.startup.max_parallel_starts", "must be at least 1");
+    }
+
+    for (name, vars) in &cfg.profiles {
+        if !is_slug(name) {
+            v.err(
+                format!("profiles.{name}"),
+                "profile names must be slugs (a-z 0-9 - _)",
+            );
+        }
+        for k in vars.keys() {
+            if k.is_empty() || k.contains('=') {
+                v.err(
+                    format!("profiles.{name}.{k}"),
+                    "invalid environment variable name",
+                );
+            }
+        }
+    }
+
+    let mut space_ids = HashSet::new();
+    for s in &cfg.spaces {
+        let sp = format!("spaces[{}]", s.id);
+        if !is_slug(&s.id) {
+            v.err(&sp, "id must be a slug: lowercase a-z, 0-9, '-' or '_'");
+        }
+        if !space_ids.insert(s.id.as_str()) {
+            v.err(&sp, "duplicate space id");
+        }
+        v.color(format!("{sp}.color"), &s.color);
+        v.dur(format!("{sp}.startup.delay"), &s.startup.delay);
+        if let Some(w) = &s.startup.when {
+            for d in &w.days {
+                if !["mon", "tue", "wed", "thu", "fri", "sat", "sun"].contains(&d.as_str()) {
+                    v.err(
+                        format!("{sp}.startup.when.days"),
+                        format!("'{d}' is not mon..sun"),
+                    );
+                }
+            }
+            if let Some(h) = &w.hours {
+                if parse_hours(h).is_none() {
+                    v.err(
+                        format!("{sp}.startup.when.hours"),
+                        format!("'{h}' is not HH:MM-HH:MM"),
+                    );
+                }
+            }
+        }
+
+        let mut pane_ids = HashSet::new();
+        for p in &s.panes {
+            let pp = format!("{sp}.panes[{}]", p.id);
+            if !is_slug(&p.id) {
+                v.err(&pp, "id must be a slug: lowercase a-z, 0-9, '-' or '_'");
+            }
+            if !pane_ids.insert(p.id.as_str()) {
+                v.err(&pp, "duplicate pane id in this space");
+            }
+            v.color(format!("{pp}.color"), &p.color);
+            validate_pane(&mut v, cfg, s, p, &pp);
+        }
+    }
+
+    // dependency cycles (across spaces too)
+    if v.problems.is_empty() {
+        if let Some(cycle) = find_cycle(cfg) {
+            v.err(
+                "startup.depends_on",
+                format!("dependency cycle: {}", cycle.join(" → ")),
+            );
+        }
+    }
+
+    v.problems
+}
+
+fn validate_pane(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str) {
+    match (&p.command, &p.agent) {
+        (Some(_), Some(a)) if a.kind != AgentKind::Custom => v.err(
+            pp,
+            "set either `command` or `agent`, not both (or use agent.kind = \"custom\")",
+        ),
+        (None, Some(a)) if a.kind == AgentKind::Custom => {
+            v.err(pp, "agent.kind = \"custom\" needs `command`")
+        }
+        (None, None) if p.kind != PaneKind::Console => {
+            v.err(pp, "agent and server panes need `command` or `agent`")
+        }
+        _ => {}
+    }
+    if let Some(cmd) = &p.command {
+        if cmd.is_empty() || cmd[0].trim().is_empty() {
+            v.err(format!("{pp}.command"), "command is empty");
+        }
+    }
+    if let Some(a) = &p.agent {
+        if a.kind == AgentKind::OllamaClaude && a.model.as_deref().unwrap_or("").is_empty() {
+            v.err(format!("{pp}.agent.model"), "ollama-claude needs a model");
+        }
+    }
+    if let Some(pr) = &p.profile {
+        if !cfg.profiles.contains_key(pr) {
+            v.err(format!("{pp}.profile"), format!("no profile named '{pr}'"));
+        }
+    }
+    for (k, val) in &p.env_from {
+        if !val.starts_with("secret:") || val.len() <= "secret:".len() {
+            v.err(
+                format!("{pp}.env_from.{k}"),
+                "value must be \"secret:<credential name>\"",
+            );
+        }
+    }
+
+    let st = &p.startup;
+    let sp = format!("{pp}.startup");
+    for (name, d) in [
+        ("delay", &st.delay),
+        ("timeout", &st.timeout),
+        ("restart_delay", &st.restart_delay),
+        ("restart_window", &st.restart_window),
+        ("stop_timeout", &st.stop_timeout),
+    ] {
+        v.dur(format!("{sp}.{name}"), d);
+    }
+    if !(st.restart_backoff >= 1.0 && st.restart_backoff <= 10.0) {
+        v.err(format!("{sp}.restart_backoff"), "must be between 1 and 10");
+    }
+    if let Some(pre) = &st.pre_start {
+        if pre.is_empty() {
+            v.err(format!("{sp}.pre_start"), "pre_start is empty");
+        }
+    }
+    for n in &st.notify {
+        if !["crash", "ready", "exit"].contains(&n.as_str()) {
+            v.err(
+                format!("{sp}.notify"),
+                format!("'{n}' is not crash | ready | exit"),
+            );
+        }
+    }
+    if let Some(r) = &st.ready {
+        let set = [
+            r.port.is_some(),
+            r.url.is_some(),
+            r.output.is_some(),
+            r.delay.is_some(),
+        ]
+        .iter()
+        .filter(|b| **b)
+        .count();
+        if set != 1 {
+            v.err(
+                format!("{sp}.ready"),
+                "set exactly one of port, url, output, delay",
+            );
+        }
+        if r.status.is_some() && r.url.is_none() {
+            v.err(format!("{sp}.ready.status"), "status only applies to url");
+        }
+        if let Some(d) = &r.delay {
+            v.dur(format!("{sp}.ready.delay"), d);
+        }
+        if let Some(u) = &r.url {
+            if !(u.starts_with("http://") || u.starts_with("https://")) {
+                v.err(
+                    format!("{sp}.ready.url"),
+                    "must start with http:// or https://",
+                );
+            }
+        }
+    }
+    for dep in &st.depends_on {
+        match resolve_dep(cfg, &s.id, dep) {
+            Some((ds, dp)) if ds == s.id && dp == p.id => {
+                v.err(format!("{sp}.depends_on"), "a pane can't depend on itself")
+            }
+            Some(_) => {}
+            None => v.err(
+                format!("{sp}.depends_on"),
+                format!("'{dep}' does not exist"),
+            ),
+        }
+    }
+}
+
+/// "pane" (same space) or "space/pane" → (space, pane) if it exists.
+pub fn resolve_dep(cfg: &Config, from_space: &str, dep: &str) -> Option<(String, String)> {
+    let (sid, pid) = match dep.split_once('/') {
+        Some((s, p)) => (s, p),
+        None => (from_space, dep),
+    };
+    cfg.space(sid)?.pane(pid)?;
+    Some((sid.to_string(), pid.to_string()))
+}
+
+fn find_cycle(cfg: &Config) -> Option<Vec<String>> {
+    let mut graph: HashMap<String, Vec<String>> = HashMap::new();
+    for s in &cfg.spaces {
+        for p in &s.panes {
+            let key = format!("{}/{}", s.id, p.id);
+            let deps = p
+                .startup
+                .depends_on
+                .iter()
+                .filter_map(|d| resolve_dep(cfg, &s.id, d).map(|(a, b)| format!("{a}/{b}")))
+                .collect();
+            graph.insert(key, deps);
+        }
+    }
+    // 0 = unvisited, 1 = on stack, 2 = done
+    let mut state: HashMap<&str, u8> = HashMap::new();
+    let mut stack: Vec<String> = Vec::new();
+    fn dfs<'a>(
+        n: &'a str,
+        g: &'a HashMap<String, Vec<String>>,
+        state: &mut HashMap<&'a str, u8>,
+        stack: &mut Vec<String>,
+    ) -> Option<Vec<String>> {
+        state.insert(n, 1);
+        stack.push(n.to_string());
+        for m in g.get(n).into_iter().flatten() {
+            match state.get(m.as_str()).copied().unwrap_or(0) {
+                1 => {
+                    let start = stack.iter().position(|x| x == m).unwrap_or(0);
+                    let mut c = stack[start..].to_vec();
+                    c.push(m.clone());
+                    return Some(c);
+                }
+                0 => {
+                    if let Some(c) = dfs(m, g, state, stack) {
+                        return Some(c);
+                    }
+                }
+                _ => {}
+            }
+        }
+        stack.pop();
+        state.insert(n, 2);
+        None
+    }
+    let mut keys: Vec<&String> = graph.keys().collect();
+    keys.sort();
+    for k in keys {
+        if state.get(k.as_str()).copied().unwrap_or(0) == 0 {
+            if let Some(c) = dfs(k, &graph, &mut state, &mut stack) {
+                return Some(c);
+            }
+        }
+    }
+    None
+}
+
+/// "08:00-20:00" → ((8,0),(20,0))
+pub fn parse_hours(s: &str) -> Option<((u32, u32), (u32, u32))> {
+    let (a, b) = s.split_once('-')?;
+    let hm = |t: &str| -> Option<(u32, u32)> {
+        let (h, m) = t.trim().split_once(':')?;
+        let (h, m) = (h.parse().ok()?, m.parse().ok()?);
+        (h < 24 && m < 60).then_some((h, m))
+    };
+    Some((hm(a)?, hm(b)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(toml_src: &str) -> Config {
+        toml::from_str(toml_src).unwrap()
+    }
+
+    #[test]
+    fn minimal_is_valid() {
+        assert!(validate(&Config::default()).is_empty());
+        let c = cfg(r#"
+            [[spaces]]
+            id = "a"
+            [[spaces.panes]]
+            id = "shell"
+        "#);
+        assert!(validate(&c).is_empty(), "{:?}", validate(&c));
+    }
+
+    #[test]
+    fn catches_problems() {
+        let c = cfg(r##"
+            [[spaces]]
+            id = "Bad Id"
+            color = "red"
+            [[spaces.panes]]
+            id = "api"
+            kind = "server"
+            [spaces.panes.startup]
+            delay = "soon"
+            depends_on = ["nope"]
+            ready = { port = 1, url = "http://x" }
+        "##);
+        let msgs: Vec<String> = validate(&c).iter().map(|p| p.to_string()).collect();
+        let all = msgs.join("\n");
+        assert!(all.contains("id must be a slug"), "{all}");
+        assert!(all.contains("not a color"), "{all}");
+        assert!(all.contains("need `command` or `agent`"), "{all}");
+        assert!(all.contains("not a duration"), "{all}");
+        assert!(all.contains("'nope' does not exist"), "{all}");
+        assert!(all.contains("exactly one"), "{all}");
+    }
+
+    #[test]
+    fn detects_cycles() {
+        let c = cfg(r#"
+            [[spaces]]
+            id = "s"
+            [[spaces.panes]]
+            id = "a"
+            command = ["x"]
+            startup = { depends_on = ["b"] }
+            [[spaces.panes]]
+            id = "b"
+            command = ["x"]
+            startup = { depends_on = ["a"] }
+        "#);
+        let all: Vec<String> = validate(&c).iter().map(|p| p.to_string()).collect();
+        assert!(all.iter().any(|m| m.contains("cycle")), "{all:?}");
+    }
+
+    #[test]
+    fn unknown_fields_rejected() {
+        assert!(toml::from_str::<Config>("[[spaces]]\nid='a'\ncolour='#fff'").is_err());
+    }
+}

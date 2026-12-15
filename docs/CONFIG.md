@@ -1,6 +1,8 @@
 # Configuration
 
-> Status: **design** — this is the target format. Fields may still change before 1.0.
+> Status: **implemented** (milestone 1) and validated on every load/save; the JSON Schema is
+> written to `schema/config.schema.json`. Fields may still change before 1.0.
+> Note: the app rewrites the file when it saves, so comments you add by hand are not kept yet.
 
 ## Where it lives
 
@@ -99,7 +101,7 @@ startup = { autostart = true, on_open = "autostart-panes", order = 10 }
 | `command` | string[] | default shell | argv; mutually exclusive with `agent` |
 | `agent` | table | — | agent preset (below) |
 | `env` | table | `{}` | extra env vars |
-| `env_from` | table | `{}` | `NAME = "secret:<credential name>"` — read from Windows Credential Manager |
+| `env_from` | table | `{}` | `NAME = "secret:<credential name>"` — read from Windows Credential Manager at launch; store it with `cmdkey /generic:<credential name> /user:agentdeck /pass` |
 | `profile` | string | — | merges a named env set |
 | `color`, `icon` | string | space's | tab color / icon |
 | `open_in` | enum | settings | `embedded` or `windows-terminal` |
@@ -116,6 +118,9 @@ order, delay, day/hour window, skip-if-folder-missing). App-wide defaults are in
 | `claude` | `claude [--resume <resume>] [--model <model>] <flags…>` |
 | `codex` | `codex [resume <resume>] <flags…>` |
 | `ollama-claude` | `ollama launch claude --model <model> -- <flags…> [--resume <resume>]` |
+
+`agent.program` overrides the program path when it isn't on PATH
+(e.g. `program = '%LOCALAPPDATA%\Programs\Ollama\ollama.exe'`).
 | `custom` | `command` as given, marked as an agent for status/attention |
 
 ## Importing old launchers

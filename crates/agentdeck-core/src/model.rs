@@ -1,0 +1,449 @@
+//! The configuration model. Mirrors docs/CONFIG.md and docs/STARTUP.md.
+//! Every field has a serde default so a minimal file is valid; defaults are
+//! skipped when saving so files stay short and readable.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const CONFIG_VERSION: u32 = 1;
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+// ---------------------------------------------------------------- root
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// File format version.
+    #[serde(default = "default_version")]
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub settings: Settings,
+    /// Named sets of environment variables, merged into panes that use `profile = "<name>"`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profiles: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spaces: Vec<Space>,
+}
+
+fn default_version() -> u32 {
+    CONFIG_VERSION
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            version: CONFIG_VERSION,
+            settings: Settings::default(),
+            profiles: BTreeMap::new(),
+            spaces: Vec::new(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- settings
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Settings {
+    /// Theme name (file in themes/).
+    pub theme: String,
+    /// Shell for console panes without a command: pwsh | powershell | cmd | bash | <path>.
+    pub default_shell: String,
+    /// Where panes open by default.
+    pub open_in: OpenIn,
+    #[serde(skip_serializing_if = "is_default")]
+    pub startup: AppStartup,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            theme: "default".into(),
+            default_shell: "powershell".into(),
+            open_in: OpenIn::WindowsTerminal,
+            startup: AppStartup::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpenIn {
+    /// Inside the AgentDeck window (milestone 5; falls back to windows-terminal until then).
+    Embedded,
+    #[default]
+    WindowsTerminal,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct AppStartup {
+    /// Start AgentDeck when you log in to Windows (per user, no admin).
+    pub launch_with_windows: bool,
+    /// Start in the tray instead of showing the window.
+    pub start_minimized: bool,
+    pub on_app_start: OnAppStart,
+    pub on_app_close: OnAppClose,
+    /// Wait this long after the app starts before starting anything ("0s", "30s", "2m").
+    pub startup_delay: String,
+    /// How many panes may be starting at the same time.
+    pub max_parallel_starts: u32,
+}
+
+impl Default for AppStartup {
+    fn default() -> Self {
+        AppStartup {
+            launch_with_windows: false,
+            start_minimized: false,
+            on_app_start: OnAppStart::Autostart,
+            on_app_close: OnAppClose::Ask,
+            startup_delay: "0s".into(),
+            max_parallel_starts: 4,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnAppStart {
+    /// Open the window, start nothing.
+    Nothing,
+    /// Start spaces and panes marked autostart.
+    #[default]
+    Autostart,
+    /// Start exactly what was running when the app last closed.
+    Restore,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnAppClose {
+    KeepRunning,
+    StopAll,
+    #[default]
+    Ask,
+}
+
+// ---------------------------------------------------------------- space
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Space {
+    /// Short slug, unique: lowercase letters, digits, '-' and '_'.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// "#RRGGBB" or "#RRGGBBAA".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Default working directory for its panes. `~` and `%VAR%` are expanded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub startup: SpaceStartup,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panes: Vec<Pane>,
+}
+
+impl Space {
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.id)
+    }
+    pub fn pane(&self, id: &str) -> Option<&Pane> {
+        self.panes.iter().find(|p| p.id == id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct SpaceStartup {
+    /// Start this space when the app starts (with on_app_start = autostart).
+    pub autostart: bool,
+    pub on_open: OnOpen,
+    pub on_close: OnClose,
+    /// Lower starts first among autostarted spaces.
+    pub order: i32,
+    pub delay: String,
+    /// Only autostart inside this day/hour window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub when: Option<When>,
+    /// Skip silently if this path does not exist (e.g. an unplugged drive).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub when_path_exists: Option<String>,
+}
+
+impl Default for SpaceStartup {
+    fn default() -> Self {
+        SpaceStartup {
+            autostart: false,
+            on_open: OnOpen::Nothing,
+            on_close: OnClose::Keep,
+            order: 0,
+            delay: "0s".into(),
+            when: None,
+            when_path_exists: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnOpen {
+    #[default]
+    Nothing,
+    AutostartPanes,
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnClose {
+    #[default]
+    Keep,
+    StopServers,
+    StopAll,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct When {
+    /// mon tue wed thu fri sat sun. Empty = every day.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<String>,
+    /// "HH:MM-HH:MM" (may cross midnight).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hours: Option<String>,
+}
+
+// ---------------------------------------------------------------- pane
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Pane {
+    /// Short slug, unique within its space.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub kind: PaneKind,
+    /// Working directory; defaults to the space folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// Program and arguments. Mutually exclusive with `agent` (except agent.kind = custom).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<Agent>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+    /// NAME = "secret:<credential name>" — read from Windows Credential Manager at launch.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env_from: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_in: Option<OpenIn>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub startup: PaneStartup,
+}
+
+impl Pane {
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.id)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PaneKind {
+    #[default]
+    Console,
+    Agent,
+    Server,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Agent {
+    pub kind: AgentKind,
+    /// Path to the agent program when it isn't on PATH (default: claude / codex / ollama).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    /// Session id (or name) to resume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<String>,
+    /// Model name (required for ollama-claude).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Extra arguments passed to the agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AgentKind {
+    #[default]
+    Claude,
+    Codex,
+    /// `ollama launch claude --model <model> -- <flags>` (Claude Code on a local model).
+    OllamaClaude,
+    /// Uses `command` as given; marked as an agent for status.
+    Custom,
+}
+
+// ---------------------------------------------------------------- pane startup
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct PaneStartup {
+    /// Start when its space starts.
+    pub autostart: bool,
+    pub delay: String,
+    /// Pane ids in the same space, or "space/pane".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<String>,
+    /// What dependencies must reach before this pane starts.
+    pub wait_for: WaitFor,
+    /// Give up waiting for dependencies after this long.
+    pub timeout: String,
+    /// When is this pane "ready". No check = ready as soon as it runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ready: Option<Ready>,
+    pub restart: Restart,
+    pub restart_delay: String,
+    /// Multiply the restart delay by this after each consecutive crash (>= 1).
+    pub restart_backoff: f64,
+    /// Give up after this many restarts within restart_window.
+    pub max_restarts: u32,
+    pub restart_window: String,
+    pub stop_signal: StopSignal,
+    pub stop_timeout: String,
+    /// One-shot command run before starting; must exit 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pre_start: Option<Vec<String>>,
+    /// Events that raise a notification: crash, ready, exit.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notify: Vec<String>,
+}
+
+impl Default for PaneStartup {
+    fn default() -> Self {
+        PaneStartup {
+            autostart: false,
+            delay: "0s".into(),
+            depends_on: Vec::new(),
+            wait_for: WaitFor::Ready,
+            timeout: "60s".into(),
+            ready: None,
+            restart: Restart::Never,
+            restart_delay: "2s".into(),
+            restart_backoff: 2.0,
+            max_restarts: 5,
+            restart_window: "10m".into(),
+            stop_signal: StopSignal::CtrlC,
+            stop_timeout: "10s".into(),
+            pre_start: None,
+            notify: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum WaitFor {
+    Started,
+    #[default]
+    Ready,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Restart {
+    #[default]
+    Never,
+    OnFailure,
+    Always,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum StopSignal {
+    #[default]
+    CtrlC,
+    CtrlBreak,
+    Kill,
+}
+
+/// Exactly one of the fields (status only together with url).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Ready {
+    /// TCP port on localhost accepts connections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// HTTP URL answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Expected HTTP status for url (default: any < 500).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    /// Regex matched against the pane's output (needs the supervisor, milestone 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    /// Consider ready after this long.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay: Option<String>,
+}
+
+// ---------------------------------------------------------------- lookup helpers
+
+impl Config {
+    pub fn space(&self, id: &str) -> Option<&Space> {
+        self.spaces.iter().find(|s| s.id == id)
+    }
+    pub fn space_mut(&mut self, id: &str) -> Option<&mut Space> {
+        self.spaces.iter_mut().find(|s| s.id == id)
+    }
+}
+
+/// "space" or "space/pane".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub space: String,
+    pub pane: Option<String>,
+}
+
+impl std::str::FromStr for Target {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        let mut it = s.splitn(2, '/');
+        let space = it.next().unwrap_or_default().trim().to_string();
+        let pane = it.next().map(|p| p.trim().to_string());
+        if space.is_empty() || pane.as_deref() == Some("") {
+            return Err(format!("'{s}' is not <space> or <space>/<pane>"));
+        }
+        Ok(Target { space, pane })
+    }
+}
+
+impl std::fmt::Display for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.pane {
+            Some(p) => write!(f, "{}/{}", self.space, p),
+            None => write!(f, "{}", self.space),
+        }
+    }
+}

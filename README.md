@@ -4,7 +4,26 @@
 Group them into spaces, configure everything visually, theme every pixel, and let an AI
 configure it for you.
 
-> **Status: planning.** Nothing is built yet. See the [plan](docs/PLAN.md).
+> **Status: milestone 1 — core + CLI works** (no window yet). Spaces and panes live in
+> `Documents\AgentDeck\agentdeck.toml`, the `agentdeck` CLI edits them, and `agentdeck start`
+> opens them as colored Windows Terminal tabs, each run by a small supervisor (env, delay,
+> dependencies, pre-start, restart with backoff). The window app comes next.
+> See the [plan](docs/PLAN.md) for milestones.
+
+## Quick start
+
+```
+agentdeck init                                   # creates Documents\AgentDeck
+agentdeck import C:\path\to\old-launcher.bat     # preview; add --write to keep it
+agentdeck space add web --name "Web" --folder ~\code\web --color "#1565C0"
+agentdeck pane add web db  --command "docker compose up db" --ready-port 5432
+agentdeck pane add web api --command "npm run dev" --depends-on db --autostart --restart on-failure
+agentdeck pane add web ai  --agent claude --resume my-session
+agentdeck set web/api startup.max_restarts=10 color=#ff8800
+agentdeck start web                              # one WT window, one colored tab per pane
+```
+
+Every command takes `--json`. Building: [docs/BUILDING.md](docs/BUILDING.md).
 
 ## Why
 
@@ -31,6 +50,7 @@ resume a Claude Code / Codex session or start a server, AgentDeck replaces them 
 - [AI interface (CLI + MCP)](docs/AI-INTERFACE.md)
 - [Theming](docs/THEMING.md)
 - [Startup & supervision](docs/STARTUP.md)
+- [Building](docs/BUILDING.md)
 
 ## Platform
 

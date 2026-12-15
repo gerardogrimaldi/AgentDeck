@@ -160,8 +160,8 @@ Details: [AI-INTERFACE.md](AI-INTERFACE.md).
 
 Each one ends usable.
 
-0. **Setup** — Rust (GNU toolchain), workspace, CI build on GitHub Actions, docs.
-1. **Core + CLI** — model, config in Documents, validation, atomic save, JSON schema,
+0. ✅ **Setup** — Rust (GNU toolchain), workspace, CI build on GitHub Actions, docs.
+1. ✅ **Core + CLI** — model, config in Documents, validation, atomic save, JSON schema,
    launch a pane in Windows Terminal (colored tab, title, cwd, env). `agentdeck import`
    for `.bat`/`.ps1`. → already replaces the `.bat` files.
 2. **Window v1** — sidebar of spaces, pane cards, start/stop/status, open in Windows

@@ -1,0 +1,702 @@
+//! `agentdeck` — command line for AgentDeck. Every command that prints data takes `--json`.
+//! See docs/AI-INTERFACE.md.
+
+use agentdeck_core::edit::{apply_to_target, parse_op, Op};
+use agentdeck_core::import::import_file;
+use agentdeck_core::launch::{plan_start, resolve, wt_args, LaunchSpec};
+use agentdeck_core::supervise::Supervisor;
+use agentdeck_core::util::split_command;
+use agentdeck_core::*;
+use anyhow::{bail, Context, Result};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use serde_json::json;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+#[derive(Parser)]
+#[command(name = "agentdeck", version, about = "Spaces of terminals, coding agents and dev servers.", long_about = None)]
+struct Cli {
+    /// Machine-readable output.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Create Documents\AgentDeck (config, AGENTS.md, schema) if missing.
+    Init,
+    /// Print the config folder.
+    Path,
+    /// Print the whole config.
+    Get,
+    /// Check the config (or another file) without changing anything.
+    Validate { file: Option<PathBuf> },
+    /// Print the JSON Schema of the config.
+    Schema,
+    /// Spaces: list, add, remove.
+    #[command(subcommand)]
+    Space(SpaceCmd),
+    /// Panes: list, add, remove.
+    #[command(subcommand)]
+    Pane(PaneCmd),
+    /// Named env sets (e.g. CLAUDE_CONFIG_DIR per account).
+    #[command(subcommand)]
+    Profile(ProfileCmd),
+    /// Change any field: `set my-game/api startup.restart=always color=#ff0000 tags+=web -icon`.
+    /// Target "settings" edits app settings.
+    Set {
+        target: String,
+        #[arg(required = true, allow_hyphen_values = true)]
+        changes: Vec<String>,
+    },
+    /// Turn autostart on/off for a space or pane.
+    Autostart { target: Target, state: OnOff },
+    /// Remove a space or a pane.
+    Rm {
+        target: Target,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Open a space (or one pane) in Windows Terminal, dependencies first.
+    Start {
+        target: Target,
+        /// Only panes marked autostart (whole space only).
+        #[arg(long)]
+        autostart_only: bool,
+        /// Don't also start what the pane depends on.
+        #[arg(long)]
+        no_deps: bool,
+        /// Show what would run.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Show what a pane would run (secrets hidden).
+    Resolve { target: Target },
+    /// Import old .bat/.cmd/.ps1 launchers. Prints the result; writes only with --write.
+    Import {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        #[arg(long)]
+        write: bool,
+    },
+    /// Internal: the supervisor that runs inside each terminal tab.
+    #[command(hide = true)]
+    ExecPane { target: Target },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum OnOff {
+    On,
+    Off,
+}
+
+#[derive(Subcommand)]
+enum SpaceCmd {
+    List,
+    Add {
+        id: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        folder: Option<String>,
+        #[arg(long)]
+        color: Option<String>,
+        #[arg(long)]
+        icon: Option<String>,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long)]
+        autostart: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum PaneCmd {
+    List { space: String },
+    Add(Box<PaneAdd>),
+}
+
+#[derive(Args)]
+struct PaneAdd {
+    space: String,
+    id: String,
+    #[arg(long)]
+    name: Option<String>,
+    #[arg(long, value_enum)]
+    kind: Option<KindArg>,
+    /// Command line, e.g. "npm run dev".
+    #[arg(long, allow_hyphen_values = true)]
+    command: Option<String>,
+    #[arg(long, value_enum)]
+    agent: Option<AgentArg>,
+    #[arg(long)]
+    resume: Option<String>,
+    #[arg(long)]
+    model: Option<String>,
+    /// Extra agent argument (repeatable).
+    #[arg(long = "flag", allow_hyphen_values = true)]
+    flags: Vec<String>,
+    #[arg(long)]
+    profile: Option<String>,
+    #[arg(long)]
+    cwd: Option<String>,
+    #[arg(long)]
+    color: Option<String>,
+    /// KEY=value (repeatable).
+    #[arg(long = "env")]
+    env: Vec<String>,
+    #[arg(long)]
+    autostart: bool,
+    #[arg(long)]
+    ready_port: Option<u16>,
+    #[arg(long)]
+    ready_url: Option<String>,
+    #[arg(long, value_enum)]
+    restart: Option<RestartArg>,
+    /// Pane id this one waits for (repeatable).
+    #[arg(long = "depends-on")]
+    depends_on: Vec<String>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum KindArg {
+    Console,
+    Agent,
+    Server,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum AgentArg {
+    Claude,
+    Codex,
+    OllamaClaude,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum RestartArg {
+    Never,
+    OnFailure,
+    Always,
+}
+
+#[derive(Subcommand)]
+enum ProfileCmd {
+    List,
+    /// Set variables: `profile set work CLAUDE_CONFIG_DIR=~\.claude-work`.
+    Set {
+        name: String,
+        #[arg(required = true)]
+        vars: Vec<String>,
+    },
+    Rm {
+        name: String,
+    },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let json = cli.json;
+    match run(cli) {
+        Ok(code) => code,
+        Err(e) => {
+            if json {
+                println!("{}", json!({ "ok": false, "error": format!("{e:#}") }));
+            } else {
+                eprintln!("error: {e:#}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn out(json: bool, value: serde_json::Value, human: impl FnOnce() -> String) {
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&value).unwrap_or_default()
+        );
+    } else {
+        let h = human();
+        if !h.is_empty() {
+            println!("{h}");
+        }
+    }
+}
+
+fn ok(json: bool, msg: String) {
+    out(json, json!({ "ok": true, "message": msg }), || msg.clone());
+}
+
+fn run(cli: Cli) -> Result<ExitCode> {
+    let json = cli.json;
+    let home = Home::locate()?;
+    match cli.cmd {
+        Cmd::Init => {
+            home.ensure()?;
+            ok(json, format!("ready: {}", home.dir.display()));
+        }
+        Cmd::Path => out(
+            json,
+            json!({ "home": home.dir, "config": home.config_path() }),
+            || home.dir.display().to_string(),
+        ),
+        Cmd::Get => {
+            let cfg = home.load()?;
+            out(json, serde_json::to_value(&cfg)?, || {
+                store::render(&cfg).unwrap_or_default()
+            });
+        }
+        Cmd::Validate { file } => {
+            let path = file.unwrap_or_else(|| home.config_path());
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            match store::parse_and_validate(&text) {
+                Ok(cfg) => {
+                    let panes: usize = cfg.spaces.iter().map(|s| s.panes.len()).sum();
+                    ok(
+                        json,
+                        format!("valid: {} space(s), {panes} pane(s)", cfg.spaces.len()),
+                    );
+                }
+                Err(e) => {
+                    out(
+                        json,
+                        json!({ "ok": false, "error": format!("{e:#}") }),
+                        || format!("{e:#}"),
+                    );
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
+        }
+        Cmd::Schema => println!("{}", schema::config_schema_json()),
+        Cmd::Space(SpaceCmd::List) => {
+            let cfg = home.load()?;
+            let v: Vec<_> = cfg
+                .spaces
+                .iter()
+                .map(|s| json!({ "id": s.id, "name": s.display_name(), "folder": s.folder, "color": s.color,
+                                 "autostart": s.startup.autostart, "panes": s.panes.iter().map(|p| &p.id).collect::<Vec<_>>() }))
+                .collect();
+            out(json, json!(v), || {
+                cfg.spaces
+                    .iter()
+                    .map(|s| {
+                        format!(
+                            "{:<20} {:<28} {} pane(s){}",
+                            s.id,
+                            s.display_name(),
+                            s.panes.len(),
+                            if s.startup.autostart {
+                                "  [autostart]"
+                            } else {
+                                ""
+                            }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+        }
+        Cmd::Space(SpaceCmd::Add {
+            id,
+            name,
+            folder,
+            color,
+            icon,
+            tags,
+            autostart,
+        }) => {
+            let mut cfg = home.load()?;
+            if cfg.space(&id).is_some() {
+                bail!("space '{id}' already exists (use `agentdeck set {id} …` to change it)");
+            }
+            let mut s = Space {
+                id: id.clone(),
+                name,
+                folder,
+                color,
+                icon,
+                tags,
+                ..Default::default()
+            };
+            s.startup.autostart = autostart;
+            cfg.spaces.push(s);
+            home.save(&cfg)?;
+            ok(json, format!("added space '{id}'"));
+        }
+        Cmd::Pane(PaneCmd::List { space }) => {
+            let cfg = home.load()?;
+            let s = cfg
+                .space(&space)
+                .with_context(|| format!("no space '{space}'"))?;
+            out(json, serde_json::to_value(&s.panes)?, || {
+                s.panes
+                    .iter()
+                    .map(|p| {
+                        let what = match (&p.agent, &p.command) {
+                            (Some(a), _) => format!("agent {:?}", a.kind).to_lowercase(),
+                            (None, Some(c)) => c.join(" "),
+                            _ => "shell".into(),
+                        };
+                        format!(
+                            "{:<18} {:<8} {}{}",
+                            p.id,
+                            format!("{:?}", p.kind).to_lowercase(),
+                            what,
+                            if p.startup.autostart {
+                                "  [autostart]"
+                            } else {
+                                ""
+                            }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+        }
+        Cmd::Pane(PaneCmd::Add(a)) => {
+            let a = *a;
+            let mut cfg = home.load()?;
+            let space_id = a.space.clone();
+            let pane = build_pane(a)?;
+            let id = pane.id.clone();
+            let s = cfg
+                .space_mut(&space_id)
+                .with_context(|| format!("no space '{space_id}'"))?;
+            if s.pane(&id).is_some() {
+                bail!("pane '{id}' already exists in '{space_id}'");
+            }
+            s.panes.push(pane);
+            home.save(&cfg)?;
+            ok(json, format!("added pane '{space_id}/{id}'"));
+        }
+        Cmd::Profile(ProfileCmd::List) => {
+            let cfg = home.load()?;
+            out(json, serde_json::to_value(&cfg.profiles)?, || {
+                cfg.profiles
+                    .iter()
+                    .map(|(n, vars)| {
+                        format!(
+                            "{n}: {}",
+                            vars.keys().cloned().collect::<Vec<_>>().join(", ")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+        }
+        Cmd::Profile(ProfileCmd::Set { name, vars }) => {
+            let mut cfg = home.load()?;
+            let entry = cfg.profiles.entry(name.clone()).or_default();
+            for kv in vars {
+                let (k, v) = kv
+                    .split_once('=')
+                    .with_context(|| format!("'{kv}' is not KEY=value"))?;
+                if v.is_empty() {
+                    entry.remove(k);
+                } else {
+                    entry.insert(k.to_string(), v.to_string());
+                }
+            }
+            home.save(&cfg)?;
+            ok(json, format!("profile '{name}' saved"));
+        }
+        Cmd::Profile(ProfileCmd::Rm { name }) => {
+            let mut cfg = home.load()?;
+            if cfg.profiles.remove(&name).is_none() {
+                bail!("no profile '{name}'");
+            }
+            home.save(&cfg)?;
+            ok(json, format!("profile '{name}' removed"));
+        }
+        Cmd::Set { target, changes } => {
+            let mut cfg = home.load()?;
+            let ops: Vec<Op> = changes.iter().map(|c| parse_op(c)).collect::<Result<_>>()?;
+            apply_to_target(&mut cfg, &target, &ops)?;
+            home.save(&cfg)?;
+            ok(json, format!("updated {target}"));
+        }
+        Cmd::Autostart { target, state } => {
+            let mut cfg = home.load()?;
+            let v = matches!(state, OnOff::On).to_string();
+            apply_to_target(
+                &mut cfg,
+                &target.to_string(),
+                &[Op::Set("startup.autostart".into(), v.clone())],
+            )?;
+            home.save(&cfg)?;
+            ok(
+                json,
+                format!(
+                    "autostart {} for {target}",
+                    if v == "true" { "on" } else { "off" }
+                ),
+            );
+        }
+        Cmd::Rm { target, yes } => {
+            let mut cfg = home.load()?;
+            if !yes {
+                bail!("this removes {target} from the config; run again with --yes (a backup is kept)");
+            }
+            match &target.pane {
+                None => {
+                    let before = cfg.spaces.len();
+                    cfg.spaces.retain(|s| s.id != target.space);
+                    if cfg.spaces.len() == before {
+                        bail!("no space '{}'", target.space);
+                    }
+                }
+                Some(p) => {
+                    let s = cfg
+                        .space_mut(&target.space)
+                        .with_context(|| format!("no space '{}'", target.space))?;
+                    let before = s.panes.len();
+                    s.panes.retain(|x| &x.id != p);
+                    if s.panes.len() == before {
+                        bail!("no pane '{p}' in '{}'", target.space);
+                    }
+                }
+            }
+            home.save(&cfg)?;
+            ok(json, format!("removed {target}"));
+        }
+        Cmd::Start {
+            target,
+            autostart_only,
+            no_deps,
+            dry_run,
+        } => {
+            let cfg = home.load()?;
+            let order = plan_start(&cfg, &target, autostart_only, !no_deps)?;
+            if order.is_empty() {
+                ok(json, format!("nothing to start in {target}"));
+                return Ok(ExitCode::SUCCESS);
+            }
+            let specs: Vec<LaunchSpec> = order
+                .iter()
+                .map(|(s, p)| resolve(&cfg, s, p))
+                .collect::<Result<_>>()?;
+            let exe = std::env::current_exe()?;
+            // one Windows Terminal window per space
+            let mut windows: Vec<(String, Vec<LaunchSpec>)> = Vec::new();
+            for s in specs {
+                let space = s.target.split('/').next().unwrap_or_default().to_string();
+                match windows.iter_mut().find(|(w, _)| *w == space) {
+                    Some((_, v)) => v.push(s),
+                    None => windows.push((space, vec![s])),
+                }
+            }
+            let mut report = Vec::new();
+            for (space, specs) in &windows {
+                let args = wt_args(&format!("agentdeck-{space}"), specs, &exe);
+                if !dry_run {
+                    std::process::Command::new("wt")
+                        .args(&args)
+                        .spawn()
+                        .context("starting Windows Terminal (wt.exe)")?;
+                }
+                report.push(json!({ "space": space, "panes": specs.iter().map(|s| &s.target).collect::<Vec<_>>(), "wt_args": args }));
+            }
+            out(
+                json,
+                json!({ "ok": true, "dry_run": dry_run, "windows": report }),
+                || {
+                    windows
+                        .iter()
+                        .map(|(sp, specs)| {
+                            let list = specs
+                                .iter()
+                                .map(|s| format!("  {}  →  {}", s.target, s.argv.join(" ")))
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            format!(
+                                "{}{sp}:\n{list}",
+                                if dry_run { "[dry run] " } else { "started " }
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                },
+            );
+        }
+        Cmd::Resolve { target } => {
+            let cfg = home.load()?;
+            let pane = target
+                .pane
+                .as_deref()
+                .context("resolve needs <space>/<pane>")?;
+            let spec = resolve(&cfg, &target.space, pane)?;
+            out(json, serde_json::to_value(&spec)?, || {
+                let mut s = format!(
+                    "cwd:  {}\nrun:  {}",
+                    spec.cwd.display(),
+                    spec.argv.join(" ")
+                );
+                for (k, v) in &spec.env {
+                    s.push_str(&format!("\nenv:  {k}={v}"));
+                }
+                for (k, c) in &spec.secret_env {
+                    s.push_str(&format!("\nenv:  {k}=<secret {c}>"));
+                }
+                s
+            });
+        }
+        Cmd::Import { files, write } => {
+            let mut spaces = Vec::new();
+            let mut notes = Vec::new();
+            for f in &files {
+                let mut r = import_file(f)?;
+                spaces.append(&mut r.spaces);
+                notes.append(&mut r.notes);
+            }
+            let preview = Config {
+                spaces: spaces.clone(),
+                ..Default::default()
+            };
+            if write {
+                let mut cfg = home.load()?;
+                for mut s in spaces {
+                    let base = s.id.clone();
+                    let mut n = 2;
+                    while cfg.space(&s.id).is_some() {
+                        s.id = format!("{base}-{n}");
+                        n += 1;
+                    }
+                    cfg.spaces.push(s);
+                }
+                home.save(&cfg)?;
+            }
+            out(
+                json,
+                json!({ "ok": true, "written": write, "notes": notes, "spaces": preview.spaces }),
+                || {
+                    let mut s = toml::to_string_pretty(&preview).unwrap_or_default();
+                    for n in &notes {
+                        s.push_str(&format!("\n# note: {n}"));
+                    }
+                    s.push_str(if write {
+                        "\n# written to the config"
+                    } else {
+                        "\n# preview only — run again with --write to add these"
+                    });
+                    s
+                },
+            );
+        }
+        Cmd::ExecPane { target } => return exec_pane(&home, &target),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn build_pane(a: PaneAdd) -> Result<Pane> {
+    let mut p = Pane {
+        id: a.id,
+        name: a.name,
+        profile: a.profile,
+        cwd: a.cwd,
+        color: a.color,
+        ..Default::default()
+    };
+    if let Some(c) = &a.command {
+        p.command = Some(split_command(c));
+    }
+    if let Some(ag) = a.agent {
+        p.agent = Some(Agent {
+            kind: match ag {
+                AgentArg::Claude => AgentKind::Claude,
+                AgentArg::Codex => AgentKind::Codex,
+                AgentArg::OllamaClaude => AgentKind::OllamaClaude,
+            },
+            resume: a.resume,
+            model: a.model,
+            flags: a.flags,
+            program: None,
+        });
+    }
+    p.kind = match a.kind {
+        Some(KindArg::Console) => PaneKind::Console,
+        Some(KindArg::Agent) => PaneKind::Agent,
+        Some(KindArg::Server) => PaneKind::Server,
+        None if p.agent.is_some() => PaneKind::Agent,
+        None if p.command.is_some() => PaneKind::Server,
+        None => PaneKind::Console,
+    };
+    for kv in a.env {
+        let (k, v) = kv
+            .split_once('=')
+            .with_context(|| format!("--env '{kv}' is not KEY=value"))?;
+        p.env.insert(k.into(), v.into());
+    }
+    p.startup.autostart = a.autostart;
+    p.startup.depends_on = a.depends_on;
+    if let Some(port) = a.ready_port {
+        p.startup.ready = Some(Ready {
+            port: Some(port),
+            ..Default::default()
+        });
+    } else if let Some(url) = a.ready_url {
+        p.startup.ready = Some(Ready {
+            url: Some(url),
+            ..Default::default()
+        });
+    }
+    if let Some(r) = a.restart {
+        p.startup.restart = match r {
+            RestartArg::Never => Restart::Never,
+            RestartArg::OnFailure => Restart::OnFailure,
+            RestartArg::Always => Restart::Always,
+        };
+    }
+    Ok(p)
+}
+
+/// Runs inside a Windows Terminal tab. Keeps the tab open with the reason if it fails.
+fn exec_pane(home: &Home, target: &Target) -> Result<ExitCode> {
+    let interrupted = Arc::new(AtomicBool::new(false));
+    {
+        let flag = interrupted.clone();
+        // The child gets Ctrl+C from the console too; we only remember it was the user.
+        let _ = ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst));
+    }
+    let log = |m: &str| eprintln!("\x1b[2m[agentdeck] {m}\x1b[0m");
+    let result = (|| -> Result<i32> {
+        let cfg = home.load()?;
+        let pane = target
+            .pane
+            .clone()
+            .context("exec-pane needs <space>/<pane>")?;
+        let spec = resolve(&cfg, &target.space, &pane)?;
+        log(&format!("{} → {}", target, spec.argv.join(" ")));
+        Supervisor {
+            cfg: &cfg,
+            space: target.space.clone(),
+            pane,
+            interrupted: interrupted.clone(),
+            log: &log,
+        }
+        .run()
+    })();
+    let code = match result {
+        Ok(c) => c,
+        Err(e) => {
+            log(&format!("error: {e:#}"));
+            1
+        }
+    };
+    if code != 0 && !interrupted.load(Ordering::SeqCst) {
+        log(&format!(
+            "exited with {code}. Press Enter to close this tab."
+        ));
+        let mut s = String::new();
+        let _ = std::io::stdin().read_line(&mut s);
+    }
+    Ok(if code == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(code.clamp(1, 255) as u8)
+    })
+}

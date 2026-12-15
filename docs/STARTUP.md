@@ -1,6 +1,11 @@
 # Startup & supervision
 
-> Status: **design**.
+> Status: **partly implemented.** All options are in the config and validated. Inside each
+> Windows Terminal tab, the `agentdeck exec-pane` supervisor already does: `delay`, `depends_on`
+> with `wait_for` (dependency `ready` checked by `port`/`url` TCP connect or `delay`; `output`
+> needs the app), `timeout`, `pre_start`, `restart` with `restart_delay`/`restart_backoff`/
+> `max_restarts`/`restart_window`, and `env_from` secrets. App-level startup (launch with
+> Windows, restore, on_app_close), `when`, `stop_*` and `notify` arrive with the window app.
 
 What starts, when, in what order, and what happens when it dies. Configurable at three
 levels — **app**, **space**, **pane** — each overriding the one above. Everything here is

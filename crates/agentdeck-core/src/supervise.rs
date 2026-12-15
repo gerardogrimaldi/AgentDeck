@@ -1,0 +1,261 @@
+//! The per-pane supervisor that runs inside each terminal tab (`agentdeck exec-pane`).
+//!
+//! delay → wait for dependencies → pre_start → run → restart per policy.
+//! v1 readiness of *other* panes is checked from the outside: `port` and `url` by a TCP
+//! connect, `delay` by waiting; `output` checks need the app's supervisor (milestone 2)
+//! and are treated as "started".
+
+use crate::launch::{resolve, which, LaunchSpec};
+use crate::model::*;
+use crate::util::parse_duration;
+use crate::validate::resolve_dep;
+use anyhow::{bail, Context, Result};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+pub struct Supervisor<'a> {
+    pub cfg: &'a Config,
+    pub space: String,
+    pub pane: String,
+    /// Set by the Ctrl+C handler: the user stopped it, don't restart.
+    pub interrupted: Arc<AtomicBool>,
+    pub log: &'a dyn Fn(&str),
+}
+
+impl Supervisor<'_> {
+    pub fn run(&self) -> Result<i32> {
+        let spec = resolve(self.cfg, &self.space, &self.pane)?;
+        let pane = self
+            .cfg
+            .space(&self.space)
+            .and_then(|s| s.pane(&self.pane))
+            .context("pane vanished")?;
+        let st = &pane.startup;
+
+        let delay = parse_duration(&st.delay).map_err(anyhow::Error::msg)?;
+        if !delay.is_zero() {
+            (self.log)(&format!("waiting {} before start", st.delay));
+            self.sleep(delay)?;
+        }
+        self.wait_for_dependencies(st)?;
+
+        if let Some(pre) = &st.pre_start {
+            (self.log)(&format!("pre_start: {}", pre.join(" ")));
+            let code = self.spawn_wait(&spec, pre)?;
+            if code != 0 {
+                bail!("pre_start exited with {code}; not starting");
+            }
+        }
+
+        let mut restarts: Vec<Instant> = Vec::new();
+        let mut wait = parse_duration(&st.restart_delay).map_err(anyhow::Error::msg)?;
+        let window = parse_duration(&st.restart_window).map_err(anyhow::Error::msg)?;
+        loop {
+            let started = Instant::now();
+            let code = self.spawn_wait(&spec, &spec.argv)?;
+            if self.interrupted.load(Ordering::SeqCst) {
+                (self.log)("stopped by user");
+                return Ok(code);
+            }
+            let should = match st.restart {
+                Restart::Never => false,
+                Restart::OnFailure => code != 0,
+                Restart::Always => true,
+            };
+            if !should {
+                return Ok(code);
+            }
+            // a run that lasted longer than the window resets the backoff
+            if started.elapsed() > window {
+                restarts.clear();
+                wait = parse_duration(&st.restart_delay).map_err(anyhow::Error::msg)?;
+            }
+            restarts.retain(|t| t.elapsed() <= window);
+            if restarts.len() as u32 >= st.max_restarts {
+                (self.log)(&format!(
+                    "exited with {code}; {} restarts within {} — giving up",
+                    restarts.len(),
+                    st.restart_window
+                ));
+                return Ok(code);
+            }
+            restarts.push(Instant::now());
+            (self.log)(&format!(
+                "exited with {code}; restarting in {:.1}s ({}/{})",
+                wait.as_secs_f64(),
+                restarts.len(),
+                st.max_restarts
+            ));
+            self.sleep(wait)?;
+            wait = wait
+                .mul_f64(st.restart_backoff)
+                .min(Duration::from_secs(300));
+        }
+    }
+
+    fn wait_for_dependencies(&self, st: &PaneStartup) -> Result<()> {
+        if st.depends_on.is_empty() {
+            return Ok(());
+        }
+        let timeout = parse_duration(&st.timeout).map_err(anyhow::Error::msg)?;
+        let deadline = Instant::now() + timeout;
+        for dep in &st.depends_on {
+            let (ds, dp) = resolve_dep(self.cfg, &self.space, dep)
+                .with_context(|| format!("dependency '{dep}' not found"))?;
+            let Some(ready) = self
+                .cfg
+                .space(&ds)
+                .and_then(|s| s.pane(&dp))
+                .and_then(|p| p.startup.ready.clone())
+            else {
+                (self.log)(&format!("{ds}/{dp} has no ready check; not waiting for it"));
+                continue;
+            };
+            if st.wait_for == WaitFor::Started && ready.delay.is_some() {
+                continue;
+            }
+            (self.log)(&format!("waiting for {ds}/{dp} to be ready…"));
+            if let Some(d) = &ready.delay {
+                self.sleep(parse_duration(d).map_err(anyhow::Error::msg)?)?;
+                continue;
+            }
+            if ready.output.is_some() {
+                (self.log)(&format!(
+                    "{ds}/{dp}: output checks need the AgentDeck app; treating as started"
+                ));
+                continue;
+            }
+            let addr = match (&ready.port, &ready.url) {
+                (Some(p), _) => format!("127.0.0.1:{p}"),
+                (None, Some(u)) => {
+                    host_port(u).with_context(|| format!("can't read host:port from '{u}'"))?
+                }
+                _ => continue,
+            };
+            loop {
+                if tcp_open(&addr) {
+                    (self.log)(&format!("{ds}/{dp} is ready"));
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    bail!(
+                        "timed out after {} waiting for {ds}/{dp} ({addr})",
+                        st.timeout
+                    );
+                }
+                self.sleep(Duration::from_millis(500))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn spawn_wait(&self, spec: &LaunchSpec, argv: &[String]) -> Result<i32> {
+        let program = which(&argv[0], &spec.cwd)
+            .with_context(|| format!("'{}' was not found on PATH", argv[0]))?;
+        let mut cmd = Command::new(&program);
+        cmd.args(&argv[1..]).current_dir(&spec.cwd).envs(&spec.env);
+        for (name, cred) in &spec.secret_env {
+            cmd.env(
+                name,
+                crate::secrets::read(cred)
+                    .with_context(|| format!("secret '{cred}' for {name}"))?,
+            );
+        }
+        let status = cmd
+            .status()
+            .with_context(|| format!("starting {} in {}", program.display(), spec.cwd.display()))?;
+        Ok(status.code().unwrap_or(-1))
+    }
+
+    fn sleep(&self, d: Duration) -> Result<()> {
+        let end = Instant::now() + d;
+        while Instant::now() < end {
+            if self.interrupted.load(Ordering::SeqCst) {
+                bail!("stopped by user");
+            }
+            std::thread::sleep((end - Instant::now()).min(Duration::from_millis(200)));
+        }
+        Ok(())
+    }
+}
+
+fn tcp_open(addr: &str) -> bool {
+    addr.to_socket_addrs()
+        .ok()
+        .into_iter()
+        .flatten()
+        .any(|a| TcpStream::connect_timeout(&a, Duration::from_millis(300)).is_ok())
+}
+
+/// "http://localhost:3000/x" → "localhost:3000"; default ports 80/443.
+pub fn host_port(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit('@').next()?;
+    if authority.is_empty() {
+        return None;
+    }
+    if authority.starts_with('[') || authority.contains(':') {
+        return Some(authority.to_string());
+    }
+    let port = if scheme == "https" { 443 } else { 80 };
+    Some(format!("{authority}:{port}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_ports() {
+        assert_eq!(
+            host_port("http://localhost:5173/").as_deref(),
+            Some("localhost:5173")
+        );
+        assert_eq!(
+            host_port("https://example.com/health").as_deref(),
+            Some("example.com:443")
+        );
+        assert_eq!(
+            host_port("http://127.0.0.1").as_deref(),
+            Some("127.0.0.1:80")
+        );
+        assert_eq!(host_port("nope"), None);
+    }
+
+    #[test]
+    fn restarts_on_failure_then_gives_up() {
+        let cfg: Config = toml::from_str(
+            r#"
+            [[spaces]]
+            id = "s"
+            [[spaces.panes]]
+            id = "p"
+            kind = "server"
+            command = ["cmd", "/c", "exit 3"]
+            startup = { restart = "on-failure", restart_delay = "10ms", max_restarts = 2 }
+        "#,
+        )
+        .unwrap();
+        let lines = std::cell::RefCell::new(Vec::new());
+        let log = |s: &str| lines.borrow_mut().push(s.to_string());
+        let sup = Supervisor {
+            cfg: &cfg,
+            space: "s".into(),
+            pane: "p".into(),
+            interrupted: Arc::new(AtomicBool::new(false)),
+            log: &log,
+        };
+        assert_eq!(sup.run().unwrap(), 3);
+        let l = lines.borrow();
+        assert_eq!(
+            l.iter().filter(|x| x.contains("restarting")).count(),
+            2,
+            "{l:?}"
+        );
+        assert!(l.last().unwrap().contains("giving up"));
+    }
+}

@@ -1,0 +1,346 @@
+//! Turning a pane into something runnable, and opening panes in Windows Terminal.
+
+use crate::model::*;
+use crate::util::expand;
+use crate::validate::resolve_dep;
+use anyhow::{bail, Context, Result};
+use serde::Serialize;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+
+/// Everything needed to run one pane.
+#[derive(Debug, Clone, Serialize)]
+pub struct LaunchSpec {
+    pub target: String,
+    pub title: String,
+    pub color: Option<String>,
+    pub cwd: PathBuf,
+    /// Plain env (profile merged with pane env). Never contains secrets.
+    pub env: BTreeMap<String, String>,
+    /// env name → credential name (read at exec time, never shown).
+    pub secret_env: BTreeMap<String, String>,
+    pub argv: Vec<String>,
+    pub open_in: OpenIn,
+}
+
+pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec> {
+    let space = cfg
+        .space(space_id)
+        .with_context(|| format!("no space '{space_id}'"))?;
+    let pane = space
+        .pane(pane_id)
+        .with_context(|| format!("no pane '{pane_id}' in space '{space_id}'"))?;
+
+    let cwd_raw = pane
+        .cwd
+        .clone()
+        .or_else(|| space.folder.clone())
+        .unwrap_or_else(|| "~".to_string());
+    let cwd = PathBuf::from(expand(&cwd_raw));
+
+    let mut env = BTreeMap::new();
+    if let Some(pr) = &pane.profile {
+        let vars = cfg
+            .profiles
+            .get(pr)
+            .with_context(|| format!("no profile '{pr}'"))?;
+        for (k, v) in vars {
+            env.insert(k.clone(), expand(v));
+        }
+    }
+    for (k, v) in &pane.env {
+        env.insert(k.clone(), expand(v));
+    }
+    let secret_env = pane
+        .env_from
+        .iter()
+        .map(|(k, v)| (k.clone(), v.trim_start_matches("secret:").to_string()))
+        .collect();
+
+    let argv = build_argv(cfg, pane)?;
+    let title = format!("{} · {}", space.display_name(), pane.display_name());
+    Ok(LaunchSpec {
+        target: format!("{space_id}/{pane_id}"),
+        title,
+        color: pane.color.clone().or_else(|| space.color.clone()),
+        cwd,
+        env,
+        secret_env,
+        argv,
+        open_in: pane.open_in.unwrap_or(cfg.settings.open_in),
+    })
+}
+
+pub fn build_argv(cfg: &Config, pane: &Pane) -> Result<Vec<String>> {
+    if let Some(a) = &pane.agent {
+        let mut v: Vec<String> = Vec::new();
+        let prog = |default: &str| {
+            a.program
+                .as_deref()
+                .map(expand)
+                .unwrap_or_else(|| default.to_string())
+        };
+        match a.kind {
+            AgentKind::Claude => {
+                v.push(prog("claude"));
+                if let Some(m) = &a.model {
+                    v.extend(["--model".into(), m.clone()]);
+                }
+                v.extend(a.flags.iter().cloned());
+                if let Some(r) = &a.resume {
+                    v.extend(["--resume".into(), r.clone()]);
+                }
+            }
+            AgentKind::Codex => {
+                v.push(prog("codex"));
+                if let Some(r) = &a.resume {
+                    v.extend(["resume".into(), r.clone()]);
+                }
+                if let Some(m) = &a.model {
+                    v.extend(["--model".into(), m.clone()]);
+                }
+                v.extend(a.flags.iter().cloned());
+            }
+            AgentKind::OllamaClaude => {
+                let m = a.model.as_deref().context("ollama-claude needs a model")?;
+                v.extend([
+                    prog("ollama"),
+                    "launch".into(),
+                    "claude".into(),
+                    "--model".into(),
+                    m.into(),
+                ]);
+                let mut rest: Vec<String> = a.flags.clone();
+                if let Some(r) = &a.resume {
+                    rest.extend(["--resume".into(), r.clone()]);
+                }
+                if !rest.is_empty() {
+                    v.push("--".into());
+                    v.extend(rest);
+                }
+            }
+            AgentKind::Custom => {
+                v = pane.command.clone().context("custom agent needs command")?;
+            }
+        }
+        return Ok(v);
+    }
+    if let Some(c) = &pane.command {
+        return Ok(c.iter().map(|s| expand(s)).collect());
+    }
+    if pane.kind != PaneKind::Console {
+        bail!("pane '{}' has no command or agent", pane.id);
+    }
+    Ok(shell_argv(&cfg.settings.default_shell))
+}
+
+pub fn shell_argv(shell: &str) -> Vec<String> {
+    match shell {
+        "powershell" => vec!["powershell".into(), "-NoLogo".into()],
+        "pwsh" => vec!["pwsh".into(), "-NoLogo".into()],
+        "cmd" => vec!["cmd".into()],
+        "bash" => vec!["bash".into(), "--login".into(), "-i".into()],
+        other => vec![expand(other)],
+    }
+}
+
+/// Panes to start for a target, in dependency order.
+/// For a whole space: all panes, or only autostart ones.
+pub fn plan_start(
+    cfg: &Config,
+    target: &Target,
+    autostart_only: bool,
+    with_deps: bool,
+) -> Result<Vec<(String, String)>> {
+    let space = cfg
+        .space(&target.space)
+        .with_context(|| format!("no space '{}'", target.space))?;
+    let roots: Vec<(String, String)> = match &target.pane {
+        Some(p) => {
+            space
+                .pane(p)
+                .with_context(|| format!("no pane '{p}' in space '{}'", space.id))?;
+            vec![(space.id.clone(), p.clone())]
+        }
+        None => space
+            .panes
+            .iter()
+            .filter(|p| !autostart_only || p.startup.autostart)
+            .map(|p| (space.id.clone(), p.id.clone()))
+            .collect(),
+    };
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    fn visit(
+        cfg: &Config,
+        n: (String, String),
+        with_deps: bool,
+        seen: &mut HashSet<(String, String)>,
+        out: &mut Vec<(String, String)>,
+    ) {
+        if !seen.insert(n.clone()) {
+            return;
+        }
+        if with_deps {
+            if let Some(p) = cfg.space(&n.0).and_then(|s| s.pane(&n.1)) {
+                for d in &p.startup.depends_on {
+                    if let Some(dep) = resolve_dep(cfg, &n.0, d) {
+                        visit(cfg, dep, with_deps, seen, out);
+                    }
+                }
+            }
+        }
+        out.push(n);
+    }
+    for r in roots {
+        visit(cfg, r, with_deps, &mut seen, &mut out);
+    }
+    Ok(out)
+}
+
+/// Arguments for `wt.exe`: one window per space, one colored tab per pane, each tab running
+/// `<exe> exec-pane <space>/<pane>` (the supervisor sets env, waits for deps, restarts).
+pub fn wt_args(window: &str, specs: &[LaunchSpec], exe: &Path) -> Vec<String> {
+    let mut a: Vec<String> = vec!["-w".into(), window.into()];
+    for (i, s) in specs.iter().enumerate() {
+        if i > 0 {
+            a.push(";".into());
+        }
+        a.push("new-tab".into());
+        a.extend(["--title".into(), s.title.replace(';', ",")]);
+        a.push("--suppressApplicationTitle".into());
+        if let Some(c) = &s.color {
+            a.extend(["--tabColor".into(), c.chars().take(7).collect()]);
+        }
+        a.extend(["-d".into(), s.cwd.display().to_string()]);
+        a.extend([
+            exe.display().to_string(),
+            "exec-pane".into(),
+            s.target.clone(),
+        ]);
+    }
+    a
+}
+
+/// Find a program on PATH the way cmd does (PATHEXT), so `npm` finds `npm.cmd`.
+pub fn which(program: &str, cwd: &Path) -> Option<PathBuf> {
+    let p = Path::new(program);
+    let exts: Vec<String> = std::env::var("PATHEXT")
+        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
+        .split(';')
+        .filter(|e| !e.is_empty())
+        .map(|e| e.to_ascii_lowercase())
+        .collect();
+    let try_file = |base: &Path| -> Option<PathBuf> {
+        if base.extension().is_some() && base.is_file() {
+            return Some(base.to_path_buf());
+        }
+        for e in &exts {
+            let c = PathBuf::from(format!("{}{}", base.display(), e));
+            if c.is_file() {
+                return Some(c);
+            }
+        }
+        None
+    };
+    if p.is_absolute() || program.contains('\\') || program.contains('/') {
+        let base = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            cwd.join(p)
+        };
+        return try_file(&base);
+    }
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        if let Some(f) = try_file(&dir.join(program)) {
+            return Some(f);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg() -> Config {
+        toml::from_str(
+            r##"
+            [profiles.personal]
+            CLAUDE_CONFIG_DIR = "C:\\cfg"
+
+            [[spaces]]
+            id = "g"
+            name = "Game"
+            color = "#112233"
+            folder = "C:\\proj"
+
+            [[spaces.panes]]
+            id = "db"
+            command = ["db"]
+            kind = "server"
+
+            [[spaces.panes]]
+            id = "api"
+            kind = "server"
+            command = ["npm", "start"]
+            startup = { autostart = true, depends_on = ["db"] }
+
+            [[spaces.panes]]
+            id = "ai"
+            kind = "agent"
+            profile = "personal"
+            agent = { kind = "claude", resume = "abc", flags = ["--bare"] }
+
+            [[spaces.panes]]
+            id = "local"
+            kind = "agent"
+            agent = { kind = "ollama-claude", model = "m:4bit", flags = ["--bare"], resume = "x" }
+        "##,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn argv_presets() {
+        let c = cfg();
+        let s = resolve(&c, "g", "ai").unwrap();
+        assert_eq!(s.argv, ["claude", "--bare", "--resume", "abc"]);
+        assert_eq!(s.env["CLAUDE_CONFIG_DIR"], "C:\\cfg");
+        assert_eq!(s.cwd, PathBuf::from("C:\\proj"));
+        assert_eq!(s.title, "Game · ai");
+        let l = resolve(&c, "g", "local").unwrap();
+        assert_eq!(
+            l.argv,
+            ["ollama", "launch", "claude", "--model", "m:4bit", "--", "--bare", "--resume", "x"]
+        );
+    }
+
+    #[test]
+    fn start_order_includes_deps() {
+        let c = cfg();
+        let t: Target = "g".parse().unwrap();
+        let all = plan_start(&c, &t, true, true).unwrap();
+        assert_eq!(
+            all,
+            vec![("g".into(), "db".into()), ("g".into(), "api".into())]
+        );
+        let one = plan_start(&c, &"g/api".parse().unwrap(), false, false).unwrap();
+        assert_eq!(one, vec![("g".into(), "api".into())]);
+    }
+
+    #[test]
+    fn wt_arguments() {
+        let c = cfg();
+        let specs = vec![
+            resolve(&c, "g", "db").unwrap(),
+            resolve(&c, "g", "api").unwrap(),
+        ];
+        let a = wt_args("agentdeck-g", &specs, Path::new("C:\\bin\\agentdeck.exe"));
+        assert_eq!(&a[..3], ["-w", "agentdeck-g", "new-tab"]);
+        assert!(a.contains(&";".to_string()));
+        assert!(a.contains(&"g/api".to_string()));
+        assert!(a.contains(&"#112233".to_string()));
+    }
+}

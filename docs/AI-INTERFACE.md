@@ -1,6 +1,9 @@
 # AI interface
 
-> Status: **design**.
+> Status: **CLI implemented** (milestone 1): `init path get validate schema space pane profile set
+> autostart rm start resolve import`. Still to come: `status`, `output`, `discover`, `theme`,
+> `mcp` (milestones 2–7). The generic `set <target> key.path=value` works on any field,
+> `+=` appends to a list, `-key` removes a field; target `settings` edits app settings.
 
 AgentDeck is meant to be configured by people **and** by AI agents. Everything the UI can
 do, an agent can do, through one of three doors. All three go through `agentdeck-core`,

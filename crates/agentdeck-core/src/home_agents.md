@@ -1,0 +1,52 @@
+# AgentDeck — this folder
+
+<!-- Written by AgentDeck on every save. Edits here are overwritten.
+     Put your own notes in AGENTS.local.md (never touched). -->
+
+This folder is **AgentDeck's whole configuration**. AgentDeck groups terminals, coding
+agents and dev servers into **spaces** and starts them (in Windows Terminal tabs for now).
+If someone asks you to "add a space", "start the API with the DB", "make the server
+restart on crash", you do it here.
+
+## Files
+
+| File | What |
+|---|---|
+| `agentdeck.toml` | spaces, panes, profiles, settings — the only file you normally change |
+| `schema/config.schema.json` | JSON Schema of `agentdeck.toml` (generated, always current) |
+| `backups/` | previous versions, one per save, last 20 kept |
+| `agentdeck.toml.error` | present only when the file failed to load: why |
+| `themes/` | themes (window app, later) |
+
+## Prefer the CLI
+
+It validates, backs up and writes atomically. Every command takes `--json`.
+
+```
+agentdeck get --json                         whole config
+agentdeck validate                           check agentdeck.toml
+agentdeck space add <id> --name "…" --folder <path> --color "#RRGGBB"
+agentdeck pane add <space> <id> --kind server --command "npm run dev" --autostart --ready-port 5173
+agentdeck pane add <space> <id> --agent claude --resume <session> --profile <profile>
+agentdeck set <space>[/<pane>] key.path=value …     e.g. startup.restart=on-failure
+agentdeck set settings startup.on_app_start=restore
+agentdeck profile set <name> KEY=value …
+agentdeck rm <space>[/<pane>] --yes
+agentdeck start <space>[/<pane>] [--dry-run]
+agentdeck resolve <space>/<pane> --json      what would run (secrets hidden)
+```
+
+Editing `agentdeck.toml` by hand is fine too; run `agentdeck validate` afterwards.
+
+## Rules
+
+- ids are slugs: lowercase `a-z 0-9 - _`, unique (panes: unique within their space).
+- A pane has `command` (argv list) **or** `agent` (`claude` | `codex` | `ollama-claude`),
+  not both (`agent.kind = "custom"` + `command` marks a custom program as an agent).
+- Never write secrets (API keys, tokens, passwords) into this folder. Use
+  `env_from = { NAME = "secret:<credential>" }`; the person stores the value with
+  `cmdkey /generic:<credential> /user:agentdeck /pass`.
+- Durations are strings: `500ms`, `2s`, `10m`, `1h`. Colors: `#RRGGBB`.
+- Startup options (autostart, delay, depends_on, ready, restart, backoff…):
+  https://github.com/gerardogrimaldi/AgentDeck/blob/main/docs/STARTUP.md
+- Full format: https://github.com/gerardogrimaldi/AgentDeck/blob/main/docs/CONFIG.md

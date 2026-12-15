@@ -1,0 +1,17 @@
+//! AgentDeck core: configuration model, validation, storage in Documents\AgentDeck,
+//! launching panes, the per-pane supervisor, import of old launchers.
+//! No UI here; the CLI, the MCP server and the window all use this crate.
+
+pub mod edit;
+pub mod import;
+pub mod launch;
+pub mod model;
+pub mod schema;
+pub mod secrets;
+pub mod store;
+pub mod supervise;
+pub mod util;
+pub mod validate;
+
+pub use model::*;
+pub use store::Home;

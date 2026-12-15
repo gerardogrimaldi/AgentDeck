@@ -1,0 +1,175 @@
+//! Small parsers shared by validation and launch.
+
+use std::time::Duration;
+
+/// "500ms", "2s", "10m", "1h", "0" → Duration.
+pub fn parse_duration(s: &str) -> Result<Duration, String> {
+    let t = s.trim();
+    if t == "0" {
+        return Ok(Duration::ZERO);
+    }
+    let split = t
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .ok_or_else(|| bad_dur(s))?;
+    let (num, unit) = t.split_at(split);
+    let n: f64 = num.parse().map_err(|_| bad_dur(s))?;
+    if n < 0.0 || !n.is_finite() {
+        return Err(bad_dur(s));
+    }
+    let secs = match unit {
+        "ms" => n / 1000.0,
+        "s" => n,
+        "m" => n * 60.0,
+        "h" => n * 3600.0,
+        _ => return Err(bad_dur(s)),
+    };
+    Ok(Duration::from_secs_f64(secs))
+}
+
+fn bad_dur(s: &str) -> String {
+    format!("'{s}' is not a duration (use e.g. 500ms, 2s, 10m, 1h)")
+}
+
+pub fn is_slug(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+/// Turn any text into a slug ("GameX - Codex" → "gamex-codex").
+pub fn slugify(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    let out = out.trim_end_matches('-').to_string();
+    if out.is_empty() {
+        "item".into()
+    } else {
+        out.chars().take(64).collect()
+    }
+}
+
+pub fn is_color(s: &str) -> bool {
+    let h = match s.strip_prefix('#') {
+        Some(h) => h,
+        None => return false,
+    };
+    (h.len() == 6 || h.len() == 8) && h.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Expand a leading `~` and `%VAR%` references. Unknown variables are left as is.
+pub fn expand(s: &str) -> String {
+    let mut s = s.to_string();
+    if s == "~" || s.starts_with("~\\") || s.starts_with("~/") {
+        if let Some(home) = dirs::home_dir() {
+            s = format!("{}{}", home.display(), &s[1..]);
+        }
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s.as_str();
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        match after.find('%') {
+            Some(end) if end > 0 && !after[..end].contains(char::is_whitespace) => {
+                let name = &after[..end];
+                match std::env::var(name) {
+                    Ok(v) => out.push_str(&v),
+                    Err(_) => {
+                        out.push('%');
+                        out.push_str(name);
+                        out.push('%');
+                    }
+                }
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Split a command line into argv, honoring double and single quotes.
+pub fn split_command(s: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut in_arg = false;
+    let mut quote: Option<char> = None;
+    for c in s.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => cur.push(c),
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                in_arg = true;
+            }
+            None if c.is_whitespace() => {
+                if in_arg {
+                    args.push(std::mem::take(&mut cur));
+                    in_arg = false;
+                }
+            }
+            None => {
+                cur.push(c);
+                in_arg = true;
+            }
+        }
+    }
+    if in_arg {
+        args.push(cur);
+    }
+    args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations() {
+        assert_eq!(parse_duration("2s").unwrap(), Duration::from_secs(2));
+        assert_eq!(parse_duration("500ms").unwrap(), Duration::from_millis(500));
+        assert_eq!(parse_duration("10m").unwrap(), Duration::from_secs(600));
+        assert_eq!(parse_duration("0").unwrap(), Duration::ZERO);
+        assert!(parse_duration("2").is_err());
+        assert!(parse_duration("abc").is_err());
+    }
+
+    #[test]
+    fn slugs_and_colors() {
+        assert_eq!(slugify("GameX - Codex"), "gamex-codex");
+        assert!(is_slug("my-game_2"));
+        assert!(!is_slug("My Game"));
+        assert!(is_color("#2E7D32"));
+        assert!(is_color("#2E7D3280"));
+        assert!(!is_color("2E7D32"));
+    }
+
+    #[test]
+    fn split() {
+        assert_eq!(
+            split_command(r#"claude --resume "a b" x"#),
+            vec!["claude", "--resume", "a b", "x"]
+        );
+        assert_eq!(split_command("npm start"), vec!["npm", "start"]);
+        assert_eq!(split_command(r#"a """#), vec!["a", ""]);
+    }
+
+    #[test]
+    fn expand_vars() {
+        std::env::set_var("AGENTDECK_TEST_VAR", "X");
+        assert_eq!(expand("a%AGENTDECK_TEST_VAR%b"), "aXb");
+        assert_eq!(expand("%NOPE_NOT_SET_123%"), "%NOPE_NOT_SET_123%");
+        assert_eq!(expand("100%"), "100%");
+    }
+}

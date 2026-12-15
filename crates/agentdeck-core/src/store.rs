@@ -1,0 +1,235 @@
+//! Where the config lives and how it is read and written.
+//!
+//! Home: `AGENTDECK_HOME`, else `<Documents>\AgentDeck`.
+//! Every save: validate → backup the previous file → write temp → rename.
+
+use crate::model::Config;
+use crate::validate::{validate, Problem};
+use anyhow::{bail, Context, Result};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const CONFIG_FILE: &str = "agentdeck.toml";
+pub const MAX_BACKUPS: usize = 20;
+const AGENTS_MD: &str = include_str!("home_agents.md");
+
+#[derive(Debug, Clone)]
+pub struct Home {
+    pub dir: PathBuf,
+}
+
+impl Home {
+    /// Resolve the home folder (does not create it).
+    pub fn locate() -> Result<Home> {
+        if let Ok(p) = std::env::var("AGENTDECK_HOME") {
+            if !p.trim().is_empty() {
+                return Ok(Home {
+                    dir: PathBuf::from(crate::util::expand(&p)),
+                });
+            }
+        }
+        let docs = dirs::document_dir()
+            .or_else(|| dirs::home_dir().map(|h| h.join("Documents")))
+            .context("could not find the Documents folder; set AGENTDECK_HOME")?;
+        Ok(Home {
+            dir: docs.join("AgentDeck"),
+        })
+    }
+
+    pub fn at(dir: impl Into<PathBuf>) -> Home {
+        Home { dir: dir.into() }
+    }
+
+    pub fn config_path(&self) -> PathBuf {
+        self.dir.join(CONFIG_FILE)
+    }
+    pub fn error_path(&self) -> PathBuf {
+        self.dir.join(format!("{CONFIG_FILE}.error"))
+    }
+    pub fn backups_dir(&self) -> PathBuf {
+        self.dir.join("backups")
+    }
+    pub fn schema_dir(&self) -> PathBuf {
+        self.dir.join("schema")
+    }
+    pub fn themes_dir(&self) -> PathBuf {
+        self.dir.join("themes")
+    }
+
+    /// Create the folder, its AGENTS.md and schemas. Creates an empty config if none exists.
+    pub fn ensure(&self) -> Result<()> {
+        fs::create_dir_all(&self.dir)
+            .with_context(|| format!("creating {}", self.dir.display()))?;
+        fs::create_dir_all(self.themes_dir())?;
+        self.write_support_files()?;
+        if !self.config_path().exists() {
+            write_atomic(&self.config_path(), &render(&Config::default())?)?;
+        }
+        Ok(())
+    }
+
+    /// AGENTS.md (always rewritten) and schema/*.json.
+    pub fn write_support_files(&self) -> Result<()> {
+        fs::create_dir_all(self.schema_dir())?;
+        write_if_changed(&self.dir.join("AGENTS.md"), AGENTS_MD)?;
+        write_if_changed(
+            &self.schema_dir().join("config.schema.json"),
+            &crate::schema::config_schema_json(),
+        )?;
+        Ok(())
+    }
+
+    /// Load and validate. A missing file is an empty config.
+    /// On failure writes `agentdeck.toml.error`; on success removes it.
+    pub fn load(&self) -> Result<Config> {
+        let path = self.config_path();
+        if !path.exists() {
+            return Ok(Config::default());
+        }
+        let text =
+            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        match parse_and_validate(&text) {
+            Ok(cfg) => {
+                let _ = fs::remove_file(self.error_path());
+                Ok(cfg)
+            }
+            Err(e) => {
+                let _ = fs::write(self.error_path(), format!("{e:#}\n"));
+                Err(e.context(format!("{} is invalid", path.display())))
+            }
+        }
+    }
+
+    /// Validate, back up the current file, write atomically, refresh support files.
+    pub fn save(&self, cfg: &Config) -> Result<()> {
+        let problems = validate(cfg);
+        if !problems.is_empty() {
+            bail!(ProblemsError(problems));
+        }
+        fs::create_dir_all(&self.dir)?;
+        let path = self.config_path();
+        if path.exists() {
+            self.backup(&path)?;
+        }
+        write_atomic(&path, &render(cfg)?)?;
+        let _ = fs::remove_file(self.error_path());
+        self.write_support_files()?;
+        Ok(())
+    }
+
+    fn backup(&self, path: &Path) -> Result<()> {
+        let dir = self.backups_dir();
+        fs::create_dir_all(&dir)?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        fs::copy(path, dir.join(format!("agentdeck-{now}.toml")))?;
+        let mut files: Vec<PathBuf> = fs::read_dir(&dir)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("agentdeck-") && n.ends_with(".toml"))
+            })
+            .collect();
+        files.sort();
+        while files.len() > MAX_BACKUPS {
+            let _ = fs::remove_file(files.remove(0));
+        }
+        Ok(())
+    }
+}
+
+/// Parse TOML text into a validated Config.
+pub fn parse_and_validate(text: &str) -> Result<Config> {
+    let cfg: Config = toml::from_str(text).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let problems = validate(&cfg);
+    if !problems.is_empty() {
+        bail!(ProblemsError(problems));
+    }
+    Ok(cfg)
+}
+
+pub fn render(cfg: &Config) -> Result<String> {
+    let body = toml::to_string_pretty(cfg)?;
+    Ok(format!(
+        "# AgentDeck configuration — https://github.com/gerardogrimaldi/AgentDeck/blob/main/docs/CONFIG.md\n\
+         # Edited by the AgentDeck app/CLI; hand edits are fine (they are validated on load).\n\n{body}"
+    ))
+}
+
+fn write_atomic(path: &Path, text: &str) -> Result<()> {
+    let tmp = path.with_extension("toml.tmp");
+    fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
+    fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
+    Ok(())
+}
+
+fn write_if_changed(path: &Path, text: &str) -> Result<()> {
+    if fs::read_to_string(path).ok().as_deref() != Some(text) {
+        fs::write(path, text).with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// A list of validation problems as one error.
+#[derive(Debug)]
+pub struct ProblemsError(pub Vec<Problem>);
+
+impl std::fmt::Display for ProblemsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f, "{} problem(s):", self.0.len())?;
+        for p in &self.0 {
+            writeln!(f, "  - {p}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ProblemsError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::*;
+
+    fn temp_home(name: &str) -> Home {
+        let d = std::env::temp_dir().join(format!("agentdeck-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        Home::at(d)
+    }
+
+    #[test]
+    fn roundtrip_backup_and_reject_invalid() {
+        let h = temp_home("rt");
+        h.ensure().unwrap();
+        assert!(h.dir.join("AGENTS.md").exists());
+        assert!(h.schema_dir().join("config.schema.json").exists());
+
+        let mut c = h.load().unwrap();
+        c.spaces.push(Space {
+            id: "s".into(),
+            ..Default::default()
+        });
+        for _ in 0..(MAX_BACKUPS + 3) {
+            h.save(&c).unwrap();
+        }
+        assert_eq!(h.load().unwrap(), c);
+        assert!(fs::read_dir(h.backups_dir()).unwrap().count() <= MAX_BACKUPS);
+
+        let mut bad = c.clone();
+        bad.spaces.push(Space {
+            id: "s".into(),
+            ..Default::default()
+        }); // duplicate
+        assert!(h.save(&bad).is_err());
+        assert_eq!(h.load().unwrap(), c, "invalid save must not touch the file");
+
+        fs::write(h.config_path(), "spaces = 3").unwrap();
+        assert!(h.load().is_err());
+        assert!(h.error_path().exists());
+        let _ = fs::remove_dir_all(&h.dir);
+    }
+}
