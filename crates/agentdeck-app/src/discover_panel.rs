@@ -48,7 +48,7 @@ impl DiscoverDraft {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
-                    .hint_text("🔍 filter…")
+                    .hint_text("Filter…")
                     .desired_width(180.0),
             );
             if ui.button("⟳").on_hover_text("Search again").clicked() {

@@ -791,48 +791,45 @@ impl App {
         if toggle {
             self.toggle_sidebar();
         }
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .small_button("Ctrl+K")
-                .on_hover_text("Command palette")
-                .clicked()
-            {
-                self.palette.open();
-            }
-            if ui
-                .small_button("🎨 Theme")
-                .on_hover_text("Colors, fonts, sizes")
-                .clicked()
-            {
-                self.open_theme_editor();
-            }
-            if ui
-                .small_button("🔎 Discover")
-                .on_hover_text("Claude/Codex sessions and Ollama models on this PC")
-                .clicked()
-            {
-                self.open_discover();
-            }
-            if ui
-                .small_button("Profiles")
-                .on_hover_text("Named env sets")
-                .clicked()
-            {
+        ui.add_space(6.0);
+        let mut menu: Option<&str> = None;
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.search)
+                    .hint_text("Filter spaces…")
+                    .desired_width(ui.available_width() - 34.0),
+            );
+            ui.menu_button("⋯", |ui| {
+                for (key, label) in [
+                    ("palette", "Command palette   Ctrl+K"),
+                    ("discover", "Discover sessions"),
+                    ("theme", "Theme"),
+                    ("profiles", "Profiles"),
+                    ("settings", "Settings"),
+                    ("folder", "Open config folder"),
+                ] {
+                    if ui.button(label).clicked() {
+                        menu = Some(key);
+                    }
+                }
+            });
+        });
+        match menu {
+            Some("palette") => self.palette.open(),
+            Some("discover") => self.open_discover(),
+            Some("theme") => self.open_theme_editor(),
+            Some("profiles") => {
                 self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
                     &self.cfg,
-                )));
+                )))
             }
-            if ui.small_button("⚙ Settings").clicked() {
+            Some("settings") => {
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
             }
-        });
-        ui.add_space(6.0);
-        ui.add(
-            egui::TextEdit::singleline(&mut self.search)
-                .hint_text("🔍 filter spaces…")
-                .desired_width(f32::INFINITY),
-        );
+            Some("folder") => self.open_folder(),
+            _ => {}
+        }
         ui.add_space(8.0);
         ui.label(RichText::new("SPACES").small().color(theme::muted()));
         ui.add_space(2.0);
@@ -953,62 +950,86 @@ impl App {
         };
         let color = theme::hex(space.color.as_deref()).unwrap_or(theme::accent());
 
-        // header: title row, then a wrapping row of actions
+        // header: name + folder on the left; start / stop / ⋯ on the right
         ui.add_space(12.0);
+        let mut act: Option<&str> = None;
+        let mut auto = space.startup.autostart;
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::new(6.0, 40.0), Sense::hover());
             ui.painter().rect_filled(r, 3.0, color);
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new(space.display_name())
-                        .size(theme::heading())
-                        .strong(),
-                );
-                ui.label(
-                    RichText::new(space.folder.clone().unwrap_or_else(|| "~".into()))
-                        .color(theme::muted())
-                        .small(),
-                );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.menu_button("⋯", |ui| {
+                    if ui.button("Start autostart panes only").clicked() {
+                        act = Some("auto");
+                    }
+                    if ui.button("+ Add pane").clicked() {
+                        act = Some("pane");
+                    }
+                    if ui.button("Edit space").clicked() {
+                        act = Some("edit");
+                    }
+                    ui.separator();
+                    if ui
+                        .checkbox(&mut auto, "Start when AgentDeck opens")
+                        .changed()
+                    {
+                        act = Some("autostart");
+                    }
+                });
+                let any_running = space
+                    .panes
+                    .iter()
+                    .any(|p| self.running.contains_key(&format!("{sid}/{}", p.id)));
+                if any_running && ui.button("■").on_hover_text("Stop all its panes").clicked() {
+                    act = Some("stop");
+                }
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("▸ Start").strong())
+                            .fill(theme::darken(color)),
+                    )
+                    .on_hover_text("Start the whole space")
+                    .clicked()
+                {
+                    act = Some("start");
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.vertical(|ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(space.display_name())
+                                    .size(theme::heading())
+                                    .strong(),
+                            )
+                            .truncate(),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(space.folder.clone().unwrap_or_else(|| "~".into()))
+                                    .color(theme::muted())
+                                    .small(),
+                            )
+                            .truncate(),
+                        );
+                    });
+                });
             });
         });
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("▸ Start space").strong())
-                        .fill(theme::darken(color)),
-                )
-                .clicked()
-            {
-                self.start(&sid, false);
-            }
-            if ui
-                .button("▸ Autostart panes")
-                .on_hover_text("Start only panes marked autostart")
-                .clicked()
-            {
-                self.start(&sid, true);
-            }
-            if ui.button("■ Stop all").clicked() {
-                self.stop(&sid);
-            }
-            ui.separator();
-            if ui.button("+ Pane").clicked() {
+        match act {
+            Some("start") => self.start(&sid, false),
+            Some("auto") => self.start(&sid, true),
+            Some("stop") => self.stop(&sid),
+            Some("pane") => {
                 self.editor = Some(editor::Editor::Pane(Box::new(editor::PaneDraft::new_pane(
                     &space,
-                ))));
+                ))))
             }
-            if ui.button("✎ Edit space").clicked() {
+            Some("edit") => {
                 self.editor = Some(editor::Editor::Space(Box::new(editor::SpaceDraft::edit(
                     &space,
-                ))));
+                ))))
             }
-            let mut auto = space.startup.autostart;
-            if ui
-                .checkbox(&mut auto, "autostart")
-                .on_hover_text("Start this space when AgentDeck starts")
-                .changed()
-            {
+            Some("autostart") => {
                 let id = sid.clone();
                 self.edit(|c| {
                     if let Some(s) = c.space_mut(&id) {
@@ -1016,7 +1037,8 @@ impl App {
                     }
                 });
             }
-        });
+            _ => {}
+        }
         ui.add_space(8.0);
         // tabs: overview + one per terminal of this space
         let mut tab = self
@@ -1028,7 +1050,7 @@ impl App {
         let mut close_tab = None;
         let mut focus: Option<String> = None;
         ui.horizontal_wrapped(|ui| {
-            if ui.selectable_label(tab.is_none(), "▦ Overview").clicked() {
+            if ui.selectable_label(tab.is_none(), "Overview").clicked() {
                 tab = None;
             }
             for (t, sess) in self
@@ -1609,7 +1631,8 @@ enum CardAct {
     Open,
 }
 
-/// The buttons of a pane card. In a right-to-left layout the menu ends up rightmost.
+/// The buttons of a pane card: start/stop, its terminal, and a ⋯ menu for the rest.
+/// In a right-to-left layout the menu ends up rightmost.
 fn card_controls(
     ui: &mut egui::Ui,
     running: bool,
@@ -1618,20 +1641,25 @@ fn card_controls(
     act: &mut Option<CardAct>,
 ) {
     ui.menu_button("⋯", |ui| {
-        if ui.button("↑ Move up").clicked() {
+        if ui.button("Edit pane").clicked() {
+            *act = Some(CardAct::Edit);
+        }
+        let mut auto = autostart;
+        if ui.checkbox(&mut auto, "Start with its space").changed() {
+            *act = Some(CardAct::Autostart(auto));
+        }
+        ui.separator();
+        if ui.button("Move up").clicked() {
             *act = Some(CardAct::Up);
         }
-        if ui.button("↓ Move down").clicked() {
+        if ui.button("Move down").clicked() {
             *act = Some(CardAct::Down);
         }
-        if ui.button("⧉ Duplicate").clicked() {
+        if ui.button("Duplicate").clicked() {
             *act = Some(CardAct::Duplicate);
         }
     });
-    if ui.button("✎").on_hover_text("Edit pane").clicked() {
-        *act = Some(CardAct::Edit);
-    }
-    if has_tab && ui.button("⌨").on_hover_text("Show its terminal").clicked() {
+    if has_tab && ui.button(">_").on_hover_text("Show its terminal").clicked() {
         *act = Some(CardAct::Open);
     }
     if running {
@@ -1648,10 +1676,6 @@ fn card_controls(
         .clicked()
     {
         *act = Some(CardAct::Start);
-    }
-    let mut auto = autostart;
-    if ui.checkbox(&mut auto, "autostart").changed() {
-        *act = Some(CardAct::Autostart(auto));
     }
 }
 

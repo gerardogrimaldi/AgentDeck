@@ -74,7 +74,7 @@ fn folder_field(ui: &mut egui::Ui, s: &mut String, hint: &str) {
                 .hint_text(hint)
                 .desired_width(w.max(80.0)),
         );
-        if ui.button("📁").on_hover_text("Browse…").clicked() {
+        if ui.button("…").on_hover_text("Browse…").clicked() {
             let mut d = rfd::FileDialog::new();
             let start = agentdeck_core::util::expand(s);
             if std::path::Path::new(&start).is_dir() {
