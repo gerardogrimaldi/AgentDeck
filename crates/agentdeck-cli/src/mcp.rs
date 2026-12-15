@@ -1,0 +1,698 @@
+//! `agentdeck mcp`: a Model Context Protocol server on stdio, so AI agents (Claude Code,
+//! Codex, Hermes…) can read and change the configuration and run panes.
+//! Every write goes through agentdeck-core (validation, atomic save, backup); the window
+//! picks changes up live. See docs/AI-INTERFACE.md.
+
+use agentdeck_core::edit::{apply_to_target, parse_op, rename_pane, rename_space, Op};
+use agentdeck_core::store::Request;
+use agentdeck_core::*;
+use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData, ServerHandler, ServiceExt};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+type Out = Result<CallToolResult, ErrorData>;
+
+fn ok(v: Value) -> Out {
+    Ok(CallToolResult::success(vec![ContentBlock::text(
+        serde_json::to_string_pretty(&v).unwrap_or_default(),
+    )]))
+}
+
+fn fail(msg: impl std::fmt::Display) -> Out {
+    Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+        "{msg:#}"
+    ))]))
+}
+
+/// Env values whose names look secret are hidden from the AI.
+fn looks_secret(name: &str) -> bool {
+    let n = name.to_ascii_uppercase();
+    [
+        "KEY",
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "CREDENTIAL",
+        "AUTH",
+    ]
+    .iter()
+    .any(|w| n.contains(w))
+}
+
+fn redact(mut cfg: Config) -> Config {
+    for vars in cfg.profiles.values_mut() {
+        for (k, v) in vars.iter_mut() {
+            if looks_secret(k) {
+                *v = "<redacted>".into();
+            }
+        }
+    }
+    for s in &mut cfg.spaces {
+        for p in &mut s.panes {
+            for (k, v) in p.env.iter_mut() {
+                if looks_secret(k) {
+                    *v = "<redacted>".into();
+                }
+            }
+        }
+    }
+    cfg
+}
+
+// ---------------------------------------------------------------- parameters
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct UpsertSpaceArg {
+    /// The space. Fields as in the config file; `panes` may be omitted to keep the existing ones.
+    pub space: Space,
+    /// When updating: id it had before (to rename it). Omit to create or update by `space.id`.
+    pub previous_id: Option<String>,
+    /// When updating: also replace its panes with `space.panes` (default false keeps them).
+    #[serde(default)]
+    pub replace_panes: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct UpsertPaneArg {
+    /// Space id.
+    pub space: String,
+    /// The pane: `command` (argv list) or `agent` (claude | codex | ollama-claude | custom).
+    pub pane: Pane,
+    /// When updating: id it had before (to rename it).
+    pub previous_id: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct DeleteArg {
+    /// "space" or "space/pane"
+    pub target: String,
+    /// Must be true: deleting is destructive (a backup is kept).
+    pub confirm: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct MoveArg {
+    /// "space" or "space/pane"
+    pub target: String,
+    /// -1 = up, 1 = down (any amount).
+    pub delta: i32,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct SetArg {
+    /// "space", "space/pane", or "settings".
+    pub target: String,
+    /// Dotted changes: "startup.restart=on-failure", "color=#FF8800", "tags+=web", "-icon" (remove).
+    pub changes: Vec<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct StartupArg {
+    /// "space" or "space/pane".
+    pub target: String,
+    /// Startup options to change, e.g. {"autostart": true, "depends_on": ["db"], "ready": {"port": 5173}}.
+    pub options: serde_json::Map<String, Value>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ProfileArg {
+    pub name: String,
+    /// Variables to set; an empty string removes a variable.
+    pub vars: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct StartArg {
+    /// "space" or "space/pane".
+    pub target: String,
+    /// Whole space only: start just the panes marked autostart.
+    #[serde(default)]
+    pub autostart_only: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct StopArg {
+    /// "space" or "space/pane".
+    pub target: String,
+    /// Kill right away instead of Ctrl+C first.
+    #[serde(default)]
+    pub force: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct OutputArg {
+    /// "space/pane" (must be open inside the AgentDeck window).
+    pub target: String,
+    /// How many lines (default 80, max 2000).
+    pub lines: Option<usize>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ThemeArg {
+    pub name: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ThemeTokensArg {
+    /// Theme to change (default: the one in use). Built-in themes are read-only.
+    pub theme: Option<String>,
+    /// "colors.accent=#FF7A1A", "shape.radius_panel=12", "font.ui.family=Segoe UI"…
+    pub tokens: Vec<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ValidateArg {
+    /// A whole config as TOML text.
+    pub toml: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ShowArg {
+    /// "space", "space/pane", "space/new", "new", "profiles" or "theme".
+    pub target: String,
+}
+
+// ---------------------------------------------------------------- server
+
+#[derive(Clone)]
+pub struct AgentDeckMcp {
+    home: Home,
+    #[allow(dead_code)]
+    tool_router: ToolRouter<Self>,
+}
+
+impl AgentDeckMcp {
+    fn load(&self) -> Result<Config, String> {
+        self.home.load().map_err(|e| format!("{e:#}"))
+    }
+
+    fn save(&self, cfg: &Config) -> Result<(), String> {
+        self.home
+            .save(cfg)
+            .map_err(|e| format!("not saved — {e:#}"))
+    }
+
+    fn status_map(&self) -> BTreeMap<String, live::PaneLive> {
+        live::Live::new().map(|mut l| l.scan()).unwrap_or_default()
+    }
+}
+
+#[tool_router]
+impl AgentDeckMcp {
+    pub fn new(home: Home) -> Self {
+        Self {
+            home,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    #[tool(
+        description = "The whole AgentDeck configuration (spaces, panes, profiles, settings). Values of env vars that look secret are redacted."
+    )]
+    async fn get_config(&self) -> Out {
+        match self.load() {
+            Ok(c) => ok(serde_json::to_value(redact(c)).unwrap_or_default()),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(description = "JSON Schema of the configuration file (every field, with descriptions).")]
+    async fn get_schema(&self) -> Out {
+        ok(serde_json::from_str(&schema::config_schema_json()).unwrap_or_default())
+    }
+
+    #[tool(
+        description = "Spaces with their panes and what is running right now (running | waiting | stopped)."
+    )]
+    async fn list_spaces(&self) -> Out {
+        let cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        let live = self.status_map();
+        let v: Vec<Value> = cfg
+            .spaces
+            .iter()
+            .map(|s| {
+                json!({
+                    "id": s.id, "name": s.display_name(), "folder": s.folder, "color": s.color,
+                    "autostart": s.startup.autostart,
+                    "panes": s.panes.iter().map(|p| {
+                        let t = format!("{}/{}", s.id, p.id);
+                        json!({
+                            "id": p.id, "name": p.display_name(), "kind": p.kind,
+                            "runs": launch::build_argv(&cfg, p).map(|a| a.join(" ")).unwrap_or_default(),
+                            "autostart": p.startup.autostart,
+                            "open_in": p.open_in.unwrap_or(cfg.settings.open_in),
+                            "state": live.get(&t).map(|l| serde_json::to_value(l.state).unwrap_or_default()).unwrap_or(json!("stopped")),
+                        })
+                    }).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        ok(json!(v))
+    }
+
+    #[tool(
+        description = "Create or update a space. To rename, pass previous_id. Existing panes are kept unless replace_panes is true."
+    )]
+    async fn upsert_space(&self, Parameters(a): Parameters<UpsertSpaceArg>) -> Out {
+        let mut cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        let id = a.space.id.clone();
+        let existing = a.previous_id.clone().unwrap_or_else(|| id.clone());
+        let created = cfg.space(&existing).is_none();
+        if created {
+            cfg.spaces.push(a.space);
+        } else {
+            if existing != id {
+                if cfg.space(&id).is_some() {
+                    return fail(format!("a space '{id}' already exists"));
+                }
+                rename_space(&mut cfg, &existing, &id);
+            }
+            let s = cfg.space_mut(&id).expect("exists");
+            let panes = std::mem::take(&mut s.panes);
+            *s = a.space;
+            if !a.replace_panes {
+                s.panes = panes;
+            }
+        }
+        match self.save(&cfg) {
+            Ok(()) => ok(json!({ "ok": true, "created": created, "space": cfg.space(&id) })),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Create or update a pane in a space. To rename, pass previous_id (dependencies are updated)."
+    )]
+    async fn upsert_pane(&self, Parameters(a): Parameters<UpsertPaneArg>) -> Out {
+        let mut cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        if cfg.space(&a.space).is_none() {
+            return fail(format!("no space '{}'", a.space));
+        }
+        let id = a.pane.id.clone();
+        let existing = a.previous_id.clone().unwrap_or_else(|| id.clone());
+        let created = cfg
+            .space(&a.space)
+            .and_then(|s| s.pane(&existing))
+            .is_none();
+        if !created && existing != id {
+            rename_pane(&mut cfg, &a.space, &existing, &id);
+        }
+        let s = cfg.space_mut(&a.space).expect("exists");
+        match s.panes.iter_mut().find(|p| p.id == id) {
+            Some(p) if !created => *p = a.pane,
+            _ => s.panes.push(a.pane),
+        }
+        match self.save(&cfg) {
+            Ok(()) => ok(
+                json!({ "ok": true, "created": created, "pane": cfg.space(&a.space).and_then(|s| s.pane(&id)) }),
+            ),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Delete a space or a pane. Requires confirm: true. A backup of the config is kept."
+    )]
+    async fn delete(&self, Parameters(a): Parameters<DeleteArg>) -> Out {
+        if !a.confirm {
+            return fail("set confirm: true to delete (ask the person first)");
+        }
+        let t: Target = match a.target.parse() {
+            Ok(t) => t,
+            Err(e) => return fail(e),
+        };
+        let mut cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        let before = cfg.clone();
+        match &t.pane {
+            None => cfg.spaces.retain(|s| s.id != t.space),
+            Some(p) => {
+                if let Some(s) = cfg.space_mut(&t.space) {
+                    s.panes.retain(|x| &x.id != p);
+                }
+            }
+        }
+        if cfg == before {
+            return fail(format!("{t} not found"));
+        }
+        match self.save(&cfg) {
+            Ok(()) => ok(json!({ "ok": true, "deleted": t.to_string() })),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(description = "Move a space (in the sidebar) or a pane (in its space) up or down.")]
+    async fn move_item(&self, Parameters(a): Parameters<MoveArg>) -> Out {
+        let t: Target = match a.target.parse() {
+            Ok(t) => t,
+            Err(e) => return fail(e),
+        };
+        let mut cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        fn shift<T>(v: &mut Vec<T>, i: usize, d: i32) {
+            let j = (i as i64 + d as i64).clamp(0, v.len() as i64 - 1) as usize;
+            let x = v.remove(i);
+            v.insert(j, x);
+        }
+        match &t.pane {
+            None => match cfg.spaces.iter().position(|s| s.id == t.space) {
+                Some(i) => shift(&mut cfg.spaces, i, a.delta),
+                None => return fail(format!("no space '{}'", t.space)),
+            },
+            Some(p) => match cfg
+                .space_mut(&t.space)
+                .and_then(|s| s.panes.iter().position(|x| &x.id == p).map(|i| (s, i)))
+            {
+                Some((s, i)) => shift(&mut s.panes, i, a.delta),
+                None => return fail(format!("no pane '{t}'")),
+            },
+        }
+        match self.save(&cfg) {
+            Ok(()) => ok(json!({ "ok": true })),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Change any field by dotted path on a space, a pane or \"settings\": e.g. [\"startup.restart=on-failure\", \"color=#FF8800\", \"tags+=web\", \"-icon\"]. Values are JSON when they parse, else strings."
+    )]
+    async fn set(&self, Parameters(a): Parameters<SetArg>) -> Out {
+        let mut cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        let ops: Result<Vec<Op>, _> = a.changes.iter().map(|c| parse_op(c)).collect();
+        let ops = match ops {
+            Ok(o) => o,
+            Err(e) => return fail(e),
+        };
+        if let Err(e) = apply_to_target(&mut cfg, &a.target, &ops) {
+            return fail(e);
+        }
+        match self.save(&cfg) {
+            Ok(()) => ok(json!({ "ok": true, "updated": a.target })),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Change startup options of a space or pane (autostart, delay, depends_on, wait_for, timeout, ready, restart, restart_delay, restart_backoff, max_restarts, restart_window, stop_signal, stop_timeout, pre_start, notify; spaces: autostart, order, delay, when, when_path_exists)."
+    )]
+    async fn set_startup(&self, Parameters(a): Parameters<StartupArg>) -> Out {
+        let changes: Vec<String> = a
+            .options
+            .iter()
+            .map(|(k, v)| format!("startup.{k}={v}"))
+            .collect();
+        self.set(Parameters(SetArg {
+            target: a.target,
+            changes,
+        }))
+        .await
+    }
+
+    #[tool(
+        description = "Create or update a profile (a named set of env vars panes can use, e.g. CLAUDE_CONFIG_DIR per account). Never put secrets here; use pane env_from = secret:<credential>."
+    )]
+    async fn set_profile(&self, Parameters(a): Parameters<ProfileArg>) -> Out {
+        let mut cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        let p = cfg.profiles.entry(a.name.clone()).or_default();
+        for (k, v) in a.vars {
+            if v.is_empty() {
+                p.remove(&k);
+            } else {
+                p.insert(k, v);
+            }
+        }
+        match self.save(&cfg) {
+            Ok(()) => ok(json!({ "ok": true, "profile": a.name })),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Start a space or pane (dependencies first). Panes inside the window are started by the AgentDeck window (opened if needed); others open in Windows Terminal."
+    )]
+    async fn start(&self, Parameters(a): Parameters<StartArg>) -> Out {
+        let t: Target = match a.target.parse() {
+            Ok(t) => t,
+            Err(e) => return fail(e),
+        };
+        let cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        if cfg.space(&t.space).is_none() {
+            return fail(format!("no space '{}'", t.space));
+        }
+        let order = launch::plan_start(&cfg, &t, a.autostart_only, true).unwrap_or_default();
+        let embedded = order
+            .iter()
+            .any(|(s, p)| launch::resolve(&cfg, s, p).is_ok_and(|x| x.open_in == OpenIn::Embedded));
+        if embedded {
+            let req = Request::Start {
+                target: t.to_string(),
+                autostart_only: a.autostart_only,
+            };
+            if live::app_running() {
+                return match self.home.push_request(&req) {
+                    Ok(()) => {
+                        ok(json!({ "ok": true, "message": "the AgentDeck window is starting it" }))
+                    }
+                    Err(e) => fail(e),
+                };
+            }
+            let app = std::env::current_exe()
+                .map(|e| e.with_file_name("agentdeck-app.exe"))
+                .unwrap_or_default();
+            let mut cmd = std::process::Command::new(&app);
+            cmd.args(["--start", &t.to_string()]);
+            if a.autostart_only {
+                cmd.arg("--autostart-only");
+            }
+            return match cmd.spawn() {
+                Ok(_) => {
+                    ok(json!({ "ok": true, "message": "opened the AgentDeck window to start it" }))
+                }
+                Err(e) => fail(format!("could not open {}: {e}", app.display())),
+            };
+        }
+        let exe = std::env::current_exe().unwrap_or_default();
+        let running = live::Live::new()
+            .map(|mut l| l.running_targets())
+            .unwrap_or_default();
+        match launch::start(&cfg, &t, a.autostart_only, true, &running, &exe, false) {
+            Ok(w) => ok(json!({ "ok": true, "windows_terminal": w })),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Stop a space or pane. Inside the window: Ctrl+C first, then forced after stop_timeout (force: true kills now)."
+    )]
+    async fn stop(&self, Parameters(a): Parameters<StopArg>) -> Out {
+        if !a.force && live::app_running() {
+            return match self.home.push_request(&Request::Stop {
+                target: a.target.clone(),
+            }) {
+                Ok(()) => ok(
+                    json!({ "ok": true, "message": "asked the window to stop it (Ctrl+C, then force)" }),
+                ),
+                Err(e) => fail(e),
+            };
+        }
+        let mut l = match live::Live::new() {
+            Ok(l) => l,
+            Err(e) => return fail(e),
+        };
+        let n = if a.target.contains('/') {
+            l.stop(&a.target)
+        } else {
+            l.stop_space(Some(&a.target))
+        };
+        ok(json!({ "ok": true, "stopped_processes": n }))
+    }
+
+    #[tool(
+        description = "What is running: per pane running | waiting | stopped, with process ids."
+    )]
+    async fn status(&self) -> Out {
+        ok(serde_json::to_value(self.status_map()).unwrap_or_default())
+    }
+
+    #[tool(
+        description = "The last lines a pane printed. Works for panes open inside the AgentDeck window."
+    )]
+    async fn read_pane_output(&self, Parameters(a): Parameters<OutputArg>) -> Out {
+        if !live::app_running() {
+            return fail("the AgentDeck window is not open");
+        }
+        let lines = a.lines.unwrap_or(80).clamp(1, 2000);
+        let file = self.home.output_snapshot(&a.target);
+        let _ = std::fs::remove_file(&file);
+        if let Err(e) = self.home.push_request(&Request::Snapshot {
+            target: a.target.clone(),
+            lines,
+        }) {
+            return fail(e);
+        }
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                let _ = std::fs::remove_file(&file);
+                return ok(json!({ "target": a.target, "output": text.trim_end() }));
+            }
+        }
+        fail(format!(
+            "{} is not open inside the window (or the window did not answer)",
+            a.target
+        ))
+    }
+
+    #[tool(
+        description = "Open an editor in the AgentDeck window so the person can review or fill it in: \"space\", \"space/pane\", \"space/new\", \"new\", \"profiles\" or \"theme\"."
+    )]
+    async fn show_editor(&self, Parameters(a): Parameters<ShowArg>) -> Out {
+        if live::app_running() {
+            return match self.home.push_request(&Request::Show { target: a.target }) {
+                Ok(()) => ok(json!({ "ok": true })),
+                Err(e) => fail(e),
+            };
+        }
+        let app = std::env::current_exe()
+            .map(|e| e.with_file_name("agentdeck-app.exe"))
+            .unwrap_or_default();
+        match std::process::Command::new(&app)
+            .args(["--edit", &a.target])
+            .spawn()
+        {
+            Ok(_) => ok(json!({ "ok": true, "message": "opened the AgentDeck window" })),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(description = "Themes available (built-in and files) and which one is in use.")]
+    async fn list_themes(&self) -> Out {
+        let current = self.load().map(|c| c.settings.theme).unwrap_or_default();
+        let v: Vec<Value> = theme::list(&self.home.dir)
+            .into_iter()
+            .map(|(n, b)| json!({ "name": n, "builtin": b, "active": n == current || (current == "default" && n == "midnight") }))
+            .collect();
+        ok(json!(v))
+    }
+
+    #[tool(description = "Switch the window to a theme.")]
+    async fn use_theme(&self, Parameters(a): Parameters<ThemeArg>) -> Out {
+        if let Err(e) = theme::load(&self.home.dir, &a.name) {
+            return fail(e);
+        }
+        self.set(Parameters(SetArg {
+            target: "settings".into(),
+            changes: vec![format!("theme={}", a.name)],
+        }))
+        .await
+    }
+
+    #[tool(
+        description = "Change theme tokens (colors, fonts, sizes…). Built-in themes are read-only: to change one, this creates '<name>-custom' from it and switches to it. Token list: schema/theme.schema.json."
+    )]
+    async fn set_theme_tokens(&self, Parameters(a): Parameters<ThemeTokensArg>) -> Out {
+        let cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        let mut name = a.theme.unwrap_or(cfg.settings.theme.clone());
+        if name == "default" {
+            name = "midnight".into();
+        }
+        let base = match theme::load(&self.home.dir, &name) {
+            Ok(t) => t,
+            Err(e) => return fail(e),
+        };
+        let mut switched = false;
+        if theme::is_builtin(&name) && !theme::file_path(&self.home.dir, &name).exists() {
+            name = format!("{name}-custom");
+            switched = true;
+        }
+        let ops: Result<Vec<Op>, _> = a.tokens.iter().map(|c| parse_op(c)).collect();
+        let ops = match ops {
+            Ok(o) => o,
+            Err(e) => return fail(e),
+        };
+        let mut t: theme::Theme = match edit::apply(&base, &ops) {
+            Ok(t) => t,
+            Err(e) => return fail(e),
+        };
+        t.name = name.clone();
+        if let Err(e) = theme::save(&self.home.dir, &t) {
+            return fail(e);
+        }
+        if switched || cfg.settings.theme != name {
+            let mut c = cfg;
+            c.settings.theme = name.clone();
+            if let Err(e) = self.save(&c) {
+                return fail(e);
+            }
+        }
+        ok(json!({ "ok": true, "theme": name }))
+    }
+
+    #[tool(
+        description = "Check a whole config (TOML text) without saving it. Returns the problems found."
+    )]
+    async fn validate(&self, Parameters(a): Parameters<ValidateArg>) -> Out {
+        match store::parse_and_validate(&a.toml) {
+            Ok(c) => ok(json!({ "valid": true, "spaces": c.spaces.len() })),
+            Err(e) => ok(json!({ "valid": false, "problems": format!("{e:#}") })),
+        }
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for AgentDeckMcp {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("agentdeck", env!("CARGO_PKG_VERSION")))
+            .with_instructions(
+                "AgentDeck groups terminals, coding agents and dev servers into spaces. Read with \
+                 get_config/list_spaces/get_schema; change with upsert_space, upsert_pane, set, \
+                 set_startup, set_profile; run with start/stop/status/read_pane_output. Ask the \
+                 person before deleting (delete needs confirm: true). Never put secrets in the \
+                 config: use env_from = {NAME = \"secret:<credential>\"}. show_editor opens a form \
+                 in the AgentDeck window for the person.",
+            )
+    }
+}
+
+pub fn run(home: Home) -> anyhow::Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async move {
+        let server = AgentDeckMcp::new(home)
+            .serve(rmcp::transport::stdio())
+            .await?;
+        server.waiting().await?;
+        Ok(())
+    })
+}

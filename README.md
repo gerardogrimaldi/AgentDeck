@@ -4,7 +4,7 @@
 Group them into spaces, configure everything visually, theme every pixel, and let an AI
 configure it for you.
 
-> **Status: milestone 5 — terminals inside the window, visual editors, themes + CLI.** Spaces and panes live in
+> **Status: milestone 6 — MCP server for AI agents, terminals inside the window, visual editors, themes + CLI.** Spaces and panes live in
 > `Documents\AgentDeck\agentdeck.toml`. The **AgentDeck window** lists your spaces, shows which
 > panes are running (live), starts/stops them, **creates and edits spaces, panes and profiles in
 > forms** (command or agent, folder picker, env, secrets, colors, every startup option, reorder,
@@ -17,7 +17,10 @@ configure it for you.
 > zoom, opacity) and `agentdeck theme …` in the CLI. **Terminals inside the window**: each pane
 > opens as a tab of its space (ConPTY + alacritty_terminal, drawn with the theme), with keyboard,
 > paste, selection/copy, scrollback, gentle stop (Ctrl+C, then force), and "ready when output
-> matches". Panes can still open in Windows Terminal instead (`open_in`). Next: AI/MCP (milestone 6). See the [plan](docs/PLAN.md).
+> matches". Panes can still open in Windows Terminal instead (`open_in`). **AI**: `agentdeck mcp` is an
+> MCP server (`claude mcp add agentdeck -- agentdeck mcp`) with tools to read and change spaces,
+> panes, startup, profiles and themes, start/stop, read a pane's output and open an editor for you.
+> Next: discovery of existing agent sessions (milestone 7). See the [plan](docs/PLAN.md).
 
 ## Quick start
 

@@ -70,6 +70,8 @@ pub struct App {
     last_ready_check: Instant,
     /// `--start <target>` from the command line, run after autostart.
     start_arg: Option<(String, bool)>,
+    /// Sidebar collapsed to a slim strip (remembered in state/ui.json).
+    sidebar_slim: bool,
 
     settings: settings::SettingsWindow,
     /// When to run app-level autostart (after settings.startup.startup_delay).
@@ -111,6 +113,7 @@ impl App {
             ready_marked: HashSet::new(),
             last_ready_check: Instant::now(),
             start_arg: None,
+            sidebar_slim: false,
             settings: settings::SettingsWindow::default(),
             pending_autostart: None,
             restore_targets: Vec::new(),
@@ -127,6 +130,13 @@ impl App {
         }
         app.reload();
         app.load_theme();
+        app.sidebar_slim = app
+            .home
+            .as_ref()
+            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v["sidebar_slim"].as_bool())
+            .unwrap_or(false);
         if let Some(h) = &app.home {
             app.restore_targets = h.load_running();
         }
@@ -626,6 +636,27 @@ impl App {
                 } => self.start(&target, autostart_only),
                 store::Request::Stop { target } => self.stop(&target),
                 store::Request::Show { target } => self.open_editor_for(&target),
+                store::Request::Snapshot { target, lines } => {
+                    if let Some(sess) = self.sessions.get(&target) {
+                        let path = h.output_snapshot(&target);
+                        if let Some(d) = path.parent() {
+                            let _ = std::fs::create_dir_all(d);
+                        }
+                        let text = sess.recent_text(lines);
+                        let tmp = path.with_extension("tmp");
+                        if std::fs::write(
+                            &tmp,
+                            text.lines()
+                                .map(str::trim_end)
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        )
+                        .is_ok()
+                        {
+                            let _ = std::fs::rename(&tmp, &path);
+                        }
+                    }
+                }
             }
         }
     }
@@ -646,13 +677,112 @@ impl App {
 
     // ------------------------------------------------------------ ui
 
+    fn toggle_sidebar(&mut self) {
+        self.sidebar_slim = !self.sidebar_slim;
+        if let Some(h) = &self.home {
+            let dir = h.dir.join("state");
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(
+                dir.join("ui.json"),
+                serde_json::json!({ "sidebar_slim": self.sidebar_slim }).to_string(),
+            );
+        }
+    }
+
+    /// Collapsed sidebar (like herdr): toggle, "+", then one colored square per space.
+    fn sidebar_rail(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(10.0);
+        ui.vertical_centered(|ui| {
+            if sidebar_toggle(ui, true).clicked() {
+                self.toggle_sidebar();
+            }
+            ui.add_space(8.0);
+            let (rect, plus) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+            if plus.hovered() {
+                ui.painter().rect_filled(rect, 6.0, theme::hover());
+            }
+            let col = if plus.hovered() {
+                theme::text()
+            } else {
+                theme::muted()
+            };
+            let c = rect.center();
+            ui.painter().line_segment(
+                [c - Vec2::new(7.0, 0.0), c + Vec2::new(7.0, 0.0)],
+                egui::Stroke::new(1.6, col),
+            );
+            ui.painter().line_segment(
+                [c - Vec2::new(0.0, 7.0), c + Vec2::new(0.0, 7.0)],
+                egui::Stroke::new(1.6, col),
+            );
+            if plus.on_hover_text("New space").clicked() {
+                self.new_space();
+            }
+            ui.add_space(6.0);
+            let mut clicked = None;
+            for s in &self.cfg.spaces {
+                let live = s
+                    .panes
+                    .iter()
+                    .any(|p| self.running.contains_key(&format!("{}/{}", s.id, p.id)));
+                let selected = self.selected.as_deref() == Some(s.id.as_str());
+                let color = theme::hex(s.color.as_deref()).unwrap_or(theme::accent());
+                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
+                if selected || resp.hovered() {
+                    ui.painter().rect_filled(
+                        rect.shrink(1.0),
+                        8.0,
+                        if selected {
+                            theme::selected()
+                        } else {
+                            theme::hover()
+                        },
+                    );
+                }
+                let sq = egui::Rect::from_center_size(rect.center(), Vec2::splat(18.0));
+                ui.painter().rect_filled(
+                    sq,
+                    4.0,
+                    if selected || resp.hovered() {
+                        color
+                    } else {
+                        color.gamma_multiply(0.8)
+                    },
+                );
+                if live {
+                    ui.painter().circle_filled(
+                        sq.right_bottom() + Vec2::new(1.0, 1.0),
+                        3.5,
+                        theme::running(),
+                    );
+                }
+                if resp.clicked() {
+                    clicked = Some(s.id.clone());
+                }
+                resp.on_hover_text(s.display_name());
+            }
+            if let Some(c) = clicked {
+                self.selected = Some(c);
+            }
+        });
+    }
+
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(10.0);
-        ui.label(
-            RichText::new("AgentDeck")
-                .size(theme::heading() * 0.85)
-                .strong(),
-        );
+        let mut toggle = false;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("AgentDeck")
+                    .size(theme::heading() * 0.85)
+                    .strong(),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                toggle = sidebar_toggle(ui, false).clicked();
+            });
+        });
+        if toggle {
+            self.toggle_sidebar();
+        }
         ui.horizontal_wrapped(|ui| {
             if ui
                 .small_button("Ctrl+K")
@@ -1221,15 +1351,30 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::symmetric(10, 5)),
             )
             .show(ui, |ui| self.status_bar(ui));
-        egui::Panel::left("spaces")
-            .resizable(true)
-            .default_size(theme::sidebar_width())
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::bg_alt())
-                    .inner_margin(egui::Margin::symmetric(10, 4)),
-            )
-            .show(ui, |ui| self.sidebar(ui));
+        if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::B)) {
+            self.toggle_sidebar();
+        }
+        if self.sidebar_slim {
+            egui::Panel::left("spaces-slim")
+                .resizable(false)
+                .exact_size(52.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::bg_alt())
+                        .inner_margin(egui::Margin::symmetric(4, 4)),
+                )
+                .show(ui, |ui| self.sidebar_rail(ui));
+        } else {
+            egui::Panel::left("spaces")
+                .resizable(true)
+                .default_size(theme::sidebar_width())
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::bg_alt())
+                        .inner_margin(egui::Margin::symmetric(10, 4)),
+                )
+                .show(ui, |ui| self.sidebar(ui));
+        }
         if self.editor.is_some() {
             let mut outcome = editor::Outcome::Keep;
             egui::Panel::right("editor")
@@ -1478,4 +1623,35 @@ fn card_controls(
     if ui.checkbox(&mut auto, "autostart").changed() {
         *act = Some(CardAct::Autostart(auto));
     }
+}
+
+/// The "collapse / expand sidebar" button: a small panel icon drawn by hand
+/// (a rounded rectangle with the sidebar part filled).
+fn sidebar_toggle(ui: &mut egui::Ui, collapsed: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(28.0, 24.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, 5.0, theme::hover());
+    }
+    let col = if resp.hovered() {
+        theme::text()
+    } else {
+        theme::muted()
+    };
+    let icon = egui::Rect::from_center_size(rect.center(), Vec2::new(16.0, 13.0));
+    ui.painter().rect_stroke(
+        icon,
+        2.5,
+        egui::Stroke::new(1.4, col),
+        egui::StrokeKind::Inside,
+    );
+    let bar = egui::Rect::from_min_size(
+        icon.min,
+        Vec2::new(if collapsed { 5.0 } else { 7.0 }, icon.height()),
+    );
+    ui.painter().rect_filled(bar.shrink(2.0), 1.0, col);
+    resp.on_hover_text(if collapsed {
+        "Expand sidebar (Ctrl+B)"
+    } else {
+        "Collapse sidebar (Ctrl+B)"
+    })
 }

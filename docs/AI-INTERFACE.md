@@ -1,7 +1,7 @@
 # AI interface
 
-> Status: **CLI implemented** (milestone 1): `init path get validate schema space pane profile set
-> autostart rm start stop status resolve import`. Plus `theme list|use|new|set|show`. Still to come: `output`, `discover`, `mcp` (milestones 5–7). The window reloads within a second when the CLI (or anyone) changes
+> Status: **CLI and MCP server implemented** (milestones 1–6): `init path get validate schema space pane profile set
+> autostart rm start stop status resolve import`. Plus `theme list|use|new|set|show`. Plus `mcp` (below). Still to come: `discover` (milestone 7). The window reloads within a second when the CLI (or anyone) changes
 > the file. `agentdeck-app --edit <space>[/<pane>|/new] | new | profiles` opens the window with
 > that editor showing, so an agent can hand the person a form instead of editing for them.
 > Panes with `open_in = "embedded"` run inside the window: `agentdeck start`/`stop` ask the open
@@ -53,28 +53,40 @@ agentdeck theme set accent=#FF7A1A radius.window=12 font.ui.size=14
 
 ## 3. MCP server
 
-`agentdeck mcp` speaks the Model Context Protocol over stdio. Register it once, e.g. for
-Claude Code:
+`agentdeck mcp` speaks the Model Context Protocol over stdio (official Rust SDK, `rmcp`).
+Register it once, e.g. for Claude Code:
 
 ```
 claude mcp add agentdeck -- agentdeck mcp
 ```
 
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.agentdeck]
+command = "agentdeck"
+args = ["mcp"]
+```
+
 | Tool | Does |
 |---|---|
-| `get_config` | full config (secret values redacted) |
-| `list_spaces` | spaces with panes and live status |
-| `upsert_space` / `delete_space` | create/update/remove a space |
-| `upsert_pane` / `delete_pane` / `move_pane` | same for panes |
-| `set_theme_tokens` / `use_theme` | change look |
-| `start_pane` / `stop_pane` / `restart_pane` | process control |
-| `start_space` / `stop_space` / `set_startup` | space control and startup options (STARTUP.md) |
-| `pane_status` | running / exited (code) / ready |
-| `read_pane_output` | last N lines of a pane |
-| `discover_sessions` | Claude/Codex sessions + Ollama models on this PC |
-| `validate` | check a proposed config without saving |
+| `get_config` | whole config (env values that look secret are redacted) |
+| `get_schema` | JSON Schema of the config, every field described |
+| `list_spaces` | spaces and panes with what runs and live state |
+| `upsert_space` | create/update a space (`previous_id` renames; panes kept unless `replace_panes`) |
+| `upsert_pane` | create/update a pane (`previous_id` renames and fixes dependencies) |
+| `delete` | remove a space or pane — needs `confirm: true` |
+| `move_item` | reorder a space or a pane |
+| `set` | any field by dotted path: `["startup.restart=on-failure", "tags+=web", "-icon"]` |
+| `set_startup` | startup options as an object: `{"autostart": true, "depends_on": ["db"]}` |
+| `set_profile` | create/update an env profile |
+| `start` / `stop` / `status` | run control (through the window for embedded panes) |
+| `read_pane_output` | last N lines of a pane open in the window |
+| `show_editor` | open an editor in the window so the person can review/fill it in |
+| `list_themes` / `use_theme` / `set_theme_tokens` | look (built-ins are copied to `<name>-custom` before changing) |
+| `validate` | check a whole config (TOML) without saving |
 
 Safety rules built into the server:
 - secrets (`env_from`, and env names that look like keys/tokens) are never returned;
 - destructive tools (`delete_*`) require `confirm: true`;
-- every write is validated and backed up, and reported back as a diff.
+- every write is validated and backed up; the result returns the saved item.

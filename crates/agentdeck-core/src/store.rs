@@ -132,6 +132,14 @@ impl Home {
         self.ready_dir().join(target.replace('/', "__"))
     }
 
+    /// Where the window answers a Snapshot request.
+    pub fn output_snapshot(&self, target: &str) -> PathBuf {
+        self.dir
+            .join("state")
+            .join("output")
+            .join(format!("{}.txt", target.replace('/', "__")))
+    }
+
     /// Ask a running window to do something (the CLI uses this for embedded panes).
     pub fn push_request(&self, req: &Request) -> Result<()> {
         let dir = self.dir.join("state").join("requests");
@@ -221,6 +229,11 @@ pub enum Request {
     },
     Show {
         target: String,
+    },
+    /// Write the last `lines` lines of an embedded pane to `output_snapshot(target)`.
+    Snapshot {
+        target: String,
+        lines: usize,
     },
 }
 

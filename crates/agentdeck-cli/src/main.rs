@@ -1,6 +1,8 @@
 //! `agentdeck` — command line for AgentDeck. Every command that prints data takes `--json`.
 //! See docs/AI-INTERFACE.md.
 
+mod mcp;
+
 use agentdeck_core::edit::{apply_to_target, parse_op, Op};
 use agentdeck_core::import::import_file;
 use agentdeck_core::launch::resolve;
@@ -97,6 +99,8 @@ enum Cmd {
         #[arg(long)]
         write: bool,
     },
+    /// Run the MCP server on stdio (for Claude Code, Codex, Hermes…): `claude mcp add agentdeck -- agentdeck mcp`.
+    Mcp,
     /// Internal: the supervisor that runs inside each terminal tab.
     #[command(hide = true)]
     ExecPane { target: Target },
@@ -730,6 +734,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             );
         }
         Cmd::ExecPane { target } => return exec_pane(&home, &target),
+        Cmd::Mcp => {
+            home.ensure()?;
+            mcp::run(home)?;
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

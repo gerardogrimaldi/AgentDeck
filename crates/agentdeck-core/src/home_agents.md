@@ -45,6 +45,12 @@ agentdeck theme set colors.accent=#FF7A1A shape.radius_panel=12   (the theme in 
 
 Editing `agentdeck.toml` by hand is fine too; run `agentdeck validate` afterwards.
 
+## MCP
+
+AI agents can also use the MCP server: `claude mcp add agentdeck -- agentdeck mcp`.
+Tools: get_config, list_spaces, upsert_space, upsert_pane, set, set_startup, set_profile,
+delete (confirm: true), start, stop, status, read_pane_output, show_editor, themes, validate.
+
 ## Rules
 
 - ids are slugs: lowercase `a-z 0-9 - _`, unique (panes: unique within their space).
