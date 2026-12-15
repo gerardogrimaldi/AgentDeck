@@ -28,7 +28,6 @@ pub struct Pal {
     pub sidebar_width: f32,
     pub editor_width: f32,
     pub sidebar_row: f32,
-    pub heading: f32,
     pub dark: bool,
 }
 
@@ -99,9 +98,6 @@ pub fn editor_width() -> f32 {
 pub fn sidebar_row() -> f32 {
     pal().sidebar_row
 }
-pub fn heading() -> f32 {
-    pal().heading
-}
 
 /// "#RRGGBB" / "#RRGGBBAA" → color.
 pub fn hex(s: Option<&str>) -> Option<Color32> {
@@ -170,7 +166,6 @@ fn palette_of(t: &Theme) -> Pal {
         sidebar_width: t.layout.sidebar_width,
         editor_width: t.layout.editor_width,
         sidebar_row: t.layout.sidebar_row * t.layout.density.factor().max(0.85),
-        heading: t.font.ui.size * t.font.heading_scale,
         dark: t.dark,
     }
 }

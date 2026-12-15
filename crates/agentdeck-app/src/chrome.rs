@@ -1,0 +1,340 @@
+//! Our own window chrome (no Windows title bar): minimal window buttons, drag-to-move,
+//! double-click to maximize, resize from the edges, and Windows 11 rounded corners.
+
+use crate::theme;
+use eframe::egui::{
+    self, Color32, CursorIcon, Pos2, Rect, ResizeDirection, Sense, Stroke, Vec2, ViewportCommand,
+};
+
+fn maximized(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.viewport().maximized.unwrap_or(false))
+}
+
+/// The empty part of the top bar: drag moves the window, double-click maximizes.
+pub fn drag_area(ui: &mut egui::Ui, rect: Rect) {
+    let resp = ui.interact(
+        rect,
+        egui::Id::unique("agentdeck-titlebar-drag"),
+        Sense::click_and_drag(),
+    );
+    if resp.double_clicked() {
+        let m = maximized(ui.ctx());
+        ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!m));
+    } else if resp.drag_started_by(egui::PointerButton::Primary) {
+        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+    }
+}
+
+/// Minimize / maximize / close, drawn as thin icons (right-to-left layout expected).
+pub fn window_buttons(ui: &mut egui::Ui) {
+    let size = Vec2::new(44.0, 30.0);
+    let ink = |hovered: bool| {
+        if hovered {
+            theme::text()
+        } else {
+            theme::muted()
+        }
+    };
+
+    // close
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(
+            r,
+            theme::radius().min(8.0),
+            Color32::from_rgb(0xE8, 0x11, 0x23),
+        );
+    }
+    let c = r.center();
+    let col = if resp.hovered() {
+        Color32::WHITE
+    } else {
+        theme::muted()
+    };
+    let s = Stroke::new(1.2, col);
+    ui.painter()
+        .line_segment([c + Vec2::new(-5.0, -5.0), c + Vec2::new(5.0, 5.0)], s);
+    ui.painter()
+        .line_segment([c + Vec2::new(-5.0, 5.0), c + Vec2::new(5.0, -5.0)], s);
+    if resp.clicked() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+    }
+
+    // maximize / restore
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, theme::radius().min(8.0), theme::hover());
+    }
+    let s = Stroke::new(1.2, ink(resp.hovered()));
+    let c = r.center();
+    if maximized(ui.ctx()) {
+        ui.painter().rect_stroke(
+            Rect::from_center_size(c + Vec2::new(-1.5, 1.5), Vec2::splat(8.0)),
+            1.5,
+            s,
+            egui::StrokeKind::Middle,
+        );
+        ui.painter()
+            .line_segment([c + Vec2::new(-2.0, -4.5), c + Vec2::new(4.5, -4.5)], s);
+        ui.painter()
+            .line_segment([c + Vec2::new(4.5, -4.5), c + Vec2::new(4.5, 2.0)], s);
+    } else {
+        ui.painter().rect_stroke(
+            Rect::from_center_size(c, Vec2::splat(10.0)),
+            2.0,
+            s,
+            egui::StrokeKind::Middle,
+        );
+    }
+    if resp.clicked() {
+        let m = maximized(ui.ctx());
+        ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!m));
+    }
+
+    // minimize
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, theme::radius().min(8.0), theme::hover());
+    }
+    let c = r.center();
+    ui.painter().line_segment(
+        [c + Vec2::new(-5.0, 0.0), c + Vec2::new(5.0, 0.0)],
+        Stroke::new(1.2, ink(resp.hovered())),
+    );
+    if resp.clicked() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
+    }
+}
+
+/// Resize from the window edges (we have no system frame to grab).
+pub fn resize_edges(ctx: &egui::Context) {
+    if maximized(ctx) {
+        return;
+    }
+    let screen = ctx.content_rect();
+    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    let m = 5.0;
+    let (l, r, t, b) = (
+        pos.x - screen.left() < m,
+        screen.right() - pos.x < m,
+        pos.y - screen.top() < m,
+        screen.bottom() - pos.y < m,
+    );
+    let dir = match (l, r, t, b) {
+        (true, _, true, _) => Some((ResizeDirection::NorthWest, CursorIcon::ResizeNorthWest)),
+        (_, true, true, _) => Some((ResizeDirection::NorthEast, CursorIcon::ResizeNorthEast)),
+        (true, _, _, true) => Some((ResizeDirection::SouthWest, CursorIcon::ResizeSouthWest)),
+        (_, true, _, true) => Some((ResizeDirection::SouthEast, CursorIcon::ResizeSouthEast)),
+        (true, ..) => Some((ResizeDirection::West, CursorIcon::ResizeWest)),
+        (_, true, ..) => Some((ResizeDirection::East, CursorIcon::ResizeEast)),
+        (_, _, true, _) => Some((ResizeDirection::North, CursorIcon::ResizeNorth)),
+        (.., true) => Some((ResizeDirection::South, CursorIcon::ResizeSouth)),
+        _ => None,
+    };
+    if let Some((d, cursor)) = dir {
+        ctx.set_cursor_icon(cursor);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(ViewportCommand::BeginResize(d));
+        }
+    }
+}
+
+/// Ask Windows 11 to round the corners of our borderless window (no-op elsewhere).
+pub fn round_corners(frame: &eframe::Frame) {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        #[link(name = "dwmapi")]
+        extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: isize,
+                attr: u32,
+                value: *const std::ffi::c_void,
+                size: u32,
+            ) -> i32;
+        }
+        const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+        const DWMWCP_ROUND: u32 = 2;
+        if let Ok(h) = frame.window_handle() {
+            if let RawWindowHandle::Win32(w) = h.as_raw() {
+                let v = DWMWCP_ROUND;
+                // SAFETY: valid HWND from winit; the value outlives the call.
+                unsafe {
+                    DwmSetWindowAttribute(
+                        w.hwnd.get(),
+                        DWMWA_WINDOW_CORNER_PREFERENCE,
+                        &v as *const u32 as *const _,
+                        4,
+                    );
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = frame;
+}
+
+/// A search-field-looking button that opens the command palette.
+pub fn search_button(ui: &mut egui::Ui, width: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
+    let p = ui.painter();
+    p.rect_filled(
+        rect,
+        theme::radius(),
+        if resp.hovered() {
+            theme::hover()
+        } else {
+            theme::card()
+        },
+    );
+    // magnifier
+    let c = rect.left_center() + Vec2::new(16.0, -1.0);
+    p.circle_stroke(c, 4.5, Stroke::new(1.4, theme::muted()));
+    p.line_segment(
+        [c + Vec2::new(3.3, 3.3), c + Vec2::new(6.5, 6.5)],
+        Stroke::new(1.4, theme::muted()),
+    );
+    p.text(
+        rect.left_center() + Vec2::new(30.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        "Search or run",
+        egui::FontId::proportional(13.5),
+        theme::muted(),
+    );
+    if width > 190.0 {
+        p.text(
+            rect.right_center() - Vec2::new(10.0, 0.0),
+            egui::Align2::RIGHT_CENTER,
+            "Ctrl K",
+            egui::FontId::proportional(11.5),
+            theme::muted().gamma_multiply(0.8),
+        );
+    }
+    resp.on_hover_text("Search spaces, panes and actions (Ctrl+K)")
+}
+
+/// A small icon button with a hand-drawn "+".
+pub fn plus_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 6.0, theme::hover());
+    }
+    let c = r.center();
+    let s = Stroke::new(
+        1.5,
+        if resp.hovered() {
+            theme::text()
+        } else {
+            theme::muted()
+        },
+    );
+    ui.painter()
+        .line_segment([c - Vec2::new(5.5, 0.0), c + Vec2::new(5.5, 0.0)], s);
+    ui.painter()
+        .line_segment([c - Vec2::new(0.0, 5.5), c + Vec2::new(0.0, 5.5)], s);
+    resp.on_hover_text(tip)
+}
+
+/// A small gear icon button.
+pub fn gear_button(ui: &mut egui::Ui) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 6.0, theme::hover());
+    }
+    let c = r.center();
+    let col = if resp.hovered() {
+        theme::text()
+    } else {
+        theme::muted()
+    };
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::TAU / 8.0;
+        let d = Vec2::new(a.cos(), a.sin());
+        ui.painter()
+            .line_segment([c + d * 5.0, c + d * 7.5], Stroke::new(2.2, col));
+    }
+    ui.painter().circle_stroke(c, 5.0, Stroke::new(1.6, col));
+    ui.painter().circle_filled(c, 1.8, col);
+    resp
+}
+
+/// One tab of the top bar: status dot, name, × (always on the active tab, on hover otherwise).
+/// Returns (clicked, close clicked).
+pub fn tab(
+    ui: &mut egui::Ui,
+    label: &str,
+    dot: Option<Color32>,
+    active: bool,
+    closable: bool,
+) -> (bool, bool, egui::Response) {
+    let font = egui::FontId::proportional(13.5);
+    let g = ui.painter().layout_no_wrap(
+        label.to_string(),
+        font,
+        if active {
+            theme::text()
+        } else {
+            theme::muted()
+        },
+    );
+    let w = 14.0
+        + if dot.is_some() { 14.0 } else { 0.0 }
+        + g.size().x.min(180.0)
+        + if closable { 22.0 } else { 0.0 }
+        + 8.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
+    let p = ui.painter();
+    if active {
+        p.rect_filled(rect, theme::radius(), theme::card());
+    } else if resp.hovered() {
+        p.rect_filled(rect, theme::radius(), theme::hover());
+    }
+    let mut x = rect.left() + 12.0;
+    if let Some(d) = dot {
+        p.circle_filled(Pos2::new(x + 3.5, rect.center().y), 3.5, d);
+        x += 14.0;
+    }
+    let clip = Rect::from_min_max(
+        Pos2::new(x, rect.top()),
+        Pos2::new(x + 180.0, rect.bottom()),
+    );
+    p.with_clip_rect(clip).galley(
+        Pos2::new(x, rect.center().y - g.size().y / 2.0),
+        g,
+        theme::text(),
+    );
+    let mut close = false;
+    if closable {
+        let cr = Rect::from_center_size(
+            Pos2::new(rect.right() - 16.0, rect.center().y),
+            Vec2::splat(18.0),
+        );
+        let hover_x = ui.rect_contains_pointer(cr);
+        if active || resp.hovered() || hover_x {
+            if hover_x {
+                ui.painter().rect_filled(cr, 4.0, theme::hover());
+            }
+            let c = cr.center();
+            let s = Stroke::new(
+                1.2,
+                if hover_x {
+                    theme::text()
+                } else {
+                    theme::muted()
+                },
+            );
+            ui.painter()
+                .line_segment([c + Vec2::new(-3.5, -3.5), c + Vec2::new(3.5, 3.5)], s);
+            ui.painter()
+                .line_segment([c + Vec2::new(-3.5, 3.5), c + Vec2::new(3.5, -3.5)], s);
+        }
+        if resp.clicked() && hover_x {
+            close = true;
+        }
+    }
+    (resp.clicked() && !close, close, resp)
+}

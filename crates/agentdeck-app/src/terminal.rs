@@ -468,14 +468,6 @@ impl Session {
                 pal.fg.gamma_multiply(0.6),
             );
         }
-        if focused {
-            painter.rect_stroke(
-                rect,
-                4.0,
-                egui::Stroke::new(1.0, pal.cursor.gamma_multiply(0.5)),
-                egui::StrokeKind::Inside,
-            );
-        }
     }
 }
 

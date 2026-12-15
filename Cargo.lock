@@ -156,6 +156,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "eframe",
+ "raw-window-handle",
  "regex",
  "rfd",
  "serde_json",

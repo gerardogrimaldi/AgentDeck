@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod chrome;
 mod discover_panel;
 mod editor;
 mod palette;
@@ -35,6 +36,7 @@ fn main() -> eframe::Result {
             .with_inner_size([1100.0, 720.0])
             .with_min_inner_size([640.0, 400.0])
             .with_transparent(see_through)
+            .with_decorations(false)
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon-256.png"))
                     .unwrap_or_default(),
@@ -79,6 +81,11 @@ pub struct App {
     /// Sidebar collapsed to a slim strip (remembered in state/ui.json).
     sidebar_slim: bool,
     updater: updater::Updater,
+    /// Width the sidebar had last frame (the top bar lines up with it).
+    sidebar_w: f32,
+    /// Tabs closed with × while running: removed once their program has ended.
+    close_when_done: HashSet<String>,
+    corners_done: bool,
 
     settings: settings::SettingsWindow,
     /// When to run app-level autostart (after settings.startup.startup_delay).
@@ -122,6 +129,9 @@ impl App {
             start_arg: None,
             sidebar_slim: false,
             updater: updater::Updater::new(),
+            sidebar_w: 260.0,
+            close_when_done: HashSet::new(),
+            corners_done: false,
             settings: settings::SettingsWindow::default(),
             pending_autostart: None,
             restore_targets: Vec::new(),
@@ -794,75 +804,31 @@ impl App {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(10.0);
-        let mut toggle = false;
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("AgentDeck")
-                    .size(theme::heading() * 0.85)
-                    .strong(),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                toggle = sidebar_toggle(ui, false).clicked();
-            });
-        });
-        if toggle {
-            self.toggle_sidebar();
-        }
+        self.sidebar_w = ui.max_rect().width() + 20.0;
+        // footer: running count, version / update, settings
+        egui::Panel::bottom("sidebar-footer")
+            .show_separator_line(false)
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                left: 2,
+                right: 0,
+                top: 6,
+                bottom: 0,
+            }))
+            .show(ui, |ui| self.sidebar_footer(ui));
         ui.add_space(6.0);
-        let mut menu: Option<&str> = None;
-        // measured before the row, so the row never asks for more than the sidebar has
-        let field_w = (ui.available_width() - 48.0).max(60.0);
+        let mut new_space = false;
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text("Filter spaces…")
-                    .desired_width(field_w),
-            );
-            ui.menu_button("⋯", |ui| {
-                for (key, label) in [
-                    ("palette", "Command palette   Ctrl+K"),
-                    ("discover", "Discover sessions"),
-                    ("theme", "Theme"),
-                    ("profiles", "Profiles"),
-                    ("settings", "Settings"),
-                    ("folder", "Open config folder"),
-                    ("update", "Check for updates"),
-                ] {
-                    if ui.button(label).clicked() {
-                        menu = Some(key);
-                    }
+            ui.label(RichText::new("Spaces").color(theme::muted()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if chrome::plus_button(ui, "New space").clicked() {
+                    new_space = true;
                 }
             });
         });
-        match menu {
-            Some("palette") => self.palette.open(),
-            Some("discover") => self.open_discover(),
-            Some("theme") => self.open_theme_editor(),
-            Some("profiles") => {
-                self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
-                    &self.cfg,
-                )))
-            }
-            Some("settings") => {
-                let st = self.cfg.settings.clone();
-                self.settings.open(&st);
-            }
-            Some("folder") => self.open_folder(),
-            Some("update") => {
-                let ctx = ui.ctx().clone();
-                self.updater.check(&ctx, false);
-            }
-            _ => {}
-        }
-        ui.add_space(8.0);
-        ui.label(RichText::new("SPACES").small().color(theme::muted()));
         ui.add_space(2.0);
-
         let q = self.search.to_lowercase();
         let mut clicked = None;
         let mut menu: Option<(String, isize)> = None;
-        let mut new_space = false;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -884,7 +850,7 @@ impl App {
                     if selected || resp.hovered() {
                         ui.painter().rect_filled(
                             rect,
-                            6.0,
+                            theme::radius(),
                             if selected {
                                 theme::selected()
                             } else {
@@ -893,12 +859,13 @@ impl App {
                         );
                     }
                     let p = ui.painter();
-                    p.circle_filled(rect.left_center() + Vec2::new(14.0, 0.0), 5.0, color);
-                    let badge = if live > 0 {
-                        format!("{live}/{}", s.panes.len())
-                    } else {
-                        s.panes.len().to_string()
-                    };
+                    p.rect_filled(
+                        egui::Rect::from_center_size(rect.left_center() + Vec2::new(16.0, 0.0), Vec2::splat(10.0)),
+                        3.0,
+                        color,
+                    );
+                    // only show a counter when something runs
+                    let badge = if live > 0 { format!("{live}") } else { String::new() };
                     let badge_g = p.layout_no_wrap(
                         badge,
                         egui::FontId::proportional(12.0),
@@ -909,7 +876,7 @@ impl App {
                     let mut job = egui::text::LayoutJob::simple_singleline(
                         s.display_name().to_string(),
                         egui::FontId::proportional(14.0),
-                        theme::text(),
+                        if selected { theme::text() } else { theme::text_dim() },
                     );
                     job.wrap = egui::text::TextWrapping {
                         max_width: max_w,
@@ -918,10 +885,10 @@ impl App {
                         overflow_character: Some('…'),
                     };
                     let name_g = ui.ctx().fonts_mut(|f| f.layout_job(job));
-                    let name_pos = rect.left_center() + Vec2::new(28.0, -name_g.size().y / 2.0);
+                    let name_pos = rect.left_center() + Vec2::new(32.0, -name_g.size().y / 2.0);
                     p.galley(name_pos, name_g, theme::text());
                     let badge_pos = rect.right_center() - Vec2::new(10.0 + badge_g.size().x, badge_g.size().y / 2.0);
-                    p.galley(badge_pos, badge_g, theme::muted());
+                    p.galley(badge_pos, badge_g, theme::running());
                     if resp.clicked() {
                         clicked = Some(s.id.clone());
                     }
@@ -937,14 +904,10 @@ impl App {
                         }
                     });
                 }
-                ui.add_space(6.0);
-                if ui.button("+ New space").clicked() {
-                    new_space = true;
-                }
                 if self.cfg.spaces.is_empty() {
                     ui.label(
                         RichText::new(
-                            "No spaces yet. Create one with + New space\n(or the CLI: agentdeck space add <id>)",
+                            "No spaces yet. Create one with + above\n(or the CLI: agentdeck space add <id>)",
                         )
                         .color(theme::muted()),
                     );
@@ -968,6 +931,231 @@ impl App {
         }
     }
 
+    /// Bottom of the sidebar: what runs, version / update, and the settings menu.
+    fn sidebar_footer(&mut self, ui: &mut egui::Ui) {
+        let running = self
+            .running
+            .values()
+            .filter(|l| l.state == State::Running)
+            .filter(|l| {
+                l.target
+                    .split_once('/')
+                    .is_some_and(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)).is_some())
+            })
+            .count();
+        if let Some((m, err, at)) = self.message.clone() {
+            if at.elapsed() < Duration::from_secs(8) {
+                ui.add(
+                    egui::Label::new(RichText::new(m).small().color(if err {
+                        theme::failed()
+                    } else {
+                        theme::muted()
+                    }))
+                    .wrap(),
+                );
+                ui.add_space(4.0);
+            }
+        }
+        let mut menu: Option<&str> = None;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("● {running} running"))
+                    .small()
+                    .color(if running > 0 {
+                        theme::running()
+                    } else {
+                        theme::muted()
+                    }),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let gear = chrome::gear_button(ui).on_hover_text("Settings and more");
+                egui::Popup::menu(&gear).show(|ui| {
+                    for (key, label) in [
+                        ("discover", "Discover sessions"),
+                        ("theme", "Theme"),
+                        ("profiles", "Profiles"),
+                        ("settings", "Settings"),
+                        ("folder", "Open config folder"),
+                        ("update", "Check for updates"),
+                    ] {
+                        if ui.button(label).clicked() {
+                            menu = Some(key);
+                        }
+                    }
+                });
+                self.update_status(ui);
+            });
+        });
+        match menu {
+            Some("discover") => self.open_discover(),
+            Some("theme") => self.open_theme_editor(),
+            Some("profiles") => {
+                self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
+                    &self.cfg,
+                )))
+            }
+            Some("settings") => {
+                let st = self.cfg.settings.clone();
+                self.settings.open(&st);
+            }
+            Some("folder") => self.open_folder(),
+            Some("update") => {
+                let ctx = ui.ctx().clone();
+                self.updater.check(&ctx, false);
+            }
+            _ => {}
+        }
+    }
+
+    /// The top bar (our title bar): search + sidebar toggle | tabs of the space + "+" | drag | window buttons.
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        let left_w = if self.sidebar_slim {
+            52.0
+        } else {
+            self.sidebar_w
+        };
+        let mut open_palette = false;
+        let mut toggle = false;
+        let mut act: Option<(String, u8)> = None; // (target, 0 = show, 1 = close, 2 = start)
+        let mut add_pane = false;
+        ui.horizontal(|ui| {
+            // left block, aligned with the sidebar
+            ui.allocate_ui_with_layout(
+                Vec2::new(left_w - 10.0, 30.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    if self.sidebar_slim {
+                        toggle = sidebar_toggle(ui, true).clicked();
+                    } else {
+                        let w = (left_w - 10.0 - 46.0).max(60.0);
+                        open_palette = chrome::search_button(ui, w).clicked();
+                        toggle = sidebar_toggle(ui, false).clicked();
+                    }
+                },
+            );
+            ui.add_space(10.0);
+            // tabs of the selected space
+            if let Some(sid) = self.selected.clone() {
+                let space = self.cfg.space(&sid).cloned();
+                let current = self
+                    .tabs
+                    .get(&sid)
+                    .cloned()
+                    .flatten()
+                    .filter(|t| self.sessions.contains_key(t));
+                if chrome::tab(ui, "Overview", None, current.is_none(), false).0 {
+                    act = Some((sid.clone(), 3));
+                }
+                for (t, sess) in self
+                    .sessions
+                    .iter()
+                    .filter(|(t, _)| t.starts_with(&format!("{sid}/")))
+                {
+                    let pid = &t[sid.len() + 1..];
+                    let name = space
+                        .as_ref()
+                        .and_then(|s| s.pane(pid))
+                        .map(|p| p.display_name().to_string())
+                        .unwrap_or_else(|| pid.to_string());
+                    let dot = if sess.exited() {
+                        theme::stopped()
+                    } else if self.state_of(t) == Some(State::Running) {
+                        theme::running()
+                    } else {
+                        theme::waiting()
+                    };
+                    let (clicked, close, resp) = chrome::tab(
+                        ui,
+                        &name,
+                        Some(dot),
+                        current.as_deref() == Some(t.as_str()),
+                        true,
+                    );
+                    resp.on_hover_text(sess.title().unwrap_or_else(|| t.clone()));
+                    if close {
+                        act = Some((t.clone(), 1));
+                    } else if clicked {
+                        act = Some((t.clone(), 0));
+                    }
+                }
+                // "+": start a pane of this space, or add one
+                let plus = chrome::plus_button(ui, "Open a pane");
+                egui::Popup::menu(&plus).show(|ui| {
+                    if let Some(space) = &space {
+                        for p in &space.panes {
+                            let t = format!("{}/{}", space.id, p.id);
+                            if !self.sessions.get(&t).is_some_and(|s| !s.exited())
+                                && ui.button(p.display_name()).clicked()
+                            {
+                                act = Some((t, 2));
+                            }
+                        }
+                        ui.separator();
+                    }
+                    if ui.button("Add pane…").clicked() {
+                        add_pane = true;
+                    }
+                });
+            }
+            // the rest: drag area + window buttons
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                chrome::window_buttons(ui);
+                let rest = ui.available_rect_before_wrap();
+                chrome::drag_area(ui, rest);
+            });
+        });
+        if toggle {
+            self.toggle_sidebar();
+        }
+        if open_palette {
+            self.palette.open();
+        }
+        if add_pane {
+            if let Some(space) = self
+                .selected
+                .as_ref()
+                .and_then(|s| self.cfg.space(s))
+                .cloned()
+            {
+                self.editor = Some(editor::Editor::Pane(Box::new(editor::PaneDraft::new_pane(
+                    &space,
+                ))));
+            }
+        }
+        match act {
+            Some((sid, 3)) => {
+                self.tabs.insert(sid, None);
+            }
+            Some((t, 0)) => {
+                let sid = t.split('/').next().unwrap_or_default().to_string();
+                self.tabs.insert(sid, Some(t.clone()));
+                if let Some(s) = self.sessions.get_mut(&t) {
+                    s.want_focus = true;
+                }
+            }
+            Some((t, 1)) => {
+                // × : a finished tab closes; a running one is stopped first (Ctrl+C, then force)
+                if self.sessions.get(&t).is_some_and(|s| s.exited()) {
+                    self.close_tab(&t);
+                } else {
+                    self.stop(&t);
+                    self.close_when_done.insert(t);
+                }
+            }
+            Some((t, 2)) => self.start(&t, false),
+            _ => {}
+        }
+    }
+
+    fn close_tab(&mut self, t: &str) {
+        self.sessions.remove(t);
+        self.close_when_done.remove(t);
+        let sid = t.split('/').next().unwrap_or_default().to_string();
+        if self.tabs.get(&sid).cloned().flatten().as_deref() == Some(t) {
+            self.tabs.insert(sid, None);
+        }
+    }
+
     fn space_view(&mut self, ui: &mut egui::Ui) {
         let Some(sid) = self.selected.clone() else {
             ui.centered_and_justified(|ui| {
@@ -981,12 +1169,16 @@ impl App {
         let color = theme::hex(space.color.as_deref()).unwrap_or(theme::accent());
 
         // header: name + folder on the left; start / stop / ⋯ on the right
-        ui.add_space(12.0);
+        ui.add_space(4.0);
         let mut act: Option<&str> = None;
         let mut auto = space.startup.autostart;
         ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(Vec2::new(6.0, 40.0), Sense::hover());
-            ui.painter().rect_filled(r, 3.0, color);
+            let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, 32.0), Sense::hover());
+            ui.painter().rect_filled(
+                egui::Rect::from_center_size(r.center(), Vec2::splat(10.0)),
+                3.0,
+                color,
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button("⋯", |ui| {
                     if ui.button("Start autostart panes only").clicked() {
@@ -1024,24 +1216,18 @@ impl App {
                     act = Some("start");
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.vertical(|ui| {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(space.display_name())
-                                    .size(theme::heading())
-                                    .strong(),
-                            )
+                    ui.add(
+                        egui::Label::new(RichText::new(space.display_name()).size(15.0).strong())
                             .truncate(),
-                        );
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(space.folder.clone().unwrap_or_else(|| "~".into()))
-                                    .color(theme::muted())
-                                    .small(),
-                            )
-                            .truncate(),
-                        );
-                    });
+                    );
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(space.folder.clone().unwrap_or_else(|| "~".into()))
+                                .color(theme::muted())
+                                .small(),
+                        )
+                        .truncate(),
+                    );
                 });
             });
         });
@@ -1069,95 +1255,35 @@ impl App {
             }
             _ => {}
         }
-        ui.add_space(8.0);
-        // tabs: overview + one per terminal of this space
-        let mut tab = self
+        ui.add_space(6.0);
+        // which tab the top bar selected
+        let tab = self
             .tabs
             .get(&sid)
             .cloned()
             .flatten()
             .filter(|t| self.sessions.contains_key(t));
-        let mut close_tab = None;
-        let mut focus: Option<String> = None;
-        ui.horizontal_wrapped(|ui| {
-            if ui.selectable_label(tab.is_none(), "Overview").clicked() {
-                tab = None;
-            }
-            for (t, sess) in self
-                .sessions
-                .iter()
-                .filter(|(t, _)| t.starts_with(&format!("{sid}/")))
-            {
-                let pid = &t[sid.len() + 1..];
-                let pane = space.pane(pid);
-                let name = pane
-                    .map(|p| p.display_name().to_string())
-                    .unwrap_or_else(|| pid.to_string());
-                let dot = if sess.exited() {
-                    "○"
-                } else if self.state_of(t) == Some(State::Running) {
-                    "●"
-                } else {
-                    "◐"
-                };
-                let label = format!("{dot} {name}");
-                let r = ui.selectable_label(tab.as_deref() == Some(t.as_str()), label);
-                if r.clicked() {
-                    tab = Some(t.clone());
-                    focus = Some(t.clone());
-                }
-                if r.middle_clicked() && sess.exited() {
-                    close_tab = Some(t.clone());
-                }
-                r.on_hover_text(sess.title().unwrap_or_else(|| t.clone()));
-            }
-        });
-        ui.separator();
-        if let Some(f) = focus.and_then(|f| self.sessions.get_mut(&f)) {
-            f.want_focus = true;
-        }
-        if let Some(c) = close_tab {
-            self.sessions.remove(&c);
-            if tab.as_deref() == Some(c.as_str()) {
-                tab = None;
-            }
-        }
-        self.tabs.insert(sid.clone(), tab.clone());
-
         if let Some(t) = tab {
             let exited = self.sessions.get(&t).is_some_and(|s| s.exited());
-            ui.horizontal(|ui| {
-                let st = if exited {
-                    "exited"
-                } else if self.state_of(&t) == Some(State::Running) {
-                    "running"
-                } else {
-                    "waiting"
-                };
-                ui.label(
-                    RichText::new(format!("{t} · {st}"))
-                        .small()
-                        .color(theme::muted()),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if exited {
-                        if ui.small_button("✕ Close").clicked() {
-                            self.sessions.remove(&t);
-                            self.tabs.insert(sid.clone(), None);
+            // only when the program ended: offer to run it again or close the tab
+            if exited {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{t} ended"))
+                            .small()
+                            .color(theme::muted()),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Close").clicked() {
+                            self.close_tab(&t);
                         }
-                        if ui.small_button("▸ Run again").clicked() {
+                        if ui.small_button("Run again").clicked() {
                             self.sessions.remove(&t);
                             self.start(&t, false);
                         }
-                    } else if ui
-                        .small_button("■ Stop")
-                        .on_hover_text("Ctrl+C, then force after stop_timeout")
-                        .clicked()
-                    {
-                        self.stop(&t);
-                    }
+                    });
                 });
-            });
+            }
             let colors = self.theme.colors.terminal.clone();
             let size = self.theme.font.mono.size;
             if let Some(sess) = self.sessions.get_mut(&t) {
@@ -1342,51 +1468,6 @@ impl App {
             None => {}
         }
     }
-
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            // only panes of this config (other AgentDeck configs may run on the PC too)
-            let running = self
-                .running
-                .values()
-                .filter(|l| l.state == State::Running)
-                .filter(|l| {
-                    l.target
-                        .split_once('/')
-                        .is_some_and(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)).is_some())
-                })
-                .count();
-            ui.label(
-                RichText::new(format!("● {running} running")).color(if running > 0 {
-                    theme::running()
-                } else {
-                    theme::muted()
-                }),
-            );
-            ui.separator();
-            if let Some(h) = &self.home {
-                let txt = h.config_path().display().to_string();
-                if ui
-                    .link(RichText::new(txt).small())
-                    .on_hover_text("Open the config folder")
-                    .clicked()
-                {
-                    self.open_folder();
-                }
-            }
-            self.update_status(ui);
-            if let Some((m, err, at)) = &self.message {
-                if at.elapsed() < Duration::from_secs(8) {
-                    ui.separator();
-                    ui.label(RichText::new(m).color(if *err {
-                        theme::failed()
-                    } else {
-                        theme::text_dim()
-                    }));
-                }
-            }
-        });
-    }
 }
 
 impl App {
@@ -1452,7 +1533,12 @@ fn short(s: &str) -> String {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if !self.corners_done {
+            chrome::round_corners(frame);
+            self.corners_done = true;
+        }
+        chrome::resize_edges(ui.ctx());
         self.watch_file();
         if self.pending_autostart.is_some_and(|t| Instant::now() >= t) {
             self.pending_autostart = None;
@@ -1462,6 +1548,15 @@ impl eframe::App for App {
         ui.ctx().request_repaint_after(Duration::from_millis(1000));
         self.handle_close(ui.ctx());
         self.tick_sessions();
+        let done: Vec<String> = self
+            .close_when_done
+            .iter()
+            .filter(|t| self.sessions.get(*t).is_none_or(|s| s.exited()))
+            .cloned()
+            .collect();
+        for t in done {
+            self.close_tab(&t);
+        }
         if self.pending_autostart.is_none() {
             if let Some((t, auto)) = self.start_arg.take() {
                 self.start(&t, auto);
@@ -1472,13 +1567,19 @@ impl eframe::App for App {
             self.palette.toggle();
         }
 
-        egui::Panel::bottom("status")
+        egui::Panel::top("topbar")
+            .exact_size(46.0)
             .frame(
                 egui::Frame::new()
                     .fill(theme::bg_alt())
-                    .inner_margin(egui::Margin::symmetric(10, 5)),
+                    .inner_margin(egui::Margin {
+                        left: 10,
+                        right: 6,
+                        top: 8,
+                        bottom: 4,
+                    }),
             )
-            .show(ui, |ui| self.status_bar(ui));
+            .show(ui, |ui| self.top_bar(ui));
         if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::B)) {
             self.toggle_sidebar();
         }
@@ -1486,6 +1587,7 @@ impl eframe::App for App {
             egui::Panel::left("spaces-slim")
                 .resizable(false)
                 .exact_size(52.0)
+                .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
                         .fill(theme::bg_alt())
@@ -1497,10 +1599,16 @@ impl eframe::App for App {
                 .resizable(true)
                 .default_size(theme::sidebar_width())
                 .size_range(180.0..=600.0)
+                .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
                         .fill(theme::bg_alt())
-                        .inner_margin(egui::Margin::symmetric(10, 4)),
+                        .inner_margin(egui::Margin {
+                            left: 10,
+                            right: 10,
+                            top: 6,
+                            bottom: 8,
+                        }),
                 )
                 .show(ui, |ui| self.sidebar(ui));
         }
@@ -1594,7 +1702,7 @@ impl eframe::App for App {
             }
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::bg()).inner_margin(egui::Margin::symmetric(18, 4)))
+            .frame(egui::Frame::new().fill(theme::bg()).inner_margin(egui::Margin { left: 20, right: 20, top: 6, bottom: 12 }))
             .show(ui, |ui| {
                 if let Some(e) = self.load_error.clone() {
                     egui::Frame::new().fill(theme::darken(theme::failed())).corner_radius(6.0).inner_margin(10).show(ui, |ui| {

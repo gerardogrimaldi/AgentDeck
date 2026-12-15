@@ -247,12 +247,12 @@ impl Default for Fonts {
     fn default() -> Self {
         Fonts {
             ui: FontSpec {
-                family: s("default"),
+                family: s("Segoe UI Variable"),
                 size: 14.0,
                 file: None,
             },
             mono: FontSpec {
-                family: s("default"),
+                family: s("Consolas"),
                 size: 13.0,
                 file: None,
             },
@@ -686,6 +686,7 @@ pub fn find_font(family: &str) -> Option<PathBuf> {
     }
     let known: &[(&str, &[&str])] = &[
         ("segoeui", &["segoeui.ttf"]),
+        ("segoeuivariable", &["SegUIVar.ttf"]),
         (
             "cascadiacode",
             &["CascadiaCode.ttf", "CascadiaCode-Regular.ttf"],
