@@ -100,7 +100,12 @@ impl Updater {
 pub fn restart(ctx: &egui::Context) {
     if let Ok(exe) = std::env::current_exe() {
         // current_exe() still names the original path, which now holds the new version
-        if std::process::Command::new(&exe).spawn().is_ok() {
+        // --after-update: the new window waits for this one to finish closing
+        if std::process::Command::new(&exe)
+            .arg("--after-update")
+            .spawn()
+            .is_ok()
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }

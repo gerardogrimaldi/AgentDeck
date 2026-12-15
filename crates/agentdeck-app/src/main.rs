@@ -8,6 +8,7 @@ mod discover_panel;
 mod editor;
 mod palette;
 mod settings;
+mod single;
 mod terminal;
 mod theme;
 mod theme_editor;
@@ -22,6 +23,41 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 fn main() -> eframe::Result {
+    // One window per config folder: a second launch hands over its request and focuses the first.
+    let args: Vec<String> = std::env::args().collect();
+    let arg_value = |f: &str| {
+        args.iter()
+            .position(|a| a == f)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let _instance = match Home::locate() {
+        Ok(home) => {
+            // right after an update restart the old window may still be closing
+            let wait = if args.iter().any(|a| a == "--after-update") {
+                std::time::Duration::from_secs(15)
+            } else {
+                std::time::Duration::ZERO
+            };
+            match single::acquire(&home.dir, wait) {
+                Some(g) => Some(g),
+                None => {
+                    if let Some(t) = arg_value("--start") {
+                        let _ = home.push_request(&store::Request::Start {
+                            target: t,
+                            autostart_only: args.iter().any(|a| a == "--autostart-only"),
+                        });
+                    }
+                    if let Some(t) = arg_value("--edit") {
+                        let _ = home.push_request(&store::Request::Show { target: t });
+                    }
+                    single::focus_existing();
+                    return Ok(());
+                }
+            }
+        }
+        Err(_) => None,
+    };
     // A see-through window has to be requested before it opens.
     let see_through = Home::locate()
         .ok()
