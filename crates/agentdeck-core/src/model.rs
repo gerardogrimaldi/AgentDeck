@@ -57,6 +57,27 @@ pub struct Settings {
     pub open_in: OpenIn,
     #[serde(skip_serializing_if = "is_default")]
     pub startup: AppStartup,
+    #[serde(skip_serializing_if = "is_default")]
+    pub updates: Updates,
+}
+
+/// Updates from GitHub Releases.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Updates {
+    /// Look for a new version when the window opens (at most once a day).
+    pub check_on_start: bool,
+    /// Download and install it without asking (it takes effect on the next restart).
+    pub auto_install: bool,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Updates {
+            check_on_start: true,
+            auto_install: false,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -66,6 +87,7 @@ impl Default for Settings {
             default_shell: "powershell".into(),
             open_in: OpenIn::Embedded,
             startup: AppStartup::default(),
+            updates: Updates::default(),
         }
     }
 }

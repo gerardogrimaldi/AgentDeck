@@ -71,3 +71,13 @@ git push origin vX.Y.Z
 
 `.github/workflows/release.yml` builds on Windows and publishes the GitHub Release with
 `AgentDeck-vX.Y.Z-windows-x64.zip` (both `.exe`, README, LICENSE, INSTALL.md) and its SHA-256.
+
+## How updates work
+
+`agentdeck-core/src/update.rs`: the latest release of `gerardogrimaldi/AgentDeck` from the GitHub
+API → if newer than `CARGO_PKG_VERSION`, download `AgentDeck-vX.Y.Z-windows-x64.zip`, verify it
+against `…zip.sha256` (no checksum, no install), extract both `.exe`, then swap them in next to the
+running program: running `.exe` files can't be overwritten on Windows but can be renamed, so the
+current ones become `*.exe.old-<version>-<time>` and the new ones are copied in (rolled back on
+any error). The window restarts into the new version; old copies are deleted on the next start.
+So **always bump `version` in the root `Cargo.toml`** before tagging, or nobody gets the update.

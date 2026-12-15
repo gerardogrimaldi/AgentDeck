@@ -10,6 +10,7 @@ mod settings;
 mod terminal;
 mod theme;
 mod theme_editor;
+mod updater;
 
 use agentdeck_core::launch;
 use agentdeck_core::live::{Live, PaneLive, State};
@@ -77,6 +78,7 @@ pub struct App {
     start_arg: Option<(String, bool)>,
     /// Sidebar collapsed to a slim strip (remembered in state/ui.json).
     sidebar_slim: bool,
+    updater: updater::Updater,
 
     settings: settings::SettingsWindow,
     /// When to run app-level autostart (after settings.startup.startup_delay).
@@ -119,6 +121,7 @@ impl App {
             last_ready_check: Instant::now(),
             start_arg: None,
             sidebar_slim: false,
+            updater: updater::Updater::new(),
             settings: settings::SettingsWindow::default(),
             pending_autostart: None,
             restore_targets: Vec::new(),
@@ -135,6 +138,17 @@ impl App {
         }
         app.reload();
         app.load_theme();
+        // updates: remove copies left by a previous update, then check (at most once a day)
+        if let Ok(dir) = agentdeck_core::update::install_dir() {
+            agentdeck_core::update::cleanup_old(&dir);
+        }
+        if let Some(h) = &app.home {
+            let up = &app.cfg.settings.updates;
+            if up.check_on_start && agentdeck_core::update::due(&h.dir) {
+                agentdeck_core::update::mark_checked(&h.dir);
+                app.updater.check(ctx, up.auto_install);
+            }
+        }
         app.sidebar_slim = app
             .home
             .as_ref()
@@ -813,6 +827,7 @@ impl App {
                     ("profiles", "Profiles"),
                     ("settings", "Settings"),
                     ("folder", "Open config folder"),
+                    ("update", "Check for updates"),
                 ] {
                     if ui.button(label).clicked() {
                         menu = Some(key);
@@ -834,6 +849,10 @@ impl App {
                 self.settings.open(&st);
             }
             Some("folder") => self.open_folder(),
+            Some("update") => {
+                let ctx = ui.ctx().clone();
+                self.updater.check(&ctx, false);
+            }
             _ => {}
         }
         ui.add_space(8.0);
@@ -1355,6 +1374,7 @@ impl App {
                     self.open_folder();
                 }
             }
+            self.update_status(ui);
             if let Some((m, err, at)) = &self.message {
                 if at.elapsed() < Duration::from_secs(8) {
                     ui.separator();
@@ -1364,6 +1384,60 @@ impl App {
                         theme::text_dim()
                     }));
                 }
+            }
+        });
+    }
+}
+
+impl App {
+    /// Update state in the status bar (right side).
+    fn update_status(&mut self, ui: &mut egui::Ui) {
+        use updater::State as U;
+        let ctx = ui.ctx().clone();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match self.updater.state() {
+            U::Idle | U::UpToDate => {
+                ui.label(RichText::new(format!("v{}", agentdeck_core::update::CURRENT)).small().color(theme::muted()));
+            }
+            U::Checking => {
+                ui.label(RichText::new("checking for updates…").small().color(theme::muted()));
+            }
+            U::Available(av) => {
+                if ui
+                    .add(egui::Button::new(RichText::new(format!("Install v{}", av.version)).small().strong()).fill(theme::darken(theme::accent())))
+                    .on_hover_text(format!("You have v{}. Release notes: {}", agentdeck_core::update::CURRENT, av.page))
+                    .clicked()
+                {
+                    self.updater.install(&ctx);
+                }
+                ui.label(RichText::new("update available").small().color(theme::accent()));
+            }
+            U::Installing(done, total) => {
+                let pct = if total > 0 { done as f32 / total as f32 } else { 0.0 };
+                ui.add(egui::ProgressBar::new(pct).desired_width(120.0).show_percentage());
+                ui.label(RichText::new("updating").small().color(theme::muted()));
+            }
+            U::Ready(v) => {
+                let inside = self.sessions.values().filter(|s| !s.exited()).count();
+                let tip = if inside > 0 {
+                    format!("Restarts AgentDeck now. {inside} terminal(s) inside the window will end.")
+                } else {
+                    "Restarts AgentDeck now.".to_string()
+                };
+                if ui
+                    .add(egui::Button::new(RichText::new("Restart to update").small().strong()).fill(theme::darken(theme::running())))
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    self.allow_close = true;
+                    updater::restart(&ctx);
+                }
+                ui.label(RichText::new(format!("v{v} installed")).small().color(theme::running()));
+            }
+            U::Failed(e) => {
+                if ui.small_button("retry").clicked() {
+                    self.updater.check(&ctx, false);
+                }
+                ui.label(RichText::new("update failed").small().color(theme::failed())).on_hover_text(e);
             }
         });
     }

@@ -43,6 +43,10 @@ launch_with_windows = false
 on_app_start = "autostart"        # nothing | autostart | restore
 on_app_close = "ask"              # keep-running | stop-all | ask
 
+[settings.updates]                # from GitHub Releases, SHA-256 verified
+check_on_start = true             # look for a new version when the window opens (once a day)
+auto_install = false              # install it without asking (used after the next restart)
+
 [profiles.claude-personal]
 CLAUDE_CONFIG_DIR = '~\.claude-personal'
 

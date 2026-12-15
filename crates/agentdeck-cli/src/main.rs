@@ -107,6 +107,12 @@ enum Cmd {
         #[arg(long)]
         space: Option<String>,
     },
+    /// Update AgentDeck from GitHub Releases (verifies the download's SHA-256).
+    Update {
+        /// Only say whether a new version exists.
+        #[arg(long)]
+        check: bool,
+    },
     /// Run the MCP server on stdio (for Claude Code, Codex, Hermes…): `claude mcp add agentdeck -- agentdeck mcp`.
     Mcp,
     /// Internal: the supervisor that runs inside each terminal tab.
@@ -791,6 +797,45 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     .join("\n")
                     + "\n\nAdd one: agentdeck discover --add <number> --space <space>"
             });
+        }
+        Cmd::Update { check } => {
+            let cur = agentdeck_core::update::CURRENT;
+            match agentdeck_core::update::check()? {
+                None => ok(json, format!("AgentDeck {cur} is up to date")),
+                Some(av) if check => out(
+                    json,
+                    json!({ "ok": true, "current": cur, "available": av.version, "page": av.page }),
+                    || {
+                        format!("AgentDeck {} is available (you have {cur}): {}\nInstall it with: agentdeck update", av.version, av.page)
+                    },
+                ),
+                Some(av) => {
+                    let dir = agentdeck_core::update::work_dir();
+                    let last = std::cell::Cell::new(0u64);
+                    let progress = |done: u64, total: u64| {
+                        let pct = (done * 100).checked_div(total).unwrap_or(0);
+                        if !json && pct >= last.get() + 10 {
+                            last.set(pct);
+                            eprintln!("downloading… {pct}%");
+                        }
+                    };
+                    let zip = agentdeck_core::update::download(&av, &dir, &progress)?;
+                    let files = agentdeck_core::update::extract(&zip, &dir)?;
+                    agentdeck_core::update::install(
+                        &files,
+                        &agentdeck_core::update::install_dir()?,
+                        cur,
+                    )?;
+                    let _ = std::fs::remove_dir_all(&dir);
+                    ok(
+                        json,
+                        format!(
+                            "updated {cur} → {} (restart the AgentDeck window to use it)",
+                            av.version
+                        ),
+                    );
+                }
+            }
         }
         Cmd::Mcp => {
             home.ensure()?;

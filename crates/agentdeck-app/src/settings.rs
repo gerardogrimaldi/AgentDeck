@@ -104,6 +104,19 @@ impl SettingsWindow {
                 });
 
             ui.add_space(10.0);
+            ui.label(RichText::new("UPDATES").small().color(theme::muted()));
+            ui.checkbox(&mut d.updates.check_on_start, "Look for a new version when AgentDeck opens (once a day)");
+            ui.checkbox(&mut d.updates.auto_install, "Install it automatically (used after the next restart)");
+            ui.label(
+                RichText::new(format!(
+                    "You have v{}. Updates come from GitHub Releases and are verified (SHA-256) before installing.",
+                    agentdeck_core::update::CURRENT
+                ))
+                .small()
+                .color(theme::muted()),
+            );
+
+            ui.add_space(10.0);
             ui.label(RichText::new("DEFAULTS").small().color(theme::muted()));
             egui::Grid::new("defaults-grid")
                 .num_columns(2)

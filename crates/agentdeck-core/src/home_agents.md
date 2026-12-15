@@ -41,6 +41,7 @@ agentdeck status [--json]                    running / waiting / stopped per pan
 agentdeck resolve <space>/<pane> --json      what would run (secrets hidden)
 agentdeck discover [--json]                  Claude/Codex sessions + Ollama models on this PC
 agentdeck discover --add <n|id> --space <s>  add one as a pane
+agentdeck update [--check]                   update AgentDeck from GitHub Releases
 agentdeck theme list | use <name> | new <name> --from <name> | show
 agentdeck theme set colors.accent=#FF7A1A shape.radius_panel=12   (the theme in use; not built-ins)
 ```

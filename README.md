@@ -29,6 +29,11 @@ configure it for you.
 Windows x64: grab the zip from [Releases](https://github.com/gerardogrimaldi/AgentDeck/releases/latest),
 unzip, keep both `.exe` files together and run `agentdeck-app.exe`.
 
+**Updates**: the window looks for a new release when it opens (once a day) and offers
+*Install* → *Restart to update* in the status bar; or run `agentdeck update`. Downloads come only
+from this repo's Releases and are checked against the published SHA-256 before installing.
+Settings → Updates turns the check off or makes it install automatically.
+
 ## Quick start
 
 ```
