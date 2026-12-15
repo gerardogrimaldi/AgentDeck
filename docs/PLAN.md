@@ -39,6 +39,10 @@ already running, and resuming breaks when the folder is wrong.
    dir, Codex, Ollama models) and offer them as panes in one click.
 8. **Live status** — which panes are running, idle, exited, failed.
 9. **Import** existing `.bat` / `.ps1` launchers once.
+10. **Mega-configurable startup** — per app, space and pane: autostart on app start (or not),
+    launch with Windows, restore last session, start order, delays, dependencies
+    ("start the API after the DB is ready"), readiness checks (port/URL/output), restart
+    policy with backoff, how to stop, what happens on close. See [STARTUP.md](STARTUP.md).
 
 Non-goals (for now): remote machines, cloud sync, multi-user.
 
@@ -87,12 +91,13 @@ Workspace
  ├─ profiles   named env sets, e.g. claude-personal → CLAUDE_CONFIG_DIR=…
  └─ spaces[]
      ├─ id, name, color, icon, folder, tags
+     ├─ startup: autostart, on_open/on_close, order, delay, when
      └─ panes[]
          ├─ id, name, kind: console | agent | server
          ├─ cwd (defaults to the space folder), env, profile
          ├─ command  (argv list)  — or agent = { kind: claude|codex|ollama-claude, resume, model, flags }
          ├─ color, icon
-         ├─ autostart: bool, restart: never | on-failure | always
+         ├─ startup: autostart, delay, depends_on, ready check, restart/backoff, stop (STARTUP.md)
          ├─ open_in: embedded | windows-terminal
          └─ ready: { port | url | output-match } (servers: when is it "up")
 ```
@@ -121,7 +126,8 @@ Details and full examples: [CONFIG.md](CONFIG.md).
   folder picker, env table, profile select, color/icon picker), theme editor with live preview.
 - **Command palette** Ctrl+K: fuzzy over everything + actions ("start all in space",
   "restart server", "switch theme", "pin discovered session").
-- **Settings**: keybinds, default shell, startup behavior (restore spaces, autostart).
+- **Settings**: keybinds, default shell, startup (launch with Windows, nothing/autostart/restore,
+  what to do on close). Space and pane editors each have a *Startup* section. See [STARTUP.md](STARTUP.md).
 
 ## 6. Theming
 
@@ -159,7 +165,8 @@ Each one ends usable.
    launch a pane in Windows Terminal (colored tab, title, cwd, env). `agentdeck import`
    for `.bat`/`.ps1`. → already replaces the `.bat` files.
 2. **Window v1** — sidebar of spaces, pane cards, start/stop/status, open in Windows
-   Terminal, command palette, live reload.
+   Terminal, command palette, live reload. Startup engine: autostart, order, delays,
+   depends_on, ready checks, restart/backoff, launch with Windows.
 3. **Visual editors** — space/pane editors, profiles, drag reorder.
 4. **Theming** — tokens, theme files, theme editor with live preview, built-in themes.
 5. **Embedded terminals** — ConPTY + alacritty_terminal in egui, tabs and splits.

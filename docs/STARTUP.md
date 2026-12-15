@@ -1,0 +1,107 @@
+# Startup & supervision
+
+> Status: **design**.
+
+What starts, when, in what order, and what happens when it dies. Configurable at three
+levels — **app**, **space**, **pane** — each overriding the one above. Everything here is
+editable in the UI (Space editor → *Startup*, Pane editor → *Startup*, Settings → *Startup*),
+from the CLI and over MCP.
+
+## 1. App level — `[settings.startup]`
+
+```toml
+[settings.startup]
+launch_with_windows = false     # register in HKCU\…\Run (per user, no admin)
+start_minimized     = true      # to tray
+on_app_start        = "autostart"   # nothing | autostart | restore
+#   nothing   : open the window, start nothing
+#   autostart : start spaces/panes marked autostart
+#   restore   : start exactly what was running when the app last closed
+on_app_close        = "ask"     # keep-running | stop-all | ask
+#   keep-running : panes survive the window (detached processes / terminal host)
+startup_delay       = "0s"      # wait after login before starting anything
+max_parallel_starts = 4         # avoid a CPU spike at login
+```
+
+## 2. Space level — `[spaces.startup]`
+
+```toml
+[[spaces]]
+id = "my-game"
+  [spaces.startup]
+  autostart  = true            # start this space on app start (if on_app_start = autostart)
+  on_open    = "autostart-panes" # when you open/focus the space: nothing | autostart-panes | all
+  on_close   = "keep"          # keep | stop-servers | stop-all  (closing the space's view)
+  order      = 10              # lower starts first among autostarted spaces
+  delay      = "0s"            # wait before starting this space
+  when       = { days = ["mon","tue","wed","thu","fri"], hours = "08:00-20:00" }  # optional window
+  when_path_exists = '~\Projects\my-game'   # skip silently if the folder is gone (e.g. unplugged drive)
+```
+
+## 3. Pane level — `[spaces.panes.startup]`
+
+```toml
+  [[spaces.panes]]
+  id = "api"
+  kind = "server"
+  command = ["npm", "start"]
+    [spaces.panes.startup]
+    autostart   = true          # start when its space starts
+    delay       = "2s"
+    depends_on  = ["db"]        # pane ids in the same space (or "space/pane")
+    wait_for    = "ready"       # started | ready  — what "db" must reach first
+    timeout     = "60s"         # give up waiting → mark failed, don't start
+    ready       = { port = 3000 }          # or { url = "http://localhost:3000/health", status = 200 }
+                                           # or { output = "listening on" }  # regex on output
+                                           # or { delay = "5s" }
+    restart     = "on-failure"  # never | on-failure | always
+    restart_delay   = "2s"
+    restart_backoff = 2.0       # delay ×2 each consecutive crash
+    max_restarts    = 5         # within restart_window, then stop and mark failed
+    restart_window  = "10m"
+    stop_signal     = "ctrl-c"  # ctrl-c | ctrl-break | kill
+    stop_timeout    = "10s"     # then kill the process tree
+    pre_start       = ["npm", "install"]   # optional one-shot command, must exit 0
+    notify          = ["crash", "ready"]   # toast on these events
+```
+
+Agent panes use the same block. Typical agent setup: `autostart = false` (open on demand) or
+`autostart = true` with `agent.resume` so the session is waiting for you after login.
+
+## 4. Order of operations
+
+1. App starts → wait `startup_delay`.
+2. Pick spaces: per `on_app_start`; filter by `when` / `when_path_exists`; sort by `order`.
+3. For each space (after its `delay`): build the pane graph from `depends_on`
+   (cycles are a validation error), start panes whose dependencies are satisfied,
+   respecting `max_parallel_starts`.
+4. A pane is **running** when the process is alive and **ready** when its `ready` check passes
+   (no check = ready when running). Dependents wait for `wait_for`.
+5. Crashes follow `restart` / backoff / `max_restarts`; the sidebar shows the state.
+
+## 5. States
+
+`stopped` · `waiting` (on deps/delay) · `starting` · `running` · `ready` · `restarting` ·
+`exited (code)` · `failed (reason)`.
+Shown as colored dots (theme tokens `status.*`), filterable in Ctrl+K, returned by
+`agentdeck status --json` and the MCP `pane_status` tool.
+
+## 6. Quick controls
+
+- Sidebar/space header: ▶ start space · ■ stop space · ⟳ restart · toggle **autostart**.
+- Per pane: ▶ ■ ⟳, toggle autostart, "start with dependencies".
+- Ctrl+K actions: "start all autostart", "stop all servers", "restart failed".
+- Tray menu: start/stop each space, quit (respecting `on_app_close`).
+
+## 7. CLI / MCP
+
+```
+agentdeck start my-game            # whole space, honoring depends_on
+agentdeck start my-game/api --no-deps
+agentdeck stop --all --kind server
+agentdeck autostart my-game on|off
+agentdeck autostart my-game/api on|off
+agentdeck set my-game/api startup.restart=always startup.max_restarts=10
+```
+
+MCP: `set_startup` (space or pane), `start_space`, `stop_space`, plus the pane tools.

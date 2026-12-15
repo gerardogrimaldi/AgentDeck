@@ -35,7 +35,11 @@ version = 1
 theme = "midnight"
 default_shell = "pwsh"            # pwsh | powershell | cmd | bash | <path>
 open_in = "embedded"              # embedded | windows-terminal
-restore_on_start = true
+
+[settings.startup]                # full reference: STARTUP.md
+launch_with_windows = false
+on_app_start = "autostart"        # nothing | autostart | restore
+on_app_close = "ask"              # keep-running | stop-all | ask
 
 [profiles.claude-personal]
 CLAUDE_CONFIG_DIR = '~\.claude-personal'
@@ -51,15 +55,17 @@ color  = "#7E57C2"
 icon   = "gamepad"
 folder = '~\Projects\my-game'
 tags   = ["game", "personal"]
+startup = { autostart = true, on_open = "autostart-panes", order = 10 }
 
   [[spaces.panes]]
   id      = "dev"
   name    = "vite"
   kind    = "server"
   command = ["npm", "run", "dev"]
-  autostart = true
-  restart   = "on-failure"         # never | on-failure | always
-  ready     = { url = "http://localhost:5173" }
+    [spaces.panes.startup]
+    autostart = true
+    restart   = "on-failure"       # never | on-failure | always
+    ready     = { url = "http://localhost:5173" }
 
   [[spaces.panes]]
   id      = "claude"
@@ -96,10 +102,12 @@ tags   = ["game", "personal"]
 | `env_from` | table | `{}` | `NAME = "secret:<credential name>"` — read from Windows Credential Manager |
 | `profile` | string | — | merges a named env set |
 | `color`, `icon` | string | space's | tab color / icon |
-| `autostart` | bool | `false` | start when the space opens |
-| `restart` | enum | `never` | supervision policy |
 | `open_in` | enum | settings | `embedded` or `windows-terminal` |
-| `ready` | table | — | servers: `{ port = 5173 }`, `{ url = "…" }` or `{ output = "regex" }` |
+| `startup` | table | all off | autostart, delay, `depends_on`, `ready` check, restart policy and backoff, stop behavior, pre-start command, notifications — see [STARTUP.md](STARTUP.md) |
+
+Spaces also have a `startup` table (autostart on app start, behavior on open/close,
+order, delay, day/hour window, skip-if-folder-missing). App-wide defaults are in
+`[settings.startup]`. Full reference: [STARTUP.md](STARTUP.md).
 
 ## Agent presets
 

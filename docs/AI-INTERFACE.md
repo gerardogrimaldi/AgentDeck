@@ -28,6 +28,7 @@ agentdeck pane  list <space> | add | set | rm | move
 agentdeck profile list | set | rm
 agentdeck theme list | use <name> | set <token>=<value>… | new <name> --from <name>
 agentdeck start|stop|restart <space>[/<pane>]
+agentdeck autostart <space>[/<pane>] on|off  see STARTUP.md for every startup option
 agentdeck status [--json]
 agentdeck output <space>/<pane> [--lines N]  last output of a running pane
 agentdeck discover [--json]                  sessions found on this PC
@@ -39,7 +40,7 @@ Examples:
 
 ```
 agentdeck space add my-api --name "My API" --folder ~\code\api --color "#1565C0"
-agentdeck pane add my-api dev --kind server --command "npm start" --autostart --ready-port 3000
+agentdeck pane add my-api dev --kind server --command "npm start" --autostart --ready-port 3000 --restart on-failure
 agentdeck pane add my-api claude --agent claude --profile claude-work
 agentdeck theme set accent=#FF7A1A radius.window=12 font.ui.size=14
 ```
@@ -61,6 +62,7 @@ claude mcp add agentdeck -- agentdeck mcp
 | `upsert_pane` / `delete_pane` / `move_pane` | same for panes |
 | `set_theme_tokens` / `use_theme` | change look |
 | `start_pane` / `stop_pane` / `restart_pane` | process control |
+| `start_space` / `stop_space` / `set_startup` | space control and startup options (STARTUP.md) |
 | `pane_status` | running / exited (code) / ready |
 | `read_pane_output` | last N lines of a pane |
 | `discover_sessions` | Claude/Codex sessions + Ollama models on this PC |

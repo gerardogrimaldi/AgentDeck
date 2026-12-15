@@ -21,6 +21,8 @@ resume a Claude Code / Codex session or start a server, AgentDeck replaces them 
 - **Search everything** — Ctrl+K over spaces, panes, sessions and actions.
 - **Discovery** — finds Claude Code / Codex sessions and Ollama models already on your PC.
 - **Live status** — running, ready, idle, exited, failed.
+- **Mega-configurable startup** — autostart spaces, agents and servers on app start (or not),
+  launch with Windows, start order, dependencies, readiness checks, auto-restart with backoff.
 
 ## Docs
 
@@ -28,6 +30,7 @@ resume a Claude Code / Codex session or start a server, AgentDeck replaces them 
 - [Configuration format](docs/CONFIG.md)
 - [AI interface (CLI + MCP)](docs/AI-INTERFACE.md)
 - [Theming](docs/THEMING.md)
+- [Startup & supervision](docs/STARTUP.md)
 
 ## Platform
 
