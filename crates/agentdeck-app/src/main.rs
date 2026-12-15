@@ -727,12 +727,9 @@ impl App {
 
     /// Collapsed sidebar (like herdr): toggle, "+", then one colored square per space.
     fn sidebar_rail(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(10.0);
+        // the expand button lives in the top bar; the strip starts with "+"
+        ui.add_space(8.0);
         ui.vertical_centered(|ui| {
-            if sidebar_toggle(ui, true).clicked() {
-                self.toggle_sidebar();
-            }
-            ui.add_space(8.0);
             let (rect, plus) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
             if plus.hovered() {
                 ui.painter().rect_filled(rect, 6.0, theme::hover());
