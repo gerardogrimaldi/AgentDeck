@@ -242,24 +242,24 @@ pub fn plus_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
 /// A small gear icon button.
 pub fn gear_button(ui: &mut egui::Ui) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(r, 6.0, theme::hover());
+    paint_gear(ui.painter(), r, resp.hovered());
+    resp
+}
+
+/// A small gear icon (hover background when `hot`).
+pub fn paint_gear(p: &egui::Painter, r: Rect, hot: bool) {
+    if hot {
+        p.rect_filled(r, 6.0, theme::hover());
     }
     let c = r.center();
-    let col = if resp.hovered() {
-        theme::text()
-    } else {
-        theme::muted()
-    };
+    let col = if hot { theme::text() } else { theme::muted() };
     for i in 0..8 {
         let a = i as f32 * std::f32::consts::TAU / 8.0;
         let d = Vec2::new(a.cos(), a.sin());
-        ui.painter()
-            .line_segment([c + d * 5.0, c + d * 7.5], Stroke::new(2.2, col));
+        p.line_segment([c + d * 5.0, c + d * 7.5], Stroke::new(2.2, col));
     }
-    ui.painter().circle_stroke(c, 5.0, Stroke::new(1.6, col));
-    ui.painter().circle_filled(c, 1.8, col);
-    resp
+    p.circle_stroke(c, 5.0, Stroke::new(1.6, col));
+    p.circle_filled(c, 1.8, col);
 }
 
 /// One tab of the top bar: status dot, name, × (always on the active tab, on hover otherwise).

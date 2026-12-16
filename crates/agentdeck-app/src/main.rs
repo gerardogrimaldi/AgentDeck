@@ -118,6 +118,8 @@ pub struct App {
     sidebar_slim: bool,
     /// The update card was closed for this update state (see `update_key`).
     update_dismissed: Option<String>,
+    /// Space being dragged in the sidebar to reorder it.
+    drag_space: Option<String>,
     updater: updater::Updater,
     /// Width the sidebar had last frame (the top bar lines up with it).
     sidebar_w: f32,
@@ -169,6 +171,7 @@ impl App {
             start_arg: None,
             sidebar_slim: false,
             update_dismissed: None,
+            drag_space: None,
             updater: updater::Updater::new(),
             sidebar_w: 260.0,
             close_when_done: HashSet::new(),
@@ -422,12 +425,20 @@ impl App {
         }
     }
 
-    fn move_space(&mut self, id: &str, delta: isize) {
+    /// Put a space before the one now at `to` (`to` = len puts it last).
+    fn move_space_to(&mut self, id: &str, to: usize) {
         let id = id.to_string();
+        if let Some(i) = self.cfg.spaces.iter().position(|s| s.id == id) {
+            let dest = if to > i { to - 1 } else { to };
+            if dest == i {
+                return;
+            }
+        }
         self.edit(|c| {
             if let Some(i) = c.spaces.iter().position(|s| s.id == id) {
-                let j = (i as isize + delta).clamp(0, c.spaces.len() as isize - 1) as usize;
-                c.spaces.swap(i, j);
+                let sp = c.spaces.remove(i);
+                let dest = if to > i { to - 1 } else { to }.min(c.spaces.len());
+                c.spaces.insert(dest, sp);
             }
         });
     }
@@ -902,7 +913,11 @@ impl App {
         ui.add_space(2.0);
         let q = self.search.to_lowercase();
         let mut clicked = None;
-        let mut menu: Option<(String, isize)> = None;
+        let mut edit_space: Option<String> = None;
+        // drag a row to reorder (only when the list isn't filtered by a search)
+        let can_drag = q.is_empty();
+        let mut rows: Vec<(String, egui::Rect)> = Vec::new();
+        let mut drag_start: Option<String> = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -920,7 +935,23 @@ impl App {
                     let selected = self.selected.as_deref() == Some(s.id.as_str());
                     let color = theme::hex(s.color.as_deref()).unwrap_or(theme::accent());
                     let (rect, resp) = ui
-                        .allocate_exact_size(Vec2::new(ui.available_width(), theme::sidebar_row()), Sense::click());
+                        .allocate_exact_size(
+                            Vec2::new(ui.available_width(), theme::sidebar_row()),
+                            if can_drag { Sense::click_and_drag() } else { Sense::click() },
+                        );
+                    rows.push((s.id.clone(), rect));
+                    if resp.drag_started() {
+                        drag_start = Some(s.id.clone());
+                    }
+                    let dragging_this = self.drag_space.as_deref() == Some(s.id.as_str());
+                    if dragging_this {
+                        ui.painter().rect_stroke(
+                            rect,
+                            theme::radius(),
+                            egui::Stroke::new(1.0, theme::accent()),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                     if selected || resp.hovered() {
                         ui.painter().rect_filled(
                             rect,
@@ -961,22 +992,32 @@ impl App {
                     let name_g = ui.ctx().fonts_mut(|f| f.layout_job(job));
                     let name_pos = rect.left_center() + Vec2::new(32.0, -name_g.size().y / 2.0);
                     p.galley(name_pos, name_g, theme::text());
-                    let badge_pos = rect.right_center() - Vec2::new(10.0 + badge_g.size().x, badge_g.size().y / 2.0);
+                    let badge_w = badge_g.size().x;
+                    let badge_pos = rect.right_center() - Vec2::new(10.0 + badge_w, badge_g.size().y / 2.0);
                     p.galley(badge_pos, badge_g, theme::running());
+                    // a small gear on hover opens the space editor
+                    let show_gear = (resp.hovered() || selected) && self.drag_space.is_none();
+                    let gear_rect = egui::Rect::from_center_size(
+                        rect.right_center() - Vec2::new(14.0 + badge_w + if badge_w > 0.0 { 12.0 } else { 0.0 }, 0.0),
+                        Vec2::splat(24.0),
+                    );
+                    if show_gear {
+                        let g = ui.interact(gear_rect, resp.id.with("gear"), Sense::click());
+                        chrome::paint_gear(ui.painter(), gear_rect, g.hovered());
+                        if g.on_hover_text("Edit space").clicked() {
+                            edit_space = Some(s.id.clone());
+                        }
+                    }
                     if resp.clicked() {
                         clicked = Some(s.id.clone());
                     }
-                    resp.on_hover_text(format!("{}\n{}", s.display_name(), s.folder.clone().unwrap_or_default())).context_menu(|ui| {
-                        if ui.button("✎ Edit space").clicked() {
-                            menu = Some((s.id.clone(), 0));
-                        }
-                        if ui.button("↑ Move up").clicked() {
-                            menu = Some((s.id.clone(), -1));
-                        }
-                        if ui.button("↓ Move down").clicked() {
-                            menu = Some((s.id.clone(), 1));
-                        }
-                    });
+                    if self.drag_space.is_none() {
+                        resp.on_hover_text(format!(
+                            "{}\n{}\nDrag to reorder",
+                            s.display_name(),
+                            s.folder.clone().unwrap_or_default()
+                        ));
+                    }
                 }
                 if self.cfg.spaces.is_empty() {
                     ui.label(
@@ -993,15 +1034,45 @@ impl App {
         if new_space {
             self.new_space();
         }
-        match menu {
-            Some((id, 0)) => {
-                if let Some(s) = self.cfg.space(&id) {
-                    self.editor =
-                        Some(editor::Editor::Space(Box::new(editor::SpaceDraft::edit(s))));
+        if let Some(id) = edit_space {
+            if let Some(s) = self.cfg.space(&id) {
+                self.editor = Some(editor::Editor::Space(Box::new(editor::SpaceDraft::edit(s))));
+            }
+        }
+        // drag to reorder: a line shows where the space will land; drop puts it there
+        if let Some(id) = drag_start {
+            self.drag_space = Some(id);
+        }
+        if let Some(id) = self.drag_space.clone() {
+            let (pos, down) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_down()));
+            let target = pos.map(|p| {
+                rows.iter()
+                    .position(|(_, r)| p.y < r.center().y)
+                    .unwrap_or(rows.len())
+            });
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if let Some(t) = target {
+                let y = if t < rows.len() {
+                    rows[t].1.top() - 1.0
+                } else {
+                    rows.last().map(|r| r.1.bottom() + 1.0).unwrap_or(0.0)
+                };
+                if let Some((_, r0)) = rows.first() {
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(r0.left() + 4.0, y),
+                            egui::pos2(r0.right() - 4.0, y),
+                        ],
+                        egui::Stroke::new(2.0, theme::accent()),
+                    );
                 }
             }
-            Some((id, d)) => self.move_space(&id, d),
-            None => {}
+            if !down {
+                self.drag_space = None;
+                if let Some(t) = target {
+                    self.move_space_to(&id, t);
+                }
+            }
         }
     }
 
