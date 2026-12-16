@@ -102,6 +102,10 @@ jobs:
           $setup = "AgentDeck-$v-Setup.exe"
           Copy-Item target/release/agentdeck-setup.exe $setup
           (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower() + "  $setup" | Out-File -Encoding ascii "$setup.sha256"
+          # same installer under a fixed name, so .../releases/latest/download/AgentDeck-Setup.exe
+          # always points to the newest version
+          Copy-Item target/release/agentdeck-setup.exe AgentDeck-Setup.exe
+          (Get-FileHash AgentDeck-Setup.exe -Algorithm SHA256).Hash.ToLower() + "  AgentDeck-Setup.exe" | Out-File -Encoding ascii "AgentDeck-Setup.exe.sha256"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -110,6 +114,6 @@ jobs:
           $v = "${{ github.ref_name }}"
           $notes = "docs/releases/$v.md"
           if (-not (Test-Path $notes)) { $notes = $null }
-          $files = @("AgentDeck-$v-Setup.exe", "AgentDeck-$v-Setup.exe.sha256", "AgentDeck-$v-windows-x64.zip", "AgentDeck-$v-windows-x64.zip.sha256")
+          $files = @("AgentDeck-$v-Setup.exe", "AgentDeck-$v-Setup.exe.sha256", "AgentDeck-$v-windows-x64.zip", "AgentDeck-$v-windows-x64.zip.sha256", "AgentDeck-Setup.exe", "AgentDeck-Setup.exe.sha256")
           if ($notes) { gh release create $v $files --title "AgentDeck $v" --notes-file $notes }
           else { gh release create $v $files --title "AgentDeck $v" --generate-notes }

@@ -4,6 +4,13 @@
 Running it again installs over the existing copy (upgrade or repair); the configuration in
 `Documents\AgentDeck` is kept.
 
+## Download
+
+- Always the latest version: https://github.com/gerardogrimaldi/AgentDeck/releases/latest/download/AgentDeck-Setup.exe
+- A specific version: `https://github.com/gerardogrimaldi/AgentDeck/releases/download/vX.Y.Z/AgentDeck-vX.Y.Z-Setup.exe`
+
+Each file has its SHA-256 next to it (`.sha256`).
+
 ## Command line
 
 | Option | Meaning |
