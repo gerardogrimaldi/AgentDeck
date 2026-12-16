@@ -7,3 +7,11 @@ version = "0.1.19"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/gerardogrimaldi/AgentDeck"
+
+# Debug builds keep only line tables (enough for backtraces with line numbers): the target
+# folder stays far smaller and builds are a bit faster.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
