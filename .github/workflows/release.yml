@@ -28,8 +28,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # reuse compiled dependencies between releases (the slow part of the build)
+      # reuse the dependencies CI compiled on main (a tag run cannot read another tag's cache)
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+          save-if: false
       - run: cargo test --release
       - run: cargo build --release -p agentdeck -p agentdeck-app
 
