@@ -996,7 +996,7 @@ impl App {
                         .count();
                     let selected = self.selected.as_deref() == Some(s.id.as_str());
                     let hot = resp.hovered() && dragging.is_none();
-                    let gear = paint_space_row(ui, ui.painter(), draw, s, selected, hot, live, can_drag && hot);
+                    let gear = paint_space_row(ui, ui.painter(), draw, s, selected, hot, live);
                     if (hot || selected) && dragging.is_none() {
                         let g = ui.interact(gear, rid.with("gear"), Sense::click());
                         chrome::paint_gear(ui.painter(), gear, g.hovered());
@@ -1058,7 +1058,7 @@ impl App {
                     .iter()
                     .filter(|pn| self.running.contains_key(&format!("{}/{}", s.id, pn.id)))
                     .count();
-                paint_space_row(ui, &painter, r, &s, false, false, live, true);
+                paint_space_row(ui, &painter, r, &s, false, false, live);
             }
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
@@ -1675,7 +1675,7 @@ impl App {
             .show(ui, |ui| {
                 // cards can be dragged by their grip; the others slide to make room
                 let gap = 8.0;
-                let grip_w = 18.0;
+                let grip_w = 0.0;
                 let dragging = self
                     .drag_pane
                     .clone()
@@ -1737,7 +1737,7 @@ impl App {
                         rect.top(),
                         0.14,
                     );
-                    let grip = egui::Rect::from_min_size(egui::pos2(rect.left(), y), Vec2::new(grip_w, h));
+                    let grip = egui::Rect::from_min_size(egui::pos2(rect.left(), y), Vec2::new(w, h));
                     let g = ui.interact(grip, egui::Id::unique(("pane-grip", &key)), Sense::drag());
                     if g.drag_started() {
                         drag_start = Some(key.clone());
@@ -1757,14 +1757,8 @@ impl App {
                         self.card_h.insert(key.clone(), used);
                         ui.ctx().request_repaint();
                     }
-                    let hot = g.hovered() || g.dragged();
-                    chrome::grip_dots(
-                        ui.painter(),
-                        egui::pos2(grip.center().x, y + used.min(h) / 2.0),
-                        if hot { theme::text() } else { theme::muted() },
-                    );
-                    if hot {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                    if g.dragged() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                     }
                     ui.add_space(gap);
                 }
@@ -1801,9 +1795,8 @@ impl App {
                         egui::Stroke::new(1.0, theme::accent()),
                         egui::StrokeKind::Inside,
                     );
-                    chrome::grip_dots(&painter, egui::pos2(r.left() + 12.0, r.center().y), theme::text());
                     painter.text(
-                        egui::pos2(r.left() + 28.0, r.center().y),
+                        egui::pos2(r.left() + 18.0, r.center().y),
                         egui::Align2::LEFT_CENTER,
                         name,
                         egui::FontId::proportional(15.0),
@@ -2607,7 +2600,6 @@ fn paint_space_row(
     selected: bool,
     hot: bool,
     live: usize,
-    grip: bool,
 ) -> egui::Rect {
     if selected || hot {
         p.rect_filled(
@@ -2620,13 +2612,9 @@ fn paint_space_row(
             },
         );
     }
-    // six-dot grip on the left while it can be dragged
-    if grip {
-        chrome::grip_dots(p, r.left_center() + Vec2::new(6.5, 0.0), theme::muted());
-    }
     let color = theme::hex(s.color.as_deref()).unwrap_or(theme::accent());
     p.rect_filled(
-        egui::Rect::from_center_size(r.left_center() + Vec2::new(20.0, 0.0), Vec2::splat(10.0)),
+        egui::Rect::from_center_size(r.left_center() + Vec2::new(16.0, 0.0), Vec2::splat(10.0)),
         3.0,
         color,
     );
@@ -2638,7 +2626,7 @@ fn paint_space_row(
     let badge_g = p.layout_no_wrap(badge, egui::FontId::proportional(12.0), theme::running());
     let badge_w = badge_g.size().x;
     let gear_w = if selected || hot { 28.0 } else { 0.0 };
-    let max_w = (r.width() - 36.0 - badge_w - gear_w - 20.0).max(20.0);
+    let max_w = (r.width() - 32.0 - badge_w - gear_w - 20.0).max(20.0);
     let mut job = egui::text::LayoutJob::simple_singleline(
         s.display_name().to_string(),
         egui::FontId::proportional(14.0),
@@ -2656,7 +2644,7 @@ fn paint_space_row(
     };
     let name_g = ui.ctx().fonts_mut(|f| f.layout_job(job));
     p.galley(
-        r.left_center() + Vec2::new(36.0, -name_g.size().y / 2.0),
+        r.left_center() + Vec2::new(32.0, -name_g.size().y / 2.0),
         name_g,
         theme::text(),
     );

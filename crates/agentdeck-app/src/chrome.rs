@@ -253,14 +253,13 @@ pub fn paint_gear(p: &egui::Painter, r: Rect, hot: bool) {
     }
     let c = r.center();
     let col = if hot { theme::text() } else { theme::muted() };
-    // solid gear (Apple-like "gearshape.fill"): a thick ring with a round hole in the
-    // middle and short, soft teeth around it
-    p.circle_stroke(c, 4.1, Stroke::new(3.2, col));
-    let teeth = 8;
-    for i in 0..teeth {
-        let a = i as f32 * std::f32::consts::TAU / teeth as f32;
+    // solid gear like the system "settings" icon: a wide body, a small round hole and
+    // eight broad teeth
+    p.circle_stroke(c, 4.2, Stroke::new(3.6, col));
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::TAU / 8.0;
         let d = Vec2::new(a.cos(), a.sin());
-        p.line_segment([c + d * 5.0, c + d * 8.6], Stroke::new(2.8, col));
+        p.line_segment([c + d * 5.0, c + d * 9.2], Stroke::new(3.2, col));
     }
 }
 
@@ -384,14 +383,5 @@ pub fn dotted_rect(p: &egui::Painter, r: Rect, radius: f32, col: Color32) {
             t += gap;
         }
         carry = t - len;
-    }
-}
-
-/// Six-dot drag grip centered at `c`.
-pub fn grip_dots(p: &egui::Painter, c: Pos2, col: Color32) {
-    for dx in [-2.0, 2.0] {
-        for dy in [-4.0, 0.0, 4.0] {
-            p.circle_filled(c + Vec2::new(dx, dy), 1.2, col);
-        }
     }
 }
