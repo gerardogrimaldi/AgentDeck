@@ -1401,6 +1401,21 @@ impl App {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button("⋯", |ui| {
+                    // in a console tab the menu starts with that pane, then the space
+                    if let Some((name, _, _)) = &pane_head {
+                        if ui
+                            .button(format!("Edit pane \u{201c}{name}\u{201d}"))
+                            .clicked()
+                        {
+                            act = Some("edit-pane");
+                        }
+                        ui.separator();
+                        ui.label(
+                            RichText::new(format!("Space: {}", space.display_name()))
+                                .small()
+                                .color(theme::muted()),
+                        );
+                    }
                     if ui.button("Start autostart panes only").clicked() {
                         act = Some("auto");
                     }
@@ -1501,6 +1516,15 @@ impl App {
             Some("start") => self.start(&sid, false),
             Some("auto") => self.start(&sid, true),
             Some("stop") => self.stop(&sid),
+            Some("edit-pane") => {
+                if let Some(t) = self.tabs.get(&sid).cloned().flatten() {
+                    if let Some(p) = t.split_once('/').and_then(|(_, p)| space.pane(p)) {
+                        self.editor = Some(editor::Editor::Pane(Box::new(
+                            editor::PaneDraft::edit(&space, p),
+                        )));
+                    }
+                }
+            }
             Some("pane-stop") | Some("pane-restart") => {
                 if let Some(t) = self.tabs.get(&sid).cloned().flatten() {
                     if act == Some("pane-stop") {
