@@ -496,8 +496,49 @@ impl eframe::App for Setup {
     }
 }
 
-/// `--silent`: no window. Exit code 0 on success.
+/// Exit codes (documented in docs/INSTALLER.md).
+const EXIT_OK: i32 = 0;
+const EXIT_FAILED: i32 = 1;
+const EXIT_DISK_FULL: i32 = 112;
+const EXIT_IN_PROGRESS: i32 = 1618;
+
+/// True if another AgentDeck setup is already running (held until this process exits).
+fn another_setup_running() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(attrs: *const core::ffi::c_void, owner: i32, name: *const u16) -> isize;
+        fn GetLastError() -> u32;
+    }
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    let name: Vec<u16> = "Local\\AgentDeck-Setup\0".encode_utf16().collect();
+    // SAFETY: plain Win32 call with a NUL-terminated name; the handle is kept for the
+    // life of the process on purpose (it is the lock)
+    unsafe {
+        let h = CreateMutexW(core::ptr::null(), 0, name.as_ptr());
+        h != 0 && GetLastError() == ERROR_ALREADY_EXISTS
+    }
+}
+
+/// Exit code for an install / uninstall error.
+fn exit_code_for(e: &anyhow::Error) -> i32 {
+    let disk_full = e.chain().any(|c| {
+        c.downcast_ref::<std::io::Error>()
+            .and_then(|io| io.raw_os_error())
+            .is_some_and(|code| code == 112 || code == 39)
+    });
+    if disk_full {
+        EXIT_DISK_FULL
+    } else {
+        EXIT_FAILED
+    }
+}
+
+/// `--silent`: no window. Exit codes: see `EXIT_*` and docs/INSTALLER.md.
 fn silent(args: &[String], uninstall: bool) -> i32 {
+    if another_setup_running() {
+        eprintln!("error: another AgentDeck setup is already running");
+        return EXIT_IN_PROGRESS;
+    }
     let has = |f: &str| args.iter().any(|a| a == f);
     let value = |f: &str| {
         args.iter()
@@ -536,10 +577,10 @@ fn silent(args: &[String], uninstall: bool) -> i32 {
         r
     };
     match result {
-        Ok(()) => 0,
+        Ok(()) => EXIT_OK,
         Err(e) => {
             eprintln!("error: {e:#}");
-            1
+            exit_code_for(&e)
         }
     }
 }
