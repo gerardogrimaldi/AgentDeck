@@ -1441,6 +1441,33 @@ impl App {
                 {
                     act = Some("start");
                 }
+                // terminal font size, visible while a terminal of this space is open
+                let in_terminal = self
+                    .tabs
+                    .get(&sid)
+                    .cloned()
+                    .flatten()
+                    .is_some_and(|t| self.sessions.contains_key(&t));
+                if in_terminal {
+                    ui.add_space(8.0);
+                    let cur = space.font_size.unwrap_or(self.theme.font.mono.size);
+                    if ui
+                        .button("A+")
+                        .on_hover_text("Bigger terminal font (Ctrl =)")
+                        .clicked()
+                    {
+                        act = Some("font+");
+                    }
+                    ui.label(RichText::new(format!("{cur:.0} pt")).color(theme::muted()))
+                        .on_hover_text("Terminal font size of this space. Ctrl 0 resets it.");
+                    if ui
+                        .button("A−")
+                        .on_hover_text("Smaller terminal font (Ctrl −)")
+                        .clicked()
+                    {
+                        act = Some("font-");
+                    }
+                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.add(
                         egui::Label::new(RichText::new(space.display_name()).size(15.0).strong())
@@ -1535,10 +1562,15 @@ impl App {
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         ui.spacing_mut().item_spacing.x = 10.0;
-                                        close =
-                                            chrome::icon_button(ui, false, "Close tab").clicked();
-                                        again =
-                                            chrome::icon_button(ui, true, "Run again").clicked();
+                                        close = ui.button("Close tab").clicked();
+                                        again = ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("Run again").strong(),
+                                                )
+                                                .fill(theme::darken(theme::accent())),
+                                            )
+                                            .clicked();
                                     },
                                 );
                             },
