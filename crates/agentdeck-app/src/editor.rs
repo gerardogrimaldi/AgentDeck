@@ -130,17 +130,21 @@ fn kv_table(
 fn font_size_field(ui: &mut egui::Ui, v: &mut Option<f32>, default_label: &str) {
     ui.horizontal(|ui| {
         let mut own = v.is_some();
-        let label = if own { "" } else { default_label };
-        if ui.checkbox(&mut own, label).changed() {
+        if ui.checkbox(&mut own, "own size").changed() {
             *v = if own { Some(13.0) } else { None };
         }
-        if let Some(f) = v {
-            ui.add(
-                egui::DragValue::new(f)
-                    .range(6.0..=40.0)
-                    .speed(0.25)
-                    .suffix(" pt"),
-            );
+        match v {
+            Some(f) => {
+                ui.add(
+                    egui::DragValue::new(f)
+                        .range(6.0..=40.0)
+                        .speed(0.25)
+                        .suffix(" pt"),
+                );
+            }
+            None => {
+                ui.label(RichText::new(default_label).color(theme::muted()));
+            }
         }
     });
 }
@@ -384,12 +388,6 @@ impl SpaceDraft {
                     |ui| {
                         text(ui, &mut self.icon, "");
                     },
-                );
-                row(
-                    ui,
-                    "Terminal font",
-                    "Font size of this space's terminals (also Ctrl = / Ctrl − / Ctrl 0 inside a terminal)",
-                    |ui| font_size_field(ui, &mut self.font_size, "theme size"),
                 );
             });
 
@@ -973,9 +971,9 @@ impl PaneDraft {
                     );
                     row(
                         ui,
-                        "Terminal font",
-                        "Font size of this pane's terminal; empty = the space's",
-                        |ui| font_size_field(ui, &mut self.font_size, "space size"),
+                        "Console size",
+                        "Font size of this pane's console. Off = the size in Theme > Console.",
+                        |ui| font_size_field(ui, &mut self.font_size, "theme size"),
                     );
                     row(ui, "Color", "Tab color (default: the space color)", |ui| {
                         ui.horizontal(|ui| {

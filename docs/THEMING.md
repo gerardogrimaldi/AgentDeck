@@ -67,6 +67,5 @@ A space's `color` tints its sidebar entry, tab bar underline and pane borders; a
 
 ## Console font and size
 
-Theme > Console sets the font and size of every console (`font.mono`). A space can override the
-size (and a pane its own, which wins) in the space and pane editors, or with
-`agentdeck set <space> font_size=16`.
+Theme > Console sets the font and size of every console (`font.mono`). A pane can use its own size
+(pane editor > Console size > own size), or `agentdeck set <space>/<pane> font_size=16`.
