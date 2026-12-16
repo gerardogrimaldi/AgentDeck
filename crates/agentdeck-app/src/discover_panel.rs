@@ -37,8 +37,7 @@ impl DiscoverDraft {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, cfg: &Config) -> Outcome {
-        ui.add_space(10.0);
-        ui.label(RichText::new("Discover").size(18.0).strong());
+        crate::editor::pinned_title(ui, "Discover");
         ui.label(
             RichText::new("Sessions and local models already on this PC. Add one as a pane: it resumes in its own folder, with the right Claude account.")
                 .small()

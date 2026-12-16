@@ -24,6 +24,8 @@ pub enum Outcome {
     Save(Config, String),
     /// Write this theme file and switch to it.
     SaveTheme(Box<agentdeck_core::theme::Theme>),
+    /// Switch to this existing theme (e.g. back to the default) without writing a file.
+    UseTheme(String),
     /// Save this config and keep the panel open (adding several items).
     SaveKeepOpen(Config, String),
 }
@@ -143,9 +145,24 @@ fn font_size_field(ui: &mut egui::Ui, v: &mut Option<f32>, default_label: &str) 
     });
 }
 
+fn pinned_id() -> egui::Id {
+    egui::Id::unique("agentdeck-editor-title")
+}
+
+/// The panel title is drawn by the panel itself, pinned above the scrolling content
+/// next to the close button; editors just say what it is.
+pub fn pinned_title(ui: &egui::Ui, title: &str) {
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(pinned_id(), title.to_string()));
+}
+
+pub fn take_pinned_title(ctx: &egui::Context) -> String {
+    ctx.data(|d| d.get_temp::<String>(pinned_id()))
+        .unwrap_or_default()
+}
+
 fn header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
-    ui.add_space(10.0);
-    ui.label(RichText::new(title).size(18.0).strong());
+    pinned_title(ui, title);
     if !subtitle.is_empty() {
         ui.label(RichText::new(subtitle).small().color(theme::muted()));
     }
@@ -172,7 +189,7 @@ fn footer(
                 .small(),
         );
     }
-    ui.add_space(8.0);
+    ui.add_space(20.0);
     let (mut save, mut cancel, mut delete) = (false, false, false);
     ui.horizontal(|ui| {
         save = ui

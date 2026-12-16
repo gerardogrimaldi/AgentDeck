@@ -2015,6 +2015,51 @@ impl eframe::App for App {
                         .inner_margin(egui::Margin::symmetric(14, 4)),
                 )
                 .show(ui, |ui| {
+                    // title and close button pinned at the top, outside the scrolling content
+                    let mut close = false;
+                    let title = editor::take_pinned_title(ui.ctx());
+                    ui.add_space(8.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 30.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let (r, resp) =
+                                ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+                            if resp.hovered() {
+                                ui.painter().rect_filled(r, 6.0, theme::hover());
+                            }
+                            let col = if resp.hovered() {
+                                theme::text()
+                            } else {
+                                theme::muted()
+                            };
+                            let c = r.center();
+                            let d = 5.5;
+                            let st = egui::Stroke::new(1.6, col);
+                            ui.painter()
+                                .line_segment([c + Vec2::new(-d, -d), c + Vec2::new(d, d)], st);
+                            ui.painter()
+                                .line_segment([c + Vec2::new(-d, d), c + Vec2::new(d, -d)], st);
+                            if resp.on_hover_text("Close").clicked() {
+                                close = true;
+                            }
+                            // the title takes the rest of the row, cut with "…" if long
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(RichText::new(title).size(18.0).strong())
+                                            .truncate(),
+                                    );
+                                },
+                            );
+                        },
+                    );
+                    ui.add_space(4.0);
+                    if close {
+                        outcome = editor::Outcome::Close;
+                        return;
+                    }
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
@@ -2029,6 +2074,8 @@ impl eframe::App for App {
                                     editor::Editor::Discover(d) => d.ui(ui, &cfg),
                                 };
                             }
+                            // breathing room below the buttons at the end of the panel
+                            ui.add_space(24.0);
                         });
                 });
             match outcome {
@@ -2048,6 +2095,13 @@ impl eframe::App for App {
                         }
                     }
                 },
+                editor::Outcome::UseTheme(name) => {
+                    self.editor = None;
+                    let n = name.clone();
+                    self.edit(|c| c.settings.theme = n);
+                    self.load_theme();
+                    self.note(format!("theme '{name}' in use"), false);
+                }
                 editor::Outcome::SaveTheme(t) => {
                     if let Some(h) = self.home.clone() {
                         match agentdeck_core::theme::save(&h.dir, &t) {

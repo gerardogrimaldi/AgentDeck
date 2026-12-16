@@ -49,8 +49,7 @@ impl ThemeDraft {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Outcome {
-        ui.add_space(10.0);
-        ui.label(RichText::new("Theme").size(18.0).strong());
+        crate::editor::pinned_title(ui, "Theme");
         ui.label(
             RichText::new("Every color, font and size of the window. Changes preview live; Save writes a file in Documents\\AgentDeck\\themes.")
                 .small()
@@ -260,7 +259,7 @@ impl ThemeDraft {
             self.applied = Some(self.draft.clone());
         }
 
-        ui.add_space(8.0);
+        ui.add_space(20.0);
         for p in &self.problems {
             ui.label(
                 RichText::new(format!("• {p}"))
@@ -299,6 +298,18 @@ impl ThemeDraft {
             {
                 out = Outcome::Close;
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(16.0); // clear of the scrollbar
+                if ui
+                    .button("Reset to default")
+                    .on_hover_text(
+                        "Use the default theme (midnight) again. Your saved themes are kept.",
+                    )
+                    .clicked()
+                {
+                    out = Outcome::UseTheme("midnight".into());
+                }
+            });
         });
         out
     }
