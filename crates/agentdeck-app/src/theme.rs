@@ -308,6 +308,20 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
     let changed = FONTS_KEY.read().map(|k| *k != key).unwrap_or(true);
     if changed {
         let mut defs = FontDefinitions::default();
+        // symbols (▸ ⋯ ✎ ■ …) come from Windows' symbol font, as a fallback after the
+        // theme and built-in fonts; loading only this one keeps memory low
+        let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+        if let Ok(bytes) = std::fs::read(
+            std::path::Path::new(&windir)
+                .join("Fonts")
+                .join("seguisym.ttf"),
+        ) {
+            defs.font_data
+                .insert("symbols".into(), Arc::new(FontData::from_owned(bytes)));
+            for fam in [FontFamily::Proportional, FontFamily::Monospace] {
+                defs.families.entry(fam).or_default().push("symbols".into());
+            }
+        }
         for (spec, family, label) in [
             (&t.font.ui, FontFamily::Proportional, "ui"),
             (&t.font.mono, FontFamily::Monospace, "mono"),

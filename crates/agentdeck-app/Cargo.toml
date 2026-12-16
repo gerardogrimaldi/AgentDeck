@@ -9,7 +9,7 @@ repository.workspace = true
 agentdeck-core = { version = "0.1.13", path = "../agentdeck-core" }
 alacritty_terminal = "0.26.0"
 anyhow = "1.0.105"
-eframe = "0.38.1"
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links"] }
 raw-window-handle = "0.6"
 regex = "1.13.2"
 rfd = "0.18.0"
