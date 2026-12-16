@@ -122,6 +122,8 @@ pub struct App {
     drag_space: Option<String>,
     /// Pane card being dragged ("space/pane").
     drag_pane: Option<String>,
+    /// Where the pointer grabbed the dragged item, from its top.
+    drag_off: f32,
     /// Last measured height of each pane card, for the drag layout.
     card_h: std::collections::HashMap<String, f32>,
     updater: updater::Updater,
@@ -177,6 +179,7 @@ impl App {
             update_dismissed: None,
             drag_space: None,
             drag_pane: None,
+            drag_off: 0.0,
             card_h: Default::default(),
             updater: updater::Updater::new(),
             sidebar_w: 260.0,
@@ -953,7 +956,7 @@ impl App {
                     .collect();
                 // where the dragged space would land, from the pointer
                 let target = dragging.as_ref().map(|_| {
-                    ptr.map(|p| ((p.y - top - row_h / 2.0) / pitch).round().max(0.0) as usize)
+                    ptr.map(|p| ((p.y - self.drag_off - top) / pitch).round().max(0.0) as usize)
                         .unwrap_or(0)
                         .min(others.len())
                 });
@@ -983,8 +986,16 @@ impl App {
                         rid,
                         if can_drag { Sense::click_and_drag() } else { Sense::click() },
                     );
-                    if resp.drag_started() {
-                        drag_start = Some(s.id.clone());
+                    // start only after a real move (a click must stay a click)
+                    if resp.dragged() && self.drag_space.is_none() && drag_start.is_none() {
+                        if let Some((o, now)) =
+                            ui.input(|i| i.pointer.press_origin().zip(i.pointer.interact_pos()))
+                        {
+                            if (now - o).length() > 6.0 {
+                                drag_start = Some(s.id.clone());
+                                self.drag_off = o.y - rect.top();
+                            }
+                        }
                     }
                     // rows slide to their new place
                     let y = ui.ctx().animate_value_with_time(rid.with("y"), rect.top(), 0.14);
@@ -1032,7 +1043,10 @@ impl App {
         // the dragged space floats under the pointer, above everything
         if let (Some((slot, id)), Some(p)) = (float, ptr) {
             if let Some(s) = self.cfg.space(&id).cloned() {
-                let r = egui::Rect::from_center_size(egui::pos2(slot.center().x, p.y), slot.size());
+                let r = egui::Rect::from_min_size(
+                    egui::pos2(slot.left(), p.y - self.drag_off),
+                    slot.size(),
+                );
                 let painter = ui.ctx().layer_painter(egui::LayerId::new(
                     egui::Order::Tooltip,
                     egui::Id::unique("space-drag"),
@@ -1691,7 +1705,12 @@ impl App {
                     .collect();
                 let top = ui.cursor().top();
                 let target = dragging.as_ref().map(|_| {
-                    let y = ptr.map(|p| p.y).unwrap_or(top);
+                    // where the dragged card's middle is now
+                    let dh = dragging
+                        .as_ref()
+                        .and_then(|d| heights.get(d).copied())
+                        .unwrap_or(90.0);
+                    let y = ptr.map(|p| p.y - self.drag_off + dh / 2.0).unwrap_or(top);
                     let mut acc = top;
                     let mut t = 0;
                     for p in &others {
@@ -1737,10 +1756,21 @@ impl App {
                         rect.top(),
                         0.14,
                     );
-                    let grip = egui::Rect::from_min_size(egui::pos2(rect.left(), y), Vec2::new(w, h));
+                    // drag from the card, but not from its buttons on the right
+                    let grip = egui::Rect::from_min_size(
+                        egui::pos2(rect.left(), y),
+                        Vec2::new((w - 150.0).max(40.0), h),
+                    );
                     let g = ui.interact(grip, egui::Id::unique(("pane-grip", &key)), Sense::drag());
-                    if g.drag_started() {
-                        drag_start = Some(key.clone());
+                    if g.dragged() && self.drag_pane.is_none() && drag_start.is_none() {
+                        if let Some((o, now)) =
+                            ui.input(|i| i.pointer.press_origin().zip(i.pointer.interact_pos()))
+                        {
+                            if (now - o).length() > 8.0 {
+                                drag_start = Some(key.clone());
+                                self.drag_off = o.y - y;
+                            }
+                        }
                     }
                     let card_rect = egui::Rect::from_min_size(
                         egui::pos2(rect.left() + grip_w, y),
@@ -1771,9 +1801,9 @@ impl App {
                         .and_then(|(_, pn)| space.pane(pn))
                         .map(|pn| pn.display_name().to_string())
                         .unwrap_or_default();
-                    let r = egui::Rect::from_center_size(
-                        egui::pos2(slot.center().x, p.y),
-                        Vec2::new(slot.width(), 56.0),
+                    let r = egui::Rect::from_min_size(
+                        egui::pos2(slot.left(), p.y - self.drag_off),
+                        Vec2::new(slot.width(), slot.height().min(90.0)),
                     );
                     let painter = ui.ctx().layer_painter(egui::LayerId::new(
                         egui::Order::Tooltip,
