@@ -170,6 +170,9 @@ pub struct Space {
     pub folder: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Font size of this space's terminals (points). Empty = the theme's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f32>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub startup: SpaceStartup,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -278,6 +281,9 @@ pub struct Pane {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_in: Option<OpenIn>,
+    /// Font size of this pane's terminal (points). Empty = the space's, then the theme's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f32>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub startup: PaneStartup,
 }

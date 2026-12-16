@@ -92,6 +92,11 @@ pub fn validate(cfg: &Config) -> Vec<Problem> {
         if !space_ids.insert(s.id.as_str()) {
             v.err(&sp, "duplicate space id");
         }
+        if let Some(f) = s.font_size {
+            if !(6.0..=40.0).contains(&f) {
+                v.err(format!("{sp}.font_size"), "must be between 6 and 40");
+            }
+        }
         v.color(format!("{sp}.color"), &s.color);
         v.dur(format!("{sp}.startup.delay"), &s.startup.delay);
         if let Some(w) = &s.startup.when {
@@ -123,6 +128,11 @@ pub fn validate(cfg: &Config) -> Vec<Problem> {
                 v.err(&pp, "duplicate pane id in this space");
             }
             v.color(format!("{pp}.color"), &p.color);
+            if let Some(f) = p.font_size {
+                if !(6.0..=40.0).contains(&f) {
+                    v.err(format!("{pp}.font_size"), "must be between 6 and 40");
+                }
+            }
             validate_pane(&mut v, cfg, s, p, &pp);
         }
     }

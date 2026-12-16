@@ -398,6 +398,60 @@ cursor = "#4CC38A"
 "##,
     ),
     (
+        "neon",
+        r##"
+# 80s neon / synthwave
+[colors]
+bg = "#0D0221"
+bg_alt = "#140433"
+surface = "#1C0B47"
+input = "#090118"
+border = "#3D1F7A"
+hover = "#25105A"
+selected = "#3A136B"
+text = "#F8EBFF"
+text_dim = "#D9C3F5"
+text_muted = "#9A82C9"
+accent = "#FF2E97"
+selection = "#FF2E9766"
+button = "#22104F"
+button_hover = "#33176E"
+running = "#2DE2E6"
+waiting = "#F9C80E"
+stopped = "#5B4A8C"
+failed = "#FF3864"
+[colors.terminal]
+foreground = "#F8EBFF"
+background = "#0D0221"
+cursor = "#FF2E97"
+black = "#1C0B47"
+red = "#FF3864"
+green = "#39FF88"
+yellow = "#F9C80E"
+blue = "#4D7CFF"
+magenta = "#FF2E97"
+cyan = "#2DE2E6"
+white = "#F8EBFF"
+bright_black = "#6A55A8"
+bright_red = "#FF6B8E"
+bright_green = "#7DFFB0"
+bright_yellow = "#FFE45C"
+bright_blue = "#8AA8FF"
+bright_magenta = "#FF7CC2"
+bright_cyan = "#7AF7FA"
+bright_white = "#FFFFFF"
+[shape]
+radius_window = 14.0
+radius_panel = 12.0
+radius_button = 10.0
+border_width = 1.5
+[shape.shadow]
+blur = 32.0
+offset = [0.0, 0.0]
+color = "#FF2E9755"
+"##,
+    ),
+    (
         "high-contrast",
         r##"
 [colors]

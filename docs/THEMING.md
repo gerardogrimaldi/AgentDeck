@@ -5,7 +5,7 @@
 
 Every visual of the window is a **token** in a theme file. Themes live in
 `Documents\AgentDeck\themes\<name>.toml` and reload live when saved. Built-in themes:
-`midnight` (default), `daylight`, `ember`, `forest`, `high-contrast`. They are read-only; a file
+`midnight` (default), `daylight`, `ember`, `forest`, `neon` (80s synthwave), `high-contrast`. They are read-only; a file
 with the same name overrides one, or make your own copy.
 
 Three ways to change the look:
@@ -65,3 +65,9 @@ is not applied and the window says why.
 A space's `color` tints its sidebar entry, tab bar underline and pane borders; a pane's
 `color` overrides it for its own tab. 
 
+
+## Terminal font size per space
+
+The theme's `font.mono.size` is the default. A space can set its own `font_size` (and a pane its
+own, which wins): Ctrl = / Ctrl − / Ctrl 0 or Ctrl + wheel inside a terminal, the space's ⋯ menu,
+or the editors. `agentdeck set <space> font_size=16`.

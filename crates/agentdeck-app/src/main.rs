@@ -1326,6 +1326,34 @@ impl App {
                         act = Some("edit");
                     }
                     ui.separator();
+                    ui.horizontal(|ui| {
+                        let cur = space.font_size.unwrap_or(self.theme.font.mono.size);
+                        ui.label("Terminal font");
+                        if ui
+                            .small_button("−")
+                            .on_hover_text("Smaller (Ctrl −)")
+                            .clicked()
+                        {
+                            act = Some("font-");
+                        }
+                        ui.label(RichText::new(format!("{cur:.0} pt")).monospace());
+                        if ui
+                            .small_button("+")
+                            .on_hover_text("Bigger (Ctrl =)")
+                            .clicked()
+                        {
+                            act = Some("font+");
+                        }
+                        if space.font_size.is_some()
+                            && ui
+                                .small_button("reset")
+                                .on_hover_text("Theme size (Ctrl 0)")
+                                .clicked()
+                        {
+                            act = Some("font0");
+                        }
+                    });
+                    ui.separator();
                     if ui
                         .checkbox(&mut auto, "Start when AgentDeck opens")
                         .changed()
@@ -1380,6 +1408,21 @@ impl App {
                     &space,
                 ))))
             }
+            Some(f @ ("font+" | "font-" | "font0")) => {
+                let id = sid.clone();
+                let base = self.theme.font.mono.size;
+                self.edit(|c| {
+                    if let Some(s) = c.space_mut(&id) {
+                        let cur = s.font_size.unwrap_or(base);
+                        s.font_size = match f {
+                            "font+" => Some((cur + 1.0).min(40.0)),
+                            "font-" => Some((cur - 1.0).max(6.0)),
+                            _ => None,
+                        }
+                        .filter(|v| (*v - base).abs() > 0.01);
+                    }
+                });
+            }
             Some("autostart") => {
                 let id = sid.clone();
                 self.edit(|c| {
@@ -1420,7 +1463,43 @@ impl App {
                 });
             }
             let colors = self.theme.colors.terminal.clone();
-            let size = self.theme.font.mono.size;
+            let pane = t.split_once('/').and_then(|(_, p)| space.pane(p)).cloned();
+            let size = pane
+                .as_ref()
+                .and_then(|p| p.font_size)
+                .or(space.font_size)
+                .unwrap_or(self.theme.font.mono.size);
+            // Ctrl + = / - / 0 and Ctrl + wheel: this space's terminal font size
+            let (bigger, smaller, reset, wheel) = ui.input(|i| {
+                let c = i.modifiers.command;
+                (
+                    c && (i.key_pressed(egui::Key::Equals) || i.key_pressed(egui::Key::Plus)),
+                    c && i.key_pressed(egui::Key::Minus),
+                    c && i.key_pressed(egui::Key::Num0),
+                    i.zoom_delta() - 1.0, // Ctrl + wheel
+                )
+            });
+            let step = if bigger || wheel > 0.0 {
+                1.0
+            } else if smaller || wheel < 0.0 {
+                -1.0
+            } else {
+                0.0
+            };
+            if step != 0.0 || reset {
+                let sid2 = sid.clone();
+                let base = self.theme.font.mono.size;
+                self.edit(|c| {
+                    if let Some(s) = c.space_mut(&sid2) {
+                        s.font_size = if reset {
+                            None
+                        } else {
+                            Some((size + step).clamp(6.0, 40.0))
+                        }
+                        .filter(|f| (*f - base).abs() > 0.01);
+                    }
+                });
+            }
             let pane_color = t
                 .split_once('/')
                 .and_then(|(_, p)| space.pane(p))

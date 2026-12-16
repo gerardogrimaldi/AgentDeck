@@ -19,7 +19,7 @@ restart on crash", you do it here.
 | `state.json` | what was running (used by on_app_start = "restore") |
 | `state/` | requests from the CLI to the window, and "ready" markers (internal) |
 | `logs/agentdeck.log` | what ran, where, how it ended, errors (for troubleshooting) |
-| `themes/` | your themes (`<name>.toml`); built-ins: midnight, daylight, ember, forest, high-contrast |
+| `themes/` | your themes (`<name>.toml`); built-ins: midnight, daylight, ember, forest, neon, high-contrast |
 | `schema/theme.schema.json` | every theme token |
 
 ## Prefer the CLI

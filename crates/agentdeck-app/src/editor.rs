@@ -124,6 +124,25 @@ fn kv_table(
     }
 }
 
+/// "use the default" checkbox + a size in points.
+fn font_size_field(ui: &mut egui::Ui, v: &mut Option<f32>, default_label: &str) {
+    ui.horizontal(|ui| {
+        let mut own = v.is_some();
+        let label = if own { "" } else { default_label };
+        if ui.checkbox(&mut own, label).changed() {
+            *v = if own { Some(13.0) } else { None };
+        }
+        if let Some(f) = v {
+            ui.add(
+                egui::DragValue::new(f)
+                    .range(6.0..=40.0)
+                    .speed(0.25)
+                    .suffix(" pt"),
+            );
+        }
+    });
+}
+
 fn header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     ui.add_space(10.0);
     ui.label(RichText::new(title).size(18.0).strong());
@@ -198,6 +217,7 @@ pub struct SpaceDraft {
     icon: String,
     folder: String,
     tags: String,
+    font_size: Option<f32>,
     startup: SpaceStartup,
     use_when: bool,
     days: [bool; 7],
@@ -223,6 +243,7 @@ impl SpaceDraft {
             icon: String::new(),
             folder: String::new(),
             tags: String::new(),
+            font_size: None,
             startup: SpaceStartup::default(),
             use_when: false,
             days: [true, true, true, true, true, false, false],
@@ -244,6 +265,7 @@ impl SpaceDraft {
             icon: s.icon.clone().unwrap_or_default(),
             folder: s.folder.clone().unwrap_or_default(),
             tags: s.tags.join(", "),
+            font_size: s.font_size,
             startup: s.startup.clone(),
             use_when: when.is_some(),
             days: match &when {
@@ -273,6 +295,7 @@ impl SpaceDraft {
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty())
             .collect();
+        s.font_size = self.font_size;
         s.startup = self.startup.clone();
         s.startup.when = self.use_when.then(|| When {
             days: if self.days.iter().all(|d| *d) {
@@ -344,6 +367,12 @@ impl SpaceDraft {
                     |ui| {
                         text(ui, &mut self.icon, "");
                     },
+                );
+                row(
+                    ui,
+                    "Terminal font",
+                    "Font size of this space's terminals (also Ctrl = / Ctrl − / Ctrl 0 inside a terminal)",
+                    |ui| font_size_field(ui, &mut self.font_size, "theme size"),
                 );
             });
 
@@ -508,6 +537,7 @@ pub struct PaneDraft {
     own_color: bool,
     color: Color32,
     open_in: Option<OpenIn>,
+    font_size: Option<f32>,
     env: Vec<(String, String)>,
     secrets: Vec<(String, String)>,
     startup: PaneStartup,
@@ -542,6 +572,7 @@ impl PaneDraft {
             own_color: false,
             color: theme::hex(space.color.as_deref()).unwrap_or(theme::accent()),
             open_in: None,
+            font_size: None,
             env: vec![],
             secrets: vec![],
             startup: PaneStartup::default(),
@@ -589,6 +620,7 @@ impl PaneDraft {
             d.color = c;
         }
         d.open_in = p.open_in;
+        d.font_size = p.font_size;
         d.env = p.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         d.secrets = p
             .env_from
@@ -666,6 +698,7 @@ impl PaneDraft {
         p.profile = Some(self.profile.clone()).filter(|x| !x.is_empty());
         p.color = self.own_color.then(|| hex_of(self.color));
         p.open_in = self.open_in;
+        p.font_size = self.font_size;
         p.env = self
             .env
             .iter()
@@ -920,6 +953,12 @@ impl PaneDraft {
                                     }
                                 });
                         },
+                    );
+                    row(
+                        ui,
+                        "Terminal font",
+                        "Font size of this pane's terminal; empty = the space's",
+                        |ui| font_size_field(ui, &mut self.font_size, "space size"),
                     );
                     row(ui, "Color", "Tab color (default: the space color)", |ui| {
                         ui.horizontal(|ui| {
@@ -1324,6 +1363,7 @@ mod tests {
             cwd = "C:\\code"
             profile = "work"
             color = "#AABBCC"
+            font_size = 15.5
             env = { A = "1", B = "two words" }
             env_from = { TOKEN = "secret:my-token" }
             [spaces.panes.startup]
@@ -1362,6 +1402,7 @@ mod tests {
             color = "#112233"
             folder = "~\\x"
             tags = ["a", "b"]
+            font_size = 12
             startup = { autostart = true, order = 3, delay = "1s", when = { days = ["mon", "fri"], hours = "09:00-18:00" }, when_path_exists = "D:\\" }
         "##,
         )
