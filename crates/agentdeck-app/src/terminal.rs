@@ -463,7 +463,16 @@ impl Session {
                 let mut out: Vec<u8> = Vec::new();
                 for ev in events {
                     match ev {
-                        egui::Event::Text(t) => out.extend(t.as_bytes()),
+                        egui::Event::Text(t) => {
+                            // Alt+key → ESC + key (Meta), as terminals do: Claude Code's Alt+V
+                            // pastes an image, readline's Alt+B/F move by word. Ctrl+Alt is
+                            // AltGr on many layouts (@, #, [ …), so that stays plain text.
+                            let m = ui.input(|i| i.modifiers);
+                            if m.alt && !m.ctrl {
+                                out.push(0x1b);
+                            }
+                            out.extend(t.as_bytes());
+                        }
                         egui::Event::Paste(t) => {
                             let t = t.replace("\r\n", "\r").replace('\n', "\r");
                             if mode.contains(TermMode::BRACKETED_PASTE) {

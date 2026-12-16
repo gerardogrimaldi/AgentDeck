@@ -246,7 +246,6 @@ impl ThemeDraft {
                 .num_columns(2)
                 .spacing([10.0, 6.0])
                 .show(ui, |ui| {
-                    slider(ui, "Zoom", &mut d.window.zoom, 0.5..=3.0);
                     ui.label("Opacity")
                         .on_hover_text("See-through window. Applies after restarting AgentDeck.");
                     ui.add(egui::Slider::new(&mut d.window.opacity, 0.6..=1.0));

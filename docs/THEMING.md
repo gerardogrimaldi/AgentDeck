@@ -41,7 +41,6 @@ density = "compact"          # compact | comfortable | spacious
 sidebar_width = 240
 
 [window]
-zoom = 1.1
 opacity = 0.92               # see-through; applies after restarting the app
 ```
 
@@ -54,7 +53,7 @@ opacity = 0.92               # see-through; applies after restarting the app
 | `font` | `ui` and `mono` (`family`, `size`, optional `file`), `heading_scale`, `ligatures` |
 | `shape` | `radius_window`, `radius_panel`, `radius_button`, `border_width`, `shadow` (`blur`, `offset`, `color`) |
 | `layout` | `sidebar_width`, `editor_width`, `sidebar_row`, `density`, `spacing`, `tab_style` |
-| `window` | `zoom`, `opacity` |
+| `window` | `opacity` |
 | top level | `name`, `extends`, `dark` (base for widgets egui draws itself) |
 
 Colors are `#RRGGBB` or `#RRGGBBAA`. Sizes are checked against sensible ranges; an invalid theme

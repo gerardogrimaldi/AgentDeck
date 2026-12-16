@@ -259,7 +259,8 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
         ]
         .into();
     });
-    ctx.set_zoom_factor(t.window.zoom.clamp(0.5, 3.0));
+    // window zoom was removed from the UI (blurry, fought with the terminal font size)
+    ctx.set_zoom_factor(1.0);
     // Ctrl +/- size the terminal font of the space instead of zooming the whole window
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
 
