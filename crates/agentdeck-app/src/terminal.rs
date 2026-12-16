@@ -78,6 +78,8 @@ pub struct Session {
     mouse_down: Option<u8>,
     /// When text was last copied (for the "Copied" badge).
     copied_at: Option<std::time::Instant>,
+    /// Frame whose input was already handled (see `fresh` in `ui`).
+    input_frame: Option<u64>,
     last_cell: Option<(usize, usize)>,
 }
 
@@ -152,6 +154,7 @@ impl Session {
             selecting: false,
             mouse_down: None,
             copied_at: None,
+            input_frame: None,
             last_cell: None,
         })
     }
@@ -214,6 +217,11 @@ impl Session {
         accent: Color32,
     ) {
         let font = FontId::new(font_size, family);
+        // egui may run the same frame twice (a "discarded" pass) with the same input; only
+        // the first pass may send keys, pastes and mouse reports, or they arrive twice
+        let frame = ui.ctx().cumulative_frame_nr();
+        let fresh = self.input_frame != Some(frame);
+        self.input_frame = Some(frame);
         let cell = {
             let g = ui
                 .painter()
@@ -274,7 +282,11 @@ impl Session {
             // The program asked for the mouse (menus, lists, buttons in full-screen apps):
             // send it the clicks, drags and moves. Shift + mouse still selects text here.
             if mode_now.intersects(TermMode::MOUSE_MODE) && !shift {
-                let events = ui.input(|i| i.events.clone());
+                let events = if fresh {
+                    ui.input(|i| i.events.clone())
+                } else {
+                    Vec::new()
+                };
                 for ev in events {
                     match ev {
                         egui::Event::PointerButton {
@@ -388,7 +400,7 @@ impl Session {
                     }
                 }
                 // right click: copy the selection, or paste when there is none (like Windows Terminal)
-                if resp.secondary_clicked() {
+                if fresh && resp.secondary_clicked() {
                     resp.request_focus();
                     match term.selection_to_string().filter(|t| !t.is_empty()) {
                         Some(t) => {
@@ -408,7 +420,11 @@ impl Session {
             // - otherwise → scroll our own history (never arrows: shells and agents read those
             //   as "previous command / previous message")
             if resp.hovered() {
-                let dy = ui.input(|i| i.smooth_scroll_delta.y);
+                let dy = if fresh {
+                    ui.input(|i| i.smooth_scroll_delta.y)
+                } else {
+                    0.0
+                };
                 if dy != 0.0 {
                     self.scroll_acc += dy / cell.y;
                     let n = self.scroll_acc.trunc() as i32;
@@ -460,7 +476,11 @@ impl Session {
             if focused {
                 let mode = *term.mode();
                 let selection_text = term.selection_to_string();
-                let events = ui.input(|i| i.events.clone());
+                let events = if fresh {
+                    ui.input(|i| i.events.clone())
+                } else {
+                    Vec::new()
+                };
                 let mut out: Vec<u8> = Vec::new();
                 for ev in events {
                     match ev {
