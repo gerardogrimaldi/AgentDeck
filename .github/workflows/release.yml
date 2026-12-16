@@ -33,7 +33,7 @@ jobs:
         with:
           shared-key: windows
           save-if: false
-      - run: cargo test --release
+      # tests run in CI on every push to main; a release only builds
       - run: cargo build --release -p agentdeck -p agentdeck-app
 
       # --- sign the two programs (they go inside the installer, so first)

@@ -158,20 +158,37 @@ impl Setup {
 
 fn style(ctx: &egui::Context) {
     ctx.set_visuals(egui::Visuals::dark());
-    if let Some(path) = agentdeck_core::theme::find_font("Segoe UI Variable") {
-        if let Ok(bytes) = std::fs::read(path) {
-            let mut fonts = egui::FontDefinitions::default();
-            fonts
-                .font_data
-                .insert("ui".into(), Arc::new(egui::FontData::from_owned(bytes)));
-            fonts
-                .families
-                .entry(egui::FontFamily::Proportional)
-                .or_default()
-                .insert(0, "ui".into());
-            ctx.set_fonts(fonts);
-        }
+    let mut fonts = egui::FontDefinitions::default();
+    if let Some(bytes) =
+        agentdeck_core::theme::find_font("Segoe UI Variable").and_then(|p| std::fs::read(p).ok())
+    {
+        fonts
+            .font_data
+            .insert("ui".into(), Arc::new(egui::FontData::from_owned(bytes)));
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, "ui".into());
     }
+    // symbols such as ✓ come from Windows' symbol font, as a fallback
+    let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+    if let Ok(bytes) = std::fs::read(
+        std::path::Path::new(&windir)
+            .join("Fonts")
+            .join("seguisym.ttf"),
+    ) {
+        fonts.font_data.insert(
+            "symbols".into(),
+            Arc::new(egui::FontData::from_owned(bytes)),
+        );
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .push("symbols".into());
+    }
+    ctx.set_fonts(fonts);
     ctx.all_styles_mut(|s| {
         let v = &mut s.visuals;
         v.panel_fill = BG;

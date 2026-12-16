@@ -9,7 +9,7 @@ repository.workspace = true
 [dependencies]
 agentdeck-core = { version = "0.1.19", path = "../agentdeck-core" }
 anyhow = "1.0.105"
-eframe = "0.38.1"
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links"] }
 raw-window-handle = "0.6"
 
 [build-dependencies]
