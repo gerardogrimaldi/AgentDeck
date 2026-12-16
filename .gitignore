@@ -4,3 +4,4 @@
 # personal configs never go in the repo; they live in Documents\AgentDeck
 agentdeck.toml
 !examples/agentdeck.toml
+assets/store/msix/
