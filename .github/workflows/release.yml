@@ -122,6 +122,7 @@ jobs:
           ./packaging/msix/build-msix.ps1 -Version "${{ github.ref_name }}" -BinDir target/release `
             -IdentityName "${{ vars.MSIX_IDENTITY_NAME }}" -Publisher "${{ vars.MSIX_PUBLISHER }}" `
             -PublisherDisplayName "${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}" `
+            -DisplayName "${{ vars.MSIX_DISPLAY_NAME || 'AgentDeck' }}" `
             -Out "AgentDeck-${{ github.ref_name }}-store.msix"
       - name: Upload MSIX
         if: ${{ vars.MSIX_IDENTITY_NAME != '' && hashFiles('*.msix') != '' }}

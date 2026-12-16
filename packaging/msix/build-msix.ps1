@@ -14,6 +14,8 @@ param(
   [Parameter(Mandatory)] [string] $IdentityName,
   [Parameter(Mandatory)] [string] $Publisher,
   [Parameter(Mandatory)] [string] $PublisherDisplayName,
+  # must be a name reserved for the app in Partner Center (the app itself is still "AgentDeck")
+  [string] $DisplayName = "AgentDeck",
   [string] $BinDir = "target/release",
   [string] $Out = "AgentDeck-$Version-store.msix",
   [string] $Layout = "target/msix-layout",
@@ -37,6 +39,7 @@ $manifest = Get-Content -Raw "$here/AppxManifest.xml"
 $manifest = $manifest.Replace("__IDENTITY_NAME__", $IdentityName).
   Replace("__PUBLISHER__", [System.Security.SecurityElement]::Escape($Publisher)).
   Replace("__PUBLISHER_DISPLAY_NAME__", [System.Security.SecurityElement]::Escape($PublisherDisplayName)).
+  Replace("__DISPLAY_NAME__", [System.Security.SecurityElement]::Escape($DisplayName)).
   Replace("__VERSION__", $msixVersion)
 Set-Content -Encoding utf8 "$Layout/AppxManifest.xml" $manifest
 Write-Host "layout ready in $Layout (version $msixVersion)"

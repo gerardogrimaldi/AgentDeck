@@ -28,6 +28,7 @@ variables (Settings > Secrets and variables > Actions > Variables):
 | `MSIX_IDENTITY_NAME` | Package/Identity/Name |
 | `MSIX_PUBLISHER` | Package/Identity/Publisher (`CN=…`) |
 | `MSIX_PUBLISHER_DISPLAY_NAME` | Package/Properties/PublisherDisplayName |
+| `MSIX_DISPLAY_NAME` | a product name reserved for the app (Manage app names); only the Store package uses it |
 
 With those set, every release run also builds `AgentDeck-vX.Y.Z-store.msix` and attaches it to
 the run as the `msix-store` artifact (not to the public release: it is unsigned until the Store
