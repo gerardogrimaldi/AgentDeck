@@ -1006,7 +1006,8 @@ impl App {
                         .filter(|p| self.running.contains_key(&format!("{}/{}", s.id, p.id)))
                         .count();
                     let selected = self.selected.as_deref() == Some(s.id.as_str());
-                    let hot = resp.hovered() && dragging.is_none();
+                    // pointer anywhere over the row (its gear on top included), so the gear doesn't flicker
+                    let hot = ui.rect_contains_pointer(rect) && dragging.is_none();
                     let gear = paint_space_row(ui, ui.painter(), draw, s, selected, hot, live);
                     if (hot || selected) && dragging.is_none() {
                         let g = ui.interact(gear, rid.with("gear"), Sense::click());
