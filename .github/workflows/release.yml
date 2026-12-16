@@ -28,6 +28,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # reuse compiled dependencies between releases (the slow part of the build)
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test --release
       - run: cargo build --release -p agentdeck -p agentdeck-app
 
