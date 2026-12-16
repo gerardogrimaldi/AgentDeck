@@ -135,7 +135,7 @@ Release notes for each version are in [docs/releases](docs/releases).
 
 ## Troubleshooting
 
-Settings > Diagnostics (or `agentdeck doctor`) checks that the installation is complete, that the
+Diagnostics in the sidebar gear menu (or `agentdeck doctor`) checks that the installation is complete, that the
 programs required by your panes are available on `PATH`, that pane folders and profiles exist, and
 reports recent errors. The log file is located at `Documents\AgentDeck\logs\agentdeck.log`.
 
