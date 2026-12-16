@@ -1083,6 +1083,8 @@ impl App {
             self.new_space();
         }
         if let Some(id) = edit_space {
+            // the gear also switches to that space, so the editor matches what you see
+            self.selected = Some(id.clone());
             if let Some(s) = self.cfg.space(&id) {
                 self.editor = Some(editor::Editor::Space(Box::new(editor::SpaceDraft::edit(s))));
             }
