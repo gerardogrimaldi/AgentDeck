@@ -49,6 +49,13 @@
             <desktop:ExecutionAlias Alias="agentdeck-app.exe" />
           </uap3:AppExecutionAlias>
         </uap3:Extension>
+        <!-- the `agentdeck` command (CLI, MCP server, pane supervisor). The Store does not allow
+             a second, hidden application, so the CLI is an alias of this one. -->
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="agentdeck.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="agentdeck.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
         <!-- off until the user turns it on in Windows Settings > Apps > Startup -->
         <desktop:Extension Category="windows.startupTask" Executable="agentdeck-app.exe" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="AgentDeckStartup" Enabled="false" DisplayName="AgentDeck" />
@@ -56,23 +63,6 @@
       </Extensions>
     </Application>
 
-    <!-- the `agentdeck` command (CLI, MCP server, pane supervisor); no Start menu entry -->
-    <Application Id="AgentDeckCli" Executable="agentdeck.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements
-        DisplayName="AgentDeck command line"
-        Description="AgentDeck command line and MCP server."
-        BackgroundColor="transparent"
-        Square150x150Logo="Assets\Square150x150Logo.png"
-        Square44x44Logo="Assets\Square44x44Logo.png"
-        AppListEntry="none" />
-      <Extensions>
-        <uap3:Extension Category="windows.appExecutionAlias" Executable="agentdeck.exe" EntryPoint="Windows.FullTrustApplication">
-          <uap3:AppExecutionAlias>
-            <desktop:ExecutionAlias Alias="agentdeck.exe" />
-          </uap3:AppExecutionAlias>
-        </uap3:Extension>
-      </Extensions>
-    </Application>
   </Applications>
 
   <Capabilities>
