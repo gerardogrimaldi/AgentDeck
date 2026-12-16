@@ -989,14 +989,8 @@ fn key_bytes(key: egui::Key, m: egui::Modifiers, app_cursor: bool) -> Option<Vec
                 }
             }
         }
-        _ if m.alt && !m.ctrl => {
-            let name = key.name();
-            (name.len() == 1).then(|| {
-                let mut v = vec![0x1b];
-                v.extend(name.to_lowercase().as_bytes());
-                v
-            })
-        }
+        // Alt+letter arrives as text and gets its ESC prefix there (sending it here too
+        // made Alt+V reach programs twice)
         _ => None,
     }
 }
@@ -1005,6 +999,12 @@ fn key_bytes(key: egui::Key, m: egui::Modifiers, app_cursor: bool) -> Option<Vec
 mod tests {
     use super::*;
     use egui::{Key, Modifiers};
+
+    #[test]
+    fn alt_letter_only_from_text() {
+        // Alt+V is sent once, from the text event (ESC v); the key event adds nothing
+        assert_eq!(key_bytes(Key::V, Modifiers::ALT, false), None);
+    }
 
     #[test]
     fn keys() {
