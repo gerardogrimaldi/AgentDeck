@@ -1178,7 +1178,7 @@ impl App {
                     .cloned()
                     .flatten()
                     .filter(|t| self.sessions.contains_key(t));
-                if chrome::tab(ui, "Overview", None, current.is_none(), false).0 {
+                if chrome::tab(ui, "Overview", None, None, current.is_none(), false).0 {
                     act = Some((sid.clone(), 3));
                 }
                 for (t, sess) in self
@@ -1199,10 +1199,19 @@ impl App {
                     } else {
                         theme::waiting()
                     };
+                    let stripe = space
+                        .as_ref()
+                        .and_then(|s| {
+                            s.pane(pid)
+                                .and_then(|p| theme::hex(p.color.as_deref()))
+                                .or_else(|| theme::hex(s.color.as_deref()))
+                        })
+                        .unwrap_or(theme::accent());
                     let (clicked, close, resp) = chrome::tab(
                         ui,
                         &name,
                         Some(dot),
+                        Some(stripe),
                         current.as_deref() == Some(t.as_str()),
                         true,
                     );

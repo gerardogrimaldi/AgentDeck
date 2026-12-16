@@ -268,6 +268,7 @@ pub fn tab(
     ui: &mut egui::Ui,
     label: &str,
     dot: Option<Color32>,
+    stripe: Option<Color32>,
     active: bool,
     closable: bool,
 ) -> (bool, bool, egui::Response) {
@@ -283,6 +284,7 @@ pub fn tab(
     );
     let w = 14.0
         + if dot.is_some() { 14.0 } else { 0.0 }
+        + if stripe.is_some() { 10.0 } else { 0.0 }
         + g.size().x.min(180.0)
         + if closable { 22.0 } else { 0.0 }
         + 8.0;
@@ -297,6 +299,12 @@ pub fn tab(
     if let Some(d) = dot {
         p.circle_filled(Pos2::new(x + 3.5, rect.center().y), 3.5, d);
         x += 14.0;
+    }
+    // the pane's color, like the stripe on its card
+    if let Some(c) = stripe {
+        let bar = Rect::from_min_size(Pos2::new(x, rect.center().y - 8.0), Vec2::new(3.5, 16.0));
+        p.rect_filled(bar, 2.0, c);
+        x += 10.0;
     }
     let clip = Rect::from_min_max(
         Pos2::new(x, rect.top()),
