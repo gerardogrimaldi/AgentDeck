@@ -246,7 +246,9 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
             color: Color32::from_black_alpha(110),
         };
         let ui = t.font.ui.size;
-        let mono = t.font.mono.size;
+        // code-looking text in the app (commands on cards, color codes) follows the interface
+        // size; the console size (font.mono.size) only sizes the consoles
+        let mono = (ui * 0.93).round();
         s.text_styles = [
             (TextStyle::Small, FontId::proportional((ui * 0.8).round())),
             (TextStyle::Body, FontId::proportional(ui)),
