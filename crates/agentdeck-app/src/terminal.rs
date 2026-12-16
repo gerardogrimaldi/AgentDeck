@@ -74,6 +74,9 @@ pub struct Session {
     lines: usize,
     scroll_acc: f32,
     selecting: bool,
+    /// Button held down while the program has the mouse (for drag reports).
+    mouse_down: Option<u8>,
+    last_cell: Option<(usize, usize)>,
 }
 
 impl Session {
@@ -145,6 +148,8 @@ impl Session {
             lines,
             scroll_acc: 0.0,
             selecting: false,
+            mouse_down: None,
+            last_cell: None,
         })
     }
 
@@ -260,24 +265,113 @@ impl Session {
         {
             let mut term = self.term.lock();
             let display_offset = term.grid().display_offset();
-            // selection with the mouse
-            if resp.drag_started() {
-                if let Some(pos) = resp.interact_pointer_pos() {
-                    let (p, side) = point_at(pos, display_offset);
-                    term.selection = Some(Selection::new(SelectionType::Simple, p, side));
-                    self.selecting = true;
+            let mode_now = *term.mode();
+            let shift = ui.input(|i| i.modifiers.shift);
+            // The program asked for the mouse (menus, lists, buttons in full-screen apps):
+            // send it the clicks, drags and moves. Shift + mouse still selects text here.
+            if mode_now.intersects(TermMode::MOUSE_MODE) && !shift {
+                let events = ui.input(|i| i.events.clone());
+                for ev in events {
+                    match ev {
+                        egui::Event::PointerButton {
+                            pos,
+                            button,
+                            pressed,
+                            modifiers,
+                        } if inner.contains(pos) || (!pressed && self.mouse_down.is_some()) => {
+                            let b = match button {
+                                egui::PointerButton::Primary => 0,
+                                egui::PointerButton::Middle => 1,
+                                egui::PointerButton::Secondary => 2,
+                                _ => continue,
+                            };
+                            let (pt, _) = point_at(pos, 0);
+                            let (c, r) = (pt.column.0 + 1, (pt.line.0 + 1).max(1) as usize);
+                            self.mouse_down = if pressed { Some(b) } else { None };
+                            self.last_cell = Some((c, r));
+                            self.notifier.notify(mouse_seq(
+                                mode_now,
+                                b + mods(modifiers),
+                                c,
+                                r,
+                                !pressed,
+                            ));
+                        }
+                        egui::Event::PointerMoved(pos) if inner.contains(pos) => {
+                            let (pt, _) = point_at(pos, 0);
+                            let cell_now = (pt.column.0 + 1, (pt.line.0 + 1).max(1) as usize);
+                            if self.last_cell == Some(cell_now) {
+                                continue;
+                            }
+                            self.last_cell = Some(cell_now);
+                            let m = ui.input(|i| i.modifiers);
+                            match self.mouse_down {
+                                // drag (needs button-event or any-event tracking)
+                                Some(b)
+                                    if mode_now.intersects(
+                                        TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION,
+                                    ) =>
+                                {
+                                    self.notifier.notify(mouse_seq(
+                                        mode_now,
+                                        32 + b + mods(m),
+                                        cell_now.0,
+                                        cell_now.1,
+                                        false,
+                                    ));
+                                }
+                                // plain movement (any-event tracking only)
+                                None if mode_now.contains(TermMode::MOUSE_MOTION) => {
+                                    self.notifier.notify(mouse_seq(
+                                        mode_now,
+                                        35 + mods(m),
+                                        cell_now.0,
+                                        cell_now.1,
+                                        false,
+                                    ));
+                                }
+                                _ => {}
+                            }
+                        }
+                        _ => {}
+                    }
                 }
-            } else if resp.dragged() && self.selecting {
-                if let (Some(pos), Some(sel)) =
-                    (resp.interact_pointer_pos(), term.selection.as_mut())
-                {
-                    let (p, side) = point_at(pos, display_offset);
-                    sel.update(p, side);
+                if resp.clicked() || resp.secondary_clicked() {
+                    term.selection = None;
                 }
-            } else if resp.drag_stopped() {
-                self.selecting = false;
-            } else if resp.clicked() {
-                term.selection = None;
+            } else {
+                // selection with the mouse
+                if resp.drag_started() {
+                    if let Some(pos) = resp.interact_pointer_pos() {
+                        let (p, side) = point_at(pos, display_offset);
+                        term.selection = Some(Selection::new(SelectionType::Simple, p, side));
+                        self.selecting = true;
+                    }
+                } else if resp.dragged() && self.selecting {
+                    if let (Some(pos), Some(sel)) =
+                        (resp.interact_pointer_pos(), term.selection.as_mut())
+                    {
+                        let (p, side) = point_at(pos, display_offset);
+                        sel.update(p, side);
+                    }
+                } else if resp.drag_stopped() {
+                    self.selecting = false;
+                } else if resp.clicked() {
+                    term.selection = None;
+                }
+                // right click: copy the selection, or paste when there is none (like Windows Terminal)
+                if resp.secondary_clicked() {
+                    resp.request_focus();
+                    match term.selection_to_string().filter(|t| !t.is_empty()) {
+                        Some(t) => {
+                            ui.ctx().copy_text(t);
+                            term.selection = None;
+                        }
+                        None => ui
+                            .ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+                    }
+                }
             }
             // mouse wheel, like real terminals:
             // - the program asked for mouse events → send it wheel events (SGR or classic)
@@ -702,6 +796,40 @@ impl Palette {
     }
 }
 
+// ---------------------------------------------------------------- mouse
+
+/// Modifier bits of a mouse report: shift 4, alt 8, ctrl 16.
+fn mods(m: egui::Modifiers) -> u8 {
+    (if m.shift { 4 } else { 0 }) + (if m.alt { 8 } else { 0 }) + (if m.ctrl { 16 } else { 0 })
+}
+
+/// A mouse report in the encoding the program asked for (SGR, else the classic X10 one).
+/// `col`/`row` are 1-based.
+fn mouse_seq(mode: TermMode, button: u8, col: usize, row: usize, release: bool) -> Vec<u8> {
+    if mode.contains(TermMode::SGR_MOUSE) {
+        format!(
+            "\x1b[<{button};{col};{row}{}",
+            if release { 'm' } else { 'M' }
+        )
+        .into_bytes()
+    } else {
+        // classic: a release is button 3 (keeping modifier bits), coordinates offset by 32
+        let b = if release {
+            3 | (button & !3 & !32)
+        } else {
+            button
+        };
+        vec![
+            0x1b,
+            b'[',
+            b'M',
+            32 + b,
+            (32 + col.min(223)) as u8,
+            (32 + row.min(223)) as u8,
+        ]
+    }
+}
+
 // ---------------------------------------------------------------- keys
 
 /// Bytes for keys that don't arrive as text (arrows, Enter, Ctrl+letter…).
@@ -825,6 +953,23 @@ mod tests {
             b"\x1b[3~"
         );
         assert_eq!(key_bytes(Key::A, Modifiers::NONE, false), None); // comes as Text
+    }
+
+    #[test]
+    fn mouse_reports() {
+        let sgr = TermMode::SGR_MOUSE | TermMode::MOUSE_REPORT_CLICK;
+        assert_eq!(mouse_seq(sgr, 0, 5, 3, false), b"\x1b[<0;5;3M");
+        assert_eq!(mouse_seq(sgr, 0, 5, 3, true), b"\x1b[<0;5;3m");
+        assert_eq!(mouse_seq(sgr, 32, 6, 3, false), b"\x1b[<32;6;3M");
+        let x10 = TermMode::MOUSE_REPORT_CLICK;
+        assert_eq!(
+            mouse_seq(x10, 0, 1, 1, false),
+            vec![0x1b, b'[', b'M', 32, 33, 33]
+        );
+        assert_eq!(
+            mouse_seq(x10, 0, 1, 1, true),
+            vec![0x1b, b'[', b'M', 35, 33, 33]
+        );
     }
 
     #[test]
