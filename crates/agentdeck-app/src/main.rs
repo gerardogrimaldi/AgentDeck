@@ -120,6 +120,10 @@ pub struct App {
     update_dismissed: Option<String>,
     /// Space being dragged in the sidebar to reorder it.
     drag_space: Option<String>,
+    /// Pane card being dragged ("space/pane").
+    drag_pane: Option<String>,
+    /// Last measured height of each pane card, for the drag layout.
+    card_h: std::collections::HashMap<String, f32>,
     updater: updater::Updater,
     /// Width the sidebar had last frame (the top bar lines up with it).
     sidebar_w: f32,
@@ -172,6 +176,8 @@ impl App {
             sidebar_slim: false,
             update_dismissed: None,
             drag_space: None,
+            drag_pane: None,
+            card_h: Default::default(),
             updater: updater::Updater::new(),
             sidebar_w: 260.0,
             close_when_done: HashSet::new(),
@@ -425,31 +431,32 @@ impl App {
         }
     }
 
-    /// Put a space before the one now at `to` (`to` = len puts it last).
+    /// Move a space so it ends up at index `to` (0 = first).
     fn move_space_to(&mut self, id: &str, to: usize) {
         let id = id.to_string();
-        if let Some(i) = self.cfg.spaces.iter().position(|s| s.id == id) {
-            let dest = if to > i { to - 1 } else { to };
-            if dest == i {
-                return;
-            }
+        if self.cfg.spaces.iter().position(|s| s.id == id) == Some(to) {
+            return;
         }
         self.edit(|c| {
             if let Some(i) = c.spaces.iter().position(|s| s.id == id) {
                 let sp = c.spaces.remove(i);
-                let dest = if to > i { to - 1 } else { to }.min(c.spaces.len());
-                c.spaces.insert(dest, sp);
+                let to = to.min(c.spaces.len());
+                c.spaces.insert(to, sp);
             }
         });
     }
 
-    fn move_pane(&mut self, space: &str, pane: &str, delta: isize) {
+    /// Move a pane so it ends up at index `to` within its space.
+    fn move_pane_to(&mut self, space: &str, pane: &str, to: usize) {
         let (space, pane) = (space.to_string(), pane.to_string());
         self.edit(|c| {
             if let Some(s) = c.space_mut(&space) {
                 if let Some(i) = s.panes.iter().position(|p| p.id == pane) {
-                    let j = (i as isize + delta).clamp(0, s.panes.len() as isize - 1) as usize;
-                    s.panes.swap(i, j);
+                    if i != to {
+                        let p = s.panes.remove(i);
+                        let to = to.min(s.panes.len());
+                        s.panes.insert(to, p);
+                    }
                 }
             }
         });
@@ -914,96 +921,85 @@ impl App {
         let q = self.search.to_lowercase();
         let mut clicked = None;
         let mut edit_space: Option<String> = None;
-        // drag a row to reorder (only when the list isn't filtered by a search)
+        // drag a row by its grip (or anywhere on it) to reorder; only when not searching
         let can_drag = q.is_empty();
-        let mut rows: Vec<(String, egui::Rect)> = Vec::new();
+        let row_h = theme::sidebar_row();
+        let dragging = self.drag_space.clone().filter(|_| can_drag);
+        let (ptr, down) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_down()));
         let mut drag_start: Option<String> = None;
+        let mut drop: Option<(String, usize)> = None;
+        let mut float: Option<(egui::Rect, String)> = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for s in &self.cfg.spaces {
-                    let hay = format!("{} {} {}", s.id, s.display_name(), s.tags.join(" "))
-                        .to_lowercase();
-                    if !q.is_empty() && !palette::fuzzy(&q, &hay) {
+                let pitch = row_h + ui.spacing().item_spacing.y;
+                let top = ui.cursor().top();
+                let visible: Vec<&Space> = self
+                    .cfg
+                    .spaces
+                    .iter()
+                    .filter(|s| {
+                        q.is_empty() || {
+                            let hay = format!("{} {} {}", s.id, s.display_name(), s.tags.join(" "))
+                                .to_lowercase();
+                            palette::fuzzy(&q, &hay)
+                        }
+                    })
+                    .collect();
+                let others: Vec<&Space> = visible
+                    .iter()
+                    .filter(|s| dragging.as_deref() != Some(s.id.as_str()))
+                    .copied()
+                    .collect();
+                // where the dragged space would land, from the pointer
+                let target = dragging.as_ref().map(|_| {
+                    ptr.map(|p| ((p.y - top - row_h / 2.0) / pitch).round().max(0.0) as usize)
+                        .unwrap_or(0)
+                        .min(others.len())
+                });
+                let mut slots: Vec<Option<&Space>> = others.iter().map(|s| Some(*s)).collect();
+                if let Some(t) = target {
+                    slots.insert(t, None); // the empty spot
+                }
+                if dragging.is_none() {
+                    slots = visible.iter().map(|s| Some(*s)).collect();
+                }
+                for slot in slots {
+                    let (rect, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), row_h),
+                        Sense::hover(),
+                    );
+                    let Some(s) = slot else {
+                        // dotted outline where the space will drop
+                        let id = dragging.clone().unwrap_or_default();
+                        ui.interact(rect, egui::Id::unique(("space-row", &id)), Sense::drag());
+                        chrome::dotted_rect(ui.painter(), rect.shrink(1.0), theme::radius(), theme::accent());
+                        float = Some((rect, id));
                         continue;
+                    };
+                    let rid = egui::Id::unique(("space-row", &s.id));
+                    let resp = ui.interact(
+                        rect,
+                        rid,
+                        if can_drag { Sense::click_and_drag() } else { Sense::click() },
+                    );
+                    if resp.drag_started() {
+                        drag_start = Some(s.id.clone());
                     }
+                    // rows slide to their new place
+                    let y = ui.ctx().animate_value_with_time(rid.with("y"), rect.top(), 0.14);
+                    let draw = rect.translate(Vec2::new(0.0, y - rect.top()));
                     let live = s
                         .panes
                         .iter()
                         .filter(|p| self.running.contains_key(&format!("{}/{}", s.id, p.id)))
                         .count();
                     let selected = self.selected.as_deref() == Some(s.id.as_str());
-                    let color = theme::hex(s.color.as_deref()).unwrap_or(theme::accent());
-                    let (rect, resp) = ui
-                        .allocate_exact_size(
-                            Vec2::new(ui.available_width(), theme::sidebar_row()),
-                            if can_drag { Sense::click_and_drag() } else { Sense::click() },
-                        );
-                    rows.push((s.id.clone(), rect));
-                    if resp.drag_started() {
-                        drag_start = Some(s.id.clone());
-                    }
-                    let dragging_this = self.drag_space.as_deref() == Some(s.id.as_str());
-                    if dragging_this {
-                        ui.painter().rect_stroke(
-                            rect,
-                            theme::radius(),
-                            egui::Stroke::new(1.0, theme::accent()),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
-                    if selected || resp.hovered() {
-                        ui.painter().rect_filled(
-                            rect,
-                            theme::radius(),
-                            if selected {
-                                theme::selected()
-                            } else {
-                                theme::hover()
-                            },
-                        );
-                    }
-                    let p = ui.painter();
-                    p.rect_filled(
-                        egui::Rect::from_center_size(rect.left_center() + Vec2::new(16.0, 0.0), Vec2::splat(10.0)),
-                        3.0,
-                        color,
-                    );
-                    // only show a counter when something runs
-                    let badge = if live > 0 { format!("{live}") } else { String::new() };
-                    let badge_g = p.layout_no_wrap(
-                        badge,
-                        egui::FontId::proportional(12.0),
-                        if live > 0 { theme::running() } else { theme::muted() },
-                    );
-                    // the name gets what's left between the dot and the counter, cut with "…"
-                    let max_w = (rect.width() - 28.0 - badge_g.size().x - 20.0).max(20.0);
-                    let mut job = egui::text::LayoutJob::simple_singleline(
-                        s.display_name().to_string(),
-                        egui::FontId::proportional(14.0),
-                        if selected { theme::text() } else { theme::text_dim() },
-                    );
-                    job.wrap = egui::text::TextWrapping {
-                        max_width: max_w,
-                        max_rows: 1,
-                        break_anywhere: true,
-                        overflow_character: Some('…'),
-                    };
-                    let name_g = ui.ctx().fonts_mut(|f| f.layout_job(job));
-                    let name_pos = rect.left_center() + Vec2::new(32.0, -name_g.size().y / 2.0);
-                    p.galley(name_pos, name_g, theme::text());
-                    let badge_w = badge_g.size().x;
-                    let badge_pos = rect.right_center() - Vec2::new(10.0 + badge_w, badge_g.size().y / 2.0);
-                    p.galley(badge_pos, badge_g, theme::running());
-                    // a small gear on hover opens the space editor
-                    let show_gear = (resp.hovered() || selected) && self.drag_space.is_none();
-                    let gear_rect = egui::Rect::from_center_size(
-                        rect.right_center() - Vec2::new(14.0 + badge_w + if badge_w > 0.0 { 12.0 } else { 0.0 }, 0.0),
-                        Vec2::splat(24.0),
-                    );
-                    if show_gear {
-                        let g = ui.interact(gear_rect, resp.id.with("gear"), Sense::click());
-                        chrome::paint_gear(ui.painter(), gear_rect, g.hovered());
+                    let hot = resp.hovered() && dragging.is_none();
+                    let gear = paint_space_row(ui, ui.painter(), draw, s, selected, hot, live, can_drag && hot);
+                    if (hot || selected) && dragging.is_none() {
+                        let g = ui.interact(gear, rid.with("gear"), Sense::click());
+                        chrome::paint_gear(ui.painter(), gear, g.hovered());
                         if g.on_hover_text("Edit space").clicked() {
                             edit_space = Some(s.id.clone());
                         }
@@ -1011,12 +1007,17 @@ impl App {
                     if resp.clicked() {
                         clicked = Some(s.id.clone());
                     }
-                    if self.drag_space.is_none() {
+                    if hot {
                         resp.on_hover_text(format!(
-                            "{}\n{}\nDrag to reorder",
+                            "{}\n{}",
                             s.display_name(),
                             s.folder.clone().unwrap_or_default()
                         ));
+                    }
+                }
+                if let (Some(id), Some(t)) = (dragging.clone(), target) {
+                    if !down {
+                        drop = Some((id, t));
                     }
                 }
                 if self.cfg.spaces.is_empty() {
@@ -1028,6 +1029,39 @@ impl App {
                     );
                 }
             });
+        // the dragged space floats under the pointer, above everything
+        if let (Some((slot, id)), Some(p)) = (float, ptr) {
+            if let Some(s) = self.cfg.space(&id).cloned() {
+                let r = egui::Rect::from_center_size(egui::pos2(slot.center().x, p.y), slot.size());
+                let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    egui::Id::unique("space-drag"),
+                ));
+                painter.add(
+                    egui::Shadow {
+                        offset: [0, 6],
+                        blur: 18,
+                        spread: 0,
+                        color: Color32::from_black_alpha(120),
+                    }
+                    .as_shape(r, theme::radius()),
+                );
+                painter.rect_filled(r, theme::radius(), theme::card());
+                painter.rect_stroke(
+                    r,
+                    theme::radius(),
+                    egui::Stroke::new(1.0, theme::accent()),
+                    egui::StrokeKind::Inside,
+                );
+                let live = s
+                    .panes
+                    .iter()
+                    .filter(|pn| self.running.contains_key(&format!("{}/{}", s.id, pn.id)))
+                    .count();
+                paint_space_row(ui, &painter, r, &s, false, false, live, true);
+            }
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
         if let Some(c) = clicked {
             self.selected = Some(c);
         }
@@ -1039,40 +1073,14 @@ impl App {
                 self.editor = Some(editor::Editor::Space(Box::new(editor::SpaceDraft::edit(s))));
             }
         }
-        // drag to reorder: a line shows where the space will land; drop puts it there
         if let Some(id) = drag_start {
             self.drag_space = Some(id);
         }
-        if let Some(id) = self.drag_space.clone() {
-            let (pos, down) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_down()));
-            let target = pos.map(|p| {
-                rows.iter()
-                    .position(|(_, r)| p.y < r.center().y)
-                    .unwrap_or(rows.len())
-            });
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            if let Some(t) = target {
-                let y = if t < rows.len() {
-                    rows[t].1.top() - 1.0
-                } else {
-                    rows.last().map(|r| r.1.bottom() + 1.0).unwrap_or(0.0)
-                };
-                if let Some((_, r0)) = rows.first() {
-                    ui.painter().line_segment(
-                        [
-                            egui::pos2(r0.left() + 4.0, y),
-                            egui::pos2(r0.right() - 4.0, y),
-                        ],
-                        egui::Stroke::new(2.0, theme::accent()),
-                    );
-                }
-            }
-            if !down {
-                self.drag_space = None;
-                if let Some(t) = target {
-                    self.move_space_to(&id, t);
-                }
-            }
+        if let Some((id, t)) = drop {
+            self.drag_space = None;
+            self.move_space_to(&id, t);
+        } else if self.drag_space.is_some() && !down {
+            self.drag_space = None;
         }
     }
 
@@ -1665,9 +1673,153 @@ impl App {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for pane in &space.panes {
-                    self.pane_card(ui, &space, pane, color);
-                    ui.add_space(8.0);
+                // cards can be dragged by their grip; the others slide to make room
+                let gap = 8.0;
+                let grip_w = 18.0;
+                let dragging = self
+                    .drag_pane
+                    .clone()
+                    .filter(|t| t.split_once('/').is_some_and(|(s, _)| s == sid));
+                let (ptr, down) =
+                    ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_down()));
+                let heights: std::collections::HashMap<String, f32> = self.card_h.clone();
+                let h_of = |p: &Pane| *heights.get(&format!("{sid}/{}", p.id)).unwrap_or(&90.0);
+                let others: Vec<&Pane> = space
+                    .panes
+                    .iter()
+                    .filter(|p| dragging.as_deref() != Some(format!("{sid}/{}", p.id).as_str()))
+                    .collect();
+                let top = ui.cursor().top();
+                let target = dragging.as_ref().map(|_| {
+                    let y = ptr.map(|p| p.y).unwrap_or(top);
+                    let mut acc = top;
+                    let mut t = 0;
+                    for p in &others {
+                        let h = h_of(p);
+                        if y > acc + h / 2.0 {
+                            t += 1;
+                        }
+                        acc += h + gap;
+                    }
+                    t
+                });
+                let mut slots: Vec<Option<&Pane>> = others.iter().map(|p| Some(*p)).collect();
+                if let Some(t) = target {
+                    slots.insert(t, None);
+                }
+                if dragging.is_none() {
+                    slots = space.panes.iter().map(Some).collect();
+                }
+                let mut float: Option<(egui::Rect, String)> = None;
+                let mut drag_start: Option<String> = None;
+                for slot in slots {
+                    let w = ui.available_width();
+                    let Some(pane) = slot else {
+                        let id = dragging.clone().unwrap_or_default();
+                        let h = *heights.get(&id).unwrap_or(&90.0);
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+                        ui.interact(rect, egui::Id::unique(("pane-grip", &id)), Sense::drag());
+                        chrome::dotted_rect(
+                            ui.painter(),
+                            rect.shrink(1.0),
+                            theme::radius(),
+                            theme::accent(),
+                        );
+                        float = Some((rect, id));
+                        ui.add_space(gap);
+                        continue;
+                    };
+                    let key = format!("{sid}/{}", pane.id);
+                    let h = h_of(pane);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+                    let y = ui.ctx().animate_value_with_time(
+                        egui::Id::unique(("pane-y", &key)),
+                        rect.top(),
+                        0.14,
+                    );
+                    let grip = egui::Rect::from_min_size(egui::pos2(rect.left(), y), Vec2::new(grip_w, h));
+                    let g = ui.interact(grip, egui::Id::unique(("pane-grip", &key)), Sense::drag());
+                    if g.drag_started() {
+                        drag_start = Some(key.clone());
+                    }
+                    let card_rect = egui::Rect::from_min_size(
+                        egui::pos2(rect.left() + grip_w, y),
+                        Vec2::new(w - grip_w, 10_000.0),
+                    );
+                    let used = ui
+                        .scope_builder(egui::UiBuilder::new().max_rect(card_rect), |ui| {
+                            self.pane_card(ui, &space, pane, color);
+                        })
+                        .response
+                        .rect
+                        .height();
+                    if (used - h).abs() > 0.5 {
+                        self.card_h.insert(key.clone(), used);
+                        ui.ctx().request_repaint();
+                    }
+                    let hot = g.hovered() || g.dragged();
+                    chrome::grip_dots(
+                        ui.painter(),
+                        egui::pos2(grip.center().x, y + used.min(h) / 2.0),
+                        if hot { theme::text() } else { theme::muted() },
+                    );
+                    if hot {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                    }
+                    ui.add_space(gap);
+                }
+                if let Some(id) = drag_start {
+                    self.drag_pane = Some(id);
+                }
+                if let (Some((slot, id)), Some(p)) = (float, ptr) {
+                    let name = id
+                        .split_once('/')
+                        .and_then(|(_, pn)| space.pane(pn))
+                        .map(|pn| pn.display_name().to_string())
+                        .unwrap_or_default();
+                    let r = egui::Rect::from_center_size(
+                        egui::pos2(slot.center().x, p.y),
+                        Vec2::new(slot.width(), 56.0),
+                    );
+                    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                        egui::Order::Tooltip,
+                        egui::Id::unique("pane-drag"),
+                    ));
+                    painter.add(
+                        egui::Shadow {
+                            offset: [0, 6],
+                            blur: 18,
+                            spread: 0,
+                            color: Color32::from_black_alpha(120),
+                        }
+                        .as_shape(r, theme::radius()),
+                    );
+                    painter.rect_filled(r, theme::radius(), theme::card());
+                    painter.rect_stroke(
+                        r,
+                        theme::radius(),
+                        egui::Stroke::new(1.0, theme::accent()),
+                        egui::StrokeKind::Inside,
+                    );
+                    chrome::grip_dots(&painter, egui::pos2(r.left() + 12.0, r.center().y), theme::text());
+                    painter.text(
+                        egui::pos2(r.left() + 28.0, r.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        name,
+                        egui::FontId::proportional(15.0),
+                        theme::text(),
+                    );
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                }
+                if let (Some(id), Some(t)) = (dragging, target) {
+                    if !down {
+                        self.drag_pane = None;
+                        if let Some((sp, pn)) = id.split_once('/') {
+                            self.move_pane_to(sp, pn, t);
+                        }
+                    }
+                } else if self.drag_pane.is_some() && !down {
+                    self.drag_pane = None;
                 }
                 if space.panes.is_empty() {
                     ui.label(
@@ -1824,8 +1976,6 @@ impl App {
                     x.startup.autostart = on;
                 }
             }),
-            Some(CardAct::Up) => self.move_pane(&space.id, &pane.id, -1),
-            Some(CardAct::Down) => self.move_pane(&space.id, &pane.id, 1),
             Some(CardAct::Duplicate) => self.duplicate_pane(&space.id, &pane.id),
             Some(CardAct::Open) => {
                 self.tabs.insert(space.id.clone(), Some(target.clone()));
@@ -2368,8 +2518,6 @@ enum CardAct {
     Start,
     Stop,
     Autostart(bool),
-    Up,
-    Down,
     Duplicate,
     Edit,
     Open,
@@ -2393,12 +2541,6 @@ fn card_controls(
             *act = Some(CardAct::Autostart(auto));
         }
         ui.separator();
-        if ui.button("Move up").clicked() {
-            *act = Some(CardAct::Up);
-        }
-        if ui.button("Move down").clicked() {
-            *act = Some(CardAct::Down);
-        }
         if ui.button("Duplicate").clicked() {
             *act = Some(CardAct::Duplicate);
         }
@@ -2452,4 +2594,79 @@ fn sidebar_toggle(ui: &mut egui::Ui, collapsed: bool) -> egui::Response {
     } else {
         "Collapse sidebar (Ctrl+B)"
     })
+}
+
+/// One space row of the sidebar painted at `r` (also used for the row being dragged).
+/// Returns where the edit gear goes.
+#[allow(clippy::too_many_arguments)]
+fn paint_space_row(
+    ui: &egui::Ui,
+    p: &egui::Painter,
+    r: egui::Rect,
+    s: &Space,
+    selected: bool,
+    hot: bool,
+    live: usize,
+    grip: bool,
+) -> egui::Rect {
+    if selected || hot {
+        p.rect_filled(
+            r,
+            theme::radius(),
+            if selected {
+                theme::selected()
+            } else {
+                theme::hover()
+            },
+        );
+    }
+    // six-dot grip on the left while it can be dragged
+    if grip {
+        chrome::grip_dots(p, r.left_center() + Vec2::new(6.5, 0.0), theme::muted());
+    }
+    let color = theme::hex(s.color.as_deref()).unwrap_or(theme::accent());
+    p.rect_filled(
+        egui::Rect::from_center_size(r.left_center() + Vec2::new(20.0, 0.0), Vec2::splat(10.0)),
+        3.0,
+        color,
+    );
+    let badge = if live > 0 {
+        format!("{live}")
+    } else {
+        String::new()
+    };
+    let badge_g = p.layout_no_wrap(badge, egui::FontId::proportional(12.0), theme::running());
+    let badge_w = badge_g.size().x;
+    let gear_w = if selected || hot { 28.0 } else { 0.0 };
+    let max_w = (r.width() - 36.0 - badge_w - gear_w - 20.0).max(20.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        s.display_name().to_string(),
+        egui::FontId::proportional(14.0),
+        if selected {
+            theme::text()
+        } else {
+            theme::text_dim()
+        },
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: max_w,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let name_g = ui.ctx().fonts_mut(|f| f.layout_job(job));
+    p.galley(
+        r.left_center() + Vec2::new(36.0, -name_g.size().y / 2.0),
+        name_g,
+        theme::text(),
+    );
+    p.galley(
+        r.right_center() - Vec2::new(10.0 + badge_w, badge_g.size().y / 2.0),
+        badge_g,
+        theme::running(),
+    );
+    egui::Rect::from_center_size(
+        r.right_center() - Vec2::new(14.0 + badge_w + if badge_w > 0.0 { 12.0 } else { 0.0 }, 0.0),
+        Vec2::splat(24.0),
+    )
 }

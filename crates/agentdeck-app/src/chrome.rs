@@ -352,3 +352,50 @@ pub fn tab(
     }
     (resp.clicked() && !close, close, resp)
 }
+
+/// Rounded rectangle outlined with small dots (an empty drop spot).
+pub fn dotted_rect(p: &egui::Painter, r: Rect, radius: f32, col: Color32) {
+    let rr = radius.min(r.height() / 2.0);
+    let mut pts: Vec<Pos2> = Vec::new();
+    // walk the rounded outline and drop a dot every few pixels
+    let corners = [
+        (
+            r.right_top() + Vec2::new(-rr, rr),
+            -std::f32::consts::FRAC_PI_2,
+        ),
+        (r.right_bottom() + Vec2::new(-rr, -rr), 0.0),
+        (
+            r.left_bottom() + Vec2::new(rr, -rr),
+            std::f32::consts::FRAC_PI_2,
+        ),
+        (r.left_top() + Vec2::new(rr, rr), std::f32::consts::PI),
+    ];
+    for (c, a0) in corners {
+        for i in 0..=8 {
+            let a = a0 + std::f32::consts::FRAC_PI_2 * i as f32 / 8.0;
+            pts.push(c + Vec2::new(a.cos(), a.sin()) * rr);
+        }
+    }
+    pts.push(pts[0]);
+    let mut carry = 0.0;
+    let gap = 6.0;
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let len = (b - a).length();
+        let mut t = carry;
+        while t < len {
+            p.circle_filled(a + (b - a) * (t / len), 1.1, col.gamma_multiply(0.8));
+            t += gap;
+        }
+        carry = t - len;
+    }
+}
+
+/// Six-dot drag grip centered at `c`.
+pub fn grip_dots(p: &egui::Painter, c: Pos2, col: Color32) {
+    for dx in [-2.0, 2.0] {
+        for dy in [-4.0, 0.0, 4.0] {
+            p.circle_filled(c + Vec2::new(dx, dy), 1.2, col);
+        }
+    }
+}
