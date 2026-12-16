@@ -171,9 +171,6 @@ impl ThemeDraft {
                 .spacing([10.0, 6.0])
                 .show(ui, |ui| {
                     font_row(ui, "Interface", "ui-font", &mut d.font.ui);
-                    ui.label("Headings");
-                    ui.add(egui::Slider::new(&mut d.font.heading_scale, 1.0..=3.0).suffix("×"));
-                    ui.end_row();
                 });
         });
         section(ui, "Console", true, |ui| {
