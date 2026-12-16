@@ -1,5 +1,7 @@
 //! Renders assets/agentdeck.svg into the PNGs and the Windows .ico used by the app.
 //! Run from the repo root after changing the SVG: `cargo run -p agentdeck-icongen`.
+//! `cargo run -p agentdeck-icongen -- <file.svg> <out.png> <size>` renders one PNG, `size` pixels wide
+//! (used for the Store logo, assets/store-logo.svg).
 
 use resvg::{tiny_skia, usvg};
 use std::path::Path;
@@ -7,6 +9,30 @@ use std::path::Path;
 const SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [svg, out, size] = args.as_slice() {
+        let size: u32 = size.parse()?;
+        // system fonts, so artwork with text (the Store poster) renders
+        let fonts = usvg::FontdbResolver::system();
+        let resolvers = usvg::Resolvers {
+            font: &fonts,
+            ..usvg::Resolvers::default()
+        };
+        let tree =
+            usvg::Tree::from_data(&std::fs::read(svg)?, &usvg::Options::default(), &resolvers)?;
+        // `size` is the width; the height follows the artwork's aspect ratio
+        let view = tree.size();
+        let scale = size as f32 / view.width();
+        let height = (view.height() * scale).round() as u32;
+        let mut pixmap = tiny_skia::Pixmap::new(size, height).ok_or("bad size")?;
+        resvg::render(
+            &tree,
+            tiny_skia::Transform::from_scale(scale, scale),
+            &mut pixmap.as_mut(),
+        );
+        std::fs::write(out, pixmap.encode_png()?)?;
+        return Ok(());
+    }
     let assets = Path::new("assets");
     let svg = std::fs::read(assets.join("agentdeck.svg"))?;
     let tree = usvg::Tree::from_data(&svg, &usvg::Options::default(), &usvg::Resolvers::default())?;
