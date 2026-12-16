@@ -116,6 +116,8 @@ pub struct App {
     start_arg: Option<(String, bool)>,
     /// Sidebar collapsed to a slim strip (remembered in state/ui.json).
     sidebar_slim: bool,
+    /// The update card was closed for this update state (see `update_key`).
+    update_dismissed: Option<String>,
     updater: updater::Updater,
     /// Width the sidebar had last frame (the top bar lines up with it).
     sidebar_w: f32,
@@ -166,6 +168,7 @@ impl App {
             last_ready_check: Instant::now(),
             start_arg: None,
             sidebar_slim: false,
+            update_dismissed: None,
             updater: updater::Updater::new(),
             sidebar_w: 260.0,
             close_when_done: HashSet::new(),
@@ -775,6 +778,32 @@ impl App {
 
     /// Collapsed sidebar (like herdr): toggle, "+", then one colored square per space.
     fn sidebar_rail(&mut self, ui: &mut egui::Ui) {
+        // bottom: what runs + the settings menu, like the full sidebar's footer
+        let mut menu = None;
+        egui::Panel::bottom("rail-footer")
+            .show_separator_line(false)
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 6)))
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    let running = self.running_count();
+                    ui.label(
+                        RichText::new(format!("● {running}"))
+                            .small()
+                            .color(if running > 0 {
+                                theme::running()
+                            } else {
+                                theme::muted()
+                            }),
+                    )
+                    .on_hover_text(format!("{running} running"));
+                    ui.add_space(4.0);
+                    menu = self.gear_menu(ui);
+                    // beside the strip, level with its bottom
+                    let r = ui.min_rect();
+                    self.update_popover(ui.ctx(), egui::pos2(r.right() + 10.0, r.bottom()));
+                });
+            });
+        self.handle_menu(ui.ctx(), menu);
         // the expand button lives in the top bar; the strip starts with "+"
         ui.add_space(8.0);
         ui.vertical_centered(|ui| {
@@ -978,16 +1007,7 @@ impl App {
 
     /// Bottom of the sidebar: what runs, version / update, and the settings menu.
     fn sidebar_footer(&mut self, ui: &mut egui::Ui) {
-        let running = self
-            .running
-            .values()
-            .filter(|l| l.state == State::Running)
-            .filter(|l| {
-                l.target
-                    .split_once('/')
-                    .is_some_and(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)).is_some())
-            })
-            .count();
+        let running = self.running_count();
         if let Some((m, err, at)) = self.message.clone() {
             if at.elapsed() < Duration::from_secs(8) {
                 ui.add(
@@ -1001,53 +1021,72 @@ impl App {
                 ui.add_space(4.0);
             }
         }
-        let mut menu: Option<&str> = None;
-        // an update in progress gets its own row, so it never overlaps the running count
-        let quiet = matches!(
-            self.updater.state(),
-            updater::State::Idle | updater::State::UpToDate
-        );
-        if !quiet {
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 28.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| self.update_status(ui),
-            );
-            ui.add_space(4.0);
-        }
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("● {running} running"))
-                    .small()
-                    .color(if running > 0 {
+        let mut menu: Option<&'static str> = None;
+        let row =
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("● {running} running")).small().color(
+                    if running > 0 {
                         theme::running()
                     } else {
                         theme::muted()
-                    }),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let gear = chrome::gear_button(ui).on_hover_text("Settings and more");
-                egui::Popup::menu(&gear).show(|ui| {
-                    for (key, label) in [
-                        ("discover", "Discover sessions"),
-                        ("theme", "Theme"),
-                        ("profiles", "Profiles"),
-                        ("settings", "Settings"),
-                        ("folder", "Open config folder"),
-                        ("update", "Check for updates"),
-                        ("doctor", "Diagnostics"),
-                        ("logs", "Open logs"),
-                    ] {
-                        if ui.button(label).clicked() {
-                            menu = Some(key);
-                        }
-                    }
-                });
-                if quiet {
+                    },
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    menu = self.gear_menu(ui);
                     self.update_status(ui);
-                }
+                });
             });
+        self.update_popover(
+            ui.ctx(),
+            row.response.rect.left_top() + Vec2::new(0.0, -6.0),
+        );
+        self.handle_menu(ui.ctx(), menu);
+    }
+
+    /// Number of panes running (only ones still in the config).
+    fn running_count(&self) -> usize {
+        self.running
+            .values()
+            .filter(|l| l.state == State::Running)
+            .filter(|l| {
+                l.target
+                    .split_once('/')
+                    .is_some_and(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)).is_some())
+            })
+            .count()
+    }
+
+    /// The gear button and its menu; a dot on it while an update waits.
+    fn gear_menu(&mut self, ui: &mut egui::Ui) -> Option<&'static str> {
+        let mut menu = None;
+        let gear = chrome::gear_button(ui).on_hover_text("Settings and more");
+        if self.update_pending() {
+            ui.painter().circle_filled(
+                gear.rect.right_top() + Vec2::new(-5.0, 5.0),
+                3.5,
+                theme::accent(),
+            );
+        }
+        egui::Popup::menu(&gear).show(|ui| {
+            for (key, label) in [
+                ("discover", "Discover sessions"),
+                ("theme", "Theme"),
+                ("profiles", "Profiles"),
+                ("settings", "Settings"),
+                ("folder", "Open config folder"),
+                ("update", "Check for updates"),
+                ("doctor", "Diagnostics"),
+                ("logs", "Open logs"),
+            ] {
+                if ui.button(label).clicked() {
+                    menu = Some(key);
+                }
+            }
         });
+        menu
+    }
+
+    fn handle_menu(&mut self, ctx: &egui::Context, menu: Option<&'static str>) {
         match menu {
             Some("discover") => self.open_discover(),
             Some("theme") => self.open_theme_editor(),
@@ -1062,8 +1101,8 @@ impl App {
             }
             Some("folder") => self.open_folder(),
             Some("update") => {
-                let ctx = ui.ctx().clone();
-                self.updater.check(&ctx, false);
+                self.update_dismissed = None;
+                self.updater.check(ctx, false);
             }
             Some("doctor") => self.run_doctor(),
             Some("logs") => self.open_logs(),
@@ -1714,56 +1753,165 @@ impl App {
 }
 
 impl App {
-    /// Update state in the status bar (right side).
+    /// A key for the current update state worth telling about (None when there is nothing).
+    fn update_key(&self) -> Option<String> {
+        use updater::State as U;
+        match self.updater.state() {
+            U::Idle | U::UpToDate | U::Checking => None,
+            U::Available(av) => Some(format!("available {}", av.version)),
+            U::Installing(..) => Some("installing".into()),
+            U::Ready(v) => Some(format!("ready {v}")),
+            U::Failed(e) => Some(format!("failed {e}")),
+        }
+    }
+
+    fn update_pending(&self) -> bool {
+        self.update_key().is_some()
+    }
+
+    /// Footer text next to the gear: the version, or "Update" to bring the card back.
     fn update_status(&mut self, ui: &mut egui::Ui) {
         use updater::State as U;
-        let ctx = ui.ctx().clone();
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match self.updater.state() {
-            U::Idle | U::UpToDate => {
-                ui.label(RichText::new(format!("v{}", agentdeck_core::update::CURRENT)).small().color(theme::muted()));
+        if matches!(self.updater.state(), U::Checking) {
+            ui.label(RichText::new("checking…").small().color(theme::muted()));
+            return;
+        }
+        let key = self.update_key();
+        if key.is_some() && self.update_dismissed == key {
+            let r = ui
+                .add(
+                    egui::Label::new(RichText::new("Update").small().color(theme::accent()))
+                        .sense(Sense::click()),
+                )
+                .on_hover_text("Show the update");
+            if r.clicked() {
+                self.update_dismissed = None;
             }
-            U::Checking => {
-                ui.label(RichText::new("checking for updates…").small().color(theme::muted()));
+        } else {
+            ui.label(
+                RichText::new(format!("v{}", agentdeck_core::update::CURRENT))
+                    .small()
+                    .color(theme::muted()),
+            );
+        }
+    }
+
+    /// Floating card over the footer while an update is available / installing / ready.
+    /// A click anywhere else hides it (the footer then shows "Update" to bring it back).
+    fn update_popover(&mut self, ctx: &egui::Context, anchor: egui::Pos2) {
+        use updater::State as U;
+        let Some(key) = self.update_key() else {
+            self.update_dismissed = None;
+            return;
+        };
+        if self.update_dismissed.as_ref() == Some(&key) {
+            return;
+        }
+        let state = self.updater.state();
+        let inside = self.sessions.values().filter(|s| !s.exited()).count();
+        let mut action: Option<&str> = None;
+        let area = egui::Area::new(egui::Id::unique("update-popover"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(anchor)
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(theme::card())
+                    .corner_radius(theme::radius())
+                    .inner_margin(egui::Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width(220.0);
+                        match &state {
+                            U::Available(av) => {
+                                ui.label(RichText::new("Update available").strong());
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Version {} is ready to install. You have {}.",
+                                        av.version,
+                                        agentdeck_core::update::CURRENT
+                                    ))
+                                    .small()
+                                    .color(theme::muted()),
+                                );
+                                ui.add_space(6.0);
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(format!("Install v{}", av.version)).strong(),
+                                        )
+                                        .fill(theme::darken(theme::accent())),
+                                    )
+                                    .on_hover_text(format!("Release notes: {}", av.page))
+                                    .clicked()
+                                {
+                                    action = Some("install");
+                                }
+                            }
+                            U::Installing(done, total) => {
+                                ui.label(RichText::new("Updating").strong());
+                                let pct = if *total > 0 {
+                                    *done as f32 / *total as f32
+                                } else {
+                                    0.0
+                                };
+                                ui.add(egui::ProgressBar::new(pct).show_percentage());
+                            }
+                            U::Ready(v) => {
+                                ui.label(RichText::new(format!("Version {v} installed")).strong());
+                                ui.label(
+                                    RichText::new(if inside > 0 {
+                                        format!(
+                                            "Restart to use it. {inside} terminal(s) in the window will end."
+                                        )
+                                    } else {
+                                        "Restart to use it.".to_string()
+                                    })
+                                    .small()
+                                    .color(theme::muted()),
+                                );
+                                ui.add_space(6.0);
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new("Restart to update").strong())
+                                            .fill(theme::darken(theme::running())),
+                                    )
+                                    .clicked()
+                                {
+                                    action = Some("restart");
+                                }
+                            }
+                            U::Failed(e) => {
+                                ui.label(RichText::new("Update failed").strong().color(theme::failed()));
+                                ui.label(RichText::new(e).small().color(theme::muted()));
+                                ui.add_space(6.0);
+                                if ui.button("Retry").clicked() {
+                                    action = Some("retry");
+                                }
+                            }
+                            _ => {}
+                        }
+                    });
+            });
+        // a press anywhere outside the card hides it
+        let rect = area.response.rect;
+        let outside = area.response.clicked_elsewhere()
+            || ctx.input(|i| {
+                i.pointer.any_pressed()
+                    && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p))
+            });
+        match action {
+            Some("install") => self.updater.install(ctx),
+            Some("restart") => {
+                self.allow_close = true;
+                updater::restart(ctx);
             }
-            U::Available(av) => {
-                if ui
-                    .add(egui::Button::new(RichText::new(format!("Install v{}", av.version)).small().strong()).fill(theme::darken(theme::accent())))
-                    .on_hover_text(format!("You have v{}. Release notes: {}", agentdeck_core::update::CURRENT, av.page))
-                    .clicked()
-                {
-                    self.updater.install(&ctx);
+            Some("retry") => self.updater.check(ctx, false),
+            _ => {
+                if outside {
+                    self.update_dismissed = Some(key);
                 }
-                ui.label(RichText::new("update available").small().color(theme::accent()));
             }
-            U::Installing(done, total) => {
-                let pct = if total > 0 { done as f32 / total as f32 } else { 0.0 };
-                ui.add(egui::ProgressBar::new(pct).desired_width(120.0).show_percentage());
-                ui.label(RichText::new("updating").small().color(theme::muted()));
-            }
-            U::Ready(v) => {
-                let inside = self.sessions.values().filter(|s| !s.exited()).count();
-                let tip = if inside > 0 {
-                    format!("Restarts AgentDeck now. {inside} terminal(s) inside the window will end.")
-                } else {
-                    "Restarts AgentDeck now.".to_string()
-                };
-                if ui
-                    .add(egui::Button::new(RichText::new("Restart to update").small().strong()).fill(theme::darken(theme::running())))
-                    .on_hover_text(tip)
-                    .clicked()
-                {
-                    self.allow_close = true;
-                    updater::restart(&ctx);
-                }
-                ui.label(RichText::new(format!("v{v} installed")).small().color(theme::running()));
-            }
-            U::Failed(e) => {
-                if ui.small_button("retry").clicked() {
-                    self.updater.check(&ctx, false);
-                }
-                ui.label(RichText::new("update failed").small().color(theme::failed())).on_hover_text(e);
-            }
-        });
+        }
     }
 }
 
