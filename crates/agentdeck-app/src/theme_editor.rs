@@ -127,7 +127,7 @@ impl ThemeDraft {
                     }
                 });
         });
-        section(ui, "Terminal colors", false, |ui| {
+        section(ui, "Console colors", false, |ui| {
             ui.label(
                 RichText::new("Used by terminals inside the window (milestone 5).")
                     .small()
@@ -171,11 +171,43 @@ impl ThemeDraft {
                 .spacing([10.0, 6.0])
                 .show(ui, |ui| {
                     font_row(ui, "Interface", "ui-font", &mut d.font.ui);
-                    font_row(ui, "Code", "mono-font", &mut d.font.mono);
                     ui.label("Headings");
                     ui.add(egui::Slider::new(&mut d.font.heading_scale, 1.0..=3.0).suffix("×"));
                     ui.end_row();
                 });
+        });
+        section(ui, "Console", true, |ui| {
+            egui::Grid::new("theme-console")
+                .num_columns(2)
+                .spacing([10.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Font");
+                    font_family(ui, "mono-font", &mut d.font.mono);
+                    ui.end_row();
+                    ui.label("Size");
+                    ui.horizontal(|ui| {
+                        if ui.button("−").on_hover_text("Smaller").clicked() {
+                            d.font.mono.size = (d.font.mono.size - 1.0).max(8.0);
+                        }
+                        ui.add(
+                            egui::DragValue::new(&mut d.font.mono.size)
+                                .range(8.0..=40.0)
+                                .suffix(" pt")
+                                .speed(0.2),
+                        );
+                        if ui.button("+").on_hover_text("Bigger").clicked() {
+                            d.font.mono.size = (d.font.mono.size + 1.0).min(40.0);
+                        }
+                    });
+                    ui.end_row();
+                });
+            ui.label(
+                RichText::new(
+                    "Every console uses this size unless its space sets its own (space editor).",
+                )
+                .small()
+                .color(theme::muted()),
+            );
         });
         section(ui, "Shape", false, |ui| {
             egui::Grid::new("theme-shape")
@@ -348,6 +380,28 @@ fn color_token(ui: &mut egui::Ui, label: &str, v: &mut String, alpha: bool) {
                 .desired_width(78.0)
                 .font(egui::TextStyle::Monospace),
         );
+    });
+}
+
+/// Font name field with a ▾ of common fonts (no size).
+fn font_family(ui: &mut egui::Ui, id: &str, f: &mut th::FontSpec) {
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut f.family)
+                .desired_width(160.0)
+                .hint_text("font name"),
+        )
+        .on_hover_text(
+            "Any font installed on Windows, e.g. \"Cascadia Mono\" or \"JetBrains Mono\".",
+        );
+        egui::ComboBox::from_id_salt(id)
+            .selected_text("")
+            .width(18.0)
+            .show_ui(ui, |ui| {
+                for s in FONT_SUGGESTIONS {
+                    ui.selectable_value(&mut f.family, s.to_string(), *s);
+                }
+            });
     });
 }
 
