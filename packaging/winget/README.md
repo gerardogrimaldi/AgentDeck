@@ -9,4 +9,4 @@ For a new version, copy the latest folder under `manifests/g/GerardoGrimaldi/Age
 and `ReleaseDate`, check it with `winget validate --manifest <folder>`, and open a pull request
 to microsoft/winget-pkgs with that folder.
 
-Once published: `winget install GerardoGrimaldi.AgentDeck` (or `winget install agentdeck`).
+Once published: `winget install GerardoGrimaldi.AgentDeck`.
