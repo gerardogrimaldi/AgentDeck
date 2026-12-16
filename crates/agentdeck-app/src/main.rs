@@ -1424,48 +1424,56 @@ impl App {
                         act = Some("autostart");
                     }
                 });
-                let any_running = space
-                    .panes
-                    .iter()
-                    .any(|p| self.running.contains_key(&format!("{sid}/{}", p.id)));
-                if any_running && ui.button("■").on_hover_text("Stop all its panes").clicked() {
-                    act = Some("stop");
-                }
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("▸ Start").strong())
-                            .fill(theme::darken(theme::accent())),
-                    )
-                    .on_hover_text("Start the whole space")
-                    .clicked()
-                {
-                    act = Some("start");
-                }
-                // terminal font size, visible while a terminal of this space is open
-                let in_terminal = self
+                // a terminal tab is open: the button acts on that pane
+                // (Stop while it runs, Restart once it ended); the tab's × closes it.
+                let open_tab = self
                     .tabs
                     .get(&sid)
                     .cloned()
                     .flatten()
-                    .is_some_and(|t| self.sessions.contains_key(&t));
-                if in_terminal {
-                    ui.add_space(8.0);
-                    let cur = space.font_size.unwrap_or(self.theme.font.mono.size);
-                    if ui
-                        .button("A+")
-                        .on_hover_text("Bigger terminal font (Ctrl =)")
+                    .filter(|t| self.sessions.contains_key(t));
+                if let Some(t) = &open_tab {
+                    let ended = self.sessions.get(t).is_some_and(|s| s.exited());
+                    if ended {
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("↻ Restart").strong())
+                                    .fill(theme::darken(theme::accent())),
+                            )
+                            .on_hover_text("It ended. Run it again")
+                            .clicked()
+                        {
+                            act = Some("pane-restart");
+                        }
+                    } else if ui
+                        .button(RichText::new("■ Stop").strong())
+                        .on_hover_text("Stop this pane")
                         .clicked()
                     {
-                        act = Some("font+");
+                        act = Some("pane-stop");
                     }
-                    ui.label(RichText::new(format!("{cur:.0} pt")).color(theme::muted()))
-                        .on_hover_text("Terminal font size of this space. Ctrl 0 resets it.");
-                    if ui
-                        .button("A−")
-                        .on_hover_text("Smaller terminal font (Ctrl −)")
+                } else {
+                    let any_running = space
+                        .panes
+                        .iter()
+                        .any(|p| self.running.contains_key(&format!("{sid}/{}", p.id)));
+                    if any_running {
+                        if ui
+                            .button(RichText::new("■ Stop").strong())
+                            .on_hover_text("Stop all its panes")
+                            .clicked()
+                        {
+                            act = Some("stop");
+                        }
+                    } else if ui
+                        .add(
+                            egui::Button::new(RichText::new("▸ Start").strong())
+                                .fill(theme::darken(theme::accent())),
+                        )
+                        .on_hover_text("Start the whole space")
                         .clicked()
                     {
-                        act = Some("font-");
+                        act = Some("start");
                     }
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -1488,6 +1496,16 @@ impl App {
             Some("start") => self.start(&sid, false),
             Some("auto") => self.start(&sid, true),
             Some("stop") => self.stop(&sid),
+            Some("pane-stop") | Some("pane-restart") => {
+                if let Some(t) = self.tabs.get(&sid).cloned().flatten() {
+                    if act == Some("pane-stop") {
+                        self.stop(&t);
+                    } else {
+                        self.sessions.remove(&t);
+                        self.start(&t, false);
+                    }
+                }
+            }
             Some("pane") => {
                 self.editor = Some(editor::Editor::Pane(Box::new(editor::PaneDraft::new_pane(
                     &space,
@@ -1532,58 +1550,6 @@ impl App {
             .flatten()
             .filter(|t| self.sessions.contains_key(t));
         if let Some(t) = tab {
-            let exited = self.sessions.get(&t).is_some_and(|s| s.exited());
-            // only when the program ended: offer to run it again or close the tab
-            if exited {
-                let name = t
-                    .split_once('/')
-                    .and_then(|(_, p)| space.pane(p))
-                    .map(|p| p.display_name().to_string())
-                    .unwrap_or_else(|| t.clone());
-                let mut again = false;
-                let mut close = false;
-                egui::Frame::new()
-                    .fill(theme::card())
-                    .stroke(egui::Stroke::new(theme::border_width(), theme::border()))
-                    .corner_radius(theme::radius())
-                    .inner_margin(egui::Margin::symmetric(14, 6))
-                    .show(ui, |ui| {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(ui.available_width(), 34.0),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                let (r, _) =
-                                    ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                                ui.painter()
-                                    .circle_filled(r.center(), 4.0, theme::stopped());
-                                ui.add_space(4.0);
-                                ui.label(RichText::new(format!("{name} has ended")).strong());
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.spacing_mut().item_spacing.x = 10.0;
-                                        close = ui.button("Close tab").clicked();
-                                        again = ui
-                                            .add(
-                                                egui::Button::new(
-                                                    RichText::new("Run again").strong(),
-                                                )
-                                                .fill(theme::darken(theme::accent())),
-                                            )
-                                            .clicked();
-                                    },
-                                );
-                            },
-                        );
-                    });
-                ui.add_space(10.0);
-                if close {
-                    self.close_tab(&t);
-                } else if again {
-                    self.sessions.remove(&t);
-                    self.start(&t, false);
-                }
-            }
             let colors = self.theme.colors.terminal.clone();
             let pane = t.split_once('/').and_then(|(_, p)| space.pane(p)).cloned();
             let size = pane
