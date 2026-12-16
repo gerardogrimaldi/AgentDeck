@@ -1002,6 +1002,19 @@ impl App {
             }
         }
         let mut menu: Option<&str> = None;
+        // an update in progress gets its own row, so it never overlaps the running count
+        let quiet = matches!(
+            self.updater.state(),
+            updater::State::Idle | updater::State::UpToDate
+        );
+        if !quiet {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 28.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| self.update_status(ui),
+            );
+            ui.add_space(4.0);
+        }
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(format!("● {running} running"))
@@ -1030,7 +1043,9 @@ impl App {
                         }
                     }
                 });
-                self.update_status(ui);
+                if quiet {
+                    self.update_status(ui);
+                }
             });
         });
         match menu {
