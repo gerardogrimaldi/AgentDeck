@@ -1371,7 +1371,7 @@ impl App {
                 if ui
                     .add(
                         egui::Button::new(RichText::new("▸ Start").strong())
-                            .fill(theme::darken(color)),
+                            .fill(theme::darken(theme::accent())),
                     )
                     .on_hover_text("Start the whole space")
                     .clicked()

@@ -400,28 +400,28 @@ cursor = "#4CC38A"
     (
         "neon",
         r##"
-# 80s neon / synthwave
+# 80s neon / synthwave: purple night, cyan borders and glow, lots of hot pink
 [colors]
 bg = "#0D0221"
 bg_alt = "#140433"
 surface = "#1C0B47"
 input = "#090118"
-border = "#3D1F7A"
-hover = "#25105A"
-selected = "#3A136B"
-text = "#F8EBFF"
-text_dim = "#D9C3F5"
-text_muted = "#9A82C9"
+border = "#2DE2E688"
+hover = "#2E1160"
+selected = "#FF2E9766"
+text = "#FBF0FF"
+text_dim = "#E6C9F5"
+text_muted = "#B08BD6"
 accent = "#FF2E97"
-selection = "#FF2E9766"
-button = "#22104F"
-button_hover = "#33176E"
+selection = "#FF2E9777"
+button = "#4A1462"
+button_hover = "#6B1A7E"
 running = "#2DE2E6"
 waiting = "#F9C80E"
 stopped = "#5B4A8C"
 failed = "#FF3864"
 [colors.terminal]
-foreground = "#F8EBFF"
+foreground = "#FBF0FF"
 background = "#0D0221"
 cursor = "#FF2E97"
 black = "#1C0B47"
@@ -448,7 +448,7 @@ border_width = 1.5
 [shape.shadow]
 blur = 32.0
 offset = [0.0, 0.0]
-color = "#FF2E9755"
+color = "#2DE2E64D"
 "##,
     ),
     (
