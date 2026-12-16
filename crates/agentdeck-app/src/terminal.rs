@@ -210,9 +210,10 @@ impl Session {
         ui: &mut egui::Ui,
         colors: &TerminalColors,
         font_size: f32,
+        family: egui::FontFamily,
         accent: Color32,
     ) {
-        let font = FontId::monospace(font_size);
+        let font = FontId::new(font_size, family);
         let cell = {
             let g = ui
                 .painter()

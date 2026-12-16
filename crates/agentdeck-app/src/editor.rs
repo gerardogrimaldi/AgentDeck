@@ -553,6 +553,7 @@ pub struct PaneDraft {
     color: Color32,
     open_in: Option<OpenIn>,
     font_size: Option<f32>,
+    font: Option<String>,
     env: Vec<(String, String)>,
     secrets: Vec<(String, String)>,
     startup: PaneStartup,
@@ -588,6 +589,7 @@ impl PaneDraft {
             color: theme::hex(space.color.as_deref()).unwrap_or(theme::accent()),
             open_in: None,
             font_size: None,
+            font: None,
             env: vec![],
             secrets: vec![],
             startup: PaneStartup::default(),
@@ -636,6 +638,7 @@ impl PaneDraft {
         }
         d.open_in = p.open_in;
         d.font_size = p.font_size;
+        d.font = p.font.clone();
         d.env = p.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         d.secrets = p
             .env_from
@@ -714,6 +717,7 @@ impl PaneDraft {
         p.color = self.own_color.then(|| hex_of(self.color));
         p.open_in = self.open_in;
         p.font_size = self.font_size;
+        p.font = self.font.clone().filter(|f| !f.trim().is_empty());
         p.env = self
             .env
             .iter()
@@ -967,6 +971,39 @@ impl PaneDraft {
                                         ui.selectable_value(&mut self.profile, name.clone(), name);
                                     }
                                 });
+                        },
+                    );
+                    row(
+                        ui,
+                        "Console font",
+                        "Font of this pane's console. Off = the font in Theme > Console.",
+                        |ui| {
+                            ui.horizontal(|ui| {
+                                let mut own = self.font.is_some();
+                                if ui.checkbox(&mut own, "own font").changed() {
+                                    self.font = own.then(|| "Cascadia Mono".to_string());
+                                }
+                                match &mut self.font {
+                                    Some(f) => {
+                                        ui.add(
+                                            egui::TextEdit::singleline(f)
+                                                .desired_width(150.0)
+                                                .hint_text("font name"),
+                                        );
+                                        egui::ComboBox::from_id_salt("pane-font")
+                                            .selected_text("")
+                                            .width(18.0)
+                                            .show_ui(ui, |ui| {
+                                                for s in crate::theme_editor::MONO_FONTS {
+                                                    ui.selectable_value(f, s.to_string(), *s);
+                                                }
+                                            });
+                                    }
+                                    None => {
+                                        ui.label(RichText::new("theme font").color(theme::muted()));
+                                    }
+                                }
+                            });
                         },
                     );
                     row(

@@ -109,6 +109,7 @@ startup = { autostart = true, on_open = "autostart-panes", order = 10 }
 | `profile` | string | — | merges a named env set |
 | `color`, `icon` | string | space's | tab color / icon |
 | `font_size` | number | space's, then theme's | terminal font size in points (spaces have it too) |
+| `font` | string | theme's console font | console font of this pane (an installed font name) |
 | `open_in` | enum | settings | `embedded`: a terminal tab inside the AgentDeck window — it ends when the window closes. `windows-terminal`: a colored Windows Terminal tab that keeps running on its own |
 | `startup` | table | all off | autostart, delay, `depends_on`, `ready` check, restart policy and backoff, stop behavior, pre-start command, notifications — see [STARTUP.md](STARTUP.md) |
 

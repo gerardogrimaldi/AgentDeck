@@ -1557,7 +1557,12 @@ impl App {
                 .and_then(|p| theme::hex(p.color.as_deref()))
                 .unwrap_or(color);
             if let Some(sess) = self.sessions.get_mut(&t) {
-                sess.ui(ui, &colors, size, pane_color);
+                let family = pane
+                    .as_ref()
+                    .and_then(|p| p.font.as_deref())
+                    .and_then(theme::pane_font_family)
+                    .unwrap_or(egui::FontFamily::Monospace);
+                sess.ui(ui, &colors, size, family, pane_color);
             }
             return;
         }
@@ -1919,6 +1924,18 @@ impl eframe::App for App {
         }
         chrome::resize_edges(ui.ctx());
         self.watch_file();
+        // fonts picked by single panes (registered once; cheap when nothing changed)
+        let pane_fonts: Vec<String> = self
+            .cfg
+            .spaces
+            .iter()
+            .flat_map(|s| s.panes.iter().filter_map(|p| p.font.clone()))
+            .collect();
+        let shown = match &self.editor {
+            Some(editor::Editor::Theme(d)) => d.draft.clone(),
+            _ => self.theme.clone(),
+        };
+        theme::set_pane_fonts(ui.ctx(), &shown, pane_fonts);
         if self.pending_autostart.is_some_and(|t| Instant::now() >= t) {
             self.pending_autostart = None;
             self.run_autostart();

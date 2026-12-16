@@ -14,6 +14,17 @@ pub struct ThemeDraft {
     problems: Vec<String>,
 }
 
+/// Monospaced fonts offered for consoles.
+pub const MONO_FONTS: &[&str] = &[
+    "Cascadia Mono",
+    "Cascadia Code",
+    "Consolas",
+    "Lucida Console",
+    "Courier New",
+    "JetBrains Mono",
+    "Fira Code",
+];
+
 const FONT_SUGGESTIONS: &[&str] = &[
     "Segoe UI Variable",
     "default",

@@ -33,6 +33,39 @@ pub struct Pal {
 
 static PAL: RwLock<Option<Pal>> = RwLock::new(None);
 static FONTS_KEY: RwLock<String> = RwLock::new(String::new());
+/// Console fonts chosen by single panes (registered as extra font families).
+static PANE_FONTS: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+/// Pane fonts that were found and loaded (lowercase names).
+static PANE_LOADED: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+fn pane_family_name(name: &str) -> FontFamily {
+    FontFamily::Name(format!("pane:{}", name.trim().to_lowercase()).into())
+}
+
+/// Font family for a pane's own console font, if it was found and loaded.
+pub fn pane_font_family(name: &str) -> Option<FontFamily> {
+    let n = name.trim().to_lowercase();
+    PANE_LOADED
+        .read()
+        .ok()
+        .filter(|v| v.contains(&n))
+        .map(|_| pane_family_name(&n))
+}
+
+/// Tell the theme which per-pane console fonts exist; fonts reload only if the list changed.
+pub fn set_pane_fonts(ctx: &egui::Context, t: &Theme, mut fonts: Vec<String>) {
+    fonts.retain(|f| !f.trim().is_empty());
+    fonts.sort();
+    fonts.dedup();
+    let same = PANE_FONTS.read().map(|v| *v == fonts).unwrap_or(false);
+    if !same {
+        if let Ok(mut w) = PANE_FONTS.write() {
+            *w = fonts;
+        }
+        apply(ctx, t);
+    }
+}
 
 fn pal() -> Pal {
     PAL.read()
@@ -267,9 +300,10 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
 
     // fonts (only when they change: rebuilding the atlas is expensive)
+    let pane_fonts = PANE_FONTS.read().map(|v| v.clone()).unwrap_or_default();
     let key = format!(
-        "{:?}|{:?}|{:?}|{:?}",
-        t.font.ui.family, t.font.ui.file, t.font.mono.family, t.font.mono.file
+        "{:?}|{:?}|{:?}|{:?}|{:?}",
+        t.font.ui.family, t.font.ui.file, t.font.mono.family, t.font.mono.file, pane_fonts
     );
     let changed = FONTS_KEY.read().map(|k| *k != key).unwrap_or(true);
     if changed {
@@ -300,7 +334,38 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
                 ));
             }
         }
+        // fonts picked by single panes: their own family, falling back to the console fonts
+        let mono_fallback = defs
+            .families
+            .get(&FontFamily::Monospace)
+            .cloned()
+            .unwrap_or_default();
+        let mut loaded = Vec::new();
+        for f in &pane_fonts {
+            let Some(path) = agentdeck_core::theme::find_font(f) else {
+                notes.push(format!(
+                    "font '{f}' not found; that pane uses the console font"
+                ));
+                continue;
+            };
+            let family = pane_family_name(f);
+            match std::fs::read(&path) {
+                Ok(bytes) => {
+                    let name = format!("pane-{}", f.to_lowercase());
+                    defs.font_data
+                        .insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
+                    let mut list = vec![name];
+                    list.extend(mono_fallback.iter().cloned());
+                    defs.families.insert(family, list);
+                    loaded.push(f.trim().to_lowercase());
+                }
+                Err(e) => notes.push(format!("font {}: {e}", path.display())),
+            }
+        }
         ctx.set_fonts(defs);
+        if let Ok(mut w) = PANE_LOADED.write() {
+            *w = loaded;
+        }
         if let Ok(mut w) = FONTS_KEY.write() {
             *w = key;
         }

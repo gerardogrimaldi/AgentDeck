@@ -284,6 +284,9 @@ pub struct Pane {
     /// Font size of this pane's terminal (points). Empty = the space's, then the theme's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_size: Option<f32>,
+    /// Font of this pane's terminal (an installed font name). Empty = the theme's console font.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub startup: PaneStartup,
 }
