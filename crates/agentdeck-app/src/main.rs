@@ -1508,22 +1508,49 @@ impl App {
             let exited = self.sessions.get(&t).is_some_and(|s| s.exited());
             // only when the program ended: offer to run it again or close the tab
             if exited {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{t} ended"))
-                            .small()
-                            .color(theme::muted()),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Close").clicked() {
-                            self.close_tab(&t);
-                        }
-                        if ui.small_button("Run again").clicked() {
-                            self.sessions.remove(&t);
-                            self.start(&t, false);
-                        }
+                let name = t
+                    .split_once('/')
+                    .and_then(|(_, p)| space.pane(p))
+                    .map(|p| p.display_name().to_string())
+                    .unwrap_or_else(|| t.clone());
+                let mut again = false;
+                let mut close = false;
+                egui::Frame::new()
+                    .fill(theme::card())
+                    .stroke(egui::Stroke::new(theme::border_width(), theme::border()))
+                    .corner_radius(theme::radius())
+                    .inner_margin(egui::Margin::symmetric(14, 6))
+                    .show(ui, |ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), 34.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                let (r, _) =
+                                    ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                                ui.painter()
+                                    .circle_filled(r.center(), 4.0, theme::stopped());
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(format!("{name} has ended")).strong());
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 10.0;
+                                        close =
+                                            chrome::icon_button(ui, false, "Close tab").clicked();
+                                        again =
+                                            chrome::icon_button(ui, true, "Run again").clicked();
+                                    },
+                                );
+                            },
+                        );
                     });
-                });
+                ui.add_space(10.0);
+                if close {
+                    self.close_tab(&t);
+                } else if again {
+                    self.sessions.remove(&t);
+                    self.start(&t, false);
+                }
             }
             let colors = self.theme.colors.terminal.clone();
             let pane = t.split_once('/').and_then(|(_, p)| space.pane(p)).cloned();
