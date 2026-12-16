@@ -1,111 +1,169 @@
 # AgentDeck
 
-**One window for your terminals, coding agents and dev servers.**
-Group them into spaces, configure everything visually, theme every pixel, and let an AI
-configure it for you.
+AgentDeck is a Windows desktop application for organizing terminals, coding agents and
+development servers into project workspaces. It replaces collections of ad-hoc launcher scripts
+with a single, visually configurable window, a scriptable command-line interface and an MCP
+server that allows AI agents to manage the configuration.
 
-> **Status: milestone 7 — discovery of your sessions, MCP server for AI agents, terminals inside the window, visual editors, themes + CLI.** Spaces and panes live in
-> `Documents\AgentDeck\agentdeck.toml`. The **AgentDeck window** lists your spaces, shows which
-> panes are running (live), starts/stops them, **creates and edits spaces, panes and profiles in
-> forms** (command or agent, folder picker, env, secrets, colors, every startup option, reorder,
-> duplicate, delete), toggles autostart, has a Ctrl+K command palette,
-> reloads by itself when the file changes, and handles app startup (autostart spaces, restore last
-> session, launch with Windows, what to do on close). Panes open as colored Windows Terminal tabs,
-> each run by a small supervisor (env, delay, dependencies, pre-start, restart with backoff).
-> **Themes**: 5 built-in (midnight, daylight, ember, forest, high-contrast), your own as files that
-> can `extends` another, a live theme editor (every color, font, corner, border, spacing, density,
-> zoom, opacity) and `agentdeck theme …` in the CLI. **Terminals inside the window**: each pane
-> opens as a tab of its space (ConPTY + alacritty_terminal, drawn with the theme), with keyboard,
-> paste, selection/copy, scrollback, gentle stop (Ctrl+C, then force), and "ready when output
-> matches". Panes can still open in Windows Terminal instead (`open_in`). **AI**: `agentdeck mcp` is an
-> MCP server (`claude mcp add agentdeck -- agentdeck mcp`) with tools to read and change spaces,
-> panes, startup, profiles and themes, start/stop, read a pane's output and open an editor for you.
-> **Discover** finds your Claude Code sessions (every `~/.claude*` account), Codex sessions and
-> Ollama models and adds them as panes in one click (`agentdeck discover`, MCP `discover_sessions`).
-> Next: polish — tray icon, global hotkey, installer (milestone 8). See the [plan](docs/PLAN.md).
+[Download](https://github.com/gerardogrimaldi/AgentDeck/releases/latest) ·
+[Documentation](#documentation) ·
+[Building from source](docs/BUILDING.md)
 
-## Download
+## Overview
 
-Windows x64: download **`AgentDeck-vX.Y.Z-Setup.exe`** from
-[Releases](https://github.com/gerardogrimaldi/AgentDeck/releases/latest) and run it — per-user, no
-admin rights; it adds shortcuts, the `agentdeck` command, and an entry in *Installed apps* to
-uninstall. (A portable zip is there too.) The files aren't code-signed yet, so SmartScreen may ask
-you to confirm (*More info → Run anyway*); each one has its SHA-256 next to it.
+Work is organized into **spaces**, one per project. Each space holds **panes**: shells, coding
+agents such as Claude Code or Codex, and long-running processes such as development servers.
+Panes run in embedded terminals inside the AgentDeck window and are supervised, so they can be
+started in order, wait for dependencies, restart on failure and stop cleanly.
 
-**Updates**: the window looks for a new release when it opens (once a day) and offers
-*Install* → *Restart to update* in the status bar; or run `agentdeck update`. Downloads come only
-from this repo's Releases and are checked against the published SHA-256 before installing.
-Settings → Updates turns the check off or makes it install automatically.
+The configuration is a plain TOML file stored in `Documents\AgentDeck`, so it survives
+reinstallation and can be versioned, edited by hand, edited from the application, or edited by
+an AI agent.
 
-## Quick start
+## Features
+
+**Workspaces and processes**
+- Spaces grouping shells, agents and servers, each with its own folder, color and environment.
+- Embedded terminals (ConPTY with `alacritty_terminal`) with scrollback, mouse selection,
+  clipboard integration and mouse reporting for full-screen programs. Panes can alternatively
+  open in Windows Terminal.
+- Process supervision: start order, dependencies, readiness checks (port, output pattern or
+  delay), pre-start commands, and automatic restart with backoff.
+- Live status for every pane: running, ready, idle, exited or failed.
+
+**Configuration**
+- Visual editors for spaces, panes and Claude Code profiles, including environment variables,
+  secrets, colors and all startup options.
+- Import of existing `.bat` launchers.
+- Discovery of local Claude Code and Codex sessions and Ollama models, which can be added as
+  panes in one step.
+- Startup control: autostart individual spaces and panes, restore the previous session, and
+  launch with Windows.
+
+**Appearance**
+- Fully themeable: every color, font, corner radius, border, spacing and density value is a
+  token. Themes are files that reload automatically and can extend one another.
+- Built-in themes: midnight (default), daylight, ember, forest, neon and high-contrast.
+- Live theme editor, and terminal font size configurable per space or per pane.
+
+**Automation**
+- A command-line interface covering every operation, with `--json` output on every command.
+- An MCP server (`agentdeck mcp`) exposing tools to read and modify spaces, panes, profiles,
+  startup settings and themes, to start and stop panes, and to read pane output.
+- A documented configuration schema.
+
+**Operations**
+- Per-user installer without administrator rights, with a standard uninstall entry.
+- Automatic updates from GitHub Releases, verified against published SHA-256 checksums.
+- Single-instance window, rotating log file and a built-in diagnostics report.
+
+## Installation
+
+Requirements: Windows 10 or 11, x64.
+
+1. Download `AgentDeck-vX.Y.Z-Setup.exe` from the
+   [latest release](https://github.com/gerardogrimaldi/AgentDeck/releases/latest).
+2. Run the installer. It installs per user, adds Start menu and desktop shortcuts, adds the
+   `agentdeck` command to `PATH` and registers an entry under *Installed apps*.
+
+A portable zip archive is also published with each release. Every release file is accompanied by
+its SHA-256 checksum. Until code signing is in place (see [Code signing policy](#code-signing-policy)),
+Windows SmartScreen may ask for confirmation on first run.
+
+The installer also supports unattended installation:
 
 ```
-agentdeck init                                   # creates Documents\AgentDeck
-agentdeck import C:\path\to\old-launcher.bat     # preview; add --write to keep it
+AgentDeck-vX.Y.Z-Setup.exe --silent [--dir <path>] [--no-desktop] [--no-start-menu] [--no-path] [--at-login]
+```
+
+### Updates
+
+AgentDeck checks for a new release once a day when the window opens and offers to install it
+from the status bar. Updates can also be applied with `agentdeck update`. Downloads are taken
+only from this repository's releases and are verified before installation. Both the check and
+automatic installation can be configured under Settings > Updates.
+
+## Getting started
+
+Open AgentDeck and create a space from the sidebar, or use the command line:
+
+```
+agentdeck init
 agentdeck space add web --name "Web" --folder ~\code\web --color "#1565C0"
 agentdeck pane add web db  --command "docker compose up db" --ready-port 5432
 agentdeck pane add web api --command "npm run dev" --depends-on db --autostart --restart on-failure
-agentdeck pane add web ai  --agent claude --resume my-session
-agentdeck set web/api startup.max_restarts=10 color=#ff8800
-agentdeck start web                              # one WT window, one colored tab per pane
-agentdeck status                                 # what is running
-agentdeck stop web                               # stop it (supervisor first, then its programs)
-agentdeck-app                                    # the window
+agentdeck pane add web ai  --agent claude
+agentdeck start web
+agentdeck status
+agentdeck stop web
 ```
 
-Every command takes `--json`. Building: [docs/BUILDING.md](docs/BUILDING.md).
+Existing launcher scripts can be imported:
 
-## Why
+```
+agentdeck import C:\path\to\launcher.bat           # preview
+agentdeck import C:\path\to\launcher.bat --write   # save to the configuration
+```
 
-If your desktop is full of `.bat` files that each `cd` somewhere, set a few env vars and
-resume a Claude Code / Codex session or start a server, AgentDeck replaces them with:
+When the AgentDeck window is running, `start` and `stop` are routed through it so the panes open
+as tabs in the window.
 
-- **Spaces** — one per project, holding its consoles, agents and servers.
-- **Visual configuration** — add and edit spaces and panes with forms, pickers and drag & drop.
-- **Config in your Documents** — `Documents\AgentDeck\`, plain TOML, never lost on reinstall.
-- **AI-configurable** — documented schema, a JSON CLI and an MCP server, so an agent can
-  set it up ("add a space for project X with a vite server and a Claude agent").
-- **Ultra-themeable** — every color, font, radius and spacing is a token; themes are files
-  that hot-reload and can be edited live in the app.
-- **Search everything** — Ctrl+K over spaces, panes, sessions and actions.
-- **Discovery** — finds Claude Code / Codex sessions and Ollama models already on your PC.
-- **Live status** — running, ready, idle, exited, failed.
-- **Mega-configurable startup** — autostart spaces, agents and servers on app start (or not),
-  launch with Windows, start order, dependencies, readiness checks, auto-restart with backoff.
+## AI integration
 
-## Docs
+AgentDeck can be configured by any MCP-capable agent. For Claude Code:
 
-- [Plan & architecture](docs/PLAN.md)
-- [Configuration format](docs/CONFIG.md)
-- [AI interface (CLI + MCP)](docs/AI-INTERFACE.md)
-- [Theming](docs/THEMING.md)
-- [Startup & supervision](docs/STARTUP.md)
-- [Building](docs/BUILDING.md)
+```
+claude mcp add agentdeck -- agentdeck mcp
+```
 
-## Platform
+The agent can then perform requests such as "add a space for this project with a Vite server and
+a Claude agent". Agents that do not support MCP can use the CLI with `--json`. See
+[AI interface](docs/AI-INTERFACE.md).
 
-Windows first (Windows Terminal, ConPTY). Written in Rust; Linux/macOS later.
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [Configuration](docs/CONFIG.md) | File format, spaces, panes, profiles and settings |
+| [Startup and supervision](docs/STARTUP.md) | Autostart, ordering, readiness and restart policies |
+| [Theming](docs/THEMING.md) | Theme tokens, built-in themes and custom themes |
+| [AI interface](docs/AI-INTERFACE.md) | CLI reference and MCP tools |
+| [Architecture](docs/PLAN.md) | Design and project structure |
+| [Building](docs/BUILDING.md) | Toolchain, builds, installer and release process |
+
+Release notes for each version are in [docs/releases](docs/releases).
+
+## Troubleshooting
+
+Settings > Diagnostics (or `agentdeck doctor`) checks that the installation is complete, that the
+programs required by your panes are available on `PATH`, that pane folders and profiles exist, and
+reports recent errors. The log file is located at `Documents\AgentDeck\logs\agentdeck.log`.
+
+## Platform support
+
+AgentDeck currently targets Windows. It is written in Rust; support for Linux and macOS is
+planned.
 
 ## Code signing policy
 
 Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/) *(once our application is approved; until then the
-release files are unsigned and each one has its SHA-256 published next to it)*.
+[SignPath Foundation](https://signpath.org/). Signing is pending approval of the application;
+until then, release files are unsigned and each is published with its SHA-256 checksum.
 
-- **Committers and reviewers:** [members of this repository](https://github.com/gerardogrimaldi/AgentDeck/graphs/contributors);
-  changes from outside contributors are reviewed by a maintainer before merging.
-- **Approvers:** [@gerardogrimaldi](https://github.com/gerardogrimaldi) approves every signing request.
+- Committers and reviewers: [members of this repository](https://github.com/gerardogrimaldi/AgentDeck/graphs/contributors).
+  Contributions from outside contributors are reviewed by a maintainer before merging.
+- Approvers: [gerardogrimaldi](https://github.com/gerardogrimaldi) approves every signing request.
 - Releases are built from this repository by GitHub Actions on GitHub-hosted runners
-  ([`release.yml`](.github/workflows/release.yml)); only those builds are signed.
+  ([release.yml](.github/workflows/release.yml)). Only those builds are signed.
 
-### Privacy
+## Privacy
 
-AgentDeck does not collect or send any personal data. The only network requests it makes on its
-own are to **api.github.com / github.com, to check for and download new versions of AgentDeck**
-(Settings → Updates turns that off). Everything else — your spaces, settings and themes — stays in
-`Documents\AgentDeck` on your PC. The programs you run inside AgentDeck (Claude Code, Codex, your
-servers…) connect wherever they normally do; AgentDeck doesn't see or relay their traffic.
+AgentDeck does not collect or transmit personal data. The only network requests it makes on its
+own are to api.github.com and github.com, to check for and download new versions of AgentDeck;
+this can be disabled under Settings > Updates. Spaces, settings and themes are stored locally in
+`Documents\AgentDeck`. Programs run inside AgentDeck connect to their own services as usual;
+AgentDeck does not inspect or relay their traffic.
 
 ## License
 
-MIT
+Released under the [MIT License](LICENSE).

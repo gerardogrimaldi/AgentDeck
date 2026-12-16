@@ -76,6 +76,8 @@ pub struct Session {
     selecting: bool,
     /// Button held down while the program has the mouse (for drag reports).
     mouse_down: Option<u8>,
+    /// When text was last copied (for the "Copied" badge).
+    copied_at: Option<std::time::Instant>,
     last_cell: Option<(usize, usize)>,
 }
 
@@ -149,6 +151,7 @@ impl Session {
             scroll_acc: 0.0,
             selecting: false,
             mouse_down: None,
+            copied_at: None,
             last_cell: None,
         })
     }
@@ -340,8 +343,23 @@ impl Session {
                     term.selection = None;
                 }
             } else {
-                // selection with the mouse
-                if resp.drag_started() {
+                // selection with the mouse: drag = characters, double click = word,
+                // triple click = line; the text is copied as soon as you let go
+                let mut copy_now = false;
+                if resp.triple_clicked() || resp.double_clicked() {
+                    if let Some(pos) = resp.interact_pointer_pos() {
+                        let (p, side) = point_at(pos, display_offset);
+                        let kind = if resp.triple_clicked() {
+                            SelectionType::Lines
+                        } else {
+                            SelectionType::Semantic
+                        };
+                        let mut sel = Selection::new(kind, p, side);
+                        sel.update(p, side);
+                        term.selection = Some(sel);
+                        copy_now = true;
+                    }
+                } else if resp.drag_started() {
                     if let Some(pos) = resp.interact_pointer_pos() {
                         let (p, side) = point_at(pos, display_offset);
                         term.selection = Some(Selection::new(SelectionType::Simple, p, side));
@@ -354,10 +372,19 @@ impl Session {
                         let (p, side) = point_at(pos, display_offset);
                         sel.update(p, side);
                     }
-                } else if resp.drag_stopped() {
-                    self.selecting = false;
                 } else if resp.clicked() {
                     term.selection = None;
+                }
+                // checked on its own: on the release frame egui may still report dragged()
+                if resp.drag_stopped() && self.selecting {
+                    self.selecting = false;
+                    copy_now = true;
+                }
+                if copy_now {
+                    if let Some(t) = term.selection_to_string().filter(|t| !t.trim().is_empty()) {
+                        ui.ctx().copy_text(t);
+                        self.copied_at = Some(std::time::Instant::now());
+                    }
                 }
                 // right click: copy the selection, or paste when there is none (like Windows Terminal)
                 if resp.secondary_clicked() {
@@ -365,6 +392,7 @@ impl Session {
                     match term.selection_to_string().filter(|t| !t.is_empty()) {
                         Some(t) => {
                             ui.ctx().copy_text(t);
+                            self.copied_at = Some(std::time::Instant::now());
                             term.selection = None;
                         }
                         None => ui
@@ -450,6 +478,7 @@ impl Session {
                         egui::Event::Copy => match &selection_text {
                             Some(s) if !s.is_empty() => {
                                 ui.ctx().copy_text(s.clone());
+                                self.copied_at = Some(std::time::Instant::now());
                                 term.selection = None;
                             }
                             _ => out.push(0x03),
@@ -662,6 +691,27 @@ impl Session {
             egui::Stroke::new(if focused { 1.5 } else { 1.0 }, border),
             egui::StrokeKind::Inside,
         );
+        // "Copied" badge for a moment after copying
+        if let Some(at) = self.copied_at {
+            let age = at.elapsed().as_secs_f32();
+            if age < 1.2 {
+                let a = (1.2 - age).min(0.3) / 0.3;
+                let g = painter.layout_no_wrap(
+                    "Copied".into(),
+                    FontId::proportional(12.0),
+                    Color32::WHITE.gamma_multiply(a),
+                );
+                let r = egui::Rect::from_min_size(
+                    rect.right_bottom() + Vec2::new(-g.size().x - 34.0, -g.size().y - 22.0),
+                    g.size() + Vec2::new(16.0, 8.0),
+                );
+                painter.rect_filled(r, 6.0, accent.gamma_multiply(0.9 * a));
+                painter.galley(r.min + Vec2::new(8.0, 4.0), g, Color32::WHITE);
+                ui.ctx().request_repaint();
+            } else {
+                self.copied_at = None;
+            }
+        }
         if offset > 0 {
             painter.text(
                 rect.right_top() + Vec2::new(-10.0, 8.0),
