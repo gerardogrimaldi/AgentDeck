@@ -1546,12 +1546,10 @@ impl App {
                 .as_ref()
                 .and_then(|p| p.font_size)
                 .or(space.font_size)
-                .unwrap_or_else(|| {
-                    // while the theme editor is open, its draft size previews live
-                    match &self.editor {
-                        Some(editor::Editor::Theme(d)) => d.draft.font.mono.size,
-                        _ => self.theme.font.mono.size,
-                    }
+                // while the theme editor is open, its draft size previews live
+                .unwrap_or(match &self.editor {
+                    Some(editor::Editor::Theme(d)) => d.draft.font.mono.size,
+                    _ => self.theme.font.mono.size,
                 });
             let pane_color = t
                 .split_once('/')
