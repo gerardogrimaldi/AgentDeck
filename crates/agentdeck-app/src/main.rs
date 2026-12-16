@@ -1328,49 +1328,84 @@ impl App {
                     .cloned()
                     .flatten()
                     .filter(|t| self.sessions.contains_key(t));
-                if chrome::tab(ui, "Overview", None, None, current.is_none(), false).0 {
-                    act = Some((sid.clone(), 3));
-                }
-                for (t, sess) in self
-                    .sessions
-                    .iter()
-                    .filter(|(t, _)| t.starts_with(&format!("{sid}/")))
-                {
-                    let pid = &t[sid.len() + 1..];
-                    let name = space
-                        .as_ref()
-                        .and_then(|s| s.pane(pid))
-                        .map(|p| p.display_name().to_string())
-                        .unwrap_or_else(|| pid.to_string());
-                    let dot = if sess.exited() {
-                        theme::stopped()
-                    } else if self.state_of(t) == Some(State::Running) {
-                        theme::running()
-                    } else {
-                        theme::waiting()
-                    };
-                    let stripe = space
-                        .as_ref()
-                        .and_then(|s| {
-                            s.pane(pid)
-                                .and_then(|p| theme::hex(p.color.as_deref()))
-                                .or_else(|| theme::hex(s.color.as_deref()))
-                        })
-                        .unwrap_or(theme::accent());
-                    let (clicked, close, resp) = chrome::tab(
-                        ui,
-                        &name,
-                        Some(dot),
-                        Some(stripe),
-                        current.as_deref() == Some(t.as_str()),
-                        true,
-                    );
-                    resp.on_hover_text(sess.title().unwrap_or_else(|| t.clone()));
-                    if close {
-                        act = Some((t.clone(), 1));
-                    } else if clicked {
-                        act = Some((t.clone(), 0));
-                    }
+                // tabs scroll sideways instead of running into the window buttons
+                let tabs_w = (ui.available_width() - 230.0).max(80.0);
+                let mut tab_list: Vec<(String, String, bool)> = Vec::new();
+                let tabs_out = egui::ScrollArea::horizontal()
+                    .id_salt("tabs")
+                    .max_width(tabs_w)
+                    .auto_shrink([true, true])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if chrome::tab(ui, "Overview", None, None, current.is_none(), false).0 {
+                                act = Some((sid.clone(), 3));
+                            }
+                            for (t, sess) in self
+                                .sessions
+                                .iter()
+                                .filter(|(t, _)| t.starts_with(&format!("{sid}/")))
+                            {
+                                let pid = &t[sid.len() + 1..];
+                                let name = space
+                                    .as_ref()
+                                    .and_then(|s| s.pane(pid))
+                                    .map(|p| p.display_name().to_string())
+                                    .unwrap_or_else(|| pid.to_string());
+                                let dot = if sess.exited() {
+                                    theme::stopped()
+                                } else if self.state_of(t) == Some(State::Running) {
+                                    theme::running()
+                                } else {
+                                    theme::waiting()
+                                };
+                                let stripe = space
+                                    .as_ref()
+                                    .and_then(|s| {
+                                        s.pane(pid)
+                                            .and_then(|p| theme::hex(p.color.as_deref()))
+                                            .or_else(|| theme::hex(s.color.as_deref()))
+                                    })
+                                    .unwrap_or(theme::accent());
+                                tab_list.push((
+                                    t.clone(),
+                                    name.clone(),
+                                    current.as_deref() == Some(t.as_str()),
+                                ));
+                                let (clicked, close, resp) = chrome::tab(
+                                    ui,
+                                    &name,
+                                    Some(dot),
+                                    Some(stripe),
+                                    current.as_deref() == Some(t.as_str()),
+                                    true,
+                                );
+                                if resp.clicked() {
+                                    resp.scroll_to_me(None);
+                                }
+                                resp.on_hover_text(sess.title().unwrap_or_else(|| t.clone()));
+                                if close {
+                                    act = Some((t.clone(), 1));
+                                } else if clicked {
+                                    act = Some((t.clone(), 0));
+                                }
+                            }
+                        });
+                    });
+                // tabs don't all fit: a ▾ lists every one of them
+                if tabs_out.content_size.x > tabs_out.inner_rect.width() + 1.0 {
+                    let more = ui
+                        .add(egui::Button::new(
+                            RichText::new(format!("{} ▾", tab_list.len())).small(),
+                        ))
+                        .on_hover_text("All tabs");
+                    egui::Popup::menu(&more).show(|ui| {
+                        for (t, name, active) in &tab_list {
+                            if ui.selectable_label(*active, name).clicked() {
+                                act = Some((t.clone(), 0));
+                            }
+                        }
+                    });
                 }
                 // "+": start a pane of this space, or add one
                 let plus = chrome::plus_button(ui, "Open a pane");
