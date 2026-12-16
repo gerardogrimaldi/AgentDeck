@@ -1370,6 +1370,28 @@ impl App {
         ui.add_space(4.0);
         let mut act: Option<&str> = None;
         let mut auto = space.startup.autostart;
+        // with a terminal tab open, the header names that pane and says how it is doing
+        let pane_head: Option<(String, &str, Color32)> = self
+            .tabs
+            .get(&sid)
+            .cloned()
+            .flatten()
+            .filter(|t| self.sessions.contains_key(t))
+            .map(|t| {
+                let name = t
+                    .split_once('/')
+                    .and_then(|(_, p)| space.pane(p))
+                    .map(|p| p.display_name().to_string())
+                    .unwrap_or_else(|| t.clone());
+                let (status, col) = if self.sessions.get(&t).is_some_and(|s| s.exited()) {
+                    ("ended", theme::stopped())
+                } else if self.state_of(&t) == Some(State::Running) {
+                    ("running", theme::running())
+                } else {
+                    ("starting", theme::waiting())
+                };
+                (name, status, col)
+            });
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, 32.0), Sense::hover());
             ui.painter().rect_filled(
@@ -1477,18 +1499,29 @@ impl App {
                     }
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(space.display_name()).size(15.0).strong())
+                    if let Some((name, status, col)) = &pane_head {
+                        ui.add(
+                            egui::Label::new(RichText::new(name).size(15.0).strong()).truncate(),
+                        );
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 4.0, *col);
+                        ui.label(RichText::new(*status).color(*col).small());
+                    } else {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(space.display_name()).size(15.0).strong(),
+                            )
                             .truncate(),
-                    );
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(space.folder.clone().unwrap_or_else(|| "~".into()))
-                                .color(theme::muted())
-                                .small(),
-                        )
-                        .truncate(),
-                    );
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(space.folder.clone().unwrap_or_else(|| "~".into()))
+                                    .color(theme::muted())
+                                    .small(),
+                            )
+                            .truncate(),
+                        );
+                    }
                 });
             });
         });
@@ -1557,19 +1590,18 @@ impl App {
                 .and_then(|p| p.font_size)
                 .or(space.font_size)
                 .unwrap_or(self.theme.font.mono.size);
-            // Ctrl + = / - / 0 and Ctrl + wheel: this space's terminal font size
-            let (bigger, smaller, reset, wheel) = ui.input(|i| {
+            // Ctrl + = / - / 0: this space's terminal font size (not Ctrl + wheel)
+            let (bigger, smaller, reset) = ui.input(|i| {
                 let c = i.modifiers.command;
                 (
                     c && (i.key_pressed(egui::Key::Equals) || i.key_pressed(egui::Key::Plus)),
                     c && i.key_pressed(egui::Key::Minus),
                     c && i.key_pressed(egui::Key::Num0),
-                    i.zoom_delta() - 1.0, // Ctrl + wheel
                 )
             });
-            let step = if bigger || wheel > 0.0 {
+            let step = if bigger {
                 1.0
-            } else if smaller || wheel < 0.0 {
+            } else if smaller {
                 -1.0
             } else {
                 0.0

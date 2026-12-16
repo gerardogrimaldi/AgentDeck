@@ -68,5 +68,5 @@ A space's `color` tints its sidebar entry, tab bar underline and pane borders; a
 ## Terminal font size per space
 
 The theme's `font.mono.size` is the default. A space can set its own `font_size` (and a pane its
-own, which wins): Ctrl = / Ctrl − / Ctrl 0 or Ctrl + wheel inside a terminal, the space's ⋯ menu,
+own, which wins): Ctrl = / Ctrl − / Ctrl 0 inside a terminal, the space's ⋯ menu,
 or the editors. `agentdeck set <space> font_size=16`.
