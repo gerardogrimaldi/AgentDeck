@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-agentdeck-core = { version = "0.1.13", path = "../agentdeck-core" }
+agentdeck-core = { version = "0.1.14", path = "../agentdeck-core" }
 anyhow = "1.0.105"
 eframe = "0.38.1"
 raw-window-handle = "0.6"
