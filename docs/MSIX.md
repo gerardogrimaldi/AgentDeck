@@ -10,7 +10,7 @@ and zip) is unchanged.
 | --- | --- | --- |
 | Updates | built-in updater (GitHub Releases) | the Microsoft Store; the updater and "Check for updates" are hidden |
 | Launch with Windows | Settings checkbox (HKCU Run key) | Windows Settings > Apps > Startup ("AgentDeck", off by default) |
-| `agentdeck` command | added to `PATH` by the installer | app execution alias `agentdeck.exe` |
+| `agentdeck` command | added to `PATH` by the installer | app execution alias `agentdeck.exe` (the window opens from the Start menu) |
 | Configuration | `Documents\AgentDeck` | the same folder |
 
 AgentDeck detects the package at run time (`agentdeck_core::packaged::is_packaged`). The package

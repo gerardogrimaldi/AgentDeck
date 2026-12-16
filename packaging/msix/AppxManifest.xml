@@ -44,13 +44,9 @@
         <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
       </uap:VisualElements>
       <Extensions>
-        <uap3:Extension Category="windows.appExecutionAlias" Executable="agentdeck-app.exe" EntryPoint="Windows.FullTrustApplication">
-          <uap3:AppExecutionAlias>
-            <desktop:ExecutionAlias Alias="agentdeck-app.exe" />
-          </uap3:AppExecutionAlias>
-        </uap3:Extension>
         <!-- the `agentdeck` command (CLI, MCP server, pane supervisor). The Store does not allow
-             a second, hidden application, so the CLI is an alias of this one. -->
+             a second, hidden application, and an app gets a single execution-alias extension,
+             so the alias goes to the CLI; the window opens from the Start menu. -->
         <uap3:Extension Category="windows.appExecutionAlias" Executable="agentdeck.exe" EntryPoint="Windows.FullTrustApplication">
           <uap3:AppExecutionAlias>
             <desktop:ExecutionAlias Alias="agentdeck.exe" />

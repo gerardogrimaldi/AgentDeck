@@ -112,6 +112,8 @@ jobs:
       # Partner Center is set as repository variables; downloaded from the run's artifacts.
       - name: MSIX for the Microsoft Store
         if: ${{ vars.MSIX_IDENTITY_NAME != '' }}
+        # a Store packaging problem must not stop the GitHub release
+        continue-on-error: true
         shell: pwsh
         run: |
           ./packaging/msix/build-msix.ps1 -Version "${{ github.ref_name }}" -BinDir target/release `
@@ -119,7 +121,7 @@ jobs:
             -PublisherDisplayName "${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}" `
             -Out "AgentDeck-${{ github.ref_name }}-store.msix"
       - name: Upload MSIX
-        if: ${{ vars.MSIX_IDENTITY_NAME != '' }}
+        if: ${{ vars.MSIX_IDENTITY_NAME != '' && hashFiles('*.msix') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: msix-store
