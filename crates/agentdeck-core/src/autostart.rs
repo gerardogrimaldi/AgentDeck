@@ -82,6 +82,10 @@ fn check(s: &Space, now: NaiveDateTime, exists: &dyn Fn(&str) -> bool) -> (bool,
 /// Only called when the setting is changed or on app start to keep it in sync.
 #[cfg(windows)]
 pub fn sync_launch_with_windows(enabled: bool, exe: &std::path::Path) -> anyhow::Result<()> {
+    // the Store version starts with Windows through its package startup task instead
+    if crate::packaged::is_packaged() {
+        return Ok(());
+    }
     const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
     let present = std::process::Command::new("reg")
         .args(["query", KEY, "/v", "AgentDeck"])

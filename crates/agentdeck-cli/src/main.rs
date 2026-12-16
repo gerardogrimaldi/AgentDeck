@@ -800,6 +800,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     + "\n\nAdd one: agentdeck discover --add <number> --space <space>"
             });
         }
+        Cmd::Update { .. } if agentdeck_core::packaged::is_packaged() => ok(
+            json,
+            format!(
+                "AgentDeck {} comes from the Microsoft Store, which installs its updates",
+                agentdeck_core::update::CURRENT
+            ),
+        ),
         Cmd::Update { check } => {
             let cur = agentdeck_core::update::CURRENT;
             match agentdeck_core::update::check()? {

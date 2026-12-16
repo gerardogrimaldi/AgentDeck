@@ -203,10 +203,13 @@ impl App {
         app.reload();
         app.load_theme();
         // updates: remove copies left by a previous update, then check (at most once a day)
-        if let Ok(dir) = agentdeck_core::update::install_dir() {
-            agentdeck_core::update::cleanup_old(&dir);
+        let store = agentdeck_core::packaged::is_packaged();
+        if !store {
+            if let Ok(dir) = agentdeck_core::update::install_dir() {
+                agentdeck_core::update::cleanup_old(&dir);
+            }
         }
-        if let Some(h) = &app.home {
+        if let (false, Some(h)) = (store, &app.home) {
             let up = &app.cfg.settings.updates;
             if up.check_on_start && agentdeck_core::update::due(&h.dir) {
                 agentdeck_core::update::mark_checked(&h.dir);
@@ -1171,9 +1174,12 @@ impl App {
                 ("settings", "Settings"),
                 ("folder", "Open config folder"),
                 ("update", "Check for updates"),
-                ("doctor", "Diagnostics"),
-                ("logs", "Open logs"),
-            ] {
+            ]
+            .into_iter()
+            // the Store version is updated by the Store
+            .filter(|(k, _)| !(*k == "update" && agentdeck_core::packaged::is_packaged()))
+            .chain([("doctor", "Diagnostics"), ("logs", "Open logs")])
+            {
                 if ui.button(label).clicked() {
                     menu = Some(key);
                 }

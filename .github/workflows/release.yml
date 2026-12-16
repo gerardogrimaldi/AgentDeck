@@ -106,6 +106,23 @@ jobs:
           # always points to the newest version
           Copy-Item target/release/agentdeck-setup.exe AgentDeck-Setup.exe
           (Get-FileHash AgentDeck-Setup.exe -Algorithm SHA256).Hash.ToLower() + "  AgentDeck-Setup.exe" | Out-File -Encoding ascii "AgentDeck-Setup.exe.sha256"
+      # Microsoft Store package (unsigned: the Store signs it). Only when the identity from
+      # Partner Center is set as repository variables; downloaded from the run's artifacts.
+      - name: MSIX for the Microsoft Store
+        if: ${{ vars.MSIX_IDENTITY_NAME != '' }}
+        shell: pwsh
+        run: |
+          ./packaging/msix/build-msix.ps1 -Version "${{ github.ref_name }}" -BinDir target/release `
+            -IdentityName "${{ vars.MSIX_IDENTITY_NAME }}" -Publisher "${{ vars.MSIX_PUBLISHER }}" `
+            -PublisherDisplayName "${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}" `
+            -Out "AgentDeck-${{ github.ref_name }}-store.msix"
+      - name: Upload MSIX
+        if: ${{ vars.MSIX_IDENTITY_NAME != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: msix-store
+          path: AgentDeck-${{ github.ref_name }}-store.msix
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

@@ -38,10 +38,21 @@ impl SettingsWindow {
             ui.label(RichText::new("STARTUP").small().color(theme::muted()));
             ui.add_space(4.0);
             let st = &mut d.startup;
-            ui.checkbox(
-                &mut st.launch_with_windows,
-                "Launch AgentDeck when I log in to Windows",
-            );
+            if agentdeck_core::packaged::is_packaged() {
+                ui.horizontal(|ui| {
+                    ui.label("Launch AgentDeck when I log in to Windows:");
+                    if ui.link("Windows Settings > Apps > Startup").clicked() {
+                        let _ = std::process::Command::new("explorer.exe")
+                            .arg("ms-settings:startupapps")
+                            .spawn();
+                    }
+                });
+            } else {
+                ui.checkbox(
+                    &mut st.launch_with_windows,
+                    "Launch AgentDeck when I log in to Windows",
+                );
+            }
             ui.checkbox(&mut st.start_minimized, "Start minimized");
             egui::Grid::new("startup-grid")
                 .num_columns(2)
@@ -107,6 +118,16 @@ impl SettingsWindow {
             ui.add_space(20.0);
             ui.label(RichText::new("UPDATES").small().color(theme::muted()));
             ui.add_space(4.0);
+            if agentdeck_core::packaged::is_packaged() {
+                ui.label(
+                    RichText::new(format!(
+                        "You have v{}. This copy comes from the Microsoft Store, which installs updates.",
+                        agentdeck_core::update::CURRENT
+                    ))
+                    .small()
+                    .color(theme::muted()),
+                );
+            } else {
             ui.checkbox(&mut d.updates.check_on_start, "Look for a new version when AgentDeck opens (once a day)");
             ui.checkbox(&mut d.updates.auto_install, "Install it automatically (used after the next restart)");
             ui.label(
@@ -117,6 +138,7 @@ impl SettingsWindow {
                 .small()
                 .color(theme::muted()),
             );
+            }
 
             ui.add_space(20.0);
             ui.label(RichText::new("DEFAULTS").small().color(theme::muted()));

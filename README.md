@@ -130,6 +130,7 @@ a Claude agent". Agents that do not support MCP can use the CLI with `--json`. S
 | [AI interface](docs/AI-INTERFACE.md) | CLI reference and MCP tools |
 | [Architecture](docs/PLAN.md) | Design and project structure |
 | [Installer](docs/INSTALLER.md) | Command-line options and exit codes of the setup |
+| [Microsoft Store](docs/MSIX.md) | The MSIX package and how the Store version differs |
 | [Building](docs/BUILDING.md) | Toolchain, builds, installer and release process |
 
 Release notes for each version are in [docs/releases](docs/releases).
