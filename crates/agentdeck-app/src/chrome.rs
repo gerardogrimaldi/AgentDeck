@@ -253,19 +253,15 @@ pub fn paint_gear(p: &egui::Painter, r: Rect, hot: bool) {
     }
     let c = r.center();
     let col = if hot { theme::text() } else { theme::muted() };
-    // outline gear: 8 flat-topped teeth around a ring, with a hole in the middle
-    let (teeth, r_out, r_in) = (8, 8.0_f32, 6.2_f32);
-    let step = std::f32::consts::TAU / teeth as f32;
-    let mut pts = Vec::with_capacity(teeth * 4);
+    // solid gear (Apple-like "gearshape.fill"): a thick ring with a round hole in the
+    // middle and short, soft teeth around it
+    p.circle_stroke(c, 4.1, Stroke::new(3.2, col));
+    let teeth = 8;
     for i in 0..teeth {
-        let a = i as f32 * step;
-        for (da, rad) in [(-0.42, r_in), (-0.22, r_out), (0.22, r_out), (0.42, r_in)] {
-            let ang = a + da * step;
-            pts.push(c + Vec2::new(ang.cos(), ang.sin()) * rad);
-        }
+        let a = i as f32 * std::f32::consts::TAU / teeth as f32;
+        let d = Vec2::new(a.cos(), a.sin());
+        p.line_segment([c + d * 5.0, c + d * 8.6], Stroke::new(2.8, col));
     }
-    p.add(egui::Shape::closed_line(pts, Stroke::new(1.5, col)));
-    p.circle_stroke(c, 2.6, Stroke::new(1.5, col));
 }
 
 /// One tab of the top bar: status dot, name, × (always on the active tab, on hover otherwise).
