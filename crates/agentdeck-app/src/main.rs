@@ -1009,7 +1009,7 @@ impl App {
                     // pointer anywhere over the row (its gear on top included), so the gear doesn't flicker
                     let hot = ui.rect_contains_pointer(rect) && dragging.is_none();
                     let gear = paint_space_row(ui, ui.painter(), draw, s, selected, hot, live);
-                    if hot && dragging.is_none() {
+                    if hot && selected && dragging.is_none() {
                         let g = ui.interact(gear, rid.with("gear"), Sense::click());
                         chrome::paint_gear(ui.painter(), gear, g.hovered());
                         if g.on_hover_text("Edit space").clicked() {
@@ -2693,7 +2693,7 @@ fn paint_space_row(
     };
     let badge_g = p.layout_no_wrap(badge, egui::FontId::proportional(12.0), theme::running());
     let badge_w = badge_g.size().x;
-    let gear_w = if hot { 28.0 } else { 0.0 };
+    let gear_w = if hot && selected { 28.0 } else { 0.0 };
     let max_w = (r.width() - 32.0 - badge_w - gear_w - 20.0).max(20.0);
     let mut job = egui::text::LayoutJob::simple_singleline(
         s.display_name().to_string(),
