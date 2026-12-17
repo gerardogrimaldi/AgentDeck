@@ -289,15 +289,18 @@ pub fn tab(
         + g.size().x.min(180.0)
         // same padding on the right as on the left (the × sits in its own room)
         + if closable { 30.0 } else { 14.0 };
-    // like herdr: every tab is its own block, rounded on top and grown out of the panel
-    // (same color). The active one stands out by its brighter text and ×.
+    // like herdr: every tab is its own block, rounded on top, resting on the panel.
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::click());
     let p = ui.painter();
     let r = theme::panel_radius().min(10.0) as u8;
-    let fill = if !active && resp.hovered() {
-        theme::panel().lerp_to_gamma(theme::hover(), 0.6)
-    } else {
+    // herdr shades: the active tab is the panel; the others a step lighter, like folder
+    // tabs behind it, and lighter again under the mouse
+    let fill = if active {
         theme::panel()
+    } else if resp.hovered() {
+        theme::hover()
+    } else {
+        theme::card()
     };
     p.rect_filled(
         rect,
