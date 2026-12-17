@@ -1344,9 +1344,9 @@ impl App {
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            // room for the active tab's inward curves
+                            // tabs start inside the panel's rounded corner, a gap between them
                             ui.add_space(10.0);
-                            ui.spacing_mut().item_spacing.x = 12.0;
+                            ui.spacing_mut().item_spacing.x = 8.0;
                             if chrome::tab(ui, "Overview", None, None, current.is_none(), false).0 {
                                 act = Some((sid.clone(), 3));
                             }

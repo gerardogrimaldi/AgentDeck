@@ -289,58 +289,27 @@ pub fn tab(
         + g.size().x.min(180.0)
         + if closable { 22.0 } else { 0.0 }
         + 8.0;
-    // tabs reach the bottom of the top bar: the active one opens into the content panel
+    // like herdr: every tab is its own block, rounded on top and resting on the panel.
+    // The active one has the panel's color; the others a quieter gray.
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::click());
     let p = ui.painter();
-    if active {
-        let r = theme::panel_radius().min(8.0) as u8;
-        p.rect_filled(
-            rect,
-            egui::CornerRadius {
-                nw: r,
-                ne: r,
-                sw: 0,
-                se: 0,
-            },
-            theme::panel(),
-        );
-        // small inward curves where the tab meets the panel: only the corner piece
-        // between the tab side and the arc is filled, nothing outside it
-        let f = r as f32;
-        let fillet = |corner: Pos2, center: Pos2, from: f32, to: f32| {
-            let mut mesh = egui::Mesh::default();
-            mesh.colored_vertex(corner, theme::panel());
-            let steps = 10;
-            for i in 0..=steps {
-                let a = from + (to - from) * i as f32 / steps as f32;
-                mesh.colored_vertex(center + Vec2::new(a.cos(), a.sin()) * f, theme::panel());
-            }
-            for i in 1..=steps as u32 {
-                mesh.add_triangle(0, i, i + 1);
-            }
-            mesh
-        };
-        use std::f32::consts::{FRAC_PI_2, PI};
-        p.add(fillet(
-            rect.left_bottom(),
-            rect.left_bottom() + Vec2::new(-f, -f),
-            0.0,
-            FRAC_PI_2,
-        ));
-        p.add(fillet(
-            rect.right_bottom(),
-            rect.right_bottom() + Vec2::new(f, -f),
-            PI,
-            FRAC_PI_2,
-        ));
-    } else if resp.hovered() {
-        p.rect_filled(
-            rect.shrink2(Vec2::new(0.0, 3.0))
-                .translate(Vec2::new(0.0, -2.0)),
-            theme::radius(),
-            theme::hover(),
-        );
-    }
+    let r = theme::panel_radius().min(10.0) as u8;
+    let fill = if active {
+        theme::panel()
+    } else {
+        let t = if resp.hovered() { 0.8 } else { 0.5 };
+        theme::chrome().lerp_to_gamma(theme::panel(), t)
+    };
+    p.rect_filled(
+        rect,
+        egui::CornerRadius {
+            nw: r,
+            ne: r,
+            sw: 0,
+            se: 0,
+        },
+        fill,
+    );
     let mut x = rect.left() + 14.0;
     if let Some(d) = dot {
         p.circle_filled(Pos2::new(x + 3.5, rect.center().y), 3.5, d);
