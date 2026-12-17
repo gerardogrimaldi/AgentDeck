@@ -100,10 +100,7 @@ impl ThemeDraft {
             ui.label("Save as");
             ui.add(egui::TextEdit::singleline(&mut self.save_name).desired_width(200.0));
         });
-        ui.checkbox(
-            &mut self.draft.dark,
-            "Dark theme (base for widgets egui draws itself)",
-        );
+        ui.checkbox(&mut self.draft.dark, "Dark theme");
 
         let d = &mut self.draft;
         section(ui, "Colors", true, |ui| {
@@ -113,8 +110,8 @@ impl ThemeDraft {
                 .show(ui, |ui| {
                     let k = &mut d.colors;
                     let items: [(&str, &mut String, bool); 18] = [
-                        ("Background", &mut k.bg, false),
-                        ("Sidebar / panels", &mut k.bg_alt, false),
+                        ("Frame (top bar, sidebar)", &mut k.bg, false),
+                        ("Content panel", &mut k.bg_alt, false),
                         ("Cards", &mut k.surface, false),
                         ("Inputs", &mut k.input, false),
                         ("Borders", &mut k.border, false),

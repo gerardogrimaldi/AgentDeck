@@ -289,16 +289,15 @@ pub fn tab(
         + g.size().x.min(180.0)
         + if closable { 22.0 } else { 0.0 }
         + 8.0;
-    // like herdr: every tab is its own block, rounded on top and resting on the panel.
-    // The active one has the panel's color; the others a quieter gray.
+    // like herdr: every tab is its own block, rounded on top and grown out of the panel
+    // (same color). The active one stands out by its brighter text and ×.
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::click());
     let p = ui.painter();
     let r = theme::panel_radius().min(10.0) as u8;
-    let fill = if active {
-        theme::panel()
+    let fill = if !active && resp.hovered() {
+        theme::panel().lerp_to_gamma(theme::hover(), 0.6)
     } else {
-        let t = if resp.hovered() { 0.8 } else { 0.5 };
-        theme::chrome().lerp_to_gamma(theme::panel(), t)
+        theme::panel()
     };
     p.rect_filled(
         rect,
@@ -406,4 +405,25 @@ pub fn flat_buttons(ui: &mut egui::Ui) {
     w.inactive.weak_bg_fill = Color32::TRANSPARENT;
     w.inactive.bg_fill = Color32::TRANSPARENT;
     w.inactive.bg_stroke = Stroke::NONE;
+}
+
+/// The × used at the top right of panels and dialogs.
+pub fn close_x(ui: &mut egui::Ui) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 6.0, theme::hover());
+    }
+    let col = if resp.hovered() {
+        theme::text()
+    } else {
+        theme::muted()
+    };
+    let c = r.center();
+    let d = 5.5;
+    let st = Stroke::new(1.6, col);
+    ui.painter()
+        .line_segment([c + Vec2::new(-d, -d), c + Vec2::new(d, d)], st);
+    ui.painter()
+        .line_segment([c + Vec2::new(-d, d), c + Vec2::new(d, -d)], st);
+    resp.on_hover_text("Close")
 }

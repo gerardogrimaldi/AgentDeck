@@ -1242,7 +1242,14 @@ impl App {
             .frame(theme::modal_frame())
             .show(ctx, |ui| {
                 ui.set_width(640.0);
-                ui.label(RichText::new("Diagnostics").size(18.0).strong());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Diagnostics").size(18.0).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if chrome::close_x(ui).clicked() {
+                            close = true;
+                        }
+                    });
+                });
                 ui.label(
                     RichText::new(
                         "What AgentDeck needs on this PC. Send this to whoever helps you.",
@@ -1634,12 +1641,25 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if let Some((name, status, col)) = &pane_head {
-                        ui.add(
-                            egui::Label::new(RichText::new(name).size(15.0).strong()).truncate(),
-                        );
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                        // the name gets what is left after the status; on a narrow header
+                        // only the status dot stays
+                        let room = ui.available_width();
+                        let show_word = room > 220.0;
+                        let status_w = if show_word { 90.0 } else { 22.0 };
+                        ui.scope(|ui| {
+                            ui.set_max_width((room - status_w).max(40.0));
+                            ui.add(
+                                egui::Label::new(RichText::new(name).size(15.0).strong())
+                                    .truncate(),
+                            );
+                        });
+                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                         ui.painter().circle_filled(r.center(), 4.0, *col);
-                        ui.label(RichText::new(*status).color(*col).small());
+                        if show_word {
+                            ui.label(RichText::new(*status).color(*col).small());
+                        } else {
+                            resp.on_hover_text(*status);
+                        }
                     } else {
                         ui.add(
                             egui::Label::new(
@@ -1983,8 +2003,8 @@ impl App {
             .inner_margin(egui::Margin::symmetric(16, 12))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                // wide cards: buttons on the title row; narrow cards: buttons on their own row
-                let wide = ui.available_width() > 560.0;
+                // buttons on the title row; only very narrow cards put them on their own row
+                let wide = ui.available_width() > 300.0;
                 let title = |ui: &mut egui::Ui| {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, 18.0), Sense::hover());
                     ui.painter().rect_filled(
@@ -2040,14 +2060,16 @@ impl App {
                     ui.label(RichText::new(info).small().color(theme::muted()));
                 }
                 if !wide {
-                    ui.horizontal_wrapped(|ui| {
-                        card_controls(
-                            ui,
-                            state.is_some(),
-                            pane.startup.autostart,
-                            has_tab,
-                            &mut act,
-                        );
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            card_controls(
+                                ui,
+                                state.is_some(),
+                                pane.startup.autostart,
+                                has_tab,
+                                &mut act,
+                            );
+                        });
                     });
                 }
             });
@@ -2346,7 +2368,8 @@ impl eframe::App for App {
             egui::Panel::right("editor")
                 .resizable(true)
                 .default_size(theme::editor_width())
-                .size_range(320.0..=900.0)
+                // never squeeze the console or the cards into a sliver
+                .size_range(320.0..=(ui.ctx().content_rect().width() * 0.5).max(340.0))
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
@@ -2373,28 +2396,7 @@ impl eframe::App for App {
                                 egui::vec2(ui.available_width(), 30.0),
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let (r, resp) =
-                                        ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
-                                    if resp.hovered() {
-                                        ui.painter().rect_filled(r, 6.0, theme::hover());
-                                    }
-                                    let col = if resp.hovered() {
-                                        theme::text()
-                                    } else {
-                                        theme::muted()
-                                    };
-                                    let c = r.center();
-                                    let d = 5.5;
-                                    let st = egui::Stroke::new(1.6, col);
-                                    ui.painter().line_segment(
-                                        [c + Vec2::new(-d, -d), c + Vec2::new(d, d)],
-                                        st,
-                                    );
-                                    ui.painter().line_segment(
-                                        [c + Vec2::new(-d, d), c + Vec2::new(d, -d)],
-                                        st,
-                                    );
-                                    if resp.on_hover_text("Close").clicked() {
+                                    if chrome::close_x(ui).clicked() {
                                         close = true;
                                     }
                                     // the title takes the rest of the row, cut with "…" if long
@@ -2419,7 +2421,8 @@ impl eframe::App for App {
                             egui::ScrollArea::vertical()
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    ui.set_max_width(theme::editor_width() - 30.0);
+                                    // leave room for the scrollbar so it never covers buttons or fields
+                                    ui.set_max_width(ui.available_width() - 16.0);
                                     let cfg = self.cfg.clone();
                                     if let Some(ed) = &mut self.editor {
                                         outcome = match ed {

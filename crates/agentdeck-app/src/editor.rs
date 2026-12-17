@@ -30,9 +30,6 @@ pub enum Outcome {
     SaveKeepOpen(Config, String),
 }
 
-/// Width of text fields in the editor (keeps the side panel from growing).
-const FIELD_W: f32 = 300.0;
-
 const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 // ===================================================================== helpers
@@ -51,7 +48,7 @@ fn text(ui: &mut egui::Ui, s: &mut String, hint: &str) -> egui::Response {
     ui.add(
         egui::TextEdit::singleline(s)
             .hint_text(hint)
-            .desired_width(FIELD_W),
+            .desired_width(ui.available_width().max(120.0)),
     )
 }
 
@@ -69,24 +66,31 @@ fn duration(ui: &mut egui::Ui, s: &mut String) {
 }
 
 fn folder_field(ui: &mut egui::Ui, s: &mut String, hint: &str) {
-    ui.horizontal(|ui| {
-        let w = ui.available_width() - 34.0;
-        ui.add(
-            egui::TextEdit::singleline(s)
-                .hint_text(hint)
-                .desired_width(w.max(80.0)),
-        );
-        if ui.button("…").on_hover_text("Browse…").clicked() {
-            let mut d = rfd::FileDialog::new();
-            let start = agentdeck_core::util::expand(s);
-            if std::path::Path::new(&start).is_dir() {
-                d = d.set_directory(start);
+    // the "…" button first (right edge), the text field takes exactly what is left,
+    // so the row ends where the other fields end
+    let w = ui.available_width();
+    ui.allocate_ui_with_layout(
+        egui::vec2(w, ui.spacing().interact_size.y),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            let browse = ui.button("…").on_hover_text("Browse…");
+            ui.add(
+                egui::TextEdit::singleline(s)
+                    .hint_text(hint)
+                    .desired_width(ui.available_width().max(80.0)),
+            );
+            if browse.clicked() {
+                let mut d = rfd::FileDialog::new();
+                let start = agentdeck_core::util::expand(s);
+                if std::path::Path::new(&start).is_dir() {
+                    d = d.set_directory(start);
+                }
+                if let Some(p) = d.pick_folder() {
+                    *s = p.display().to_string();
+                }
             }
-            if let Some(p) = d.pick_folder() {
-                *s = p.display().to_string();
-            }
-        }
-    });
+        },
+    );
 }
 
 fn kv_table(
@@ -850,7 +854,7 @@ impl PaneDraft {
                     egui::TextEdit::singleline(&mut self.command)
                         .code_editor()
                         .hint_text("npm run dev")
-                        .desired_width(FIELD_W),
+                        .desired_width(ui.available_width().max(120.0)),
                 );
             }
             Mode::Shell => {
@@ -1070,7 +1074,7 @@ impl PaneDraft {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.other_deps)
                                     .hint_text("other spaces: space/pane, …")
-                                    .desired_width(FIELD_W),
+                                    .desired_width(ui.available_width().max(120.0)),
                             );
                         });
                     });

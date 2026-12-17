@@ -32,7 +32,14 @@ impl SettingsWindow {
         let mut close = false;
         let resp = egui::Modal::new(egui::Id::unique("agentdeck-settings")).frame(crate::theme::modal_frame()).show(ctx, |ui| {
             ui.set_width(520.0);
-            ui.label(RichText::new("Settings").size(18.0).strong());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Settings").size(18.0).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::chrome::close_x(ui).clicked() {
+                        close = true;
+                    }
+                });
+            });
             ui.add_space(8.0);
 
             ui.label(RichText::new("STARTUP").small().color(theme::muted()));
@@ -164,7 +171,13 @@ impl SettingsWindow {
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Save").strong()).clicked() {
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("Save").strong())
+                            .fill(crate::theme::accent().gamma_multiply(0.5)),
+                    )
+                    .clicked()
+                {
                     match parse_duration(&d.startup.startup_delay) {
                         Ok(_) => {
                             outcome = Outcome::Save(d.clone());

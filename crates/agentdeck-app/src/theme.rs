@@ -91,9 +91,6 @@ pub fn panel_radius() -> f32 {
 pub fn card() -> Color32 {
     pal().card
 }
-pub fn border() -> Color32 {
-    pal().border
-}
 pub fn hover() -> Color32 {
     pal().hover
 }
@@ -237,7 +234,7 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
         v.selection.bg_fill = c(&k.selection);
         v.selection.stroke.color = p.text;
         v.hyperlink_color = p.accent;
-        v.window_stroke.color = p.border;
+        v.window_stroke.color = p.border.gamma_multiply(0.6);
         v.window_stroke.width = t.shape.border_width;
         v.window_corner_radius = cr(t.shape.radius_window);
         v.menu_corner_radius = cr(t.shape.radius_panel);
@@ -276,6 +273,13 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
         s.spacing.menu_spacing = 4.0 * d;
         s.spacing.window_margin = egui::Margin::same((20.0 * d) as i8);
         s.spacing.icon_spacing = 8.0;
+        // fewer lines: no guide line beside indented sections, separators only as spacing
+        v.indent_has_left_vline = false;
+        v.widgets.noninteractive.bg_stroke.color = p.border.gamma_multiply(0.5);
+        // scrollbars sit beside the content instead of floating over buttons
+        s.spacing.scroll = egui::style::ScrollStyle::solid();
+        s.spacing.scroll.bar_width = 6.0;
+        s.spacing.scroll.bar_inner_margin = 4.0;
         v.popup_shadow = egui::Shadow {
             offset: [0, 8],
             blur: 24,
@@ -405,8 +409,7 @@ pub fn density(t: &Theme) -> f32 {
 pub fn modal_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(bg_alt())
-        .stroke(egui::Stroke::new(1.0, border()))
-        .corner_radius(radius().max(10.0))
+        .corner_radius(panel_radius().max(10.0))
         .inner_margin(egui::Margin::same(24))
         .shadow(egui::Shadow {
             offset: [0, 12],
