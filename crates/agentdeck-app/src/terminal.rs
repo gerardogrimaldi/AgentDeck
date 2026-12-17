@@ -718,7 +718,7 @@ impl Session {
         painter.rect_stroke(
             rect.shrink(0.5),
             crate::theme::radius(),
-            egui::Stroke::new(if focused { 2.5 } else { 1.5 }, border),
+            egui::Stroke::new(if focused { 3.0 } else { 2.5 }, border),
             egui::StrokeKind::Inside,
         );
         // "Copied" badge for a moment after copying
