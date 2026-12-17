@@ -287,8 +287,8 @@ pub fn tab(
         + if dot.is_some() { 14.0 } else { 0.0 }
         + if stripe.is_some() { 10.0 } else { 0.0 }
         + g.size().x.min(180.0)
-        + if closable { 22.0 } else { 0.0 }
-        + 8.0;
+        // same padding on the right as on the left (the × sits in its own room)
+        + if closable { 30.0 } else { 14.0 };
     // like herdr: every tab is its own block, rounded on top and grown out of the panel
     // (same color). The active one stands out by its brighter text and ×.
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::click());
