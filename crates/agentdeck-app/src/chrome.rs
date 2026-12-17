@@ -293,14 +293,14 @@ pub fn tab(
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::click());
     let p = ui.painter();
     let r = theme::panel_radius().min(10.0) as u8;
-    // herdr shades: the active tab is the panel; the others a step lighter, like folder
-    // tabs behind it, and lighter again under the mouse
+    // the active tab is the panel; the others have no background (like the "+")
+    // until the mouse is over them
     let fill = if active {
         theme::panel()
     } else if resp.hovered() {
-        theme::hover()
-    } else {
         theme::card()
+    } else {
+        Color32::TRANSPARENT
     };
     p.rect_filled(
         rect,
