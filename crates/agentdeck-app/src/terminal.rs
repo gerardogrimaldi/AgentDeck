@@ -230,7 +230,7 @@ impl Session {
         };
         let avail = ui.available_size();
         let (rect, resp) = ui.allocate_exact_size(avail, Sense::click_and_drag());
-        let pad = 6.0;
+        let pad = 12.0; // room between the text and the colored frame
         let bar_w = 10.0;
         let inner = rect.shrink(pad);
         let inner =
