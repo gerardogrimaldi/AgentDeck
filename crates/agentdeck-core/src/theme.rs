@@ -253,7 +253,7 @@ impl Default for Fonts {
             },
             mono: FontSpec {
                 family: s("Consolas"),
-                size: 13.0,
+                size: 17.0,
                 file: None,
             },
             ligatures: false,

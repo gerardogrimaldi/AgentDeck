@@ -30,7 +30,7 @@ selection = "#FF66AA55"     # alpha allowed
 
 [font]
 ui   = { family = "Segoe UI", size = 15 }       # installed fonts by name, or file = "C:\\path\\font.ttf"
-mono = { family = "Cascadia Code", size = 13 }
+mono = { family = "Cascadia Code", size = 17 }
 
 [shape]
 radius_panel = 14
