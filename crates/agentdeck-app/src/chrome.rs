@@ -304,21 +304,35 @@ pub fn tab(
             },
             theme::panel(),
         );
-        // small inward curves where the tab meets the panel
+        // small inward curves where the tab meets the panel: only the corner piece
+        // between the tab side and the arc is filled, nothing outside it
         let f = r as f32;
-        for (corner, center) in [
-            (
-                Rect::from_min_size(rect.left_bottom() + Vec2::new(-f, -f), Vec2::splat(f)),
-                rect.left_bottom() + Vec2::new(-f, -f),
-            ),
-            (
-                Rect::from_min_size(rect.right_bottom() + Vec2::new(0.0, -f), Vec2::splat(f)),
-                rect.right_bottom() + Vec2::new(f, -f),
-            ),
-        ] {
-            p.rect_filled(corner, 0.0, theme::panel());
-            p.circle_filled(center, f, theme::chrome());
-        }
+        let fillet = |corner: Pos2, center: Pos2, from: f32, to: f32| {
+            let mut mesh = egui::Mesh::default();
+            mesh.colored_vertex(corner, theme::panel());
+            let steps = 10;
+            for i in 0..=steps {
+                let a = from + (to - from) * i as f32 / steps as f32;
+                mesh.colored_vertex(center + Vec2::new(a.cos(), a.sin()) * f, theme::panel());
+            }
+            for i in 1..=steps as u32 {
+                mesh.add_triangle(0, i, i + 1);
+            }
+            mesh
+        };
+        use std::f32::consts::{FRAC_PI_2, PI};
+        p.add(fillet(
+            rect.left_bottom(),
+            rect.left_bottom() + Vec2::new(-f, -f),
+            0.0,
+            FRAC_PI_2,
+        ));
+        p.add(fillet(
+            rect.right_bottom(),
+            rect.right_bottom() + Vec2::new(f, -f),
+            PI,
+            FRAC_PI_2,
+        ));
     } else if resp.hovered() {
         p.rect_filled(
             rect.shrink2(Vec2::new(0.0, 3.0))
