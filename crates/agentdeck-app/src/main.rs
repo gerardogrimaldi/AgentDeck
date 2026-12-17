@@ -1324,7 +1324,7 @@ impl App {
                     }
                 },
             );
-            ui.add_space(10.0);
+            ui.add_space(4.0);
             // tabs of the selected space
             if let Some(sid) = self.selected.clone() {
                 let space = self.cfg.space(&sid).cloned();
@@ -1344,6 +1344,9 @@ impl App {
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            // room for the active tab's inward curves
+                            ui.add_space(10.0);
+                            ui.spacing_mut().item_spacing.x = 12.0;
                             if chrome::tab(ui, "Overview", None, None, current.is_none(), false).0 {
                                 act = Some((sid.clone(), 3));
                             }
@@ -1365,14 +1368,6 @@ impl App {
                                 } else {
                                     theme::waiting()
                                 };
-                                let stripe = space
-                                    .as_ref()
-                                    .and_then(|s| {
-                                        s.pane(pid)
-                                            .and_then(|p| theme::hex(p.color.as_deref()))
-                                            .or_else(|| theme::hex(s.color.as_deref()))
-                                    })
-                                    .unwrap_or(theme::accent());
                                 tab_list.push((
                                     t.clone(),
                                     name.clone(),
@@ -1382,7 +1377,7 @@ impl App {
                                     ui,
                                     &name,
                                     Some(dot),
-                                    Some(stripe),
+                                    None,
                                     current.as_deref() == Some(t.as_str()),
                                     true,
                                 );
@@ -1529,15 +1524,29 @@ impl App {
                 };
                 (name, status, col)
             });
+        let head_color = self
+            .tabs
+            .get(&sid)
+            .cloned()
+            .flatten()
+            .and_then(|t| t.split_once('/').and_then(|(_, p)| space.pane(p)).cloned())
+            .and_then(|p| theme::hex(p.color.as_deref()))
+            .unwrap_or(color);
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, 32.0), Sense::hover());
             ui.painter().rect_filled(
                 egui::Rect::from_center_size(r.center(), Vec2::splat(10.0)),
                 3.0,
-                color,
+                if pane_head.is_some() {
+                    head_color
+                } else {
+                    color
+                },
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button("⋯", |ui| {
+                let keep = ui.visuals().widgets.inactive;
+                chrome::flat_buttons(ui);
+                ui.menu_button(RichText::new("⋯").size(15.0), |ui| {
                     // in a console tab the menu starts with that pane, then the space
                     if let Some((name, _, _)) = &pane_head {
                         if ui
@@ -1570,6 +1579,7 @@ impl App {
                         act = Some("autostart");
                     }
                 });
+                ui.visuals_mut().widgets.inactive = keep;
                 // a terminal tab is open: the button acts on that pane
                 // (Stop while it runs, Restart once it ended); the tab's × closes it.
                 let open_tab = self
@@ -1701,7 +1711,14 @@ impl App {
             .flatten()
             .filter(|t| self.sessions.contains_key(t));
         if let Some(t) = tab {
-            let colors = self.theme.colors.terminal.clone();
+            let mut colors = self.theme.colors.terminal.clone();
+            // a terminal on the page color blends into the panel, without a box around it
+            if colors
+                .background
+                .eq_ignore_ascii_case(&self.theme.colors.bg)
+            {
+                colors.background = theme::to_hex(theme::panel());
+            }
             let pane = t.split_once('/').and_then(|(_, p)| space.pane(p)).cloned();
             let size = pane
                 .as_ref()
@@ -1962,26 +1979,19 @@ impl App {
         };
         egui::Frame::new()
             .fill(theme::card())
-            .corner_radius(theme::radius())
-            .inner_margin(egui::Margin::symmetric(12, 10))
-            .stroke(egui::Stroke::new(
-                theme::border_width(),
-                if state.is_some() {
-                    theme::darken(color)
-                } else {
-                    theme::border()
-                },
-            ))
+            .corner_radius(theme::panel_radius().min(12.0))
+            .inner_margin(egui::Margin::symmetric(16, 12))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 // wide cards: buttons on the title row; narrow cards: buttons on their own row
                 let wide = ui.available_width() > 560.0;
                 let title = |ui: &mut egui::Ui| {
-                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-                    ui.painter().circle_filled(r.center(), 5.0, dot);
-                    resp.on_hover_text(tip);
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(4.0, 18.0), Sense::hover());
-                    ui.painter().rect_filled(r, 2.0, color);
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, 18.0), Sense::hover());
+                    ui.painter().rect_filled(
+                        egui::Rect::from_center_size(r.center(), Vec2::splat(10.0)),
+                        3.0,
+                        color,
+                    );
                     ui.add(
                         egui::Label::new(RichText::new(pane.display_name()).strong().size(15.0))
                             .truncate(),
@@ -1991,6 +2001,16 @@ impl App {
                             .small()
                             .color(theme::muted()),
                     );
+                    if state.is_some() {
+                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 3.5, dot);
+                        resp.on_hover_text(tip);
+                        ui.label(
+                            RichText::new(tip.split(' ').next().unwrap_or(tip))
+                                .small()
+                                .color(dot),
+                        );
+                    }
                 };
                 if wide {
                     ui.horizontal(|ui| {
@@ -2277,14 +2297,15 @@ impl eframe::App for App {
 
         egui::Panel::top("topbar")
             .exact_size(46.0)
+            .show_separator_line(false)
             .frame(
                 egui::Frame::new()
-                    .fill(theme::bg_alt())
+                    .fill(theme::chrome())
                     .inner_margin(egui::Margin {
                         left: 10,
                         right: 6,
-                        top: 8,
-                        bottom: 4,
+                        top: 10,
+                        bottom: 0,
                     }),
             )
             .show(ui, |ui| self.top_bar(ui));
@@ -2298,7 +2319,7 @@ impl eframe::App for App {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::bg_alt())
+                        .fill(theme::chrome())
                         .inner_margin(egui::Margin::symmetric(4, 4)),
                 )
                 .show(ui, |ui| self.sidebar_rail(ui));
@@ -2310,11 +2331,11 @@ impl eframe::App for App {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::bg_alt())
+                        .fill(theme::chrome())
                         .inner_margin(egui::Margin {
                             left: 10,
                             right: 10,
-                            top: 6,
+                            top: 8,
                             bottom: 8,
                         }),
                 )
@@ -2326,73 +2347,92 @@ impl eframe::App for App {
                 .resizable(true)
                 .default_size(theme::editor_width())
                 .size_range(320.0..=900.0)
+                .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::bg_alt())
-                        .inner_margin(egui::Margin::symmetric(14, 4)),
+                        .fill(theme::chrome())
+                        .inner_margin(egui::Margin {
+                            left: 0,
+                            right: 8,
+                            top: 0,
+                            bottom: 8,
+                        }),
                 )
                 .show(ui, |ui| {
-                    // title and close button pinned at the top, outside the scrolling content
-                    let mut close = false;
-                    let title = editor::take_pinned_title(ui.ctx());
-                    ui.add_space(8.0);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), 30.0),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            let (r, resp) =
-                                ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
-                            if resp.hovered() {
-                                ui.painter().rect_filled(r, 6.0, theme::hover());
-                            }
-                            let col = if resp.hovered() {
-                                theme::text()
-                            } else {
-                                theme::muted()
-                            };
-                            let c = r.center();
-                            let d = 5.5;
-                            let st = egui::Stroke::new(1.6, col);
-                            ui.painter()
-                                .line_segment([c + Vec2::new(-d, -d), c + Vec2::new(d, d)], st);
-                            ui.painter()
-                                .line_segment([c + Vec2::new(-d, d), c + Vec2::new(d, -d)], st);
-                            if resp.on_hover_text("Close").clicked() {
-                                close = true;
-                            }
-                            // the title takes the rest of the row, cut with "…" if long
-                            ui.with_layout(
-                                egui::Layout::left_to_right(egui::Align::Center),
+                    egui::Frame::new()
+                        .fill(theme::panel())
+                        .corner_radius(theme::panel_radius())
+                        .inner_margin(egui::Margin::symmetric(14, 4))
+                        .show(ui, |ui| {
+                            ui.set_min_size(ui.available_size());
+                            // title and close button pinned at the top, outside the scrolling content
+                            let mut close = false;
+                            let title = editor::take_pinned_title(ui.ctx());
+                            ui.add_space(8.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(ui.available_width(), 30.0),
+                                egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.add(
-                                        egui::Label::new(RichText::new(title).size(18.0).strong())
-                                            .truncate(),
+                                    let (r, resp) =
+                                        ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+                                    if resp.hovered() {
+                                        ui.painter().rect_filled(r, 6.0, theme::hover());
+                                    }
+                                    let col = if resp.hovered() {
+                                        theme::text()
+                                    } else {
+                                        theme::muted()
+                                    };
+                                    let c = r.center();
+                                    let d = 5.5;
+                                    let st = egui::Stroke::new(1.6, col);
+                                    ui.painter().line_segment(
+                                        [c + Vec2::new(-d, -d), c + Vec2::new(d, d)],
+                                        st,
+                                    );
+                                    ui.painter().line_segment(
+                                        [c + Vec2::new(-d, d), c + Vec2::new(d, -d)],
+                                        st,
+                                    );
+                                    if resp.on_hover_text("Close").clicked() {
+                                        close = true;
+                                    }
+                                    // the title takes the rest of the row, cut with "…" if long
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(title).size(18.0).strong(),
+                                                )
+                                                .truncate(),
+                                            );
+                                        },
                                     );
                                 },
                             );
-                        },
-                    );
-                    ui.add_space(4.0);
-                    if close {
-                        outcome = editor::Outcome::Close;
-                        return;
-                    }
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.set_max_width(theme::editor_width() - 30.0);
-                            let cfg = self.cfg.clone();
-                            if let Some(ed) = &mut self.editor {
-                                outcome = match ed {
-                                    editor::Editor::Space(d) => d.ui(ui, &cfg),
-                                    editor::Editor::Pane(d) => d.ui(ui, &cfg),
-                                    editor::Editor::Profiles(d) => d.ui(ui, &cfg),
-                                    editor::Editor::Theme(d) => d.ui(ui),
-                                    editor::Editor::Discover(d) => d.ui(ui, &cfg),
-                                };
+                            ui.add_space(4.0);
+                            if close {
+                                outcome = editor::Outcome::Close;
+                                return;
                             }
-                            // breathing room below the buttons at the end of the panel
-                            ui.add_space(24.0);
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.set_max_width(theme::editor_width() - 30.0);
+                                    let cfg = self.cfg.clone();
+                                    if let Some(ed) = &mut self.editor {
+                                        outcome = match ed {
+                                            editor::Editor::Space(d) => d.ui(ui, &cfg),
+                                            editor::Editor::Pane(d) => d.ui(ui, &cfg),
+                                            editor::Editor::Profiles(d) => d.ui(ui, &cfg),
+                                            editor::Editor::Theme(d) => d.ui(ui),
+                                            editor::Editor::Discover(d) => d.ui(ui, &cfg),
+                                        };
+                                    }
+                                    // breathing room below the buttons at the end of the panel
+                                    ui.add_space(24.0);
+                                });
                         });
                 });
             match outcome {
@@ -2464,8 +2504,14 @@ impl eframe::App for App {
             }
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::bg()).inner_margin(egui::Margin { left: 20, right: 20, top: 6, bottom: 12 }))
+            .frame(egui::Frame::new().fill(theme::chrome()).inner_margin(egui::Margin { left: 0, right: 8, top: 0, bottom: 8 }))
             .show(ui, |ui| {
+              egui::Frame::new()
+                .fill(theme::panel())
+                .corner_radius(theme::panel_radius())
+                .inner_margin(egui::Margin { left: 18, right: 18, top: 10, bottom: 14 })
+                .show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
                 if let Some(e) = self.load_error.clone() {
                     egui::Frame::new().fill(theme::darken(theme::failed())).corner_radius(6.0).inner_margin(10).show(ui, |ui| {
                         ui.label(RichText::new("The config file has a problem — showing the last good version.").strong());
@@ -2473,6 +2519,7 @@ impl eframe::App for App {
                     });
                 }
                 self.space_view(ui);
+                });
             });
 
         if self.palette.is_open() {
@@ -2599,7 +2646,9 @@ fn card_controls(
     has_tab: bool,
     act: &mut Option<CardAct>,
 ) {
-    ui.menu_button("⋯", |ui| {
+    chrome::flat_buttons(ui);
+    ui.spacing_mut().button_padding = Vec2::new(9.0, 5.0);
+    ui.menu_button(RichText::new("⋯").size(15.0), |ui| {
         if ui.button("Edit pane").clicked() {
             *act = Some(CardAct::Edit);
         }
@@ -2617,14 +2666,14 @@ fn card_controls(
     }
     if running {
         if ui
-            .button("■")
+            .button(RichText::new("■").size(12.0))
             .on_hover_text("Stop (and its programs)")
             .clicked()
         {
             *act = Some(CardAct::Stop);
         }
     } else if ui
-        .button("▸")
+        .button(RichText::new("▶").size(12.0))
         .on_hover_text("Start (with what it depends on)")
         .clicked()
     {

@@ -48,7 +48,7 @@ opacity = 0.92               # see-through; applies after restarting the app
 
 | Group | Tokens |
 |---|---|
-| `colors` | `bg`, `bg_alt` (sidebar, panels), `surface` (cards), `input`, `border`, `hover`, `selected`, `text`, `text_dim`, `text_muted`, `accent`, `selection`, `button`, `button_hover`, `running`, `waiting`, `stopped`, `failed` |
+| `colors` | `bg` (outer frame: top bar and sidebar), `bg_alt` (the rounded content panel; a terminal whose background equals `bg` is drawn on it), `surface` (cards), `input`, `border`, `hover`, `selected`, `text`, `text_dim`, `text_muted`, `accent`, `selection`, `button`, `button_hover`, `running`, `waiting`, `stopped`, `failed` |
 | `colors.terminal` | `foreground`, `background`, `cursor`, the 8 ANSI colors and their `bright_*` versions |
 | `font` | `ui` and `mono` (`family`, `size`, optional `file`), `heading_scale`, `ligatures` |
 | `shape` | `radius_window`, `radius_panel`, `radius_button`, `border_width`, `shadow` (`blur`, `offset`, `color`) |

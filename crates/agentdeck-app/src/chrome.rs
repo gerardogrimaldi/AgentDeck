@@ -289,14 +289,45 @@ pub fn tab(
         + g.size().x.min(180.0)
         + if closable { 22.0 } else { 0.0 }
         + 8.0;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
+    // tabs reach the bottom of the top bar: the active one opens into the content panel
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::click());
     let p = ui.painter();
     if active {
-        p.rect_filled(rect, theme::radius(), theme::card());
+        let r = theme::panel_radius().min(8.0) as u8;
+        p.rect_filled(
+            rect,
+            egui::CornerRadius {
+                nw: r,
+                ne: r,
+                sw: 0,
+                se: 0,
+            },
+            theme::panel(),
+        );
+        // small inward curves where the tab meets the panel
+        let f = r as f32;
+        for (corner, center) in [
+            (
+                Rect::from_min_size(rect.left_bottom() + Vec2::new(-f, -f), Vec2::splat(f)),
+                rect.left_bottom() + Vec2::new(-f, -f),
+            ),
+            (
+                Rect::from_min_size(rect.right_bottom() + Vec2::new(0.0, -f), Vec2::splat(f)),
+                rect.right_bottom() + Vec2::new(f, -f),
+            ),
+        ] {
+            p.rect_filled(corner, 0.0, theme::panel());
+            p.circle_filled(center, f, theme::chrome());
+        }
     } else if resp.hovered() {
-        p.rect_filled(rect, theme::radius(), theme::hover());
+        p.rect_filled(
+            rect.shrink2(Vec2::new(0.0, 3.0))
+                .translate(Vec2::new(0.0, -2.0)),
+            theme::radius(),
+            theme::hover(),
+        );
     }
-    let mut x = rect.left() + 12.0;
+    let mut x = rect.left() + 14.0;
     if let Some(d) = dot {
         p.circle_filled(Pos2::new(x + 3.5, rect.center().y), 3.5, d);
         x += 14.0;
@@ -384,4 +415,12 @@ pub fn dotted_rect(p: &egui::Painter, r: Rect, radius: f32, col: Color32) {
         }
         carry = t - len;
     }
+}
+
+/// Buttons drawn after this call show no background until hovered (icon-style, like herdr).
+pub fn flat_buttons(ui: &mut egui::Ui) {
+    let w = &mut ui.visuals_mut().widgets;
+    w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    w.inactive.bg_fill = Color32::TRANSPARENT;
+    w.inactive.bg_stroke = Stroke::NONE;
 }

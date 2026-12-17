@@ -24,7 +24,6 @@ pub struct Pal {
     pub stopped: Color32,
     pub failed: Color32,
     pub radius_panel: f32,
-    pub border_width: f32,
     pub sidebar_width: f32,
     pub editor_width: f32,
     pub sidebar_row: f32,
@@ -74,11 +73,20 @@ fn pal() -> Pal {
         .unwrap_or_else(|| palette_of(&Theme::default()))
 }
 
-pub fn bg() -> Color32 {
-    pal().bg
-}
 pub fn bg_alt() -> Color32 {
     pal().bg_alt
+}
+/// The outer frame: top bar and sidebars.
+pub fn chrome() -> Color32 {
+    pal().bg
+}
+/// The rounded content area that the active tab opens into.
+pub fn panel() -> Color32 {
+    pal().bg_alt
+}
+/// Corner radius of the content panel.
+pub fn panel_radius() -> f32 {
+    (pal().radius_panel * 1.5).clamp(0.0, 16.0)
 }
 pub fn card() -> Color32 {
     pal().card
@@ -118,9 +126,6 @@ pub fn failed() -> Color32 {
 }
 pub fn radius() -> f32 {
     pal().radius_panel
-}
-pub fn border_width() -> f32 {
-    pal().border_width
 }
 pub fn sidebar_width() -> f32 {
     pal().sidebar_width
@@ -195,7 +200,6 @@ fn palette_of(t: &Theme) -> Pal {
         stopped: c(&k.stopped),
         failed: c(&k.failed),
         radius_panel: t.shape.radius_panel,
-        border_width: t.shape.border_width,
         sidebar_width: t.layout.sidebar_width,
         editor_width: t.layout.editor_width,
         sidebar_row: t.layout.sidebar_row * t.layout.density.factor().max(0.85),

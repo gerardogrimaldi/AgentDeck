@@ -207,7 +207,7 @@ impl Session {
     }
 
     /// Draw the terminal filling the available space and handle its input.
-    /// `accent`: the pane's color, used for the border (strong when focused).
+    /// `accent`: the pane's color (the "Copied" badge).
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -542,7 +542,7 @@ impl Session {
 
         // ---------- paint
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 4.0, pal.bg);
+        painter.rect_filled(rect, 0.0, pal.bg);
         let term = self.term.lock();
         let content = term.renderable_content();
         let display_offset = content.display_offset as i32;
@@ -709,18 +709,6 @@ impl Session {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
             }
         }
-        // colored border: the pane's color, strong when it has the keyboard
-        let border = if focused {
-            accent
-        } else {
-            accent.gamma_multiply(0.35)
-        };
-        painter.rect_stroke(
-            rect.shrink(0.5),
-            crate::theme::radius(),
-            egui::Stroke::new(if focused { 1.5 } else { 1.0 }, border),
-            egui::StrokeKind::Inside,
-        );
         // "Copied" badge for a moment after copying
         if let Some(at) = self.copied_at {
             let age = at.elapsed().as_secs_f32();
