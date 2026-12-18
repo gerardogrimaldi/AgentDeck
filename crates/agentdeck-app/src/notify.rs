@@ -133,7 +133,10 @@ extern "system" {
         rect: *const std::ffi::c_void,
     ) -> i32;
     fn DestroyMenu(menu: isize) -> i32;
-    fn GetMessagePos() -> u32;
+    fn GetPhysicalCursorPos(p: *mut [i32; 2]) -> i32;
+    fn RegisterHotKey(hwnd: isize, id: i32, mods: u32, vk: u32) -> i32;
+    fn UnregisterHotKey(hwnd: isize, id: i32) -> i32;
+    fn GetForegroundWindow() -> isize;
     fn PostMessageW(hwnd: isize, msg: u32, w: usize, l: isize) -> i32;
 }
 
@@ -146,6 +149,99 @@ extern "system" {
 /// The tray icon's messages come to our hidden window with this id.
 #[cfg(windows)]
 const CALLBACK: u32 = 0x8001; // WM_APP + 1
+/// "Use this hotkey" (wparam = modifiers, lparam = key), sent to our hidden window.
+#[cfg(windows)]
+const SET_HOTKEY: u32 = 0x8002;
+
+/// Did the last hotkey register? (false: another program has it)
+static HOTKEY_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn hotkey_ok() -> bool {
+    HOTKEY_OK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// "ctrl+space", "ctrl+alt+a", "win+shift+f5"… → (modifiers, virtual key). None if not a key.
+pub fn parse_hotkey(s: &str) -> Option<(u32, u32)> {
+    const ALT: u32 = 1;
+    const CTRL: u32 = 2;
+    const SHIFT: u32 = 4;
+    const WIN: u32 = 8;
+    let mut mods = 0;
+    let mut key = None;
+    for part in s.split('+').map(|p| p.trim().to_ascii_lowercase()) {
+        match part.as_str() {
+            "ctrl" | "control" => mods |= CTRL,
+            "alt" => mods |= ALT,
+            "shift" => mods |= SHIFT,
+            "win" | "windows" | "super" => mods |= WIN,
+            k => {
+                let vk = match k {
+                    "space" => 0x20,
+                    "tab" => 0x09,
+                    "enter" | "return" => 0x0D,
+                    "esc" | "escape" => 0x1B,
+                    "`" | "backtick" | "grave" => 0xC0,
+                    "home" => 0x24,
+                    "end" => 0x23,
+                    "insert" | "ins" => 0x2D,
+                    _ if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => {
+                        k.as_bytes()[0].to_ascii_uppercase() as u32
+                    }
+                    _ if k.starts_with('f') => match k[1..].parse::<u32>() {
+                        Ok(n) if (1..=24).contains(&n) => 0x6F + n,
+                        _ => return None,
+                    },
+                    _ => return None,
+                };
+                if key.replace(vk).is_some() {
+                    return None; // two keys
+                }
+            }
+        }
+    }
+    // a bare letter would take that key from every program: ask for a modifier
+    key.filter(|_| mods != 0).map(|k| (mods, k))
+}
+
+/// Show or hide AgentDeck from anywhere with this key ("" = no key).
+pub fn set_hotkey(spec: &str) {
+    #[cfg(windows)]
+    {
+        let owner = OWNER.load(std::sync::atomic::Ordering::Relaxed);
+        if owner == 0 {
+            return;
+        }
+        let (mods, vk) = parse_hotkey(spec).unwrap_or((0, 0));
+        // SAFETY: a message to our own hidden window; it registers on its own thread.
+        unsafe {
+            PostMessageW(owner, SET_HOTKEY, mods as usize, vk as isize);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = spec;
+}
+
+/// Our hidden window (for set_hotkey).
+#[cfg(windows)]
+static OWNER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// The hotkey: AgentDeck in front → hide it to the tray; otherwise bring it up.
+#[cfg(windows)]
+fn toggle_window() {
+    let main = CLICK.lock().map(|c| c.main).unwrap_or(0);
+    if main == 0 {
+        return;
+    }
+    // SAFETY: plain queries and calls on our own window.
+    let in_front = unsafe {
+        IsWindowVisible(main) != 0 && IsIconic(main) == 0 && GetForegroundWindow() == main
+    };
+    if in_front {
+        hide_to_tray();
+    } else {
+        bring_up();
+    }
+}
 
 /// What a click on a notification should open, and who to tell.
 struct Click {
@@ -159,6 +255,44 @@ struct Click {
     settings: bool,
     /// "Pause notifications" was switched in the tray menu (to be saved).
     paused_changed: bool,
+    /// Spaces for the tray menu: (id, name, panes running), kept current by the app.
+    spaces: Vec<(String, String, usize)>,
+    /// A space action picked in the tray menu: (space id, what).
+    space_action: Option<(String, SpaceAction)>,
+}
+
+/// What the tray menu can do with a space.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum SpaceAction {
+    Open,
+    Start,
+    Stop,
+}
+
+/// The spaces the tray menu lists (id, name, panes running).
+pub fn set_spaces(spaces: Vec<(String, String, usize)>) {
+    if let Ok(mut c) = CLICK.lock() {
+        c.spaces = spaces;
+    }
+}
+
+/// A space action picked in the tray menu since the last call.
+pub fn take_space_action() -> Option<(String, SpaceAction)> {
+    CLICK.lock().ok().and_then(|mut c| c.space_action.take())
+}
+
+/// Hide the main window to the tray (AgentDeck keeps running).
+pub fn hide_to_tray() {
+    #[cfg(windows)]
+    {
+        let main = CLICK.lock().map(|c| c.main).unwrap_or(0);
+        if main != 0 {
+            // SAFETY: our own window.
+            unsafe {
+                ShowWindow(main, 0); // SW_HIDE
+            }
+        }
+    }
 }
 
 /// Windows notifications and taskbar flashes are paused (badges in the window stay).
@@ -201,6 +335,8 @@ static CLICK: std::sync::Mutex<Click> = std::sync::Mutex::new(Click {
     quit: false,
     settings: false,
     paused_changed: false,
+    spaces: Vec::new(),
+    space_action: None,
 });
 
 /// "Quit AgentDeck" was picked in the tray menu since the last call.
@@ -259,23 +395,53 @@ fn tray_menu(owner: isize) {
         "Pause notifications"
     });
     let quit = w("Quit AgentDeck");
+    let spaces = CLICK.lock().map(|c| c.spaces.clone()).unwrap_or_default();
+    // one submenu per space: Open, and Start or Stop
+    let labels: Vec<(Vec<u16>, bool)> = spaces
+        .iter()
+        .map(|(_, name, n)| {
+            let t = if *n > 0 {
+                format!("{name}  ({n} running)")
+            } else {
+                name.clone()
+            };
+            (w(&t), *n > 0)
+        })
+        .collect();
+    let (open_w, start_w, stop_w, spaces_w) = (w("Open"), w("Start"), w("Stop"), w("Spaces"));
     // SAFETY: a menu made, shown and destroyed here; our own window owns it.
     let picked = unsafe {
         let m = CreatePopupMenu();
         if m == 0 {
             return;
         }
+        const MF_POPUP: u32 = 0x10;
+        const MF_GRAYED: u32 = 1;
         AppendMenuW(m, MF_STRING, 1, first.as_ptr());
+        AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+        if labels.is_empty() {
+            AppendMenuW(m, MF_STRING | MF_GRAYED, 0, spaces_w.as_ptr());
+        }
+        for (i, (label, running)) in labels.iter().enumerate() {
+            let sub = CreatePopupMenu();
+            let base = 100 + i * 3;
+            AppendMenuW(sub, MF_STRING, base, open_w.as_ptr());
+            if *running {
+                AppendMenuW(sub, MF_STRING, base + 2, stop_w.as_ptr());
+            } else {
+                AppendMenuW(sub, MF_STRING, base + 1, start_w.as_ptr());
+            }
+            AppendMenuW(m, MF_POPUP, sub as usize, label.as_ptr());
+        }
+        AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(m, MF_STRING, 3, settings.as_ptr());
         AppendMenuW(m, MF_STRING, 4, pause.as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(m, MF_STRING, 2, quit.as_ptr());
-        // where the mouse was for the click that opened this menu
-        let pos = GetMessagePos();
-        let pt = [
-            (pos & 0xFFFF) as u16 as i16 as i32,
-            (pos >> 16) as u16 as i16 as i32,
-        ];
+        // where the mouse is now (the right-click on the icon); the app is DPI aware, so
+        // physical pixels are what the menu expects
+        let mut pt = [0i32; 2];
+        GetPhysicalCursorPos(&mut pt);
         // the menu closes on a click elsewhere only if its window is in front
         SetForegroundWindow(owner);
         let r = TrackPopupMenu(
@@ -318,6 +484,22 @@ fn tray_menu(owner: isize) {
             }
             wake();
         }
+        n if n >= 100 && ((n - 100) / 3) < spaces.len() as i32 => {
+            let (id, ..) = &spaces[((n - 100) / 3) as usize];
+            let what = match (n - 100) % 3 {
+                0 => SpaceAction::Open,
+                1 => SpaceAction::Start,
+                _ => SpaceAction::Stop,
+            };
+            if let Ok(mut c) = CLICK.lock() {
+                c.space_action = Some((id.clone(), what));
+            }
+            if what == SpaceAction::Open {
+                bring_up();
+            } else {
+                wake();
+            }
+        }
         2 => {
             if let Ok(mut c) = CLICK.lock() {
                 c.quit = true;
@@ -334,6 +516,24 @@ unsafe extern "system" fn wnd_proc(hwnd: isize, msg: u32, w: usize, l: isize) ->
     const NIN_BALLOONUSERCLICK: isize = 0x405;
     const WM_LBUTTONUP: isize = 0x202;
     const WM_RBUTTONUP: isize = 0x205;
+    const WM_HOTKEY: u32 = 0x312;
+    const MOD_NOREPEAT: u32 = 0x4000;
+    if msg == WM_HOTKEY {
+        toggle_window();
+        return 0;
+    }
+    if msg == SET_HOTKEY {
+        // SAFETY: our own window, on its own thread (hotkeys belong to the registering thread).
+        unsafe {
+            UnregisterHotKey(hwnd, 1);
+            let ok = w == 0 || RegisterHotKey(hwnd, 1, w as u32 | MOD_NOREPEAT, l as u32) != 0;
+            HOTKEY_OK.store(ok, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(c) = CLICK.lock().ok().and_then(|c| c.ctx.clone()) {
+            c.request_repaint();
+        }
+        return 0;
+    }
     if msg == CALLBACK {
         match l {
             // the notification: go to the console that sent it
@@ -392,6 +592,7 @@ fn message_window() -> isize {
                 instance,
                 std::ptr::null(),
             );
+            OWNER.store(hwnd, std::sync::atomic::Ordering::Relaxed);
             let _ = tx.send(hwnd);
             if hwnd == 0 {
                 return;
@@ -413,6 +614,8 @@ pub struct Tray {
     /// Our hidden window that owns the icon (0 until the first notification).
     owner: isize,
     added: bool,
+    /// The tooltip last set (only changes are sent to Windows).
+    tip: String,
 }
 
 /// The icon embedded in the exe (resource 1), else Windows' generic one.
@@ -477,6 +680,31 @@ impl Tray {
         }
     }
 
+    /// The text shown when the mouse rests on the tray icon.
+    pub fn set_tip(&mut self, tip: &str) {
+        #[cfg(windows)]
+        {
+            const NIM_MODIFY: u32 = 1;
+            const NIF_TIP: u32 = 4;
+            if !self.added || self.tip == tip {
+                return;
+            }
+            self.tip = tip.to_string();
+            // SAFETY: zeroed C struct filled field by field; our own icon.
+            unsafe {
+                let mut d: NotifyIconData = std::mem::zeroed();
+                d.cb_size = std::mem::size_of::<NotifyIconData>() as u32;
+                d.hwnd = self.owner;
+                d.id = 1;
+                d.flags = NIF_TIP;
+                copy_wide(&mut d.tip, tip);
+                Shell_NotifyIconW(NIM_MODIFY, &d);
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = tip;
+    }
+
     /// Show a Windows notification for `target`; a click brings up the main window
     /// (`main`) on that console. False when Windows refused it.
     pub fn toast(
@@ -513,7 +741,14 @@ impl Tray {
                 let icon = app_icon();
                 d.icon = icon;
                 d.balloon_icon = icon;
-                copy_wide(&mut d.tip, "AgentDeck");
+                copy_wide(
+                    &mut d.tip,
+                    if self.tip.is_empty() {
+                        "AgentDeck"
+                    } else {
+                        &self.tip
+                    },
+                );
                 d.flags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO;
                 copy_wide(&mut d.info_title, title);
                 copy_wide(&mut d.info, if body.is_empty() { " " } else { body });
@@ -543,5 +778,22 @@ impl Drop for Tray {
                 Shell_NotifyIconW(NIM_DELETE, &d);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_hotkey;
+
+    #[test]
+    fn hotkeys() {
+        assert_eq!(parse_hotkey("ctrl+space"), Some((2, 0x20)));
+        assert_eq!(parse_hotkey("Ctrl + Alt + A"), Some((3, 0x41)));
+        assert_eq!(parse_hotkey("win+shift+f5"), Some((12, 0x74)));
+        assert_eq!(parse_hotkey("ctrl+`"), Some((2, 0xC0)));
+        assert_eq!(parse_hotkey("a"), None, "needs a modifier");
+        assert_eq!(parse_hotkey("ctrl+a+b"), None);
+        assert_eq!(parse_hotkey(""), None);
+        assert_eq!(parse_hotkey("ctrl+nope"), None);
     }
 }

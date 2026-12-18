@@ -59,10 +59,20 @@ pub struct Settings {
     pub startup: AppStartup,
     #[serde(skip_serializing_if = "is_default")]
     pub updates: Updates,
+    /// Key that shows or hides AgentDeck from anywhere, like "ctrl+alt+space" or "ctrl+alt+a".
+    /// Empty = none.
+    #[serde(skip_serializing_if = "is_default_hotkey")]
+    pub hotkey: String,
     /// Run the window's consoles in a small background process, so they can keep running
     /// while AgentDeck restarts for an update (it asks first).
     #[serde(skip_serializing_if = "is_true")]
     pub background_consoles: bool,
+}
+
+pub const DEFAULT_HOTKEY: &str = "ctrl+alt+space";
+
+fn is_default_hotkey(v: &String) -> bool {
+    v == DEFAULT_HOTKEY
 }
 
 fn is_true(v: &bool) -> bool {
@@ -97,6 +107,7 @@ impl Default for Settings {
             startup: AppStartup::default(),
             updates: Updates::default(),
             background_consoles: true,
+            hotkey: DEFAULT_HOTKEY.into(),
         }
     }
 }
@@ -120,6 +131,10 @@ pub struct AppStartup {
     pub start_minimized: bool,
     pub on_app_start: OnAppStart,
     pub on_app_close: OnAppClose,
+    /// The window's × hides AgentDeck to the tray instead of closing it (Quit in the tray
+    /// menu closes it).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub close_to_tray: bool,
     /// Wait this long after the app starts before starting anything ("0s", "30s", "2m").
     pub startup_delay: String,
     /// How many panes may be starting at the same time.
@@ -133,6 +148,7 @@ impl Default for AppStartup {
             start_minimized: false,
             on_app_start: OnAppStart::Autostart,
             on_app_close: OnAppClose::Ask,
+            close_to_tray: false,
             startup_delay: "0s".into(),
             max_parallel_starts: 4,
         }

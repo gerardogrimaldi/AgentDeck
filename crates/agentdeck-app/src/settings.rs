@@ -61,6 +61,10 @@ impl SettingsWindow {
                 );
             }
             ui.checkbox(&mut st.start_minimized, "Start minimized");
+            ui.checkbox(
+                &mut st.close_to_tray,
+                "Closing the window hides AgentDeck to the tray (Quit is in the tray menu)",
+            );
             egui::Grid::new("startup-grid")
                 .num_columns(2)
                 .spacing([20.0, 12.0])
@@ -135,6 +139,24 @@ impl SettingsWindow {
                     .color(theme::muted()),
             );
 
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label("Show / hide from anywhere");
+                ui.add(
+                    egui::TextEdit::singleline(&mut d.hotkey)
+                        .hint_text("none")
+                        .desired_width(140.0),
+                );
+            })
+            .response
+            .on_hover_text("A key combination like ctrl+alt+space, ctrl+alt+a or win+shift+f5. Empty = none.");
+            if !d.hotkey.trim().is_empty() && crate::notify::parse_hotkey(&d.hotkey).is_none() {
+                ui.label(
+                    RichText::new("Not a key combination (needs ctrl, alt, shift or win plus one key)")
+                        .small()
+                        .color(theme::failed()),
+                );
+            }
             ui.add_space(20.0);
             ui.label(RichText::new("UPDATES").small().color(theme::muted()));
             ui.add_space(4.0);

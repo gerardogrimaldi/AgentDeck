@@ -160,6 +160,14 @@ pub struct App {
     drop_offer: Option<drop_import::Offer>,
     /// Restarting for an update with "keep consoles": leave the background host running.
     keep_consoles: bool,
+    /// Quit was picked in the tray menu: close even with "close to tray".
+    quitting: bool,
+    /// The tray (and its hidden window) exists; the hotkey last registered.
+    tray_ready: bool,
+    hotkey_applied: Option<String>,
+    hotkey_checked: bool,
+    /// The "still running in the tray" notification was shown this session.
+    told_tray: bool,
     /// Asking whether to keep the consoles running through an update restart.
     restart_dialog: bool,
     /// The "Software update" panel (what's new).
@@ -234,6 +242,11 @@ impl App {
             tray: notify::Tray::default(),
             drop_offer: None,
             keep_consoles: false,
+            quitting: false,
+            tray_ready: false,
+            hotkey_applied: None,
+            hotkey_checked: true,
+            told_tray: false,
             restart_dialog: false,
             whats_new: Default::default(),
             drag_off: 0.0,
@@ -3201,8 +3214,65 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // "Quit AgentDeck" in the tray menu: close as the × does (it may ask first)
         if notify::take_quit() {
+            self.quitting = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        if let Some((sp, what)) = notify::take_space_action() {
+            match what {
+                notify::SpaceAction::Open => self.select(&sp),
+                notify::SpaceAction::Start => self.start(&sp, false),
+                notify::SpaceAction::Stop => self.stop(&sp),
+            }
+        }
+        // the tray menu's spaces and the icon's tooltip, kept current
+        let spaces: Vec<(String, String, usize)> = self
+            .cfg
+            .spaces
+            .iter()
+            .map(|s| {
+                let n = s
+                    .panes
+                    .iter()
+                    .filter(|p| self.running.contains_key(&format!("{}/{}", s.id, p.id)))
+                    .count();
+                (s.id.clone(), s.display_name().to_string(), n)
+            })
+            .collect();
+        notify::set_spaces(spaces);
+        // the show/hide hotkey, registered again when the setting changes
+        if self.tray_ready
+            && self.hotkey_applied.as_deref() != Some(self.cfg.settings.hotkey.as_str())
+        {
+            let hk = self.cfg.settings.hotkey.clone();
+            notify::set_hotkey(&hk);
+            if !hk.trim().is_empty() && notify::parse_hotkey(&hk).is_none() {
+                self.note(
+                    format!("hotkey '{hk}' is not a key combination like ctrl+alt+space"),
+                    true,
+                );
+            }
+            self.hotkey_applied = Some(hk);
+            self.hotkey_checked = false;
+        }
+        if !self.hotkey_checked && self.hotkey_applied.is_some() {
+            // the registration happens on the tray thread: look at the result a moment later
+            self.hotkey_checked = true;
+            if !notify::hotkey_ok() {
+                let hk = self.cfg.settings.hotkey.clone();
+                self.note(
+                    format!("hotkey {hk} is taken by another program; pick another in Settings"),
+                    true,
+                );
+            }
+        }
+        let mut tip = format!("AgentDeck · {} running", self.running.len());
+        if !self.attention.is_empty() {
+            tip += &format!(" · {} waiting for you", self.attention.len());
+        }
+        if notify::paused() {
+            tip += " · notifications paused";
+        }
+        self.tray.set_tip(&tip);
         if notify::take_settings() {
             let st = self.cfg.settings.clone();
             self.settings.open(&st);
@@ -3241,6 +3311,7 @@ impl eframe::App for App {
             self.hwnd = chrome::hwnd(frame);
             chrome::set_main_window(self.hwnd);
             self.tray.install(ui.ctx(), self.hwnd);
+            self.tray_ready = true;
             self.corners_done = true;
         }
         // files dragged over or dropped on the window: where the mouse is (consoles check it)
@@ -3576,6 +3647,24 @@ impl App {
         if !ctx.input(|i| i.viewport().close_requested()) || self.allow_close {
             return;
         }
+        // × with "close to tray": hide instead (Quit in the tray menu really closes)
+        if self.cfg.settings.startup.close_to_tray && !self.quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            notify::hide_to_tray();
+            if !self.told_tray && !notify::paused() {
+                self.told_tray = true;
+                let ctx2 = ctx.clone();
+                self.tray.toast(
+                    &ctx2,
+                    self.hwnd,
+                    "",
+                    "AgentDeck is still running",
+                    "It's in the tray. Quit is in its menu.",
+                );
+            }
+            return;
+        }
+        self.quitting = false;
         self.scan(true);
         match self.cfg.settings.startup.on_app_close {
             OnAppClose::KeepRunning => {}
