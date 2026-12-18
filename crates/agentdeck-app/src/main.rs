@@ -932,6 +932,34 @@ impl App {
         self.selected = Some(space.to_string());
     }
 
+    /// Show a space, focusing the console its tab shows (keyboard moves between spaces).
+    fn go_to_space(&mut self, sid: &str) {
+        self.select(sid);
+        if let Some(Some(t)) = self.tabs.get(sid).cloned() {
+            if let Some(s) = self.sessions.get_mut(&t) {
+                s.want_focus = true;
+            }
+        }
+    }
+
+    /// Move `step` spaces along the sidebar, wrapping around.
+    fn cycle_space(&mut self, step: i32) {
+        let n = self.cfg.spaces.len() as i32;
+        if n == 0 {
+            return;
+        }
+        let at = self
+            .selected
+            .as_ref()
+            .and_then(|s| self.cfg.spaces.iter().position(|x| &x.id == s))
+            .map(|i| i as i32)
+            .unwrap_or(if step > 0 { -1 } else { 0 });
+        let id = self.cfg.spaces[((at + step).rem_euclid(n)) as usize]
+            .id
+            .clone();
+        self.go_to_space(&id);
+    }
+
     /// Move `step` tabs along the selected space's tab bar (Overview, then its open consoles
     /// in pane order), wrapping around.
     fn cycle_tab(&mut self, step: i32) {
@@ -2305,6 +2333,10 @@ impl App {
             // the rest: drag area + window buttons
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 chrome::window_buttons(ui);
+                let keys = chrome::keys_button(ui);
+                egui::Popup::from_toggle_button_response(&keys)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| shortcuts_card(ui, &self.cfg.settings.hotkey));
             });
         });
         if toggle {
@@ -3360,6 +3392,70 @@ impl App {
     }
 }
 
+/// The keyboard shortcuts, for the card behind the keyboard button in the top bar.
+fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
+    ui.set_width(330.0);
+    ui.label(RichText::new("Keyboard shortcuts").strong());
+    ui.add_space(6.0);
+    let hk = if hotkey.trim().is_empty() {
+        "(off in Settings)".to_string()
+    } else {
+        hotkey
+            .split('+')
+            .map(|p| {
+                let p = p.trim();
+                let mut c = p.chars();
+                match c.next() {
+                    Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("+")
+    };
+    let groups: [(&str, Vec<(String, &str)>); 3] = [
+        (
+            "Moving around",
+            vec![
+                ("Ctrl+Tab".into(), "next tab"),
+                ("Ctrl+Shift+Tab".into(), "previous tab"),
+                ("Ctrl+↓ / Ctrl+↑".into(), "next / previous space"),
+                ("Ctrl+1 … 9".into(), "go to space 1 … 9"),
+                ("Ctrl+`".into(), "back to the previous space"),
+                ("Ctrl+K".into(), "search and run anything"),
+            ],
+        ),
+        (
+            "From anywhere in Windows",
+            vec![(hk, "space switcher (Enter, → for tabs)")],
+        ),
+        (
+            "Consoles",
+            vec![
+                ("Ctrl+C".into(), "copy the selection (else stop)"),
+                ("Ctrl+V".into(), "paste"),
+                ("Shift+drag".into(), "select while a program has the mouse"),
+                ("Drop a file".into(), "type its path"),
+            ],
+        ),
+    ];
+    // one table, so the descriptions line up across the sections
+    egui::Grid::new("shortcuts")
+        .num_columns(2)
+        .spacing([14.0, 4.0])
+        .show(ui, |ui| {
+            for (title, rows) in groups {
+                ui.label(RichText::new(title).small().color(theme::muted()));
+                ui.end_row();
+                for (k, what) in rows {
+                    ui.label(RichText::new(k).monospace().color(theme::accent()));
+                    ui.label(what);
+                    ui.end_row();
+                }
+            }
+        });
+}
+
 fn short(s: &str) -> String {
     if s.len() > 12 {
         format!("{}…", &s[..8])
@@ -3521,6 +3617,41 @@ impl eframe::App for App {
         });
         if next || prev {
             self.cycle_tab(if next { 1 } else { -1 });
+        }
+        // spaces: Ctrl+↑/↓ previous/next, Ctrl+1…9 jump, Ctrl+` back to the previous one
+        let (up, down, back, jump) = ui.input_mut(|i| {
+            let jump = [
+                egui::Key::Num1,
+                egui::Key::Num2,
+                egui::Key::Num3,
+                egui::Key::Num4,
+                egui::Key::Num5,
+                egui::Key::Num6,
+                egui::Key::Num7,
+                egui::Key::Num8,
+                egui::Key::Num9,
+            ]
+            .iter()
+            .position(|k| i.consume_key(egui::Modifiers::CTRL, *k));
+            (
+                i.consume_key(egui::Modifiers::CTRL, egui::Key::ArrowUp),
+                i.consume_key(egui::Modifiers::CTRL, egui::Key::ArrowDown),
+                i.consume_key(egui::Modifiers::CTRL, egui::Key::Backtick),
+                jump,
+            )
+        });
+        if up || down {
+            self.cycle_space(if down { 1 } else { -1 });
+        }
+        if let Some(n) = jump {
+            if let Some(s) = self.cfg.spaces.get(n).map(|s| s.id.clone()) {
+                self.go_to_space(&s);
+            }
+        }
+        if back {
+            if let Some(s) = self.recent_spaces.get(1).cloned() {
+                self.go_to_space(&s);
+            }
         }
         // files dragged over or dropped on the window: where the mouse is (consoles check it)
         let (hovering, dropping) = ui.input(|i| {

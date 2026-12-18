@@ -394,6 +394,44 @@ pub fn plus_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
     resp.on_hover_text(tip)
 }
 
+/// A small keyboard icon button (the shortcuts card).
+pub fn keys_button(ui: &mut egui::Ui) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(44.0, 30.0), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, theme::radius().min(8.0), theme::hover());
+    }
+    let ink = if resp.hovered() {
+        theme::text()
+    } else {
+        theme::muted()
+    };
+    let c = r.center();
+    let p = ui.painter();
+    // a keyboard: a rounded outline, two rows of keys and a space bar
+    let body = Rect::from_center_size(c, Vec2::new(16.0, 11.0));
+    p.rect_stroke(body, 2.0, Stroke::new(1.2, ink), egui::StrokeKind::Middle);
+    for row in 0..2 {
+        for k in 0..4 {
+            let x = body.left() + 3.0 + k as f32 * 3.4;
+            let y = body.top() + 3.0 + row as f32 * 2.6;
+            p.rect_filled(
+                Rect::from_center_size(egui::pos2(x, y), Vec2::splat(1.4)),
+                0.3,
+                ink,
+            );
+        }
+    }
+    p.line_segment(
+        [
+            egui::pos2(body.left() + 4.5, body.bottom() - 2.6),
+            egui::pos2(body.right() - 4.5, body.bottom() - 2.6),
+        ],
+        Stroke::new(1.2, ink),
+    );
+    resp.on_hover_text("Keyboard shortcuts")
+}
+
 /// A small gear icon button.
 pub fn gear_button(ui: &mut egui::Ui) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
