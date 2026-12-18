@@ -1851,6 +1851,19 @@ impl App {
         let mut toggle = false;
         let mut act: Option<(String, u8)> = None; // (target, 0 = show, 1 = close, 2 = start)
         let mut add_pane = false;
+        // the whole bar moves the window and double-click maximizes/restores; added first,
+        // so the tabs and buttons drawn on top of it keep their own clicks
+        // from the window's very top edge (the bar's margin included) down to the bar's end
+        let inner = ui.max_rect();
+        let screen = ui.ctx().content_rect();
+        let bar = egui::Rect::from_min_max(
+            egui::pos2(screen.left(), screen.top()),
+            egui::pos2(screen.right(), inner.bottom()),
+        );
+        // its own child ui: the bar's ui clips to inside its margin
+        let mut under = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+        under.set_clip_rect(bar);
+        chrome::drag_area(&mut under, bar);
         ui.horizontal(|ui| {
             // left block, aligned with the sidebar
             ui.allocate_ui_with_layout(
@@ -2098,8 +2111,6 @@ impl App {
             // the rest: drag area + window buttons
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 chrome::window_buttons(ui);
-                let rest = ui.available_rect_before_wrap();
-                chrome::drag_area(ui, rest);
             });
         });
         if toggle {
@@ -3179,6 +3190,10 @@ impl eframe::App for App {
     /// Runs before every frame, and also while the window is minimized or hidden (when
     /// `ui` doesn't), so finished agents and crashes are noticed in the background too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // "Quit AgentDeck" in the tray menu: close as the × does (it may ask first)
+        if notify::take_quit() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         // a notification was clicked: show its console (the window is already in front)
         if let Some(t) = notify::take_clicked() {
             if let Some((sp, _)) = t.split_once('/') {
@@ -3200,6 +3215,8 @@ impl eframe::App for App {
         if !self.corners_done {
             chrome::round_corners(frame);
             self.hwnd = chrome::hwnd(frame);
+            chrome::set_main_window(self.hwnd);
+            self.tray.install(ui.ctx(), self.hwnd);
             self.corners_done = true;
         }
         // files dragged over or dropped on the window: where the mouse is (consoles check it)

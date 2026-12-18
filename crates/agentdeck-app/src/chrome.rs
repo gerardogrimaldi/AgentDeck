@@ -6,22 +6,80 @@ use eframe::egui::{
     self, Color32, CursorIcon, Pos2, Rect, ResizeDirection, Sense, Stroke, Vec2, ViewportCommand,
 };
 
+static MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Remember the main window, so maximized state can be asked from Windows itself.
+pub fn set_main_window(hwnd: isize) {
+    MAIN_HWND.store(hwnd, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Is the window maximized? Windows knows for sure; egui's copy can lag or be wrong for a
+/// window without the system title bar.
 fn maximized(ctx: &egui::Context) -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn IsZoomed(hwnd: isize) -> i32;
+        }
+        let h = MAIN_HWND.load(std::sync::atomic::Ordering::Relaxed);
+        if h != 0 {
+            // SAFETY: a plain query on our own window.
+            return unsafe { IsZoomed(h) != 0 };
+        }
+    }
     ctx.input(|i| i.viewport().maximized.unwrap_or(false))
 }
 
-/// The empty part of the top bar: drag moves the window, double-click maximizes.
+/// The empty part of the top bar: drag moves the window, double-click maximizes or
+/// restores it.
 pub fn drag_area(ui: &mut egui::Ui, rect: Rect) {
-    let resp = ui.interact(
-        rect,
-        egui::Id::unique("agentdeck-titlebar-drag"),
-        Sense::click_and_drag(),
-    );
-    if resp.double_clicked() {
-        let m = maximized(ui.ctx());
-        ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!m));
-    } else if resp.drag_started_by(egui::PointerButton::Primary) {
-        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+    let id = egui::Id::unique("agentdeck-titlebar-drag");
+    let resp = ui.interact(rect, id, Sense::click_and_drag());
+    // our own double-click: two presses close together in time and place. (A press
+    // that already started a window move would swallow the second one.)
+    let press = ui.input(|i| {
+        i.pointer
+            .button_pressed(egui::PointerButton::Primary)
+            .then(|| i.pointer.interact_pos())
+            .flatten()
+            .map(|p| (p, i.time))
+    });
+    let last_key = id.with("last-press");
+    // after a double-click, no window move until the button is let go: the window changes
+    // size under the mouse, which looks like a drag, and a drag from the top of the screen
+    // makes Windows maximize the window again
+    let hold_key = id.with("after-double");
+    if ui.input(|i| !i.pointer.primary_down()) {
+        ui.data_mut(|d| d.remove::<bool>(hold_key));
+    }
+    let holding = ui.data(|d| d.get_temp::<bool>(hold_key).unwrap_or(false));
+    if let Some((pos, time)) = press.filter(|(p, _)| rect.contains(*p) && resp.hovered()) {
+        let last: Option<(egui::Pos2, f64)> = ui.data(|d| d.get_temp(last_key));
+        let double = last.is_some_and(|(lp, lt)| time - lt < 0.45 && lp.distance(pos) < 6.0);
+        if double {
+            ui.data_mut(|d| {
+                d.remove::<(egui::Pos2, f64)>(last_key);
+                d.insert_temp(hold_key, true);
+            });
+            let m = maximized(ui.ctx());
+            ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!m));
+            return;
+        }
+        ui.data_mut(|d| d.insert_temp(last_key, (pos, time)));
+    }
+    // move the window only once the mouse really moves with the button down
+    if !holding && resp.dragged_by(egui::PointerButton::Primary) && resp.drag_delta().length() > 0.0
+    {
+        if let Some(o) = ui.input(|i| i.pointer.press_origin()) {
+            if ui
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|p| p.distance(o) > 4.0)
+            {
+                ui.data_mut(|d| d.remove::<(egui::Pos2, f64)>(last_key));
+                ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+            }
+        }
     }
 }
 
@@ -303,30 +361,55 @@ pub fn gear_button(ui: &mut egui::Ui) -> egui::Response {
     }
     let c = r.center();
     let color = if hot { theme::text() } else { theme::muted() };
-    let pitch = std::f32::consts::TAU / 8.0;
+    // a solid cog: eight short, chunky teeth with rounded corners around one round hole.
+    // The hole is left out of the shape (not painted over), so it stays see-through.
+    const BODY: f32 = 6.3; // outer edge between teeth
+    const TIP: f32 = 8.5; // top of a tooth
+    const HOLE: f32 = 4.0;
+    const TEETH: usize = 8;
+    const STEPS: usize = 18; // outline points per tooth: enough for the rounded corners
+    let pitch = std::f32::consts::TAU / TEETH as f32;
+    let radius_at = |a: f32| {
+        // distance from the nearest tooth's middle, as a share of one tooth's slice
+        let u = ((a / pitch).rem_euclid(1.0) - 0.5).abs();
+        let (top, base) = (0.15, 0.30); // half-widths of a tooth's top and base
+        let s = if u <= top {
+            1.0
+        } else if u >= base {
+            0.0
+        } else {
+            // eased flank: rounds both the top and the bottom corners
+            let t = (u - top) / (base - top);
+            0.5 + 0.5 * (std::f32::consts::PI * t).cos()
+        };
+        BODY + (TIP - BODY) * s
+    };
+    let n = TEETH * STEPS;
     let mut mesh = egui::Mesh::default();
-    for i in 0..8 {
-        let angle = i as f32 * pitch;
-        for (offset, radius) in [
-            (-0.50, 6.4),
-            (-0.29, 6.4),
-            (-0.19, 8.2),
-            (0.19, 8.2),
-            (0.29, 6.4),
-        ] {
-            let a = angle + offset * pitch;
-            let direction = Vec2::new(a.cos(), a.sin());
-            mesh.colored_vertex(c + direction * radius, color);
-            mesh.colored_vertex(c + direction * 3.5, color);
-        }
+    let mut outline = Vec::with_capacity(n);
+    let mut hole = Vec::with_capacity(n);
+    for i in 0..n {
+        // offset half a tooth so a tooth points straight up
+        let a =
+            i as f32 / n as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2 + pitch / 2.0;
+        let d = Vec2::new(a.cos(), a.sin());
+        let outer = c + d * radius_at(a);
+        let inner = c + d * HOLE;
+        mesh.colored_vertex(outer, color);
+        mesh.colored_vertex(inner, color);
+        outline.push(outer);
+        hole.push(inner);
     }
-    for i in 0..40_u32 {
-        let outer = i * 2;
-        let next = ((i + 1) % 40) * 2;
-        mesh.add_triangle(outer, next, outer + 1);
-        mesh.add_triangle(next, next + 1, outer + 1);
+    for i in 0..n as u32 {
+        let (o, next) = (i * 2, ((i + 1) % n as u32) * 2);
+        mesh.add_triangle(o, next, o + 1);
+        mesh.add_triangle(next, next + 1, o + 1);
     }
     p.add(egui::Shape::mesh(mesh));
+    // thin outlines in the same color smooth the edges (the mesh itself is not anti-aliased)
+    let edge = Stroke::new(0.8, color);
+    p.add(egui::Shape::closed_line(outline, edge));
+    p.add(egui::Shape::closed_line(hole, edge));
     resp
 }
 
