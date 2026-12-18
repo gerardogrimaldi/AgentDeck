@@ -9,6 +9,7 @@ mod editor;
 mod palette;
 mod settings;
 mod single;
+mod split;
 mod terminal;
 mod theme;
 mod theme_editor;
@@ -124,6 +125,10 @@ pub struct App {
     drag_pane: Option<String>,
     /// Tab being dragged in the top bar ("space/pane").
     drag_tab: Option<String>,
+    /// A tab let go over the console area this frame: the space view splits with it.
+    split_drop: Option<String>,
+    /// Split view of each space: consoles shown together (see split.rs).
+    splits: std::collections::HashMap<String, split::Layout>,
     /// Where the pointer grabbed the dragged item, from its top.
     drag_off: f32,
     /// Last measured height of each pane card, for the drag layout.
@@ -182,6 +187,8 @@ impl App {
             drag_space: None,
             drag_pane: None,
             drag_tab: None,
+            split_drop: None,
+            splits: Default::default(),
             drag_off: 0.0,
             card_h: Default::default(),
             updater: updater::Updater::new(),
@@ -1344,6 +1351,11 @@ impl App {
                     .cloned()
                     .flatten()
                     .filter(|t| self.sessions.contains_key(t));
+                // consoles shown together with the current one (split view)
+                let shown_split: Vec<String> = match (&current, self.splits.get(&sid)) {
+                    (Some(c), Some(l)) if split::contains(l, c) => l.concat(),
+                    _ => Vec::new(),
+                };
                 // tabs scroll sideways instead of running into the window buttons
                 let tabs_w = (ui.available_width() - 230.0).max(80.0);
                 let mut tab_list: Vec<(String, String, bool)> = Vec::new();
@@ -1406,7 +1418,8 @@ impl App {
                                     &name,
                                     Some(dot),
                                     Some(pipe),
-                                    current.as_deref() == Some(t.as_str()),
+                                    current.as_deref() == Some(t.as_str())
+                                        || shown_split.contains(t),
                                     true,
                                 );
                                 tab_rects.push((t.clone(), resp.rect));
@@ -1428,10 +1441,18 @@ impl App {
                                     resp.on_hover_text(sess.title().unwrap_or_else(|| t.clone()));
                                 }
                             }
-                            // while dragging: a line shows where the tab will land
+                            // while dragging over the tabs: a line shows where the tab will
+                            // land (over the consoles, the space view shows the split instead)
+                            let strip_bottom = tab_rects
+                                .first()
+                                .map(|(_, r)| r.bottom() + 8.0)
+                                .unwrap_or(0.0);
                             if let (Some(dt), Some(px)) = (
                                 self.drag_tab.as_ref(),
-                                ui.ctx().pointer_latest_pos().map(|p| p.x),
+                                ui.ctx()
+                                    .pointer_latest_pos()
+                                    .filter(|p| p.y <= strip_bottom)
+                                    .map(|p| p.x),
                             ) {
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                                 let others: Vec<&(String, egui::Rect)> =
@@ -1459,6 +1480,18 @@ impl App {
                     self.drag_tab = d;
                 }
                 if tab_drop || (self.drag_tab.is_some() && !ui.input(|i| i.pointer.any_down())) {
+                    let strip_bottom = tab_rects
+                        .first()
+                        .map(|(_, r)| r.bottom() + 8.0)
+                        .unwrap_or(f32::MAX);
+                    let over_strip = ui
+                        .ctx()
+                        .pointer_latest_pos()
+                        .is_none_or(|p| p.y <= strip_bottom);
+                    if !over_strip {
+                        // let go over the consoles: the space view splits with it
+                        self.split_drop = self.drag_tab.take();
+                    }
                     if let (Some(dt), Some(px)) = (
                         self.drag_tab.take(),
                         ui.ctx().pointer_latest_pos().map(|p| p.x),
@@ -1586,6 +1619,40 @@ impl App {
         }
     }
 
+    /// One console filling `ui`: the theme's colors and the pane's font, framed in its color.
+    fn console(&mut self, ui: &mut egui::Ui, space: &Space, t: &str, color: Color32) {
+        let mut colors = self.theme.colors.terminal.clone();
+        // a terminal on the page color blends into the panel, without a box around it
+        if colors
+            .background
+            .eq_ignore_ascii_case(&self.theme.colors.bg)
+        {
+            colors.background = theme::to_hex(theme::panel());
+        }
+        let pane = t.split_once('/').and_then(|(_, p)| space.pane(p)).cloned();
+        let size = pane
+            .as_ref()
+            .and_then(|p| p.font_size)
+            .or(space.font_size)
+            // while the theme editor is open, its draft size previews live
+            .unwrap_or(match &self.editor {
+                Some(editor::Editor::Theme(d)) => d.draft.font.mono.size,
+                _ => self.theme.font.mono.size,
+            });
+        let pane_color = pane
+            .as_ref()
+            .and_then(|p| theme::hex(p.color.as_deref()))
+            .unwrap_or(color);
+        if let Some(sess) = self.sessions.get_mut(t) {
+            let family = pane
+                .as_ref()
+                .and_then(|p| p.font.as_deref())
+                .and_then(theme::pane_font_family)
+                .unwrap_or(egui::FontFamily::Monospace);
+            sess.ui(ui, &colors, size, family, pane_color);
+        }
+    }
+
     fn space_view(&mut self, ui: &mut egui::Ui) {
         let Some(sid) = self.selected.clone() else {
             ui.centered_and_justified(|ui| {
@@ -1601,6 +1668,30 @@ impl App {
         // header: name + folder on the left; start / stop / ⋯ on the right
         ui.add_space(4.0);
         let mut act: Option<&str> = None;
+        // split view from the menu: (tab, Some(side)) = split with it, (tab, None) = take it out
+        let mut split_act: Option<(String, Option<split::Side>)> = None;
+        let cur_tab = self
+            .tabs
+            .get(&sid)
+            .cloned()
+            .flatten()
+            .filter(|t| self.sessions.contains_key(t));
+        let in_split = cur_tab
+            .as_ref()
+            .is_some_and(|c| self.splits.get(&sid).is_some_and(|l| split::contains(l, c)));
+        // other open consoles of this space, to split with
+        let split_with: Vec<(String, String)> = self
+            .sessions
+            .keys()
+            .filter(|t| t.starts_with(&format!("{sid}/")) && Some(*t) != cur_tab.as_ref())
+            .map(|t| {
+                let name = space
+                    .pane(&t[sid.len() + 1..])
+                    .map(|p| p.display_name().to_string())
+                    .unwrap_or_else(|| t.clone());
+                (t.clone(), name)
+            })
+            .collect();
         let mut auto = space.startup.autostart;
         // with a terminal tab open, the header names that pane and says how it is doing
         let pane_head: Option<(String, &str, Color32)> = self
@@ -1654,6 +1745,25 @@ impl App {
                             .clicked()
                         {
                             act = Some("edit-pane");
+                        }
+                        if !split_with.is_empty() {
+                            for (label, side) in [
+                                ("Split right with", split::Side::Right),
+                                ("Split down with", split::Side::Bottom),
+                            ] {
+                                ui.menu_button(label, |ui| {
+                                    for (t, name) in &split_with {
+                                        if ui.button(name).clicked() {
+                                            split_act = Some((t.clone(), Some(side)));
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                        if in_split && ui.button("Remove from split").clicked() {
+                            if let Some(c) = &cur_tab {
+                                split_act = Some((c.clone(), None));
+                            }
                         }
                         ui.separator();
                         ui.label(
@@ -1772,6 +1882,30 @@ impl App {
                 });
             });
         });
+        if let (Some((t, side)), Some(cur)) = (split_act, cur_tab.clone()) {
+            match side {
+                Some(side) => {
+                    let mut l = match self.splits.get(&sid) {
+                        Some(l) if split::contains(l, &cur) => l.clone(),
+                        _ => vec![vec![cur.clone()]],
+                    };
+                    if split::insert(&mut l, &cur, &t, side) {
+                        self.splits.insert(sid.clone(), l);
+                    } else {
+                        self.note(format!("A split shows up to {} consoles", split::MAX), true);
+                    }
+                }
+                None => {
+                    if let Some(l) = self.splits.get_mut(&sid) {
+                        split::remove(l, &t);
+                        // the header moves to a console still in the split
+                        if let Some(next) = l.first().and_then(|c| c.first()).cloned() {
+                            self.tabs.insert(sid.clone(), Some(next));
+                        }
+                    }
+                }
+            }
+        }
         match act {
             Some("start") => self.start(&sid, false),
             Some("auto") => self.start(&sid, true),
@@ -1823,37 +1957,139 @@ impl App {
             .cloned()
             .flatten()
             .filter(|t| self.sessions.contains_key(t));
-        if let Some(t) = tab {
-            let mut colors = self.theme.colors.terminal.clone();
-            // a terminal on the page color blends into the panel, without a box around it
-            if colors
-                .background
-                .eq_ignore_ascii_case(&self.theme.colors.bg)
-            {
-                colors.background = theme::to_hex(theme::panel());
+        let dropped = self.split_drop.take();
+        // split view: forget consoles that were closed, and a split left with one console
+        if let Some(l) = self.splits.get_mut(&sid) {
+            let gone: Vec<String> = l
+                .concat()
+                .into_iter()
+                .filter(|t| !self.sessions.contains_key(t))
+                .collect();
+            for t in gone {
+                split::remove(l, &t);
             }
-            let pane = t.split_once('/').and_then(|(_, p)| space.pane(p)).cloned();
-            let size = pane
-                .as_ref()
-                .and_then(|p| p.font_size)
-                .or(space.font_size)
-                // while the theme editor is open, its draft size previews live
-                .unwrap_or(match &self.editor {
-                    Some(editor::Editor::Theme(d)) => d.draft.font.mono.size,
-                    _ => self.theme.font.mono.size,
-                });
-            let pane_color = t
-                .split_once('/')
-                .and_then(|(_, p)| space.pane(p))
-                .and_then(|p| theme::hex(p.color.as_deref()))
-                .unwrap_or(color);
-            if let Some(sess) = self.sessions.get_mut(&t) {
-                let family = pane
-                    .as_ref()
-                    .and_then(|p| p.font.as_deref())
-                    .and_then(theme::pane_font_family)
-                    .unwrap_or(egui::FontFamily::Monospace);
-                sess.ui(ui, &colors, size, family, pane_color);
+            if split::count(l) < 2 {
+                self.splits.remove(&sid);
+            }
+        }
+        if let Some(t) = tab {
+            let layout: split::Layout = match self.splits.get(&sid) {
+                Some(l) if split::contains(l, &t) => l.clone(),
+                _ => vec![vec![t.clone()]],
+            };
+            let split_on = split::count(&layout) > 1;
+            let area = ui.available_rect_before_wrap();
+            ui.allocate_rect(area, Sense::hover());
+            let gap = 10.0;
+            let cols = layout.len() as f32;
+            let col_w = (area.width() - gap * (cols - 1.0)) / cols;
+            let mut cells: Vec<(String, egui::Rect)> = Vec::new();
+            for (ci, col) in layout.iter().enumerate() {
+                let x = area.left() + ci as f32 * (col_w + gap);
+                let rows = col.len() as f32;
+                let row_h = (area.height() - gap * (rows - 1.0)) / rows;
+                for (ri, t) in col.iter().enumerate() {
+                    let y = area.top() + ri as f32 * (row_h + gap);
+                    cells.push((
+                        t.clone(),
+                        egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(col_w, row_h)),
+                    ));
+                }
+            }
+            let (ptr, pressed) =
+                ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_pressed()));
+            for (t, cell) in &cells {
+                let mut cui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(*cell)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                self.console(&mut cui, &space, t, color);
+                if split_on {
+                    // the pane's name sits on the top edge of its frame
+                    let name = t
+                        .split_once('/')
+                        .and_then(|(_, p)| space.pane(p))
+                        .map(|p| p.display_name().to_string())
+                        .unwrap_or_else(|| t.clone());
+                    let focused = Some(t) == self.tabs.get(&sid).and_then(|x| x.as_ref());
+                    let g = ui.painter().layout_no_wrap(
+                        name,
+                        egui::FontId::proportional(12.5),
+                        if focused {
+                            theme::text()
+                        } else {
+                            theme::muted()
+                        },
+                    );
+                    let at = egui::pos2(cell.left() + 16.0, cell.top() - g.size().y / 2.0);
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(
+                            at - Vec2::new(5.0, 0.0),
+                            g.size() + Vec2::new(10.0, 0.0),
+                        ),
+                        3.0,
+                        theme::panel(),
+                    );
+                    ui.painter().galley(at, g, theme::text());
+                    // clicking a console makes it the one the header and keys go to
+                    if pressed && ptr.is_some_and(|p| cell.contains(p)) {
+                        self.tabs.insert(sid.clone(), Some(t.clone()));
+                    }
+                }
+            }
+            // a tab dragged over the consoles: light up where it would go
+            let target = |p: egui::Pos2| {
+                cells.iter().find(|(_, c)| c.contains(p)).map(|(t, c)| {
+                    let side =
+                        split::side_at((p.x - c.left()) / c.width(), (p.y - c.top()) / c.height());
+                    (t.clone(), *c, side)
+                })
+            };
+            if let (Some(dt), Some(p)) = (self.drag_tab.clone(), ptr) {
+                if let Some((at, c, side)) = target(p) {
+                    if at != dt {
+                        let m = c.center();
+                        let half = match side {
+                            split::Side::Left => {
+                                egui::Rect::from_min_max(c.min, egui::pos2(m.x, c.max.y))
+                            }
+                            split::Side::Right => {
+                                egui::Rect::from_min_max(egui::pos2(m.x, c.min.y), c.max)
+                            }
+                            split::Side::Top => {
+                                egui::Rect::from_min_max(c.min, egui::pos2(c.max.x, m.y))
+                            }
+                            split::Side::Bottom => {
+                                egui::Rect::from_min_max(egui::pos2(c.min.x, m.y), c.max)
+                            }
+                        };
+                        let a = theme::accent();
+                        ui.painter().rect(
+                            half.shrink(4.0),
+                            theme::radius(),
+                            Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 40),
+                            egui::Stroke::new(2.0, a),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                }
+            }
+            if let (Some(dt), Some(p)) = (dropped, ptr) {
+                if let Some((at, _, side)) = target(p) {
+                    let mut l = layout.clone();
+                    if at != dt {
+                        if split::insert(&mut l, &at, &dt, side) {
+                            self.splits.insert(sid.clone(), l);
+                            self.tabs.insert(sid.clone(), Some(dt.clone()));
+                            if let Some(s) = self.sessions.get_mut(&dt) {
+                                s.want_focus = true;
+                            }
+                        } else {
+                            self.note(format!("A split shows up to {} consoles", split::MAX), true);
+                        }
+                    }
+                }
             }
             return;
         }
