@@ -511,34 +511,113 @@ pub fn paint_gear(p: &egui::Painter, r: Rect, hot: bool) {
     }
 }
 
+/// Height of a top-bar tab.
+pub const TAB_H: f32 = 36.0;
+
+/// Width of a top-bar tab with this label.
+pub fn tab_width(ui: &egui::Ui, label: &str, dot: bool, stripe: bool, closable: bool) -> f32 {
+    let g = ui.painter().layout_no_wrap(
+        label.to_string(),
+        egui::FontId::proportional(13.5),
+        theme::text(),
+    );
+    14.0 + if dot { 14.0 } else { 0.0 }
+        + if stripe { 10.0 } else { 0.0 }
+        + g.size().x.min(180.0)
+        // same padding on the right as on the left (the × sits in its own room)
+        + if closable { 30.0 } else { 14.0 }
+}
+
+/// Dot, color stripe and name of a tab, inside `rect`.
+fn paint_tab_face(
+    p: &egui::Painter,
+    rect: Rect,
+    label: &str,
+    dot: Option<Color32>,
+    stripe: Option<Color32>,
+    text: Color32,
+) {
+    let g = p.layout_no_wrap(label.to_string(), egui::FontId::proportional(13.5), text);
+    let mut x = rect.left() + 14.0;
+    if let Some(d) = dot {
+        p.circle_filled(Pos2::new(x + 3.5, rect.center().y), 3.5, d);
+        x += 14.0;
+    }
+    // the pane's color, like the stripe on its card
+    if let Some(c) = stripe {
+        let bar = Rect::from_min_size(Pos2::new(x, rect.center().y - 7.0), Vec2::new(3.0, 14.0));
+        p.rect_filled(bar, 1.5, c);
+        x += 10.0;
+    }
+    let clip = Rect::from_min_max(
+        Pos2::new(x, rect.top()),
+        Pos2::new(x + 180.0, rect.bottom()),
+    )
+    .intersect(p.clip_rect());
+    p.with_clip_rect(clip)
+        .galley(Pos2::new(x, rect.center().y - g.size().y / 2.0), g, text);
+}
+
+/// A tab being dragged: it floats above everything at `rect`, lifted off the bar.
+pub fn tab_float(
+    ctx: &egui::Context,
+    rect: Rect,
+    label: &str,
+    dot: Option<Color32>,
+    stripe: Option<Color32>,
+) {
+    let p = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("tab-drag"),
+    ));
+    let r = theme::panel_radius().min(10.0);
+    p.add(
+        egui::Shadow {
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
+            color: Color32::from_black_alpha(120),
+        }
+        .as_shape(rect, r),
+    );
+    p.rect_filled(rect, r, theme::card());
+    p.rect_stroke(
+        rect,
+        r,
+        Stroke::new(1.0, theme::accent()),
+        egui::StrokeKind::Inside,
+    );
+    paint_tab_face(&p, rect, label, dot, stripe, theme::text());
+}
+
+/// An empty tab-sized slot (where a dragged tab will land); `id` keeps the drag alive.
+pub fn tab_gap(ui: &mut egui::Ui, id: egui::Id, w: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, TAB_H), Sense::hover());
+    ui.interact(rect, id, Sense::drag());
+}
+
 /// One tab of the top bar: status dot, name, × (always on the active tab, on hover otherwise).
+/// `id` belongs to the tab, not to its place, so it slides when the tabs move around.
 /// Returns (clicked, close clicked).
 pub fn tab(
     ui: &mut egui::Ui,
+    id: egui::Id,
     label: &str,
     dot: Option<Color32>,
     stripe: Option<Color32>,
     active: bool,
     closable: bool,
 ) -> (bool, bool, egui::Response) {
-    let font = egui::FontId::proportional(13.5);
-    let g = ui.painter().layout_no_wrap(
-        label.to_string(),
-        font,
-        if active {
-            theme::text()
-        } else {
-            theme::muted()
-        },
-    );
-    let w = 14.0
-        + if dot.is_some() { 14.0 } else { 0.0 }
-        + if stripe.is_some() { 10.0 } else { 0.0 }
-        + g.size().x.min(180.0)
-        // same padding on the right as on the left (the × sits in its own room)
-        + if closable { 30.0 } else { 14.0 };
+    let w = tab_width(ui, label, dot.is_some(), stripe.is_some(), closable);
     // like herdr: every tab is its own block, rounded on top, resting on the panel.
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::click_and_drag());
+    let (slot, _) = ui.allocate_exact_size(Vec2::new(w, TAB_H), Sense::hover());
+    let resp = ui.interact(slot, id, Sense::click_and_drag());
+    // tabs slide to a new place (measured from the strip, so scrolling stays instant)
+    let origin = ui.min_rect().left();
+    let x = ui
+        .ctx()
+        .animate_value_with_time(id.with("x"), slot.left() - origin, 0.14);
+    let rect = slot.translate(Vec2::new(x - (slot.left() - origin), 0.0));
     let p = ui.painter();
     let r = theme::panel_radius().min(10.0) as u8;
     // the active tab is the panel; the others have no background (like the "+")
@@ -560,25 +639,17 @@ pub fn tab(
         },
         fill,
     );
-    let mut x = rect.left() + 14.0;
-    if let Some(d) = dot {
-        p.circle_filled(Pos2::new(x + 3.5, rect.center().y), 3.5, d);
-        x += 14.0;
-    }
-    // the pane's color, like the stripe on its card
-    if let Some(c) = stripe {
-        let bar = Rect::from_min_size(Pos2::new(x, rect.center().y - 7.0), Vec2::new(3.0, 14.0));
-        p.rect_filled(bar, 1.5, c);
-        x += 10.0;
-    }
-    let clip = Rect::from_min_max(
-        Pos2::new(x, rect.top()),
-        Pos2::new(x + 180.0, rect.bottom()),
-    );
-    p.with_clip_rect(clip).galley(
-        Pos2::new(x, rect.center().y - g.size().y / 2.0),
-        g,
-        theme::text(),
+    paint_tab_face(
+        p,
+        rect,
+        label,
+        dot,
+        stripe,
+        if active {
+            theme::text()
+        } else {
+            theme::muted()
+        },
     );
     let mut close = false;
     if closable {
