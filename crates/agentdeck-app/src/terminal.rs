@@ -57,6 +57,8 @@ impl Out {
 pub struct Activity {
     /// The program rang the bell (BEL), not yet seen.
     pub bell: AtomicBool,
+    /// Notifications the program asked for (OSC 9 / OSC 777), not yet shown.
+    pub notes: Mutex<Vec<crate::osc_notify::Note>>,
     /// Milliseconds since `start` when output last arrived.
     last_output_ms: std::sync::atomic::AtomicU64,
     /// Exit code of the program, once it ended (i32::MIN = unknown).
@@ -289,6 +291,7 @@ impl Session {
         std::thread::spawn(move || {
             let mut parser: alacritty_terminal::vte::ansi::Processor =
                 alacritty_terminal::vte::ansi::Processor::new();
+            let mut scanner = crate::osc_notify::Scanner::default();
             let mut frame = Ok(first);
             loop {
                 let (kind, data) = match frame {
@@ -302,9 +305,16 @@ impl Session {
                 };
                 match kind {
                     crate::host::OUTPUT => {
+                        // notifications the terminal library would drop (not old ones replayed)
+                        let notes = scanner.feed(&data);
                         parser.advance(&mut *t2.lock(), &data);
                         if !replaying.load(Ordering::Relaxed) {
                             act2.touch();
+                            if !notes.is_empty() {
+                                if let Ok(mut n) = act2.notes.lock() {
+                                    n.extend(notes);
+                                }
+                            }
                         }
                     }
                     crate::host::REPLAYED => replaying.store(false, Ordering::Relaxed),

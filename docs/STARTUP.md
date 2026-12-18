@@ -125,7 +125,9 @@ the sidebar, until you look at it:
 
 - an agent pane that worked (printed output) for a few seconds and went quiet: it finished and
   waits for your next prompt;
-- a program that rang the terminal bell;
+- a program that rang the terminal bell, or asked for a notification with its own message
+  (OSC 9 / OSC 777, as Claude Code and other tools do): that message is what the
+  Windows notification says;
 - a pane that ended, or stopped with an error;
 - a pane that became ready (with `notify = ["ready"]`).
 

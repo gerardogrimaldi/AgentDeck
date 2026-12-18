@@ -9,6 +9,7 @@ mod drop_import;
 mod editor;
 mod host;
 mod notify;
+mod osc_notify;
 mod palette;
 mod settings;
 mod single;
@@ -980,6 +981,20 @@ impl App {
             }
             if bell {
                 raised.push((t.clone(), "needs you".into(), true));
+            }
+            // the program's own message (OSC 9 / 777), e.g. Claude Code's notifications
+            let notes: Vec<_> = act
+                .notes
+                .lock()
+                .map(|mut n| n.drain(..).collect())
+                .unwrap_or_default();
+            for (title, body) in notes {
+                let msg = match (title.is_empty(), body.is_empty()) {
+                    (true, _) => body,
+                    (false, true) => title,
+                    (false, false) => format!("{title}: {body}"),
+                };
+                raised.push((t.clone(), format!("· {msg}"), true));
             }
             if is_agent {
                 // working = printing (spinners, output); quiet for a few seconds after a
