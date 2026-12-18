@@ -288,6 +288,14 @@ impl App {
         if seen.as_deref() != Some(agentdeck_core::update::CURRENT) {
             app.whats_new.open = had_state && !whats_new::NOTES.trim().is_empty();
         }
+        notify::set_paused(
+            app.home
+                .as_ref()
+                .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .and_then(|v| v["notifications_paused"].as_bool())
+                .unwrap_or(false),
+        );
         app.sidebar_slim = app
             .home
             .as_ref()
@@ -1028,7 +1036,7 @@ impl App {
                 continue; // they are looking at it
             }
             self.attention.insert(t.clone(), what.clone());
-            if !focused {
+            if !focused && !notify::paused() {
                 notify::flash(self.hwnd);
                 if toast {
                     let (sp, name) = t
@@ -1088,6 +1096,7 @@ impl App {
                 serde_json::json!({
                     "sidebar_slim": self.sidebar_slim,
                     "seen_version": agentdeck_core::update::CURRENT,
+                    "notifications_paused": notify::paused(),
                 })
                 .to_string(),
             );
@@ -3193,6 +3202,21 @@ impl eframe::App for App {
         // "Quit AgentDeck" in the tray menu: close as the × does (it may ask first)
         if notify::take_quit() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if notify::take_settings() {
+            let st = self.cfg.settings.clone();
+            self.settings.open(&st);
+        }
+        if notify::take_paused_changed() {
+            self.save_ui_state();
+            self.note(
+                if notify::paused() {
+                    "notifications paused (the tray menu turns them back on)"
+                } else {
+                    "notifications on"
+                },
+                false,
+            );
         }
         // a notification was clicked: show its console (the window is already in front)
         if let Some(t) = notify::take_clicked() {

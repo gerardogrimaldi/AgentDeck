@@ -119,6 +119,7 @@ extern "system" {
     fn DispatchMessageW(msg: *const Msg) -> isize;
     fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
     fn IsIconic(hwnd: isize) -> i32;
+    fn IsWindowVisible(hwnd: isize) -> i32;
     fn SetForegroundWindow(hwnd: isize) -> i32;
     fn CreatePopupMenu() -> isize;
     fn AppendMenuW(menu: isize, flags: u32, id: usize, text: *const u16) -> i32;
@@ -154,6 +155,42 @@ struct Click {
     ctx: Option<eframe::egui::Context>,
     /// "Quit AgentDeck" was picked in the tray menu.
     quit: bool,
+    /// "Settings…" was picked in the tray menu.
+    settings: bool,
+    /// "Pause notifications" was switched in the tray menu (to be saved).
+    paused_changed: bool,
+}
+
+/// Windows notifications and taskbar flashes are paused (badges in the window stay).
+static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn paused() -> bool {
+    PAUSED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_paused(p: bool) {
+    PAUSED.store(p, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The console whose notification was clicked since the last call (bring it up).
+pub fn take_clicked() -> Option<String> {
+    CLICK.lock().ok().and_then(|mut c| c.clicked.take())
+}
+
+/// "Settings…" was picked in the tray menu since the last call.
+pub fn take_settings() -> bool {
+    CLICK
+        .lock()
+        .map(|mut c| std::mem::take(&mut c.settings))
+        .unwrap_or(false)
+}
+
+/// "Pause notifications" was switched in the tray menu since the last call (save it).
+pub fn take_paused_changed() -> bool {
+    CLICK
+        .lock()
+        .map(|mut c| std::mem::take(&mut c.paused_changed))
+        .unwrap_or(false)
 }
 
 static CLICK: std::sync::Mutex<Click> = std::sync::Mutex::new(Click {
@@ -162,6 +199,8 @@ static CLICK: std::sync::Mutex<Click> = std::sync::Mutex::new(Click {
     clicked: None,
     ctx: None,
     quit: false,
+    settings: false,
+    paused_changed: false,
 });
 
 /// "Quit AgentDeck" was picked in the tray menu since the last call.
@@ -182,6 +221,9 @@ fn bring_up() {
     if main != 0 {
         // SAFETY: the main window's handle; plain calls.
         unsafe {
+            if IsWindowVisible(main) == 0 {
+                ShowWindow(main, 5); // SW_SHOW (it was hidden to the tray)
+            }
             if IsIconic(main) != 0 {
                 ShowWindow(main, 9); // SW_RESTORE
             }
@@ -193,7 +235,7 @@ fn bring_up() {
     }
 }
 
-/// Right-click on the tray icon: Open / Quit.
+/// Right-click on the tray icon: Open or Hide, Settings, Pause notifications, Quit.
 #[cfg(windows)]
 fn tray_menu(owner: isize) {
     const MF_STRING: u32 = 0;
@@ -201,15 +243,31 @@ fn tray_menu(owner: isize) {
     const TPM_RETURNCMD: u32 = 0x100;
     const TPM_RIGHTBUTTON: u32 = 2;
     const TPM_BOTTOMALIGN: u32 = 0x20;
-    let open: Vec<u16> = "Open AgentDeck\0".encode_utf16().collect();
-    let quit: Vec<u16> = "Quit AgentDeck\0".encode_utf16().collect();
+    let main = CLICK.lock().map(|c| c.main).unwrap_or(0);
+    // SAFETY: plain query on our own window.
+    let shown = main != 0 && unsafe { IsWindowVisible(main) != 0 && IsIconic(main) == 0 };
+    let w = |t: &str| -> Vec<u16> { t.encode_utf16().chain(std::iter::once(0)).collect() };
+    let first = w(if shown {
+        "Hide AgentDeck"
+    } else {
+        "Open AgentDeck"
+    });
+    let settings = w("Settings…");
+    let pause = w(if paused() {
+        "Resume notifications"
+    } else {
+        "Pause notifications"
+    });
+    let quit = w("Quit AgentDeck");
     // SAFETY: a menu made, shown and destroyed here; our own window owns it.
     let picked = unsafe {
         let m = CreatePopupMenu();
         if m == 0 {
             return;
         }
-        AppendMenuW(m, MF_STRING, 1, open.as_ptr());
+        AppendMenuW(m, MF_STRING, 1, first.as_ptr());
+        AppendMenuW(m, MF_STRING, 3, settings.as_ptr());
+        AppendMenuW(m, MF_STRING, 4, pause.as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(m, MF_STRING, 2, quit.as_ptr());
         // where the mouse was for the click that opened this menu
@@ -233,8 +291,33 @@ fn tray_menu(owner: isize) {
         DestroyMenu(m);
         r
     };
+    let wake = || {
+        if let Some(c) = CLICK.lock().ok().and_then(|c| c.ctx.clone()) {
+            c.request_repaint();
+        }
+    };
     match picked {
+        1 if shown => {
+            // hide to the tray: AgentDeck keeps running, the icon brings it back
+            // SAFETY: our own window.
+            unsafe {
+                ShowWindow(main, 0); // SW_HIDE
+            }
+        }
         1 => bring_up(),
+        3 => {
+            if let Ok(mut c) = CLICK.lock() {
+                c.settings = true;
+            }
+            bring_up();
+        }
+        4 => {
+            set_paused(!paused());
+            if let Ok(mut c) = CLICK.lock() {
+                c.paused_changed = true;
+            }
+            wake();
+        }
         2 => {
             if let Ok(mut c) = CLICK.lock() {
                 c.quit = true;
@@ -244,11 +327,6 @@ fn tray_menu(owner: isize) {
         }
         _ => {}
     }
-}
-
-/// The console whose notification was clicked since the last call (bring it up).
-pub fn take_clicked() -> Option<String> {
-    CLICK.lock().ok().and_then(|mut c| c.clicked.take())
 }
 
 #[cfg(windows)]
