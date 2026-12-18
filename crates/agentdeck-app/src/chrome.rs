@@ -655,6 +655,72 @@ pub fn tab_gap(ui: &mut egui::Ui, id: egui::Id, w: f32) {
 /// One tab of the top bar: status dot, name, × (always on the active tab, on hover otherwise).
 /// `id` belongs to the tab, not to its place, so it slides when the tabs move around.
 /// Returns (clicked, close clicked).
+/// The fade over the tab strip's edge where tabs are scrolled out of sight, with how many
+/// are hidden that way. True when that count was clicked.
+pub fn tab_fade(ui: &mut egui::Ui, strip: Rect, left: bool, hidden: usize) -> bool {
+    let w = 56.0;
+    let r = if left {
+        Rect::from_min_max(
+            strip.left_top(),
+            Pos2::new(strip.left() + w, strip.bottom()),
+        )
+    } else {
+        Rect::from_min_max(
+            Pos2::new(strip.right() - w, strip.top()),
+            strip.right_bottom(),
+        )
+    };
+    let solid = theme::chrome();
+    let clear = Color32::from_rgba_unmultiplied(solid.r(), solid.g(), solid.b(), 0);
+    let (a, b) = if left { (solid, clear) } else { (clear, solid) };
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(r.left_top(), a);
+    mesh.colored_vertex(r.right_top(), b);
+    mesh.colored_vertex(r.right_bottom(), b);
+    mesh.colored_vertex(r.left_bottom(), a);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    // above the tabs (they are drawn in the strip's own layer)
+    let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique(("tab-fade", left)));
+    let p = ui.ctx().layer_painter(layer).with_clip_rect(strip);
+    p.add(egui::Shape::mesh(mesh));
+    if hidden == 0 {
+        return false;
+    }
+    // a small count at the very edge
+    let label = if left {
+        format!("‹ {hidden}")
+    } else {
+        format!("{hidden} ›")
+    };
+    let g = p.layout_no_wrap(label, egui::FontId::proportional(11.5), theme::text());
+    let size = Vec2::new(g.size().x + 12.0, 20.0);
+    let c = Pos2::new(
+        if left {
+            r.left() + 4.0 + size.x / 2.0
+        } else {
+            r.right() - 4.0 - size.x / 2.0
+        },
+        r.center().y,
+    );
+    let pill = Rect::from_center_size(c, size);
+    let resp = ui
+        .interact(pill, egui::Id::unique(("tab-more", left)), Sense::click())
+        .on_hover_text(if left {
+            "Tabs to the left (or scroll with the mouse wheel)"
+        } else {
+            "Tabs to the right (or scroll with the mouse wheel)"
+        });
+    let fill = if resp.hovered() {
+        theme::hover()
+    } else {
+        theme::card()
+    };
+    p.rect_filled(pill, 10.0, fill);
+    p.galley(pill.center() - g.size() / 2.0, g, theme::text());
+    resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
 pub fn tab(
     ui: &mut egui::Ui,
     id: egui::Id,
@@ -695,6 +761,16 @@ pub fn tab(
         },
         fill,
     );
+    if active {
+        // it flows into the panel below: small inward curves at its bottom corners
+        let f = (r as f32).clamp(4.0, 10.0);
+        for (corner, sign) in [(rect.left_bottom(), -1.0), (rect.right_bottom(), 1.0)] {
+            let sq = Rect::from_two_pos(corner, corner + Vec2::new(sign * f, -f));
+            let fp = p.with_clip_rect(sq.intersect(p.clip_rect()));
+            fp.rect_filled(sq, 0.0, theme::panel());
+            fp.circle_filled(corner + Vec2::new(sign * f, -f), f, theme::chrome());
+        }
+    }
     paint_tab_face(
         p,
         rect,

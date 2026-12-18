@@ -229,6 +229,10 @@ pub struct App {
     updater: updater::Updater,
     /// Width the sidebar had last frame (the top bar lines up with it).
     sidebar_w: f32,
+    /// The tab strip last frame (the mouse wheel over it scrolls the tabs sideways), and a
+    /// scroll position to jump to (a hidden-tabs count was clicked).
+    tab_strip: Option<egui::Rect>,
+    tab_scroll_to: Option<f32>,
     /// Tabs closed with × while running: removed once their program has ended.
     close_when_done: HashSet<String>,
     corners_done: bool,
@@ -316,6 +320,8 @@ impl App {
             card_h: Default::default(),
             updater: updater::Updater::new(),
             sidebar_w: 260.0,
+            tab_strip: None,
+            tab_scroll_to: None,
             close_when_done: HashSet::new(),
             corners_done: false,
             doctor: None,
@@ -2281,7 +2287,8 @@ impl App {
                     _ => Vec::new(),
                 };
                 // tabs scroll sideways instead of running into the window buttons
-                let tabs_w = (ui.available_width() - 230.0).max(80.0);
+                // room for: all-tabs ▾, +, inbox, keyboard and the window buttons
+                let tabs_w = (ui.available_width() - 340.0).max(80.0);
                 let mut tab_list: Vec<(String, String, bool)> = Vec::new();
                 let mut tab_drag: Option<Option<String>> = None;
                 let mut tab_drop = false;
@@ -2291,213 +2298,119 @@ impl App {
                 let mut tab_target: Option<usize> = None;
                 let mut float_tab: Option<String> = None;
                 let mut tab_menu: Option<(String, TabMenu)> = None;
-                let tabs_out = egui::ScrollArea::horizontal()
+                // where each tab is, to count the ones scrolled out of sight
+                let mut tab_rects: Vec<egui::Rect> = Vec::new();
+                // the mouse wheel over the tabs scrolls them sideways
+                if let Some(strip) = self.tab_strip {
+                    if ui.rect_contains_pointer(strip) {
+                        ui.ctx().input_mut(|i| {
+                            let d = i.smooth_scroll_delta.y;
+                            if d != 0.0 && i.smooth_scroll_delta.x == 0.0 {
+                                i.smooth_scroll_delta.x = d;
+                                i.smooth_scroll_delta.y = 0.0;
+                            }
+                        });
+                    }
+                }
+                let mut strip_area = egui::ScrollArea::horizontal()
                     .id_salt("tabs")
                     .max_width(tabs_w)
                     .auto_shrink([true, true])
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            // tabs start inside the panel's rounded corner, a gap between them
-                            ui.add_space(10.0);
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            if chrome::tab(
-                                ui,
-                                egui::Id::unique(("tab", &sid)),
-                                "Overview",
-                                None,
-                                None,
-                                current.is_none(),
-                                false,
-                            )
-                            .0
-                            {
-                                act = Some((sid.clone(), 3));
-                            }
-                            // tabs follow the order of the panes (drag a tab to move it)
-                            let order = |t: &str| {
-                                space
-                                    .as_ref()
-                                    .and_then(|s| {
-                                        s.panes.iter().position(|p| t == format!("{sid}/{}", p.id))
-                                    })
-                                    .unwrap_or(usize::MAX)
-                            };
-                            let mut list: Vec<(&String, &terminal::Session)> = self
-                                .sessions
-                                .iter()
-                                .filter(|(t, _)| t.starts_with(&format!("{sid}/")))
-                                .collect();
-                            list.sort_by_key(|(t, _)| order(t));
-                            // dragging one of these tabs: it floats under the pointer and an
-                            // empty slot opens where it will land (like the spaces in the sidebar)
-                            let dragging = self
-                                .drag_tab
-                                .clone()
-                                .filter(|d| list.iter().any(|(t, _)| *t == d));
-                            let strip_top = ui.cursor().top();
-                            strip_y = Some(strip_top);
-                            let ptr = ui.ctx().pointer_latest_pos();
-                            let over_strip =
-                                ptr.is_none_or(|p| p.y <= strip_top + chrome::TAB_H + 8.0);
-                            let look = |t: &str| {
-                                let pid = &t[sid.len() + 1..];
-                                let pane = space.as_ref().and_then(|s| s.pane(pid));
-                                let name = pane
-                                    .map(|p| p.display_name().to_string())
-                                    .unwrap_or_else(|| pid.to_string());
-                                let pipe = theme::hex(pane.and_then(|p| p.color.as_deref()))
-                                    .or_else(|| {
-                                        theme::hex(space.as_ref().and_then(|s| s.color.as_deref()))
-                                    })
-                                    .unwrap_or(theme::accent());
-                                (name, pipe)
-                            };
-                            let mut gap_at: Option<usize> = None;
-                            let mut gap_w = 0.0;
-                            if let Some(d) = &dragging {
-                                gap_w = chrome::tab_width(ui, &look(d).0, true, true, true);
-                                let others: Vec<&String> =
-                                    list.iter().map(|(t, _)| *t).filter(|t| *t != d).collect();
-                                let own = list.iter().position(|(t, _)| *t == d).unwrap_or(0);
-                                gap_at = Some(match ptr.filter(|_| over_strip) {
-                                    // the slot whose middle the dragged tab's middle hasn't passed
-                                    Some(p) => {
-                                        let mid = p.x - self.drag_off + gap_w / 2.0;
-                                        let mut x = ui.cursor().left();
-                                        let mut at = others.len();
-                                        for (i, o) in others.iter().enumerate() {
-                                            let w =
-                                                chrome::tab_width(ui, &look(o).0, true, true, true);
-                                            if mid < x + w / 2.0 {
-                                                at = i;
-                                                break;
-                                            }
-                                            x += w + 8.0;
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+                if let Some(x) = self.tab_scroll_to.take() {
+                    strip_area = strip_area.horizontal_scroll_offset(x);
+                }
+                let tabs_out = strip_area.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        // tabs start inside the panel's rounded corner, a gap between them
+                        ui.add_space(10.0);
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let (over, _, over_resp) = chrome::tab(
+                            ui,
+                            egui::Id::unique(("tab", &sid)),
+                            "Overview",
+                            None,
+                            None,
+                            current.is_none(),
+                            false,
+                        );
+                        tab_rects.push(over_resp.rect);
+                        if over {
+                            act = Some((sid.clone(), 3));
+                        }
+                        // tabs follow the order of the panes (drag a tab to move it)
+                        let order = |t: &str| {
+                            space
+                                .as_ref()
+                                .and_then(|s| {
+                                    s.panes.iter().position(|p| t == format!("{sid}/{}", p.id))
+                                })
+                                .unwrap_or(usize::MAX)
+                        };
+                        let mut list: Vec<(&String, &terminal::Session)> = self
+                            .sessions
+                            .iter()
+                            .filter(|(t, _)| t.starts_with(&format!("{sid}/")))
+                            .collect();
+                        list.sort_by_key(|(t, _)| order(t));
+                        // dragging one of these tabs: it floats under the pointer and an
+                        // empty slot opens where it will land (like the spaces in the sidebar)
+                        let dragging = self
+                            .drag_tab
+                            .clone()
+                            .filter(|d| list.iter().any(|(t, _)| *t == d));
+                        let strip_top = ui.cursor().top();
+                        strip_y = Some(strip_top);
+                        let ptr = ui.ctx().pointer_latest_pos();
+                        let over_strip = ptr.is_none_or(|p| p.y <= strip_top + chrome::TAB_H + 8.0);
+                        let look = |t: &str| {
+                            let pid = &t[sid.len() + 1..];
+                            let pane = space.as_ref().and_then(|s| s.pane(pid));
+                            let name = pane
+                                .map(|p| p.display_name().to_string())
+                                .unwrap_or_else(|| pid.to_string());
+                            let pipe = theme::hex(pane.and_then(|p| p.color.as_deref()))
+                                .or_else(|| {
+                                    theme::hex(space.as_ref().and_then(|s| s.color.as_deref()))
+                                })
+                                .unwrap_or(theme::accent());
+                            (name, pipe)
+                        };
+                        let mut gap_at: Option<usize> = None;
+                        let mut gap_w = 0.0;
+                        if let Some(d) = &dragging {
+                            gap_w = chrome::tab_width(ui, &look(d).0, true, true, true);
+                            let others: Vec<&String> =
+                                list.iter().map(|(t, _)| *t).filter(|t| *t != d).collect();
+                            let own = list.iter().position(|(t, _)| *t == d).unwrap_or(0);
+                            gap_at = Some(match ptr.filter(|_| over_strip) {
+                                // the slot whose middle the dragged tab's middle hasn't passed
+                                Some(p) => {
+                                    let mid = p.x - self.drag_off + gap_w / 2.0;
+                                    let mut x = ui.cursor().left();
+                                    let mut at = others.len();
+                                    for (i, o) in others.iter().enumerate() {
+                                        let w = chrome::tab_width(ui, &look(o).0, true, true, true);
+                                        if mid < x + w / 2.0 {
+                                            at = i;
+                                            break;
                                         }
-                                        at
+                                        x += w + 8.0;
                                     }
-                                    // over the consoles: it keeps its own place
-                                    None => own,
-                                });
-                                tab_order = others.iter().map(|t| (*t).clone()).collect();
-                                tab_target = gap_at;
-                                float_tab = Some(d.clone());
+                                    at
+                                }
+                                // over the consoles: it keeps its own place
+                                None => own,
+                            });
+                            tab_order = others.iter().map(|t| (*t).clone()).collect();
+                            tab_target = gap_at;
+                            float_tab = Some(d.clone());
+                        }
+                        let mut shown = 0;
+                        for (t, sess) in list {
+                            if dragging.as_deref() == Some(t.as_str()) {
+                                continue;
                             }
-                            let mut shown = 0;
-                            for (t, sess) in list {
-                                if dragging.as_deref() == Some(t.as_str()) {
-                                    continue;
-                                }
-                                if gap_at == Some(shown) {
-                                    chrome::tab_gap(
-                                        ui,
-                                        egui::Id::unique(("tab", dragging.as_deref())),
-                                        gap_w,
-                                    );
-                                }
-                                shown += 1;
-                                let pid = &t[sid.len() + 1..];
-                                let pane = space.as_ref().and_then(|s| s.pane(pid));
-                                let name = pane
-                                    .map(|p| p.display_name().to_string())
-                                    .unwrap_or_else(|| pid.to_string());
-                                let pipe = theme::hex(pane.and_then(|p| p.color.as_deref()))
-                                    .or_else(|| {
-                                        theme::hex(space.as_ref().and_then(|s| s.color.as_deref()))
-                                    })
-                                    .unwrap_or(theme::accent());
-                                let dot = if sess.exited() {
-                                    theme::stopped()
-                                } else if self.state_of(t) == Some(State::Running) {
-                                    theme::running()
-                                } else {
-                                    theme::waiting()
-                                };
-                                tab_list.push((
-                                    t.clone(),
-                                    name.clone(),
-                                    current.as_deref() == Some(t.as_str()),
-                                ));
-                                let attention = self.attention.get(t.as_str());
-                                let dot = if attention.is_some() {
-                                    theme::attention()
-                                } else {
-                                    dot
-                                };
-                                let (clicked, close, resp) = chrome::tab(
-                                    ui,
-                                    egui::Id::unique(("tab", Some(t.as_str()))),
-                                    &name,
-                                    Some(dot),
-                                    Some(pipe),
-                                    current.as_deref() == Some(t.as_str())
-                                        || shown_split.contains(t),
-                                    true,
-                                );
-                                if resp.drag_started() {
-                                    tab_drag = Some(Some(t.clone()));
-                                    // where the pointer grabbed it, from its left
-                                    if let Some(o) = ui.input(|i| i.pointer.press_origin()) {
-                                        self.drag_off = o.x - resp.rect.left();
-                                    }
-                                }
-                                if resp.drag_stopped() {
-                                    tab_drop = true;
-                                }
-                                if resp.clicked() {
-                                    resp.scroll_to_me(None);
-                                }
-                                if close {
-                                    act = Some((t.clone(), 1));
-                                } else if clicked {
-                                    act = Some((t.clone(), 0));
-                                }
-                                // right click: find, save the output, broadcast typing
-                                let members = self.broadcast.get(&sid);
-                                let in_bc = members.is_some_and(|m| m.contains(t));
-                                let any_bc = members.is_some_and(|m| !m.is_empty());
-                                resp.context_menu(|ui| {
-                                    let mut pick = |ui: &mut egui::Ui, label: &str, m: TabMenu| {
-                                        if ui.button(label).clicked() {
-                                            tab_menu = Some((t.clone(), m));
-                                            ui.close();
-                                        }
-                                    };
-                                    pick(ui, "Find…   Ctrl+Shift+F", TabMenu::Find);
-                                    pick(ui, "Save output…", TabMenu::Save);
-                                    ui.separator();
-                                    pick(
-                                        ui,
-                                        "Type into all consoles of this space",
-                                        TabMenu::BroadcastAll,
-                                    );
-                                    pick(
-                                        ui,
-                                        if in_bc {
-                                            "Stop typing into this console with the others"
-                                        } else {
-                                            "Type into this console with the others"
-                                        },
-                                        TabMenu::BroadcastToggle,
-                                    );
-                                    if any_bc {
-                                        pick(
-                                            ui,
-                                            "Stop typing into several consoles",
-                                            TabMenu::BroadcastStop,
-                                        );
-                                    }
-                                });
-                                if self.drag_tab.is_none() {
-                                    let title = sess.title().unwrap_or_else(|| t.clone());
-                                    resp.on_hover_text(match attention {
-                                        Some(a) => format!("{name} {a}\n{title}"),
-                                        None => title,
-                                    });
-                                }
-                            }
-                            // the empty slot goes last
                             if gap_at == Some(shown) {
                                 chrome::tab_gap(
                                     ui,
@@ -2505,8 +2418,117 @@ impl App {
                                     gap_w,
                                 );
                             }
-                        });
+                            shown += 1;
+                            let pid = &t[sid.len() + 1..];
+                            let pane = space.as_ref().and_then(|s| s.pane(pid));
+                            let name = pane
+                                .map(|p| p.display_name().to_string())
+                                .unwrap_or_else(|| pid.to_string());
+                            let pipe = theme::hex(pane.and_then(|p| p.color.as_deref()))
+                                .or_else(|| {
+                                    theme::hex(space.as_ref().and_then(|s| s.color.as_deref()))
+                                })
+                                .unwrap_or(theme::accent());
+                            let dot = if sess.exited() {
+                                theme::stopped()
+                            } else if self.state_of(t) == Some(State::Running) {
+                                theme::running()
+                            } else {
+                                theme::waiting()
+                            };
+                            tab_list.push((
+                                t.clone(),
+                                name.clone(),
+                                current.as_deref() == Some(t.as_str()),
+                            ));
+                            let attention = self.attention.get(t.as_str());
+                            let dot = if attention.is_some() {
+                                theme::attention()
+                            } else {
+                                dot
+                            };
+                            let (clicked, close, resp) = chrome::tab(
+                                ui,
+                                egui::Id::unique(("tab", Some(t.as_str()))),
+                                &name,
+                                Some(dot),
+                                Some(pipe),
+                                current.as_deref() == Some(t.as_str()) || shown_split.contains(t),
+                                true,
+                            );
+                            tab_rects.push(resp.rect);
+                            if resp.drag_started() {
+                                tab_drag = Some(Some(t.clone()));
+                                // where the pointer grabbed it, from its left
+                                if let Some(o) = ui.input(|i| i.pointer.press_origin()) {
+                                    self.drag_off = o.x - resp.rect.left();
+                                }
+                            }
+                            if resp.drag_stopped() {
+                                tab_drop = true;
+                            }
+                            if resp.clicked() {
+                                resp.scroll_to_me(None);
+                            }
+                            if close {
+                                act = Some((t.clone(), 1));
+                            } else if clicked {
+                                act = Some((t.clone(), 0));
+                            }
+                            // right click: find, save the output, broadcast typing
+                            let members = self.broadcast.get(&sid);
+                            let in_bc = members.is_some_and(|m| m.contains(t));
+                            let any_bc = members.is_some_and(|m| !m.is_empty());
+                            resp.context_menu(|ui| {
+                                let mut pick = |ui: &mut egui::Ui, label: &str, m: TabMenu| {
+                                    if ui.button(label).clicked() {
+                                        tab_menu = Some((t.clone(), m));
+                                        ui.close();
+                                    }
+                                };
+                                pick(ui, "Find…   Ctrl+Shift+F", TabMenu::Find);
+                                pick(ui, "Save output…", TabMenu::Save);
+                                ui.separator();
+                                pick(
+                                    ui,
+                                    "Type into all consoles of this space",
+                                    TabMenu::BroadcastAll,
+                                );
+                                pick(
+                                    ui,
+                                    if in_bc {
+                                        "Stop typing into this console with the others"
+                                    } else {
+                                        "Type into this console with the others"
+                                    },
+                                    TabMenu::BroadcastToggle,
+                                );
+                                if any_bc {
+                                    pick(
+                                        ui,
+                                        "Stop typing into several consoles",
+                                        TabMenu::BroadcastStop,
+                                    );
+                                }
+                            });
+                            if self.drag_tab.is_none() {
+                                let title = sess.title().unwrap_or_else(|| t.clone());
+                                resp.on_hover_text(match attention {
+                                    Some(a) => format!("{name} {a}\n{title}"),
+                                    None => title,
+                                });
+                            }
+                        }
+                        // the empty slot goes last
+                        if gap_at == Some(shown) {
+                            chrome::tab_gap(
+                                ui,
+                                egui::Id::unique(("tab", dragging.as_deref())),
+                                gap_w,
+                            );
+                        }
                     });
+                });
                 if let Some(d) = tab_drag {
                     self.drag_tab = d;
                 }
@@ -2584,6 +2606,27 @@ impl App {
                     if m == TabMenu::Find {
                         act = Some((t, 0));
                     }
+                }
+                // tabs out of sight fade out at the edge, with how many there are (a click
+                // scrolls that way)
+                let strip = tabs_out.inner_rect;
+                self.tab_strip = Some(strip);
+                let off = tabs_out.state.clamped_offset().x;
+                let max_off = (tabs_out.content_size.x - strip.width()).max(0.0);
+                let left_n = tab_rects
+                    .iter()
+                    .filter(|r| r.center().x < strip.left())
+                    .count();
+                let right_n = tab_rects
+                    .iter()
+                    .filter(|r| r.center().x > strip.right())
+                    .count();
+                let step = strip.width() * 0.7;
+                if off > 0.5 && chrome::tab_fade(ui, strip, true, left_n) {
+                    self.tab_scroll_to = Some((off - step).max(0.0));
+                }
+                if off < max_off - 0.5 && chrome::tab_fade(ui, strip, false, right_n) {
+                    self.tab_scroll_to = Some((off + step).min(max_off));
                 }
                 // tabs don't all fit: a ▾ lists every one of them
                 if tabs_out.content_size.x > tabs_out.inner_rect.width() + 1.0 {
