@@ -540,6 +540,42 @@ impl Session {
             ui.ctx().copy_text(s);
         }
 
+        // Files dropped on the window: type their paths, as Windows Terminal does
+        // (quoted when they have spaces), so agents like Claude Code can pick them up.
+        let dropped = if fresh {
+            ui.input(|i| i.raw.dropped_files.clone())
+        } else {
+            Vec::new()
+        };
+        let paths: Vec<String> = dropped
+            .iter()
+            .map(|f| f.path())
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| {
+                let s = p.display().to_string();
+                if s.contains(' ') {
+                    format!("\"{s}\"")
+                } else {
+                    s
+                }
+            })
+            .collect();
+        if !paths.is_empty() {
+            let text = paths.join(" ") + " ";
+            let mut out = Vec::new();
+            if self.term.lock().mode().contains(TermMode::BRACKETED_PASTE) {
+                out.extend(b"\x1b[200~");
+                out.extend(text.as_bytes());
+                out.extend(b"\x1b[201~");
+            } else {
+                out.extend(text.as_bytes());
+            }
+            self.term.lock().scroll_display(Scroll::Bottom);
+            self.write(out);
+            resp.request_focus();
+        }
+        let files_hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
+
         // ---------- paint
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, crate::theme::radius(), pal.bg);
@@ -710,7 +746,8 @@ impl Session {
             }
         }
         // colored frame: the pane's color, strong when it has the keyboard (users like it)
-        let border = if focused {
+        // a file dragged over the window lights it up: drop it to type its path
+        let border = if focused || files_hovering {
             accent
         } else {
             accent.gamma_multiply(0.35)
@@ -718,7 +755,7 @@ impl Session {
         painter.rect_stroke(
             rect.shrink(0.5),
             crate::theme::radius(),
-            egui::Stroke::new(if focused { 3.0 } else { 2.5 }, border),
+            egui::Stroke::new(if focused || files_hovering { 3.0 } else { 2.5 }, border),
             egui::StrokeKind::Inside,
         );
         // "Copied" badge for a moment after copying
