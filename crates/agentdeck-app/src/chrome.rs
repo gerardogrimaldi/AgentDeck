@@ -693,8 +693,8 @@ pub fn tab_fade(ui: &mut egui::Ui, strip: Rect, left: bool, hidden: usize) -> bo
     } else {
         format!("{hidden} ›")
     };
-    let g = p.layout_no_wrap(label, egui::FontId::proportional(11.5), theme::text());
-    let size = Vec2::new(g.size().x + 12.0, 20.0);
+    let g = p.layout_no_wrap(label, egui::FontId::proportional(14.5), theme::text());
+    let size = Vec2::new(g.size().x + 18.0, 28.0);
     let c = Pos2::new(
         if left {
             r.left() + 4.0 + size.x / 2.0
@@ -716,7 +716,7 @@ pub fn tab_fade(ui: &mut egui::Ui, strip: Rect, left: bool, hidden: usize) -> bo
     } else {
         theme::card()
     };
-    p.rect_filled(pill, 10.0, fill);
+    p.rect_filled(pill, 14.0, fill);
     p.galley(pill.center() - g.size() / 2.0, g, theme::text());
     resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }

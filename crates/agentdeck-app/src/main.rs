@@ -2287,8 +2287,8 @@ impl App {
                     _ => Vec::new(),
                 };
                 // tabs scroll sideways instead of running into the window buttons
-                // room for: all-tabs ▾, +, inbox, keyboard and the window buttons
-                let tabs_w = (ui.available_width() - 340.0).max(80.0);
+                // room for: +, inbox, keyboard and the window buttons
+                let tabs_w = (ui.available_width() - 290.0).max(80.0);
                 let mut tab_list: Vec<(String, String, bool)> = Vec::new();
                 let mut tab_drag: Option<Option<String>> = None;
                 let mut tab_drop = false;
@@ -2627,21 +2627,6 @@ impl App {
                 }
                 if off < max_off - 0.5 && chrome::tab_fade(ui, strip, false, right_n) {
                     self.tab_scroll_to = Some((off + step).min(max_off));
-                }
-                // tabs don't all fit: a ▾ lists every one of them
-                if tabs_out.content_size.x > tabs_out.inner_rect.width() + 1.0 {
-                    let more = ui
-                        .add(egui::Button::new(
-                            RichText::new(format!("{} ▾", tab_list.len())).small(),
-                        ))
-                        .on_hover_text("All tabs");
-                    egui::Popup::menu(&more).show(|ui| {
-                        for (t, name, active) in &tab_list {
-                            if ui.selectable_label(*active, name).clicked() {
-                                act = Some((t.clone(), 0));
-                            }
-                        }
-                    });
                 }
                 // "+": start a pane of this space, or add one
                 let plus = chrome::plus_button(ui, "Open a pane");
