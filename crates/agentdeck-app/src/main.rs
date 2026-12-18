@@ -1043,7 +1043,7 @@ impl App {
                         })
                         .unwrap_or_else(|| (String::new(), t.clone()));
                     let title = format!("{name} {what}");
-                    let shown = self.tray.toast(self.hwnd, &title, &sp);
+                    let shown = self.tray.toast(ctx, self.hwnd, &t, &title, &sp);
                     if let Some(h) = &self.home {
                         agentdeck_core::log::write(
                             &h.dir,
@@ -3179,6 +3179,20 @@ impl eframe::App for App {
     /// Runs before every frame, and also while the window is minimized or hidden (when
     /// `ui` doesn't), so finished agents and crashes are noticed in the background too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // a notification was clicked: show its console (the window is already in front)
+        if let Some(t) = notify::take_clicked() {
+            if let Some((sp, _)) = t.split_once('/') {
+                let sp = sp.to_string();
+                self.select(&sp);
+                if self.sessions.contains_key(&t) {
+                    self.tabs.insert(sp, Some(t.clone()));
+                    if let Some(s) = self.sessions.get_mut(&t) {
+                        s.want_focus = true;
+                    }
+                }
+                self.attention.remove(&t);
+            }
+        }
         self.watch_attention(ctx);
     }
 

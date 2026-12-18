@@ -296,7 +296,37 @@ pub fn plus_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
 /// A small gear icon button.
 pub fn gear_button(ui: &mut egui::Ui) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
-    paint_gear(ui.painter(), r, resp.hovered());
+    let p = ui.painter();
+    let hot = resp.hovered();
+    if hot {
+        p.rect_filled(r, 6.0, theme::hover());
+    }
+    let c = r.center();
+    let color = if hot { theme::text() } else { theme::muted() };
+    let pitch = std::f32::consts::TAU / 8.0;
+    let mut mesh = egui::Mesh::default();
+    for i in 0..8 {
+        let angle = i as f32 * pitch;
+        for (offset, radius) in [
+            (-0.50, 6.4),
+            (-0.29, 6.4),
+            (-0.19, 8.2),
+            (0.19, 8.2),
+            (0.29, 6.4),
+        ] {
+            let a = angle + offset * pitch;
+            let direction = Vec2::new(a.cos(), a.sin());
+            mesh.colored_vertex(c + direction * radius, color);
+            mesh.colored_vertex(c + direction * 3.5, color);
+        }
+    }
+    for i in 0..40_u32 {
+        let outer = i * 2;
+        let next = ((i + 1) % 40) * 2;
+        mesh.add_triangle(outer, next, outer + 1);
+        mesh.add_triangle(next, next + 1, outer + 1);
+    }
+    p.add(egui::Shape::mesh(mesh));
     resp
 }
 
