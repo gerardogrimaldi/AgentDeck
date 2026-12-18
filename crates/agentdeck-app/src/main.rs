@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod chrome;
+mod claude_color;
 mod console_text;
 mod discover_panel;
 mod drop_import;
@@ -29,6 +30,19 @@ use eframe::egui::{self, Color32, RichText, Sense, Vec2};
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
+
+/// Keeping a Claude pane's color and its session's `/color` the same.
+#[derive(Default)]
+struct ColorSync {
+    /// Colors the session file reported so far (see `claude_color::Watch::changes`).
+    changes: u64,
+    /// The pane's color as last seen.
+    pane_seen: Option<String>,
+    /// `/color` to type into Claude, and when it was typed (Enter follows a moment later).
+    pending: Option<String>,
+    typed_at: Option<Instant>,
+    entered: bool,
+}
 
 /// Choices in a tab's right-click menu.
 #[derive(Clone, Copy, PartialEq)]
@@ -151,6 +165,9 @@ pub struct App {
     drag_pane: Option<String>,
     /// Tab being dragged in the top bar ("space/pane").
     drag_tab: Option<String>,
+    /// Claude Code panes: their session file, followed for `/color`; and the sync state.
+    claude_watch: std::collections::HashMap<String, claude_color::Watch>,
+    color_sync: std::collections::HashMap<String, ColorSync>,
     /// Per space: consoles that get what's typed into any of them (broadcast).
     broadcast: std::collections::HashMap<String, HashSet<String>>,
     /// A tab let go over the console area this frame: the space view splits with it.
@@ -252,6 +269,8 @@ impl App {
             drag_pane: None,
             drag_tab: None,
             broadcast: Default::default(),
+            claude_watch: Default::default(),
+            color_sync: Default::default(),
             split_drop: None,
             splits: Default::default(),
             attention: Default::default(),
@@ -2538,6 +2557,153 @@ impl App {
         }
     }
 
+    /// Claude Code panes: the pane's color and the session's `/color` follow each other.
+    /// Claude → pane: the session file says so, the pane's color is saved. Pane → Claude:
+    /// `/color <nearest>` is typed in once Claude is idle and nothing is typed on its line.
+    fn sync_claude_colors(&mut self) {
+        let mut repaint: Vec<(String, String, &'static str)> = Vec::new();
+        let targets: Vec<String> = self.sessions.keys().cloned().collect();
+        for t in &targets {
+            let Some((sid, pid)) = t.split_once('/') else {
+                continue;
+            };
+            let Some(space) = self.cfg.space(sid) else {
+                continue;
+            };
+            let Some(pane) = space.pane(pid) else {
+                continue;
+            };
+            let claude = pane
+                .agent
+                .as_ref()
+                .filter(|a| matches!(a.kind, AgentKind::Claude | AgentKind::OllamaClaude));
+            let Some(agent) = claude.filter(|_| pane.remote.is_none()) else {
+                continue;
+            };
+            let Some(sess) = self.sessions.get(t) else {
+                continue;
+            };
+            if sess.exited() {
+                self.claude_watch.remove(t);
+                self.color_sync.remove(t);
+                continue;
+            }
+            let effective = pane.color.clone().or_else(|| space.color.clone());
+            if !self.claude_watch.contains_key(t) {
+                let cwd = match &sess.cwd {
+                    Some(c) if !c.as_os_str().is_empty() => c.clone(),
+                    _ => match launch::resolve(&self.cfg, sid, pid) {
+                        Ok(s) => s.cwd,
+                        Err(_) => continue,
+                    },
+                };
+                let since = SystemTime::now()
+                    .checked_sub(sess.activity.age())
+                    .unwrap_or_else(SystemTime::now);
+                self.claude_watch.insert(
+                    t.clone(),
+                    claude_color::Watch::start(cwd, agent.resume.clone(), since),
+                );
+                // on start the pane's color wins (unless the session has it already)
+                self.color_sync.insert(
+                    t.clone(),
+                    ColorSync {
+                        pending: effective
+                            .as_deref()
+                            .and_then(claude_color::nearest)
+                            .map(String::from),
+                        pane_seen: effective.clone(),
+                        ..Default::default()
+                    },
+                );
+            }
+            let (Some(w), Some(st)) = (self.claude_watch.get(t), self.color_sync.get_mut(t)) else {
+                continue;
+            };
+            let claude_now = w.color();
+            if st.typed_at.is_none()
+                && w.ready()
+                && claude_now.is_some()
+                && claude_now == st.pending
+            {
+                st.pending = None; // the session has that color already
+            }
+            if w.changes() != st.changes {
+                // /color in Claude
+                st.changes = w.changes();
+                if let Some(c) = claude_now.clone() {
+                    let ours = st.typed_at.is_some() && st.pending.as_deref() == Some(c.as_str());
+                    st.pending = None;
+                    st.typed_at = None;
+                    st.entered = false;
+                    let same =
+                        effective.as_deref().and_then(claude_color::nearest) == Some(c.as_str());
+                    if !ours && !same {
+                        if let Some(hex) = claude_color::hex_of(&c) {
+                            repaint.push((sid.to_string(), pid.to_string(), hex));
+                            st.pane_seen = Some(hex.to_string());
+                        }
+                    }
+                }
+            } else if effective != st.pane_seen {
+                // the pane's color changed here
+                st.pane_seen = effective.clone();
+                if let Some(n) = effective.as_deref().and_then(claude_color::nearest) {
+                    if claude_now.as_deref() != Some(n) {
+                        st.pending = Some(n.to_string());
+                        st.typed_at = None;
+                        st.entered = false;
+                    }
+                }
+            }
+            if let Some(n) = st.pending.clone() {
+                let act = &sess.activity;
+                match st.typed_at {
+                    None if act.age() > Duration::from_secs(4)
+                        && act.idle_for() > Duration::from_millis(1500)
+                        && !sess.line_dirty =>
+                    {
+                        sess.write(format!("/color {n}"));
+                        st.typed_at = Some(Instant::now());
+                    }
+                    Some(at) if !st.entered && at.elapsed() > Duration::from_millis(400) => {
+                        sess.write("\r");
+                        st.entered = true;
+                    }
+                    // no sign of it in the session: don't try again and again
+                    Some(at) if at.elapsed() > Duration::from_secs(15) => {
+                        st.pending = None;
+                        st.typed_at = None;
+                        st.entered = false;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.claude_watch
+            .retain(|t, _| self.sessions.contains_key(t));
+        self.color_sync.retain(|t, _| self.sessions.contains_key(t));
+        if !repaint.is_empty() {
+            let mut c = self.cfg.clone();
+            for (sid, pid, hex) in &repaint {
+                if let Some(p) = c
+                    .spaces
+                    .iter_mut()
+                    .find(|s| s.id == *sid)
+                    .and_then(|s| s.panes.iter_mut().find(|p| p.id == *pid))
+                {
+                    p.color = Some(hex.to_string());
+                }
+            }
+            if let Err(e) = self.save_config(c) {
+                self.note(
+                    format!("Couldn't save the pane's color: {}", e.join("; ")),
+                    true,
+                );
+            }
+        }
+    }
+
     /// A choice from a tab's right-click menu.
     fn tab_menu(&mut self, sid: &str, t: &str, m: TabMenu) {
         match m {
@@ -3845,6 +4011,7 @@ impl eframe::App for App {
             }
         }
         self.watch_attention(ctx);
+        self.sync_claude_colors();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

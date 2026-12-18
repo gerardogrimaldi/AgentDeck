@@ -82,6 +82,10 @@ impl Activity {
         let t = self.now_ms();
         self.last_output_ms.store(t, Ordering::Relaxed);
     }
+    /// Time since the console started.
+    pub fn age(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.now_ms())
+    }
     /// Time since the program last printed something.
     pub fn idle_for(&self) -> std::time::Duration {
         let now = self.now_ms();
@@ -187,6 +191,9 @@ pub struct Session {
     find: Option<Find>,
     /// What was typed into it since the window last asked (to type it into others too).
     typed: Vec<u8>,
+    /// Something was typed on the current line (not yet sent with Enter or dropped with
+    /// Ctrl+C): the window doesn't type its own commands into it then.
+    pub line_dirty: bool,
     /// Last path checked for Ctrl+click, and where it is (stat once, not every frame).
     link_cache: Option<(String, Option<PathBuf>)>,
 }
@@ -346,6 +353,7 @@ impl Session {
             cwd: None,
             find: None,
             typed: Vec::new(),
+            line_dirty: false,
             link_cache: None,
         })
     }
@@ -459,6 +467,7 @@ impl Session {
             cwd: None,
             find: None,
             typed: Vec::new(),
+            line_dirty: false,
             link_cache: None,
         })
     }
@@ -1011,6 +1020,7 @@ impl Session {
                     term.scroll_display(Scroll::Bottom);
                     drop(term);
                     self.typed.extend_from_slice(&out);
+                    self.line_dirty = !matches!(out.last(), Some(b'\r' | 0x03));
                     self.write(out);
                 }
             }
