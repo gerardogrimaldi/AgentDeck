@@ -290,7 +290,7 @@ pub fn tab(
         // same padding on the right as on the left (the × sits in its own room)
         + if closable { 30.0 } else { 14.0 };
     // like herdr: every tab is its own block, rounded on top, resting on the panel.
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::click_and_drag());
     let p = ui.painter();
     let r = theme::panel_radius().min(10.0) as u8;
     // the active tab is the panel; the others have no background (like the "+")
@@ -319,8 +319,8 @@ pub fn tab(
     }
     // the pane's color, like the stripe on its card
     if let Some(c) = stripe {
-        let bar = Rect::from_min_size(Pos2::new(x, rect.center().y - 8.0), Vec2::new(3.5, 16.0));
-        p.rect_filled(bar, 2.0, c);
+        let bar = Rect::from_min_size(Pos2::new(x, rect.center().y - 7.0), Vec2::new(3.0, 14.0));
+        p.rect_filled(bar, 1.5, c);
         x += 10.0;
     }
     let clip = Rect::from_min_max(

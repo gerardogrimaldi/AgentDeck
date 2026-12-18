@@ -122,6 +122,8 @@ pub struct App {
     drag_space: Option<String>,
     /// Pane card being dragged ("space/pane").
     drag_pane: Option<String>,
+    /// Tab being dragged in the top bar ("space/pane").
+    drag_tab: Option<String>,
     /// Where the pointer grabbed the dragged item, from its top.
     drag_off: f32,
     /// Last measured height of each pane card, for the drag layout.
@@ -179,6 +181,7 @@ impl App {
             update_dismissed: None,
             drag_space: None,
             drag_pane: None,
+            drag_tab: None,
             drag_off: 0.0,
             card_h: Default::default(),
             updater: updater::Updater::new(),
@@ -1344,6 +1347,9 @@ impl App {
                 // tabs scroll sideways instead of running into the window buttons
                 let tabs_w = (ui.available_width() - 230.0).max(80.0);
                 let mut tab_list: Vec<(String, String, bool)> = Vec::new();
+                let mut tab_rects: Vec<(String, egui::Rect)> = Vec::new();
+                let mut tab_drag: Option<Option<String>> = None;
+                let mut tab_drop = false;
                 let tabs_out = egui::ScrollArea::horizontal()
                     .id_salt("tabs")
                     .max_width(tabs_w)
@@ -1357,17 +1363,32 @@ impl App {
                             if chrome::tab(ui, "Overview", None, None, current.is_none(), false).0 {
                                 act = Some((sid.clone(), 3));
                             }
-                            for (t, sess) in self
+                            // tabs follow the order of the panes (drag a tab to move it)
+                            let order = |t: &str| {
+                                space
+                                    .as_ref()
+                                    .and_then(|s| {
+                                        s.panes.iter().position(|p| t == format!("{sid}/{}", p.id))
+                                    })
+                                    .unwrap_or(usize::MAX)
+                            };
+                            let mut list: Vec<(&String, &terminal::Session)> = self
                                 .sessions
                                 .iter()
                                 .filter(|(t, _)| t.starts_with(&format!("{sid}/")))
-                            {
+                                .collect();
+                            list.sort_by_key(|(t, _)| order(t));
+                            for (t, sess) in list {
                                 let pid = &t[sid.len() + 1..];
-                                let name = space
-                                    .as_ref()
-                                    .and_then(|s| s.pane(pid))
+                                let pane = space.as_ref().and_then(|s| s.pane(pid));
+                                let name = pane
                                     .map(|p| p.display_name().to_string())
                                     .unwrap_or_else(|| pid.to_string());
+                                let pipe = theme::hex(pane.and_then(|p| p.color.as_deref()))
+                                    .or_else(|| {
+                                        theme::hex(space.as_ref().and_then(|s| s.color.as_deref()))
+                                    })
+                                    .unwrap_or(theme::accent());
                                 let dot = if sess.exited() {
                                     theme::stopped()
                                 } else if self.state_of(t) == Some(State::Running) {
@@ -1384,22 +1405,94 @@ impl App {
                                     ui,
                                     &name,
                                     Some(dot),
-                                    None,
+                                    Some(pipe),
                                     current.as_deref() == Some(t.as_str()),
                                     true,
                                 );
+                                tab_rects.push((t.clone(), resp.rect));
+                                if resp.drag_started() {
+                                    tab_drag = Some(Some(t.clone()));
+                                }
+                                if resp.drag_stopped() {
+                                    tab_drop = true;
+                                }
                                 if resp.clicked() {
                                     resp.scroll_to_me(None);
                                 }
-                                resp.on_hover_text(sess.title().unwrap_or_else(|| t.clone()));
                                 if close {
                                     act = Some((t.clone(), 1));
                                 } else if clicked {
                                     act = Some((t.clone(), 0));
                                 }
+                                if self.drag_tab.is_none() {
+                                    resp.on_hover_text(sess.title().unwrap_or_else(|| t.clone()));
+                                }
+                            }
+                            // while dragging: a line shows where the tab will land
+                            if let (Some(dt), Some(px)) = (
+                                self.drag_tab.as_ref(),
+                                ui.ctx().pointer_latest_pos().map(|p| p.x),
+                            ) {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                                let others: Vec<&(String, egui::Rect)> =
+                                    tab_rects.iter().filter(|(t, _)| t != dt).collect();
+                                let i = others.iter().filter(|(_, r)| r.center().x < px).count();
+                                let x = match (others.get(i), others.last()) {
+                                    (Some((_, r)), _) => r.left() - 4.0,
+                                    (None, Some((_, r))) => r.right() + 4.0,
+                                    _ => f32::NAN,
+                                };
+                                if x.is_finite() {
+                                    let r = tab_rects[0].1;
+                                    ui.painter().line_segment(
+                                        [
+                                            egui::pos2(x, r.top() + 6.0),
+                                            egui::pos2(x, r.bottom() - 6.0),
+                                        ],
+                                        egui::Stroke::new(2.0, theme::accent()),
+                                    );
+                                }
                             }
                         });
                     });
+                if let Some(d) = tab_drag {
+                    self.drag_tab = d;
+                }
+                if tab_drop || (self.drag_tab.is_some() && !ui.input(|i| i.pointer.any_down())) {
+                    if let (Some(dt), Some(px)) = (
+                        self.drag_tab.take(),
+                        ui.ctx().pointer_latest_pos().map(|p| p.x),
+                    ) {
+                        let others: Vec<&String> = tab_rects
+                            .iter()
+                            .filter(|(t, _)| *t != dt)
+                            .map(|(t, _)| t)
+                            .collect();
+                        let i = tab_rects
+                            .iter()
+                            .filter(|(t, r)| *t != dt && r.center().x < px)
+                            .count();
+                        if let Some(space) = &space {
+                            let pid = |t: &str| t[sid.len() + 1..].to_string();
+                            let rest: Vec<&str> = space
+                                .panes
+                                .iter()
+                                .map(|p| p.id.as_str())
+                                .filter(|p| *p != pid(&dt))
+                                .collect();
+                            let to = match others.get(i) {
+                                Some(o) => rest.iter().position(|p| *p == pid(o)),
+                                None => others
+                                    .last()
+                                    .and_then(|o| rest.iter().position(|p| *p == pid(o)))
+                                    .map(|n| n + 1),
+                            };
+                            if let Some(to) = to {
+                                self.move_pane_to(&sid, &pid(&dt), to);
+                            }
+                        }
+                    }
+                }
                 // tabs don't all fit: a ▾ lists every one of them
                 if tabs_out.content_size.x > tabs_out.inner_rect.width() + 1.0 {
                     let more = ui
