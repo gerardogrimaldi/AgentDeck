@@ -10,7 +10,8 @@
 > `when_path_exists`. Milestone 5 (terminals in the window) adds: `ready.output` (the window
 > watches the pane's output and marks it ready; dependents wait for that), and `stop_signal` /
 > `stop_timeout` for embedded panes (Ctrl+C first, kill after the timeout; `kill` stops at once).
-> Still to come: `notify`, `max_parallel_starts`, space `on_open`/`on_close`; panes in Windows
+> `notify` works for panes in the window (see *Attention* below). Still to come:
+> `max_parallel_starts`, space `on_open`/`on_close`; panes in Windows
 > Terminal are still stopped with a kill.
 
 What starts, when, in what order, and what happens when it dies. Configurable at three
@@ -116,3 +117,19 @@ agentdeck set my-game/api startup.restart=always startup.max_restarts=10
 ```
 
 MCP: `set_startup` (space or pane), `start_space`, `stop_space`, plus the pane tools.
+
+## Attention
+
+A console in the window that wants a look gets an orange dot on its tab and on its space in
+the sidebar, until you look at it:
+
+- an agent pane that worked (printed output) for a few seconds and went quiet: it finished and
+  waits for your next prompt;
+- a program that rang the terminal bell;
+- a pane that ended, or stopped with an error;
+- a pane that became ready (with `notify = ["ready"]`).
+
+When AgentDeck is in the background, the taskbar button also flashes and a Windows
+notification shows up: always for agents and the bell, and for other panes on the events listed
+in their `notify` (`crash`, `exit`, `ready`).
+

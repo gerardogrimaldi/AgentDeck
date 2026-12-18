@@ -6,6 +6,7 @@
 mod chrome;
 mod discover_panel;
 mod editor;
+mod notify;
 mod palette;
 mod settings;
 mod single;
@@ -129,6 +130,19 @@ pub struct App {
     split_drop: Option<String>,
     /// Split view of each space: consoles shown together (see split.rs).
     splits: std::collections::HashMap<String, split::Layout>,
+    /// Consoles asking for a look ("space/pane" → why), until they are seen.
+    attention: std::collections::HashMap<String, String>,
+    /// Agent consoles busy printing since this time (finished = quiet again).
+    agent_busy: std::collections::HashMap<String, Instant>,
+    /// Consoles whose end was already reported; ready markers already reported.
+    exit_seen: HashSet<String>,
+    ready_seen: HashSet<String>,
+    /// Supervised consoles whose error ("exited with N. Press Enter…") was reported.
+    crash_seen: HashSet<String>,
+    last_crash_scan: Instant,
+    /// The main window (taskbar flash, notifications).
+    hwnd: isize,
+    tray: notify::Tray,
     /// Where the pointer grabbed the dragged item, from its top.
     drag_off: f32,
     /// Last measured height of each pane card, for the drag layout.
@@ -189,6 +203,14 @@ impl App {
             drag_tab: None,
             split_drop: None,
             splits: Default::default(),
+            attention: Default::default(),
+            agent_busy: Default::default(),
+            exit_seen: HashSet::new(),
+            ready_seen: HashSet::new(),
+            crash_seen: HashSet::new(),
+            last_crash_scan: Instant::now(),
+            hwnd: 0,
+            tray: notify::Tray::default(),
             drag_off: 0.0,
             card_h: Default::default(),
             updater: updater::Updater::new(),
@@ -617,6 +639,10 @@ impl App {
             ) {
                 Ok(sess) => {
                     self.sessions.insert(tgt.clone(), sess);
+                    // a fresh run: its end and errors get reported again
+                    self.exit_seen.remove(&tgt);
+                    self.crash_seen.remove(&tgt);
+                    self.attention.remove(&tgt);
                     started += 1;
                     last = Some(tgt.clone());
                 }
@@ -790,6 +816,156 @@ impl App {
 
     pub fn select(&mut self, space: &str) {
         self.selected = Some(space.to_string());
+    }
+
+    /// Consoles shown right now: the selected space's tab, and the split it belongs to.
+    fn visible_consoles(&self) -> Vec<String> {
+        let Some(sid) = &self.selected else {
+            return Vec::new();
+        };
+        let Some(cur) = self.tabs.get(sid).cloned().flatten() else {
+            return Vec::new();
+        };
+        match self.splits.get(sid) {
+            Some(l) if split::contains(l, &cur) => l.concat(),
+            _ => vec![cur],
+        }
+    }
+
+    /// Notice consoles that want the user: an agent that finished working, a bell, a crash
+    /// or an end, a server that became ready. Badge the tab and space; when the window is
+    /// in the background also flash the taskbar and show a Windows notification.
+    fn watch_attention(&mut self, ctx: &egui::Context) {
+        let focused = ctx.input(|i| {
+            let v = i.viewport();
+            v.focused.unwrap_or(true) && !v.minimized.unwrap_or(false)
+        });
+        let visible = self.visible_consoles();
+        let now = Instant::now();
+        let scan_crashes = self.last_crash_scan.elapsed() > Duration::from_secs(1);
+        if scan_crashes {
+            self.last_crash_scan = now;
+        }
+        let mut raised: Vec<(String, String, bool)> = Vec::new(); // (target, what, notify)
+        for (t, sess) in &self.sessions {
+            let Some((space, pane)) = t
+                .split_once('/')
+                .and_then(|(s, p)| self.cfg.space(s).and_then(|sp| sp.pane(p).map(|p| (sp, p))))
+            else {
+                continue;
+            };
+            let _ = space;
+            let is_agent = pane.agent.is_some() || pane.kind == PaneKind::Agent;
+            let wants = |n: &str| pane.startup.notify.iter().any(|x| x == n);
+            let act = &sess.activity;
+            let bell = act.bell.swap(false, std::sync::atomic::Ordering::Relaxed);
+            if sess.exited() {
+                if self.exit_seen.insert(t.clone()) {
+                    match act.exit_code() {
+                        Some(c) if c != 0 => raised.push((
+                            t.clone(),
+                            format!("stopped with an error ({c})"),
+                            wants("crash") || is_agent,
+                        )),
+                        _ => raised.push((t.clone(), "finished".into(), wants("exit") || is_agent)),
+                    }
+                }
+                continue;
+            }
+            // a supervised pane that failed keeps its console open with this line
+            if scan_crashes
+                && !self.crash_seen.contains(t)
+                && act.idle_for() > Duration::from_millis(300)
+            {
+                // the screen's rows joined (a long line wraps), its last such message
+                let tail: String = sess.recent_text(120).lines().map(str::trim_end).collect();
+                let code = tail
+                    .rfind("exited with ")
+                    .map(|i| &tail[i + "exited with ".len()..])
+                    // spaces at a wrap point get trimmed away: compare without them
+                    .filter(|rest| rest.replace(" ", "").contains("PressEntertoclosethistab"))
+                    .and_then(|rest| rest.split(['.', ';']).next());
+                if let Some(code) = code {
+                    self.crash_seen.insert(t.clone());
+                    raised.push((
+                        t.clone(),
+                        format!("stopped with an error ({})", code.trim()),
+                        wants("crash") || is_agent,
+                    ));
+                }
+            }
+            if bell {
+                raised.push((t.clone(), "needs you".into(), true));
+            }
+            if is_agent {
+                // working = printing (spinners, output); quiet for a few seconds after a
+                // real stretch of work = done, waiting for the next prompt
+                let idle = act.idle_for();
+                if idle < Duration::from_millis(1500) {
+                    self.agent_busy.entry(t.clone()).or_insert(now);
+                } else if idle > Duration::from_secs(4) {
+                    if let Some(since) = self.agent_busy.remove(t) {
+                        let worked = now.saturating_duration_since(since).saturating_sub(idle);
+                        if worked >= Duration::from_secs(3) && !bell {
+                            raised.push((t.clone(), "is waiting for you".into(), true));
+                        }
+                    }
+                }
+            }
+            if self.ready_marked.contains(t) && self.ready_seen.insert(t.clone()) && wants("ready")
+            {
+                raised.push((t.clone(), "is ready".into(), true));
+            }
+        }
+        self.agent_busy.retain(|t, _| self.sessions.contains_key(t));
+        self.attention.retain(|t, _| self.sessions.contains_key(t));
+        if focused {
+            for t in &visible {
+                self.attention.remove(t);
+            }
+        }
+        for (t, what, toast) in raised {
+            if focused && visible.contains(&t) {
+                continue; // they are looking at it
+            }
+            self.attention.insert(t.clone(), what.clone());
+            if !focused {
+                notify::flash(self.hwnd);
+                if toast {
+                    let (sp, name) = t
+                        .split_once('/')
+                        .and_then(|(s, p)| self.cfg.space(s).map(|sp| (sp, sp.pane(p))))
+                        .map(|(sp, p)| {
+                            (
+                                sp.display_name().to_string(),
+                                p.map(|p| p.display_name().to_string())
+                                    .unwrap_or_else(|| t.clone()),
+                            )
+                        })
+                        .unwrap_or_else(|| (String::new(), t.clone()));
+                    let title = format!("{name} {what}");
+                    let shown = self.tray.toast(self.hwnd, &title, &sp);
+                    if let Some(h) = &self.home {
+                        agentdeck_core::log::write(
+                            &h.dir,
+                            "window",
+                            &if shown {
+                                format!("notification: {title}")
+                            } else {
+                                format!("could not show a notification: {title}")
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        if !self.agent_busy.is_empty() {
+            // keep checking while agents work, even when nothing repaints
+            ctx.request_repaint_after(Duration::from_millis(700));
+        } else if self.sessions.values().any(|s| !s.exited()) {
+            // a quiet console can still have failed (or an agent gone idle): look again soon
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
     }
 
     fn state_of(&self, target: &str) -> Option<State> {
@@ -1022,6 +1198,16 @@ impl App {
                     // pointer anywhere over the row (its gear on top included), so the gear doesn't flicker
                     let hot = ui.rect_contains_pointer(rect) && dragging.is_none();
                     let gear = paint_space_row(ui, ui.painter(), draw, s, selected, hot, live);
+                    // a console in this space wants a look: a dot on the space's square
+                    if self
+                        .attention
+                        .keys()
+                        .any(|t| t.split_once('/').is_some_and(|(sp, _)| sp == s.id))
+                    {
+                        let c = draw.left_center() + Vec2::new(21.0, -5.0);
+                        ui.painter().circle_filled(c, 4.5, theme::chrome());
+                        ui.painter().circle_filled(c, 3.5, theme::attention());
+                    }
                     if hot && selected && dragging.is_none() {
                         let g = ui.interact(gear, rid.with("gear"), Sense::click());
                         chrome::paint_gear(ui.painter(), gear, g.hovered());
@@ -1413,6 +1599,12 @@ impl App {
                                     name.clone(),
                                     current.as_deref() == Some(t.as_str()),
                                 ));
+                                let attention = self.attention.get(t.as_str());
+                                let dot = if attention.is_some() {
+                                    theme::attention()
+                                } else {
+                                    dot
+                                };
                                 let (clicked, close, resp) = chrome::tab(
                                     ui,
                                     &name,
@@ -1438,7 +1630,11 @@ impl App {
                                     act = Some((t.clone(), 0));
                                 }
                                 if self.drag_tab.is_none() {
-                                    resp.on_hover_text(sess.title().unwrap_or_else(|| t.clone()));
+                                    let title = sess.title().unwrap_or_else(|| t.clone());
+                                    resp.on_hover_text(match attention {
+                                        Some(a) => format!("{name} {a}\n{title}"),
+                                        None => title,
+                                    });
                                 }
                             }
                             // while dragging over the tabs: a line shows where the tab will
@@ -2606,9 +2802,16 @@ fn short(s: &str) -> String {
 }
 
 impl eframe::App for App {
+    /// Runs before every frame, and also while the window is minimized or hidden (when
+    /// `ui` doesn't), so finished agents and crashes are noticed in the background too.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.watch_attention(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         if !self.corners_done {
             chrome::round_corners(frame);
+            self.hwnd = chrome::hwnd(frame);
             self.corners_done = true;
         }
         chrome::resize_edges(ui.ctx());

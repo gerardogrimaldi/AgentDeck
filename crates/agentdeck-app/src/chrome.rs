@@ -178,6 +178,21 @@ pub fn round_corners(frame: &eframe::Frame) {
     let _ = frame;
 }
 
+/// The native window handle (0 when unknown).
+pub fn hwnd(frame: &eframe::Frame) -> isize {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(h) = frame.window_handle() {
+            if let RawWindowHandle::Win32(w) = h.as_raw() {
+                return w.hwnd.get();
+            }
+        }
+    }
+    let _ = frame;
+    0
+}
+
 /// A search-field-looking button that opens the command palette.
 pub fn search_button(ui: &mut egui::Ui, width: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());

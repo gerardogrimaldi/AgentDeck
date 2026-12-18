@@ -77,6 +77,11 @@ pub fn bg_alt() -> Color32 {
     pal().bg_alt
 }
 /// The outer frame: top bar and sidebars.
+/// A console wants a look (badge on its tab and space).
+pub fn attention() -> Color32 {
+    Color32::from_rgb(0xF9, 0x73, 0x16)
+}
+
 pub fn chrome() -> Color32 {
     pal().bg
 }

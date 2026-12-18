@@ -28,13 +28,53 @@ struct Listener {
     title: Arc<Mutex<Option<String>>>,
     writer: Arc<Mutex<Option<EventLoopSender>>>,
     clipboard: Arc<Mutex<Option<String>>>,
+    activity: Arc<Activity>,
+}
+
+/// What a console has been up to, for attention badges and notifications.
+#[derive(Default)]
+pub struct Activity {
+    /// The program rang the bell (BEL), not yet seen.
+    pub bell: AtomicBool,
+    /// Milliseconds since `start` when output last arrived.
+    last_output_ms: std::sync::atomic::AtomicU64,
+    /// Exit code of the program, once it ended (i32::MIN = unknown).
+    exit_code: std::sync::atomic::AtomicI64,
+    start: std::sync::OnceLock<std::time::Instant>,
+}
+
+impl Activity {
+    fn now_ms(&self) -> u64 {
+        self.start
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_millis() as u64
+    }
+    fn touch(&self) {
+        let t = self.now_ms();
+        self.last_output_ms.store(t, Ordering::Relaxed);
+    }
+    /// Time since the program last printed something.
+    pub fn idle_for(&self) -> std::time::Duration {
+        let now = self.now_ms();
+        std::time::Duration::from_millis(
+            now.saturating_sub(self.last_output_ms.load(Ordering::Relaxed)),
+        )
+    }
+    pub fn exit_code(&self) -> Option<i32> {
+        match self.exit_code.load(Ordering::Relaxed) {
+            i64::MIN => None,
+            c => Some(c as i32),
+        }
+    }
 }
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
-            Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange | Event::Bell => {
-            }
+            Event::Wakeup => self.activity.touch(),
+            Event::Bell => self.activity.bell.store(true, Ordering::Relaxed),
+            Event::MouseCursorDirty | Event::CursorBlinkingChange => {}
             Event::Title(t) => {
                 if let Ok(mut x) = self.title.lock() {
                     *x = Some(t);
@@ -55,7 +95,15 @@ impl EventListener for Listener {
                     *c = Some(s);
                 }
             }
-            Event::Exit | Event::ChildExit(_) => self.exited.store(true, Ordering::SeqCst),
+            Event::ChildExit(status) => {
+                if let Some(code) = status.code() {
+                    self.activity
+                        .exit_code
+                        .store(code as i64, Ordering::Relaxed);
+                }
+                self.exited.store(true, Ordering::SeqCst)
+            }
+            Event::Exit => self.exited.store(true, Ordering::SeqCst),
             _ => {}
         }
         self.ctx.request_repaint();
@@ -70,6 +118,8 @@ pub struct Session {
     exited: Arc<AtomicBool>,
     title: Arc<Mutex<Option<String>>>,
     clipboard: Arc<Mutex<Option<String>>>,
+    /// Output, bell and exit code, for attention badges and notifications.
+    pub activity: Arc<Activity>,
     cols: usize,
     lines: usize,
     scroll_acc: f32,
@@ -98,7 +148,11 @@ impl Session {
         let title = Arc::new(Mutex::new(None));
         let writer = Arc::new(Mutex::new(None));
         let clipboard = Arc::new(Mutex::new(None));
+        let activity = Arc::new(Activity::default());
+        activity.exit_code.store(i64::MIN, Ordering::Relaxed);
+        activity.touch();
         let listener = Listener {
+            activity: activity.clone(),
             ctx: ctx.clone(),
             exited: exited.clone(),
             title: title.clone(),
@@ -148,6 +202,7 @@ impl Session {
             exited,
             title,
             clipboard,
+            activity,
             cols,
             lines,
             scroll_acc: 0.0,
