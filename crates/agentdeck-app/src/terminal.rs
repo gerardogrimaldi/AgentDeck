@@ -59,6 +59,11 @@ pub struct Activity {
     pub bell: AtomicBool,
     /// Notifications the program asked for (OSC 9 / OSC 777), not yet shown.
     pub notes: Mutex<Vec<crate::osc_notify::Note>>,
+    /// The program has rung the bell or sent a notification of its own: it says when it
+    /// needs you, so AgentDeck stops guessing from its output.
+    pub signals: AtomicBool,
+    /// Milliseconds since `start` when something was last typed into it (0 = never).
+    last_input_ms: std::sync::atomic::AtomicU64,
     /// Milliseconds since `start` when output last arrived.
     last_output_ms: std::sync::atomic::AtomicU64,
     /// Exit code of the program, once it ended (i32::MIN = unknown).
@@ -84,6 +89,19 @@ impl Activity {
             now.saturating_sub(self.last_output_ms.load(Ordering::Relaxed)),
         )
     }
+    /// Something was typed into it after this moment (ms on its own clock, see `now`).
+    pub fn input_after(&self, ms: u64) -> bool {
+        self.last_input_ms.load(Ordering::Relaxed) > ms
+    }
+    /// Its clock, for `input_after`.
+    pub fn now(&self) -> u64 {
+        self.now_ms()
+    }
+    fn typed(&self) {
+        let t = self.now_ms().max(1);
+        self.last_input_ms.store(t, Ordering::Relaxed);
+    }
+
     pub fn exit_code(&self) -> Option<i32> {
         match self.exit_code.load(Ordering::Relaxed) {
             i64::MIN => None,
@@ -96,7 +114,10 @@ impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
             Event::Wakeup => self.activity.touch(),
-            Event::Bell => self.activity.bell.store(true, Ordering::Relaxed),
+            Event::Bell => {
+                self.activity.bell.store(true, Ordering::Relaxed);
+                self.activity.signals.store(true, Ordering::Relaxed);
+            }
             Event::MouseCursorDirty | Event::CursorBlinkingChange => {}
             Event::Title(t) => {
                 if let Ok(mut x) = self.title.lock() {
@@ -313,6 +334,7 @@ impl Session {
                             if !notes.is_empty() {
                                 if let Ok(mut n) = act2.notes.lock() {
                                     n.extend(notes);
+                                    act2.signals.store(true, Ordering::Relaxed);
                                 }
                             }
                         }
@@ -371,6 +393,7 @@ impl Session {
     pub fn write(&self, bytes: impl Into<Vec<u8>>) {
         let b: Vec<u8> = bytes.into();
         if !b.is_empty() && !self.exited() {
+            self.activity.typed();
             self.out.input(b);
         }
     }

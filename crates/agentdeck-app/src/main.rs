@@ -148,6 +148,9 @@ pub struct App {
     attention: std::collections::HashMap<String, String>,
     /// Agent consoles busy printing since this time (finished = quiet again).
     agent_busy: std::collections::HashMap<String, Instant>,
+    /// When an agent console was last reported as waiting (its own clock): it isn't again
+    /// until something is typed into it.
+    agent_notified: std::collections::HashMap<String, u64>,
     /// Consoles whose end was already reported; ready markers already reported.
     exit_seen: HashSet<String>,
     ready_seen: HashSet<String>,
@@ -239,6 +242,7 @@ impl App {
             splits: Default::default(),
             attention: Default::default(),
             agent_busy: Default::default(),
+            agent_notified: Default::default(),
             exit_seen: HashSet::new(),
             ready_seen: HashSet::new(),
             crash_seen: HashSet::new(),
@@ -757,6 +761,7 @@ impl App {
                     self.exit_seen.remove(&tgt);
                     self.crash_seen.remove(&tgt);
                     self.attention.remove(&tgt);
+                    self.agent_notified.remove(&tgt);
                     started += 1;
                     last = Some(tgt.clone());
                 }
@@ -1087,7 +1092,14 @@ impl App {
                 };
                 raised.push((t.clone(), format!("· {msg}"), true));
             }
-            if is_agent {
+            // guessing from the output: only for agents that don't say it themselves (bell /
+            // OSC 9), and only once per thing you asked (input since the last time)
+            let asked_since = self
+                .agent_notified
+                .get(t)
+                .is_none_or(|at| act.input_after(*at));
+            let signals = act.signals.load(std::sync::atomic::Ordering::Relaxed);
+            if is_agent && !signals && asked_since {
                 // working = printing (spinners, output); quiet for a few seconds after a
                 // real stretch of work = done, waiting for the next prompt
                 let idle = act.idle_for();
@@ -1098,6 +1110,7 @@ impl App {
                         let worked = now.saturating_duration_since(since).saturating_sub(idle);
                         if worked >= Duration::from_secs(3) && !bell {
                             raised.push((t.clone(), "is waiting for you".into(), true));
+                            self.agent_notified.insert(t.clone(), act.now());
                         }
                     }
                 }
@@ -1108,6 +1121,8 @@ impl App {
             }
         }
         self.agent_busy.retain(|t, _| self.sessions.contains_key(t));
+        self.agent_notified
+            .retain(|t, _| self.sessions.contains_key(t));
         self.attention.retain(|t, _| self.sessions.contains_key(t));
         if focused {
             for t in &visible {
@@ -1118,8 +1133,10 @@ impl App {
             if focused && visible.contains(&t) {
                 continue; // they are looking at it
             }
+            // already waiting for a look: no new notification until it gets one
+            let again = self.attention.contains_key(&t);
             self.attention.insert(t.clone(), what.clone());
-            if !focused && !notify::paused() {
+            if !again && !focused && !notify::paused() {
                 notify::flash(self.hwnd);
                 if toast {
                     let (sp, name) = t
