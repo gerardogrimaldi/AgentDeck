@@ -97,6 +97,8 @@ struct Shared {
     changes: AtomicU64,
     /// The session file was found and read once.
     ready: AtomicBool,
+    /// The session file followed now.
+    file: Mutex<Option<PathBuf>>,
     stop: AtomicBool,
 }
 
@@ -122,6 +124,17 @@ impl Watch {
     }
     pub fn ready(&self) -> bool {
         self.0.ready.load(Ordering::Relaxed)
+    }
+    /// The id of the session followed now (its file's name), to resume it later.
+    pub fn session(&self) -> Option<String> {
+        self.0
+            .file
+            .lock()
+            .ok()?
+            .as_deref()
+            .and_then(|p| p.file_stem())
+            .and_then(|s| s.to_str())
+            .map(String::from)
     }
 }
 
@@ -200,6 +213,9 @@ fn follow(s: &Shared, cwd: &Path, resume: Option<&str>, since: SystemTime) {
                 }
                 // a new file is the same session going on: its colors count as changes
                 let first = !s.ready.load(Ordering::Relaxed);
+                if let Ok(mut f) = s.file.lock() {
+                    *f = Some(n.clone());
+                }
                 file = Some(n);
                 offset = 0;
                 partial.clear();

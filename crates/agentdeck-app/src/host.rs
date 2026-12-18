@@ -1,12 +1,16 @@
 //! Consoles that outlive the window. A small background process (`agentdeck-app --host`)
 //! owns the console programs; the window connects to it over a localhost socket (guarded by a
 //! random token kept in the config folder), replays what each console printed and then
-//! streams it live. When the window restarts for an update the consoles keep running and the
-//! new window picks them up again. A normal close of AgentDeck still ends them.
+//! streams it live. When the window closes or restarts the consoles can keep running, and
+//! the next window picks them up again. The CLI and the MCP server talk to it too (start a
+//! console, type into it, read it): see `agentdeck_core::console` for the protocol.
 
+use agentdeck_core::console::{
+    info_path, write_frame, Answer, Hello, Info, Listed, CLOSE, HELLO, INPUT, PROTOCOL, RESIZE,
+};
+pub use agentdeck_core::console::{list, read_frame, shutdown, EXIT, OUTPUT, REPLAYED, REPLY};
 use anyhow::{bail, Context, Result};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -15,82 +19,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Bumped when the frames change; a window only talks to a host of the same protocol.
-pub const PROTOCOL: u32 = 1;
 /// Output kept per console for a window that (re)connects.
 const KEEP: usize = 2 * 1024 * 1024;
-/// With no window connected for this long, the host ends its consoles and quits.
+/// With no window connected and no console running for this long, the host quits.
 const ORPHAN: Duration = Duration::from_secs(10 * 60);
-
-// frame kinds: window → host
-pub const HELLO: u8 = 1;
-pub const INPUT: u8 = 2;
-pub const RESIZE: u8 = 3;
-pub const CLOSE: u8 = 4;
-// host → window
-pub const OUTPUT: u8 = 10;
-pub const EXIT: u8 = 11;
-pub const REPLY: u8 = 12;
-pub const REPLAYED: u8 = 13;
-
-pub fn write_frame(w: &mut impl Write, kind: u8, data: &[u8]) -> std::io::Result<()> {
-    let mut f = Vec::with_capacity(5 + data.len());
-    f.push(kind);
-    f.extend((data.len() as u32).to_le_bytes());
-    f.extend(data);
-    w.write_all(&f)?;
-    w.flush()
-}
-
-pub fn read_frame(r: &mut impl Read) -> std::io::Result<(u8, Vec<u8>)> {
-    let mut h = [0u8; 5];
-    r.read_exact(&mut h)?;
-    let len = u32::from_le_bytes([h[1], h[2], h[3], h[4]]) as usize;
-    if len > 64 * 1024 * 1024 {
-        return Err(std::io::Error::other("frame too large"));
-    }
-    let mut data = vec![0u8; len];
-    r.read_exact(&mut data)?;
-    Ok((h[0], data))
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-struct Info {
-    port: u16,
-    token: String,
-    pid: u32,
-    protocol: u32,
-}
-
-fn info_path(home: &Path) -> PathBuf {
-    home.join("state").join("host.json")
-}
-
-/// What the window asks for in its first frame.
-#[derive(Serialize, Deserialize, Default)]
-pub struct Hello {
-    pub token: String,
-    pub op: String,
-    #[serde(default)]
-    pub target: String,
-    #[serde(default)]
-    pub program: String,
-    #[serde(default)]
-    pub args: Vec<String>,
-    #[serde(default)]
-    pub cwd: String,
-    #[serde(default)]
-    pub cols: u16,
-    #[serde(default)]
-    pub rows: u16,
-}
-
-/// A console the host keeps.
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Listed {
-    pub target: String,
-    pub exit: Option<i32>,
-}
 
 fn random_token() -> String {
     use std::hash::{BuildHasher, Hasher};
@@ -123,6 +55,50 @@ struct Console {
     /// a window that connects gets the replay and then every byte after it, in order.
     out: Mutex<Out>,
     exit: Mutex<Option<i32>>,
+    /// When it last printed something, and when it started.
+    last_out: Mutex<Instant>,
+    started: Instant,
+    /// Its size now (columns, rows), for reading its screen.
+    size: Mutex<(u16, u16)>,
+    /// The program asked for bracketed paste (ESC[?2004h) and hasn't turned it off.
+    bracketed: std::sync::atomic::AtomicBool,
+}
+
+impl Console {
+    fn running(&self) -> bool {
+        self.exit.lock().map(|e| e.is_none()).unwrap_or(false)
+    }
+    fn type_in(&self, data: &[u8]) {
+        if let Ok(mut w) = self.writer.lock() {
+            let _ = w.write_all(data);
+            let _ = w.flush();
+        }
+    }
+    fn listed(&self, target: &str) -> Listed {
+        Listed {
+            target: target.into(),
+            exit: self.exit.lock().ok().and_then(|e| *e),
+            quiet_ms: self
+                .last_out
+                .lock()
+                .map(|t| t.elapsed().as_millis() as u64)
+                .unwrap_or(0),
+            age_ms: self.started.elapsed().as_millis() as u64,
+            shown: self.out.lock().map(|o| o.1.is_some()).unwrap_or(false),
+        }
+    }
+    /// Its screen and scrollback as text, the last `lines` lines (0 = all).
+    fn text(&self, lines: u32) -> String {
+        let bytes = self.out.lock().map(|o| o.0.clone()).unwrap_or_default();
+        let (cols, rows) = self.size.lock().map(|s| *s).unwrap_or((120, 40));
+        let all = crate::terminal::render_text(&bytes, cols as usize, rows as usize);
+        if lines == 0 {
+            return all;
+        }
+        let v: Vec<&str> = all.lines().collect();
+        let from = v.len().saturating_sub(lines as usize);
+        v[from..].join("\n") + "\n"
+    }
 }
 
 struct Host {
@@ -172,7 +148,14 @@ pub fn serve(home: &Path) -> Result<()> {
                     .any(|x| x.out.lock().map(|o| o.1.is_some()).unwrap_or(false))
             })
             .unwrap_or(false);
-        if attached {
+        let busy = h2
+            .consoles
+            .lock()
+            .map(|c| c.values().any(|x| x.running()))
+            .unwrap_or(false);
+        // consoles still running are kept, window or not (closed to keep them, or started
+        // from the command line); an empty host with no window goes away
+        if attached || busy {
             if let Ok(mut t) = h2.last_window.lock() {
                 *t = Instant::now();
             }
@@ -182,7 +165,7 @@ pub fn serve(home: &Path) -> Result<()> {
             .map(|t| t.elapsed() > ORPHAN)
             .unwrap_or(false)
         {
-            h2.shutdown("no window for 10 minutes");
+            h2.shutdown("nothing running and no window for 10 minutes");
         }
     });
 
@@ -231,18 +214,12 @@ impl Host {
         match hello.op.as_str() {
             "ping" => write_frame(&mut conn, REPLY, &serde_json::to_vec(&PROTOCOL)?)?,
             "list" => {
-                let list: Vec<Listed> = self
+                let mut list: Vec<Listed> = self
                     .consoles
                     .lock()
-                    .map(|c| {
-                        c.iter()
-                            .map(|(t, x)| Listed {
-                                target: t.clone(),
-                                exit: x.exit.lock().ok().and_then(|e| *e),
-                            })
-                            .collect()
-                    })
+                    .map(|c| c.iter().map(|(t, x)| x.listed(t)).collect())
                     .unwrap_or_default();
+                list.sort_by(|a, b| a.target.cmp(&b.target));
                 write_frame(&mut conn, REPLY, &serde_json::to_vec(&list)?)?;
             }
             "shutdown" => {
@@ -260,20 +237,57 @@ impl Host {
                 };
                 self.attach(&hello.target, c, conn)?;
             }
-            "attach" => {
-                let c = self
-                    .consoles
-                    .lock()
-                    .ok()
-                    .and_then(|m| m.get(&hello.target).cloned());
-                match c {
-                    Some(c) => self.attach(&hello.target, c, conn)?,
-                    None => write_frame(&mut conn, REPLY, b"\"no such console\"")?,
-                }
+            "start" => {
+                let live = self.get(&hello.target).is_some_and(|c| c.running());
+                let a: Answer<()> = if live {
+                    Answer::Err(format!("{} is already running", hello.target))
+                } else {
+                    match self.spawn(&hello) {
+                        Ok(_) => Answer::Ok(()),
+                        Err(e) => Answer::Err(format!("{e:#}")),
+                    }
+                };
+                write_frame(&mut conn, REPLY, &serde_json::to_vec(&a)?)?;
             }
+            "read" => {
+                let a = match self.get(&hello.target) {
+                    Some(c) => Answer::Ok(c.text(hello.lines)),
+                    None => Answer::Err(format!("no console {}", hello.target)),
+                };
+                write_frame(&mut conn, REPLY, &serde_json::to_vec(&a)?)?;
+            }
+            "input" => {
+                let a = match self.get(&hello.target) {
+                    Some(c) if c.running() => {
+                        if hello.paste && c.bracketed.load(Ordering::Relaxed) {
+                            let t = format!("\x1b[200~{}\x1b[201~", hello.data);
+                            c.type_in(t.as_bytes());
+                        } else if hello.paste {
+                            c.type_in(hello.data.replace('\n', "\r").as_bytes());
+                        } else {
+                            c.type_in(hello.data.as_bytes());
+                        }
+                        Answer::Ok(())
+                    }
+                    Some(_) => Answer::Err(format!("{} has ended", hello.target)),
+                    None => Answer::Err(format!("no console {}", hello.target)),
+                };
+                write_frame(&mut conn, REPLY, &serde_json::to_vec(&a)?)?;
+            }
+            "attach" => match self.get(&hello.target) {
+                Some(c) => self.attach(&hello.target, c, conn)?,
+                None => write_frame(&mut conn, REPLY, b"\"no such console\"")?,
+            },
             _ => bail!("unknown op"),
         }
         Ok(())
+    }
+
+    fn get(&self, target: &str) -> Option<Arc<Console>> {
+        self.consoles
+            .lock()
+            .ok()
+            .and_then(|m| m.get(target).cloned())
     }
 
     fn spawn(self: &Arc<Self>, h: &Hello) -> Result<Arc<Console>> {
@@ -302,6 +316,8 @@ impl Host {
         cmd.cwd(&h.cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        // which console this is, so a program in it can name itself to `agentdeck console`
+        cmd.env("AGENTDECK_CONSOLE", &h.target);
         let mut child = pair
             .slave
             .spawn_command(cmd)
@@ -321,6 +337,10 @@ impl Host {
             writer: Mutex::new(writer),
             out: Mutex::new((Vec::new(), None)),
             exit: Mutex::new(None),
+            last_out: Mutex::new(Instant::now()),
+            started: Instant::now(),
+            size: Mutex::new((h.cols.max(10), h.rows.max(3))),
+            bracketed: Default::default(),
         });
         if let Ok(mut m) = self.consoles.lock() {
             m.insert(h.target.clone(), c.clone());
@@ -334,6 +354,12 @@ impl Host {
                     Ok(0) | Err(_) => break,
                     Ok(n) => n,
                 };
+                if let Ok(mut t) = c2.last_out.lock() {
+                    *t = Instant::now();
+                }
+                if let Some(on) = bracketed_paste(&buf[..n]) {
+                    c2.bracketed.store(on, Ordering::Relaxed);
+                }
                 let Ok(mut o) = c2.out.lock() else { break };
                 o.0.extend_from_slice(&buf[..n]);
                 if o.0.len() > KEEP {
@@ -352,6 +378,13 @@ impl Host {
                 };
                 if gone {
                     o.1 = None;
+                }
+                // nobody watching: answer "where is the cursor?" as a terminal would, or
+                // the console waits for it (Windows asks once when a program starts)
+                let asked = o.1.is_none() && buf[..n].windows(4).any(|w| w == b"\x1b[6n");
+                drop(o);
+                if asked {
+                    c2.type_in(b"\x1b[1;1R");
                 }
             }
         });
@@ -390,15 +423,13 @@ impl Host {
         }
         while let Ok((kind, data)) = read_frame(&mut conn) {
             match kind {
-                INPUT => {
-                    if let Ok(mut w) = c.writer.lock() {
-                        let _ = w.write_all(&data);
-                        let _ = w.flush();
-                    }
-                }
+                INPUT => c.type_in(&data),
                 RESIZE if data.len() == 4 => {
                     let cols = u16::from_le_bytes([data[0], data[1]]);
                     let rows = u16::from_le_bytes([data[2], data[3]]);
+                    if let Ok(mut s) = c.size.lock() {
+                        *s = (cols.max(10), rows.max(3));
+                    }
                     if let Ok(m) = c.master.lock() {
                         let _ = m.resize(PtySize {
                             rows: rows.max(3),
@@ -434,92 +465,23 @@ impl Host {
     }
 }
 
+/// The last bracketed-paste switch in `b`, if any.
+fn bracketed_paste(b: &[u8]) -> Option<bool> {
+    let on = b.windows(8).rposition(|w| w == b"\x1b[?2004h");
+    let off = b.windows(8).rposition(|w| w == b"\x1b[?2004l");
+    match (on, off) {
+        (Some(a), Some(z)) => Some(a > z),
+        (Some(_), None) => Some(true),
+        (None, Some(_)) => Some(false),
+        (None, None) => None,
+    }
+}
+
 // ================================================================ window side
 
-fn read_info(home: &Path) -> Option<Info> {
-    std::fs::read_to_string(info_path(home))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .filter(|i: &Info| i.protocol == PROTOCOL)
-}
-
-fn connect(info: &Info, hello: Hello) -> Result<TcpStream> {
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], info.port));
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(800))?;
-    s.set_nodelay(true).ok();
-    let hello = Hello {
-        token: info.token.clone(),
-        ..hello
-    };
-    write_frame(&mut s, HELLO, &serde_json::to_vec(&hello)?)?;
-    Ok(s)
-}
-
-fn request(info: &Info, op: &str) -> Result<Vec<u8>> {
-    let mut s = connect(
-        info,
-        Hello {
-            op: op.into(),
-            ..Default::default()
-        },
-    )?;
-    s.set_read_timeout(Some(Duration::from_secs(3))).ok();
-    let (kind, data) = read_frame(&mut s)?;
-    if kind != REPLY {
-        bail!("unexpected answer from the host");
-    }
-    Ok(data)
-}
-
-/// The running host, if there is one (never starts it).
-fn running(home: &Path) -> Option<Info> {
-    let info = read_info(home)?;
-    request(&info, "ping").ok().map(|_| info)
-}
-
 /// The running host, started if needed.
-pub fn ensure(home: &Path) -> Result<()> {
-    if running(home).is_some() {
-        return Ok(());
-    }
-    let exe = std::env::current_exe()?;
-    let mut c = std::process::Command::new(exe);
-    c.arg("--host");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // its own process group, no console window
-        c.creation_flags(0x0000_0200 | 0x0800_0000);
-    }
-    c.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    let child = c.spawn().context("starting the console host")?;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        if let Some(i) = read_info(home) {
-            if i.pid == child.id() && request(&i, "ping").is_ok() {
-                return Ok(());
-            }
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    bail!("the console host did not start")
-}
-
-/// Consoles the host is keeping (empty when no host runs).
-pub fn list(home: &Path) -> Vec<Listed> {
-    running(home)
-        .and_then(|i| request(&i, "list").ok())
-        .and_then(|d| serde_json::from_slice(&d).ok())
-        .unwrap_or_default()
-}
-
-/// End every console and the host.
-pub fn shutdown(home: &Path) {
-    if let Some(i) = read_info(home) {
-        let _ = request(&i, "shutdown");
-    }
+pub fn ensure(home: &Path) -> Result<Info> {
+    agentdeck_core::console::ensure(home, &std::env::current_exe()?)
 }
 
 /// A connection to one console in the host. Dropping it leaves the console running.
@@ -537,8 +499,7 @@ impl Conn {
         cols: u16,
         rows: u16,
     ) -> Result<(Conn, TcpStream)> {
-        ensure(home)?;
-        let info = read_info(home).context("console host info missing")?;
+        let info = ensure(home)?;
         let hello = match program {
             Some((p, args, cwd)) => Hello {
                 op: "spawn".into(),
@@ -556,7 +517,7 @@ impl Conn {
                 ..Default::default()
             },
         };
-        let s = connect(&info, hello)?;
+        let s = agentdeck_core::console::connect(&info, hello)?;
         let reader = s.try_clone()?;
         Ok((
             Conn {
@@ -596,17 +557,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frames_round_trip() {
-        let mut v = Vec::new();
-        write_frame(&mut v, OUTPUT, b"hello").unwrap();
-        write_frame(&mut v, EXIT, &3i32.to_le_bytes()).unwrap();
-        let mut r = std::io::Cursor::new(v);
-        assert_eq!(read_frame(&mut r).unwrap(), (OUTPUT, b"hello".to_vec()));
-        assert_eq!(
-            read_frame(&mut r).unwrap(),
-            (EXIT, 3i32.to_le_bytes().to_vec())
-        );
-        assert!(read_frame(&mut r).is_err());
+    fn paste_mode() {
+        assert_eq!(bracketed_paste(b"x\x1b[?2004hy"), Some(true));
+        assert_eq!(bracketed_paste(b"\x1b[?2004h..\x1b[?2004l"), Some(false));
+        assert_eq!(bracketed_paste(b"plain"), None);
     }
 
     #[test]

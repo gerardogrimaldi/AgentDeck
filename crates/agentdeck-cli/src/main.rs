@@ -115,17 +115,72 @@ enum Cmd {
     },
     /// Check this PC: programs the panes need, folders, Claude accounts, recent errors.
     Doctor,
+    /// Consoles inside AgentDeck, for agents driving other agents: start one in the
+    /// background, type into it, wait until it goes quiet, read what it shows.
+    #[command(subcommand)]
+    Console(ConsoleCmd),
     /// Run the MCP server on stdio (for Claude Code, Codex, Hermes…): `claude mcp add agentdeck -- agentdeck mcp`.
     Mcp,
     /// Internal: the supervisor that runs inside each terminal tab.
     #[command(hide = true)]
-    ExecPane { target: Target },
+    ExecPane {
+        target: Target,
+        /// Resume this agent session instead of the one in the config (after a reboot).
+        #[arg(long)]
+        resume: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 enum OnOff {
     On,
     Off,
+}
+
+#[derive(Subcommand)]
+enum ConsoleCmd {
+    /// Consoles running inside AgentDeck: quiet for how long, ended or not.
+    List,
+    /// Start a pane inside AgentDeck in the background (the window shows it as a tab).
+    /// With --prompt, type that once it settles (an agent's first message).
+    Start {
+        target: String,
+        #[arg(long)]
+        prompt: Option<String>,
+    },
+    /// Print what a console shows: its last lines (scrollback included).
+    Read {
+        /// space/pane; omitted, the console this runs in.
+        target: Option<String>,
+        #[arg(long, default_value_t = 60)]
+        lines: u32,
+    },
+    /// Type text into a console and press Enter. `-` reads the text from stdin.
+    Send {
+        target: String,
+        /// The text (several lines go in as one paste).
+        #[arg(allow_hyphen_values = true)]
+        text: Option<String>,
+        /// Type it without pressing Enter.
+        #[arg(long)]
+        no_enter: bool,
+        /// Keys to press after the text: enter, esc, tab, ctrl+c, up, down… (repeatable).
+        #[arg(long = "key")]
+        keys: Vec<String>,
+    },
+    /// Wait until a console prints nothing for a while (an agent done or waiting for you,
+    /// a build finished) or ends. Prints its last lines when --lines is given.
+    Wait {
+        target: String,
+        /// How long without output counts as done.
+        #[arg(long, default_value = "5s")]
+        quiet: String,
+        /// Give up after this long (exit code 2).
+        #[arg(long, default_value = "30m")]
+        timeout: String,
+        #[arg(long, default_value_t = 0)]
+        lines: u32,
+    },
 }
 
 #[derive(Subcommand)]
@@ -658,6 +713,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             };
             ok(json, format!("stopped {n} process(es)"));
         }
+        Cmd::Console(c) => return console_cmd(&home, json, c),
         Cmd::Status => {
             let cfg = home.load()?;
             let live = live::Live::new()?.scan();
@@ -749,7 +805,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 },
             );
         }
-        Cmd::ExecPane { target } => return exec_pane(&home, &target),
+        Cmd::ExecPane { target, resume } => return exec_pane(&home, &target, resume),
         Cmd::Discover { add, space } => {
             let mut cfg = home.load()?;
             let found = discover::discover(&cfg);
@@ -924,7 +980,7 @@ fn build_pane(a: PaneAdd) -> Result<Pane> {
 }
 
 /// Runs inside a Windows Terminal tab. Keeps the tab open with the reason if it fails.
-fn exec_pane(home: &Home, target: &Target) -> Result<ExitCode> {
+fn exec_pane(home: &Home, target: &Target, resume: Option<String>) -> Result<ExitCode> {
     let interrupted = Arc::new(AtomicBool::new(false));
     {
         let flag = interrupted.clone();
@@ -937,11 +993,22 @@ fn exec_pane(home: &Home, target: &Target) -> Result<ExitCode> {
         agentdeck_core::log::write(&home.dir, &src, m);
     };
     let result = (|| -> Result<i32> {
-        let cfg = home.load()?;
+        let mut cfg = home.load()?;
         let pane = target
             .pane
             .clone()
             .context("exec-pane needs <space>/<pane>")?;
+        if let Some(id) = resume.filter(|r| util::is_session_id(r)) {
+            if let Some(a) = cfg
+                .spaces
+                .iter_mut()
+                .find(|s| s.id == target.space)
+                .and_then(|s| s.panes.iter_mut().find(|p| p.id == pane))
+                .and_then(|p| p.agent.as_mut())
+            {
+                a.resume = Some(id);
+            }
+        }
         let spec = resolve(&cfg, &target.space, &pane)?;
         log(&format!("{} → {}", target, spec.argv.join(" ")));
         Supervisor {
@@ -1060,4 +1127,125 @@ fn ago(secs: u64) -> String {
         7200..=172_799 => format!("{}h ago", secs / 3600),
         _ => format!("{}d ago", secs / 86_400),
     }
+}
+
+/// The console a command runs in (set by AgentDeck in every console it hosts).
+fn this_console() -> Result<String> {
+    std::env::var("AGENTDECK_CONSOLE")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .context("give a console (space/pane); this one is not inside AgentDeck")
+}
+
+fn console_cmd(home: &Home, json: bool, c: ConsoleCmd) -> Result<ExitCode> {
+    use agentdeck_core::console;
+    match c {
+        ConsoleCmd::List => {
+            let l = console::list(&home.dir);
+            out(json, serde_json::to_value(&l)?, || {
+                if l.is_empty() {
+                    return "no consoles running inside AgentDeck".into();
+                }
+                l.iter()
+                    .map(|c| {
+                        let state = match c.exit {
+                            Some(code) => format!("ended ({code})"),
+                            None if c.quiet_ms >= 5000 => {
+                                format!("quiet {}s", c.quiet_ms / 1000)
+                            }
+                            None => "printing".into(),
+                        };
+                        format!("{:<32} {state}", c.target)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+        }
+        ConsoleCmd::Start { target, prompt } => {
+            let cfg = home.load()?;
+            console::start_pane(home, &cfg, &target, &std::env::current_exe()?)?;
+            if let Some(p) = prompt {
+                // let the agent come up and settle before typing
+                let w = console::wait(
+                    &home.dir,
+                    &target,
+                    std::time::Duration::from_secs(3),
+                    std::time::Duration::from_secs(90),
+                )?;
+                if let console::Waited::Exited(code) = w {
+                    bail!("{target} ended ({code}) before it was ready");
+                }
+                console::send(&home.dir, &target, &p, true)?;
+            }
+            ok(json, format!("started {target}"));
+        }
+        ConsoleCmd::Read { target, lines } => {
+            let target = match target {
+                Some(t) => t,
+                None => this_console()?,
+            };
+            let text = console::read(&home.dir, &target, lines)?;
+            out(json, json!({ "target": target, "output": text }), || {
+                text.trim_end().to_string()
+            });
+        }
+        ConsoleCmd::Send {
+            target,
+            text,
+            no_enter,
+            keys,
+        } => {
+            let text = match text.as_deref() {
+                Some("-") => {
+                    let mut t = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut t)?;
+                    t
+                }
+                Some(t) => t.to_string(),
+                None => String::new(),
+            };
+            let mut seq = String::new();
+            for k in &keys {
+                seq.push_str(console::key(k).with_context(|| format!("unknown key {k:?}"))?);
+            }
+            console::send(&home.dir, &target, &text, !no_enter && keys.is_empty())?;
+            if !seq.is_empty() {
+                if !text.is_empty() {
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                }
+                console::input(&home.dir, &target, &seq)?;
+            }
+            ok(json, format!("sent to {target}"));
+        }
+        ConsoleCmd::Wait {
+            target,
+            quiet,
+            timeout,
+            lines,
+        } => {
+            let q = util::parse_duration(&quiet).map_err(anyhow::Error::msg)?;
+            let t = util::parse_duration(&timeout).map_err(anyhow::Error::msg)?;
+            let w = console::wait(&home.dir, &target, q, t)?;
+            let text = if lines > 0 {
+                Some(console::read(&home.dir, &target, lines)?)
+            } else {
+                None
+            };
+            let (word, code) = match &w {
+                console::Waited::Quiet => ("quiet".to_string(), ExitCode::SUCCESS),
+                console::Waited::Exited(c) => (format!("ended ({c})"), ExitCode::SUCCESS),
+                console::Waited::TimedOut => ("timed out".to_string(), ExitCode::from(2)),
+            };
+            out(
+                json,
+                json!({ "target": target, "result": w, "output": text }),
+                || match &text {
+                    Some(t) => format!("{target}: {word}\n{}", t.trim_end()),
+                    None => format!("{target}: {word}"),
+                },
+            );
+            return Ok(code);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }

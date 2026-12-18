@@ -395,6 +395,62 @@ pub fn plus_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
 }
 
 /// A small keyboard icon button (the shortcuts card).
+/// The inbox button of the top bar: a tray, with how many consoles wait for you.
+pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(44.0, 30.0), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, theme::radius().min(8.0), theme::hover());
+    }
+    let ink = if resp.hovered() || waiting > 0 {
+        theme::text()
+    } else {
+        theme::muted()
+    };
+    let c = r.center();
+    let p = ui.painter();
+    // a tray: an open box with a dip in the middle of its rim
+    let (w, h) = (16.0, 11.0);
+    let (l, t, rr, b) = (c.x - w / 2.0, c.y - h / 2.0, c.x + w / 2.0, c.y + h / 2.0);
+    let rim = c.y + 1.0;
+    let s = Stroke::new(1.2, ink);
+    p.line_segment([egui::pos2(l + 2.5, t), egui::pos2(rr - 2.5, t)], s);
+    p.line_segment([egui::pos2(l + 2.5, t), egui::pos2(l, rim)], s);
+    p.line_segment([egui::pos2(rr - 2.5, t), egui::pos2(rr, rim)], s);
+    p.rect_stroke(
+        Rect::from_min_max(egui::pos2(l, rim), egui::pos2(rr, b)),
+        1.5,
+        s,
+        egui::StrokeKind::Middle,
+    );
+    p.add(egui::Shape::line(
+        vec![
+            egui::pos2(l, rim),
+            egui::pos2(c.x - 3.0, rim),
+            egui::pos2(c.x - 2.0, rim + 2.0),
+            egui::pos2(c.x + 2.0, rim + 2.0),
+            egui::pos2(c.x + 3.0, rim),
+            egui::pos2(rr, rim),
+        ],
+        s,
+    ));
+    if waiting > 0 {
+        let at = egui::pos2(rr + 2.0, t - 1.0);
+        let label = if waiting > 9 {
+            "9+".to_string()
+        } else {
+            waiting.to_string()
+        };
+        let font = egui::FontId::proportional(10.0);
+        let g = p.layout_no_wrap(label, font, Color32::BLACK);
+        let size = Vec2::new((g.size().x + 6.0).max(14.0), 14.0);
+        let badge = Rect::from_center_size(at, size);
+        p.rect_filled(badge, 7.0, theme::waiting());
+        p.galley(badge.center() - g.size() / 2.0, g, Color32::BLACK);
+    }
+    resp.on_hover_text("Inbox: every console, the ones waiting for you first")
+}
+
 pub fn keys_button(ui: &mut egui::Ui) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::new(44.0, 30.0), Sense::click());
     if resp.hovered() {

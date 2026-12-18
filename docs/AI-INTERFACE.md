@@ -39,6 +39,11 @@ agentdeck status [--json]
 agentdeck output <space>/<pane> [--lines N]  last output of a running pane
 agentdeck discover [--json]                  sessions found on this PC
 agentdeck import <file>… [--write]
+agentdeck console list                       consoles running inside AgentDeck
+agentdeck console start <space>/<pane> [--prompt "…"]
+agentdeck console send <space>/<pane> "text" [--no-enter] [--key esc|enter|tab|ctrl+c|up…]
+agentdeck console wait <space>/<pane> [--quiet 5s] [--timeout 30m] [--lines N]
+agentdeck console read [<space>/<pane>] [--lines N]
 agentdeck mcp                                 run the MCP server on stdio
 ```
 
@@ -50,6 +55,28 @@ agentdeck pane add my-api dev --kind server --command "npm start" --autostart --
 agentdeck pane add my-api claude --agent claude --profile claude-work
 agentdeck theme set accent=#FF7A1A radius.window=12 font.ui.size=14
 ```
+
+### Agents driving other agents
+
+Consoles of embedded panes live in AgentDeck's background console host, so they can be
+started, typed into and read from any terminal, with or without the window open (an open
+window shows a console started this way as a tab within a couple of seconds).
+
+```
+agentdeck pane add my-api review --agent codex                # once
+agentdeck console start my-api/review --prompt "review src/x.rs; reply DONE when finished"
+agentdeck console wait my-api/review --quiet 8s --lines 80    # quiet = done or waiting for you
+agentdeck console send my-api/review "also check the tests"
+agentdeck console read my-api/review --lines 40
+```
+
+- `send` types the text, then presses Enter a moment later (several lines go in as one paste
+  when the program asked for bracketed paste, as Claude Code and Codex do).
+- `wait` returns when the console printed nothing for `--quiet`, or ended; exit code 2 when
+  `--timeout` passed first.
+- Every hosted console has `AGENTDECK_CONSOLE=<space>/<pane>`, so a helper can report back:
+  `agentdeck console send $env:AGENTDECK_CONSOLE "…"` from the parent, or the parent passes
+  its own name in the prompt. `console read` without a target reads the console it runs in.
 
 ## 3. MCP server
 
@@ -81,7 +108,11 @@ args = ["mcp"]
 | `set_startup` | startup options as an object: `{"autostart": true, "depends_on": ["db"]}` |
 | `set_profile` | create/update an env profile |
 | `start` / `stop` / `status` | run control (through the window for embedded panes) |
-| `read_pane_output` | last N lines of a pane open in the window |
+| `read_pane_output` | last N lines of a console (also with the window closed) |
+| `list_consoles` | consoles running inside AgentDeck: quiet for how long, ended or not |
+| `start_in_background` | start an embedded pane without the window, optionally typing a first prompt once it settles |
+| `send_to_pane` | type text (+ Enter, or keys like esc) into a console |
+| `wait_for_pane` | wait until a console goes quiet or ends; returns how, and its last lines |
 | `show_editor` | open an editor in the window so the person can review/fill it in |
 | `list_themes` / `use_theme` / `set_theme_tokens` | look (built-ins are copied to `<name>-custom` before changing) |
 | `discover_sessions` | Claude Code / Codex sessions and Ollama models on this PC, newest first, with folder and panes using them |

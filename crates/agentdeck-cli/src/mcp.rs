@@ -3,6 +3,7 @@
 //! Every write goes through agentdeck-core (validation, atomic save, backup); the window
 //! picks changes up live. See docs/AI-INTERFACE.md.
 
+use agentdeck_core::console;
 use agentdeck_core::edit::{apply_to_target, parse_op, rename_pane, rename_space, Op};
 use agentdeck_core::store::Request;
 use agentdeck_core::*;
@@ -149,6 +150,40 @@ pub struct OutputArg {
     pub target: String,
     /// How many lines (default 80, max 2000).
     pub lines: Option<usize>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct SendArg {
+    /// "space/pane" of a console inside AgentDeck.
+    pub target: String,
+    /// Text to type (several lines go in as one paste).
+    #[serde(default)]
+    pub text: String,
+    /// Press Enter after the text (default true).
+    pub enter: Option<bool>,
+    /// Keys to press after the text instead of Enter: enter, esc, tab, ctrl+c, up, down, left, right, backspace.
+    #[serde(default)]
+    pub keys: Vec<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct WaitArg {
+    /// "space/pane" of a console inside AgentDeck.
+    pub target: String,
+    /// Seconds without output that count as done (default 5).
+    pub quiet_secs: Option<u64>,
+    /// Give up after this many seconds (default 600).
+    pub timeout_secs: Option<u64>,
+    /// Also return its last lines (default 60; 0 for none).
+    pub lines: Option<u32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BackgroundArg {
+    /// "space/pane" of an embedded pane in the config (add one with upsert_pane first).
+    pub target: String,
+    /// Typed into it once it settles, e.g. the first message for an agent.
+    pub prompt: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -549,13 +584,119 @@ impl AgentDeckMcp {
     }
 
     #[tool(
-        description = "The last lines a pane printed. Works for panes open inside the AgentDeck window."
+        description = "Consoles running inside AgentDeck: for each, ms since it last printed (quiet_ms), whether it ended (exit) and whether the window shows it."
+    )]
+    async fn list_consoles(&self) -> Out {
+        ok(serde_json::to_value(console::list(&self.home.dir)).unwrap_or_default())
+    }
+
+    #[tool(
+        description = "Start a pane inside AgentDeck in the background (no window needed; an open window shows it as a tab). With prompt, waits until it settles and types the prompt + Enter. Use it to hand work to another agent; then wait_for_pane and read_pane_output."
+    )]
+    async fn start_in_background(&self, Parameters(a): Parameters<BackgroundArg>) -> Out {
+        let home = self.home.clone();
+        let r = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            let cfg = home.load()?;
+            console::start_pane(&home, &cfg, &a.target, &std::env::current_exe()?)?;
+            if let Some(p) = a.prompt {
+                let w = console::wait(
+                    &home.dir,
+                    &a.target,
+                    std::time::Duration::from_secs(3),
+                    std::time::Duration::from_secs(90),
+                )?;
+                if let console::Waited::Exited(c) = w {
+                    anyhow::bail!("{} ended ({c}) before it was ready", a.target);
+                }
+                console::send(&home.dir, &a.target, &p, true)?;
+            }
+            Ok(())
+        })
+        .await;
+        match r {
+            Ok(Ok(())) => ok(json!({ "ok": true })),
+            Ok(Err(e)) => fail(e),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Type into a console inside AgentDeck, as if from its keyboard: text, then Enter (or the given keys). Use it to give another agent a task or answer its question."
+    )]
+    async fn send_to_pane(&self, Parameters(a): Parameters<SendArg>) -> Out {
+        let home = self.home.clone();
+        let r = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            let mut seq = String::new();
+            for k in &a.keys {
+                match console::key(k) {
+                    Some(s) => seq.push_str(s),
+                    None => anyhow::bail!("unknown key {k:?}"),
+                }
+            }
+            let enter = a.enter.unwrap_or(true) && a.keys.is_empty();
+            console::send(&home.dir, &a.target, &a.text, enter)?;
+            if !seq.is_empty() {
+                if !a.text.is_empty() {
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                }
+                console::input(&home.dir, &a.target, &seq)?;
+            }
+            Ok(())
+        })
+        .await;
+        match r {
+            Ok(Ok(())) => ok(json!({ "ok": true })),
+            Ok(Err(e)) => fail(e),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Wait until a console inside AgentDeck prints nothing for quiet_secs (an agent finished or is waiting for input, a build is done) or ends; returns how it ended (quiet | exited | timed_out) and its last lines."
+    )]
+    async fn wait_for_pane(&self, Parameters(a): Parameters<WaitArg>) -> Out {
+        let home = self.home.clone();
+        let r = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+            let w = console::wait(
+                &home.dir,
+                &a.target,
+                std::time::Duration::from_secs(a.quiet_secs.unwrap_or(5).max(1)),
+                std::time::Duration::from_secs(a.timeout_secs.unwrap_or(600)),
+            )?;
+            let lines = a.lines.unwrap_or(60);
+            let text = if lines > 0 {
+                Some(console::read(&home.dir, &a.target, lines)?)
+            } else {
+                None
+            };
+            Ok(json!({ "target": a.target, "result": w, "output": text }))
+        })
+        .await;
+        match r {
+            Ok(Ok(v)) => ok(v),
+            Ok(Err(e)) => fail(e),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "The last lines a pane printed. Works for consoles inside AgentDeck (also with the window closed) and for panes open inside the window."
     )]
     async fn read_pane_output(&self, Parameters(a): Parameters<OutputArg>) -> Out {
+        let lines = a.lines.unwrap_or(80).clamp(1, 2000);
+        // consoles in the background host can be read with or without the window
+        if console::list(&self.home.dir)
+            .iter()
+            .any(|c| c.target == a.target)
+        {
+            return match console::read(&self.home.dir, &a.target, lines as u32) {
+                Ok(text) => ok(json!({ "target": a.target, "output": text.trim_end() })),
+                Err(e) => fail(e),
+            };
+        }
         if !live::app_running() {
             return fail("the AgentDeck window is not open");
         }
-        let lines = a.lines.unwrap_or(80).clamp(1, 2000);
         let file = self.home.output_snapshot(&a.target);
         let _ = std::fs::remove_file(&file);
         if let Err(e) = self.home.push_request(&Request::Snapshot {

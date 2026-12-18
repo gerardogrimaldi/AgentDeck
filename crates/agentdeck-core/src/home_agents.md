@@ -48,6 +48,21 @@ agentdeck theme list | use <name> | new <name> --from <name> | show
 agentdeck theme set colors.accent=#FF7A1A shape.radius_panel=12   (the theme in use; not built-ins)
 ```
 
+## Handing work to another agent
+
+Consoles inside AgentDeck can be driven from any terminal (the window need not be open):
+
+```
+agentdeck console start <space>/<pane> --prompt "the task"   start it in the background, type the task
+agentdeck console wait <space>/<pane> --quiet 8s --lines 80  until it goes quiet (done / waiting) or ends
+agentdeck console send <space>/<pane> "more text"            type + Enter (--key esc, --no-enter)
+agentdeck console read <space>/<pane> --lines 60             what it shows now
+agentdeck console list                                       consoles running, quiet for how long
+```
+
+A console knows its own name in `AGENTDECK_CONSOLE`. Add a pane first if needed
+(`agentdeck pane add <space> <id> --agent codex`).
+
 Editing `agentdeck.toml` by hand is fine too; run `agentdeck validate` afterwards.
 
 ## MCP
@@ -55,7 +70,8 @@ Editing `agentdeck.toml` by hand is fine too; run `agentdeck validate` afterward
 AI agents can also use the MCP server: `claude mcp add agentdeck -- agentdeck mcp`.
 Tools: get_config, list_spaces, upsert_space, upsert_pane, set, set_startup, set_profile,
 delete (confirm: true), start, stop, status, read_pane_output, show_editor, themes, validate,
-discover_sessions, add_discovered.
+discover_sessions, add_discovered, list_consoles, start_in_background, send_to_pane,
+wait_for_pane.
 
 ## Rules
 

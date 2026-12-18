@@ -192,8 +192,20 @@ pub struct App {
     tray: notify::Tray,
     /// Files dropped on the window, waiting for "Add" in the import dialog.
     drop_offer: Option<drop_import::Offer>,
-    /// Restarting for an update with "keep consoles": leave the background host running.
+    /// Closing (or restarting for an update) with "keep them running": leave the
+    /// background consoles running.
     keep_consoles: bool,
+    /// When the host was last asked for consoles started elsewhere (the command line).
+    adopt_at: Instant,
+    /// Consoles open last time that died with the PC (a reboot): opened again on start.
+    reopen: Vec<String>,
+    /// The open consoles last written to state/last_run.json.
+    open_saved: Vec<String>,
+    /// The Claude session of each pane (state/claude_sessions.json), to resume after a reboot.
+    claude_ids: std::collections::BTreeMap<String, String>,
+    /// Start these panes resuming this session (once), and the session each one resumed.
+    resume_next: std::collections::HashMap<String, String>,
+    resumed: std::collections::HashMap<String, String>,
     /// Quit was picked in the tray menu: close even with "close to tray".
     quitting: bool,
     /// The tray (and its hidden window) exists; the hotkey last registered.
@@ -284,6 +296,12 @@ impl App {
             tray: notify::Tray::default(),
             drop_offer: None,
             keep_consoles: false,
+            adopt_at: Instant::now(),
+            reopen: Vec::new(),
+            open_saved: Vec::new(),
+            claude_ids: Default::default(),
+            resume_next: Default::default(),
+            resumed: Default::default(),
             quitting: false,
             tray_ready: false,
             switcher: Default::default(),
@@ -386,12 +404,28 @@ impl App {
             if !app.sessions.is_empty() {
                 app.note(
                     format!(
-                        "{} console(s) kept running through the restart",
+                        "{} console(s) still running, back in their tabs",
                         app.sessions.len()
                     ),
                     false,
                 );
             }
+            // the last run didn't end by closing (the PC restarted, or it was closed keeping
+            // the consoles) and its consoles are gone: open them again once started
+            let last = read_state(&h.dir, "last_run.json");
+            let open: Vec<String> =
+                serde_json::from_value(last["consoles"].clone()).unwrap_or_default();
+            if !last["clean"].as_bool().unwrap_or(true) && app.sessions.is_empty() {
+                app.reopen = open.clone();
+            }
+            app.claude_ids = serde_json::from_value(read_state(&h.dir, "claude_sessions.json"))
+                .unwrap_or_default();
+            write_state(
+                &h.dir,
+                "last_run.json",
+                &serde_json::json!({ "clean": false, "consoles": open }),
+            );
+            app.open_saved = open;
         }
         // `--edit <space>[/<pane>]` / `--edit new` / `--edit profiles`: open an editor right away.
         let args: Vec<String> = std::env::args().collect();
@@ -418,6 +452,8 @@ impl App {
 
     /// App-level autostart, once, after the configured delay.
     fn run_autostart(&mut self) {
+        // consoles open when the PC restarted come back whatever starts with the app
+        self.reopen_consoles();
         match self.cfg.settings.startup.on_app_start {
             OnAppStart::Nothing => {}
             OnAppStart::Restore => {
@@ -447,6 +483,74 @@ impl App {
                     self.note(format!("not autostarted: {}", skipped.join(", ")), false);
                 }
             }
+        }
+    }
+
+    /// Open again the consoles that were open when the PC restarted; Claude panes resume
+    /// the session they had.
+    fn reopen_consoles(&mut self) {
+        let list = std::mem::take(&mut self.reopen);
+        let mut n = 0;
+        for t in &list {
+            let Some(pane) = t
+                .split_once('/')
+                .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
+            else {
+                continue;
+            };
+            if self.sessions.get(t).is_some_and(|s| !s.exited()) {
+                continue;
+            }
+            let fresh = pane.agent.as_ref().is_some_and(|a| {
+                a.resume.is_none() && matches!(a.kind, AgentKind::Claude | AgentKind::OllamaClaude)
+            });
+            if let Some(id) = self.claude_ids.get(t).filter(|_| fresh) {
+                self.resume_next.insert(t.clone(), id.clone());
+            }
+            self.start(t, false);
+            n += 1;
+        }
+        if n > 0 {
+            self.note(
+                format!("opened {n} console(s) again, as before the restart"),
+                false,
+            );
+        }
+    }
+
+    /// Keep state/last_run.json (consoles open) and state/claude_sessions.json current.
+    fn save_open(&mut self) {
+        let Some(h) = self.home.clone() else { return };
+        let mut open: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| !s.exited())
+            .map(|(t, _)| t.clone())
+            .collect();
+        open.sort();
+        if open != self.open_saved {
+            write_state(
+                &h.dir,
+                "last_run.json",
+                &serde_json::json!({ "clean": false, "consoles": open }),
+            );
+            self.open_saved = open;
+        }
+        let mut changed = false;
+        for (t, w) in &self.claude_watch {
+            if let Some(id) = w.session() {
+                if self.claude_ids.get(t) != Some(&id) {
+                    self.claude_ids.insert(t.clone(), id);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            write_state(
+                &h.dir,
+                "claude_sessions.json",
+                &serde_json::to_value(&self.claude_ids).unwrap_or_default(),
+            );
         }
     }
 
@@ -755,7 +859,16 @@ impl App {
                 let _ = std::fs::remove_file(h.ready_marker(&tgt));
             }
             self.ready_marked.remove(&tgt);
-            let args = vec!["exec-pane".to_string(), tgt.clone()];
+            let mut args = vec!["exec-pane".to_string(), tgt.clone()];
+            match self.resume_next.remove(&tgt) {
+                Some(id) => {
+                    args.extend(["--resume".to_string(), id.clone()]);
+                    self.resumed.insert(tgt.clone(), id);
+                }
+                None => {
+                    self.resumed.remove(&tgt);
+                }
+            }
             // in the background host when on (falls back to a console in this window)
             let hosted = match (&self.home, self.cfg.settings.background_consoles) {
                 (Some(h), true) => match terminal::Session::hosted(
@@ -2123,9 +2236,10 @@ impl App {
         let mut toggle = false;
         let mut act: Option<(String, u8)> = None; // (target, 0 = show, 1 = close, 2 = start)
         let mut add_pane = false;
-        // the whole bar moves the window and double-click maximizes/restores; added first,
-        // so the tabs and buttons drawn on top of it keep their own clicks
-        // from the window's very top edge (the bar's margin included) down to the bar's end
+        let mut jump: Option<String> = None; // picked in the inbox
+                                             // the whole bar moves the window and double-click maximizes/restores; added first,
+                                             // so the tabs and buttons drawn on top of it keep their own clicks
+                                             // from the window's very top edge (the bar's margin included) down to the bar's end
         let inner = ui.max_rect();
         let screen = ui.ctx().content_rect();
         let bar = egui::Rect::from_min_max(
@@ -2512,10 +2626,24 @@ impl App {
                 egui::Popup::from_toggle_button_response(&keys)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| shortcuts_card(ui, &self.cfg.settings.hotkey));
+                let items = self.inbox_items();
+                let waiting = items.iter().filter(|i| i.group == Inbox::NeedsYou).count();
+                let inbox = chrome::inbox_button(ui, waiting);
+                egui::Popup::from_toggle_button_response(&inbox)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                        if let Some(t) = inbox_card(ui, &items) {
+                            jump = Some(t);
+                            ui.close();
+                        }
+                    });
             });
         });
         if toggle {
             self.toggle_sidebar();
+        }
+        if let Some(t) = jump {
+            self.show_console(&t);
         }
         if open_palette {
             self.palette.open();
@@ -2560,6 +2688,109 @@ impl App {
     /// Claude Code panes: the pane's color and the session's `/color` follow each other.
     /// Claude → pane: the session file says so, the pane's color is saved. Pane → Claude:
     /// `/color <nearest>` is typed in once Claude is idle and nothing is typed on its line.
+    /// Bring up a console: its space, its tab, the keyboard in it.
+    fn show_console(&mut self, t: &str) {
+        let Some((sp, _)) = t.split_once('/') else {
+            return;
+        };
+        let sp = sp.to_string();
+        self.select(&sp);
+        if self.sessions.contains_key(t) {
+            self.tabs.insert(sp, Some(t.to_string()));
+            if let Some(s) = self.sessions.get_mut(t) {
+                s.want_focus = true;
+            }
+        }
+        self.attention.remove(t);
+    }
+
+    /// Every open console, for the inbox: the ones waiting for you first, then the ones
+    /// printing, then quiet ones (longest quiet last), then the ended ones.
+    fn inbox_items(&self) -> Vec<InboxItem> {
+        let mut v: Vec<InboxItem> = self
+            .sessions
+            .iter()
+            .map(|(t, sess)| {
+                let (sp, p) = t
+                    .split_once('/')
+                    .and_then(|(s, p)| self.cfg.space(s).map(|sp| (sp, sp.pane(p))))
+                    .map(|(sp, p)| (Some(sp), p))
+                    .unwrap_or((None, None));
+                let name = p
+                    .map(|p| p.display_name().to_string())
+                    .unwrap_or_else(|| t.clone());
+                let space = sp.map(|s| s.display_name().to_string()).unwrap_or_default();
+                let color = p
+                    .and_then(|p| p.color.as_deref())
+                    .or(sp.and_then(|s| s.color.as_deref()))
+                    .and_then(|c| theme::hex(Some(c)))
+                    .unwrap_or_else(theme::muted);
+                let act = &sess.activity;
+                let quiet = act.idle_for();
+                let (group, what) = if let Some(w) = self.attention.get(t) {
+                    (Inbox::NeedsYou, w.trim_start_matches("· ").to_string())
+                } else if sess.exited() {
+                    let w = match act.exit_code() {
+                        Some(0) | None => "finished".to_string(),
+                        Some(c) => format!("stopped with an error ({c})"),
+                    };
+                    (Inbox::Ended, w)
+                } else if quiet < Duration::from_secs(2) {
+                    (Inbox::Working, "printing".to_string())
+                } else {
+                    (Inbox::Quiet, format!("quiet {}", short_age(quiet)))
+                };
+                InboxItem {
+                    target: t.clone(),
+                    name,
+                    space,
+                    color,
+                    group,
+                    what,
+                    quiet,
+                }
+            })
+            .collect();
+        v.sort_by(|a, b| {
+            a.group
+                .cmp(&b.group)
+                .then(a.quiet.cmp(&b.quiet))
+                .then(a.target.cmp(&b.target))
+        });
+        v
+    }
+
+    /// Consoles the host runs that have no tab here (started with `agentdeck console start`,
+    /// or by an agent): open a tab for each, every couple of seconds.
+    fn adopt_consoles(&mut self) {
+        if self.adopt_at.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        self.adopt_at = Instant::now();
+        self.save_open();
+        let Some(h) = self.home.clone() else { return };
+        for c in host::list(&h.dir) {
+            if c.shown || self.sessions.contains_key(&c.target) {
+                continue;
+            }
+            match terminal::Session::hosted(&self.ctx, &h.dir, &c.target, None) {
+                Ok(mut sess) => {
+                    sess.want_focus = false;
+                    self.sessions.insert(c.target.clone(), sess);
+                    self.exit_seen.remove(&c.target);
+                    self.crash_seen.remove(&c.target);
+                    self.attention.remove(&c.target);
+                    self.agent_notified.remove(&c.target);
+                    self.note(
+                        format!("{}: started from the command line", c.target),
+                        false,
+                    );
+                }
+                Err(e) => self.note(format!("{}: {e:#}", c.target), true),
+            }
+        }
+    }
+
     fn sync_claude_colors(&mut self) {
         let mut repaint: Vec<(String, String, &'static str)> = Vec::new();
         let targets: Vec<String> = self.sessions.keys().cloned().collect();
@@ -2602,7 +2833,14 @@ impl App {
                     .unwrap_or_else(SystemTime::now);
                 self.claude_watch.insert(
                     t.clone(),
-                    claude_color::Watch::start(cwd, agent.resume.clone(), since),
+                    claude_color::Watch::start(
+                        cwd,
+                        agent
+                            .resume
+                            .clone()
+                            .or_else(|| self.resumed.get(t).cloned()),
+                        since,
+                    ),
                 );
                 // on start the pane's color wins (unless the session has it already)
                 self.color_sync.insert(
@@ -3803,6 +4041,128 @@ impl App {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Inbox {
+    NeedsYou,
+    Working,
+    Quiet,
+    Ended,
+}
+
+struct InboxItem {
+    target: String,
+    name: String,
+    space: String,
+    color: Color32,
+    group: Inbox,
+    what: String,
+    quiet: Duration,
+}
+
+/// A JSON file of the state folder (Null when missing or broken).
+fn read_state(home: &std::path::Path, name: &str) -> serde_json::Value {
+    std::fs::read_to_string(home.join("state").join(name))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(serde_json::Value::Null)
+}
+
+fn write_state(home: &std::path::Path, name: &str, v: &serde_json::Value) {
+    let p = home.join("state").join(name);
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let tmp = p.with_extension("tmp");
+    if std::fs::write(&tmp, serde_json::to_vec_pretty(v).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, &p);
+    }
+}
+
+/// "12s", "4m", "2h".
+fn short_age(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        0..=59 => format!("{s}s"),
+        60..=3599 => format!("{}m", s / 60),
+        _ => format!("{}h", s / 3600),
+    }
+}
+
+/// The inbox card: every console by state. Returns the one clicked.
+fn inbox_card(ui: &mut egui::Ui, items: &[InboxItem]) -> Option<String> {
+    ui.set_width(340.0);
+    let mut picked = None;
+    if items.is_empty() {
+        ui.label(RichText::new("No consoles open.").color(theme::muted()));
+        return None;
+    }
+    let mut last = None;
+    egui::ScrollArea::vertical()
+        .max_height(460.0)
+        .show(ui, |ui| {
+            for it in items {
+                if last != Some(it.group) {
+                    if last.is_some() {
+                        ui.add_space(6.0);
+                    }
+                    let (title, color) = match it.group {
+                        Inbox::NeedsYou => ("Needs you", theme::waiting()),
+                        Inbox::Working => ("Working", theme::running()),
+                        Inbox::Quiet => ("Quiet", theme::muted()),
+                        Inbox::Ended => ("Ended", theme::muted()),
+                    };
+                    ui.label(RichText::new(title).small().strong().color(color));
+                    last = Some(it.group);
+                }
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::click());
+                let p = ui.painter();
+                if resp.hovered() {
+                    p.rect_filled(rect, theme::radius().min(8.0), theme::hover());
+                }
+                p.circle_filled(
+                    egui::pos2(rect.left() + 12.0, rect.center().y),
+                    4.5,
+                    it.color,
+                );
+                let x = rect.left() + 26.0;
+                p.text(
+                    egui::pos2(x, rect.top() + 4.0),
+                    egui::Align2::LEFT_TOP,
+                    &it.name,
+                    egui::FontId::proportional(14.0),
+                    theme::text(),
+                );
+                p.text(
+                    egui::pos2(rect.right() - 8.0, rect.top() + 5.0),
+                    egui::Align2::RIGHT_TOP,
+                    &it.space,
+                    egui::FontId::proportional(12.0),
+                    theme::muted(),
+                );
+                let what_color = if it.group == Inbox::NeedsYou {
+                    theme::waiting()
+                } else {
+                    theme::muted()
+                };
+                p.text(
+                    egui::pos2(x, rect.top() + 22.0),
+                    egui::Align2::LEFT_TOP,
+                    &it.what,
+                    egui::FontId::proportional(12.0),
+                    what_color,
+                );
+                if resp
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    picked = Some(it.target.clone());
+                }
+            }
+        });
+    picked
+}
+
 /// The keyboard shortcuts, for the card behind the keyboard button in the top bar.
 fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
     ui.set_width(330.0);
@@ -3885,11 +4245,23 @@ impl eframe::App for App {
     /// The window is going away: end the background consoles too, unless restarting for an
     /// update with "keep them running".
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if !self.keep_consoles {
-            if let Some(h) = &self.home {
-                if self.sessions.values().any(|s| s.is_hosted()) {
-                    host::shutdown(&h.dir);
-                }
+        if let Some(h) = &self.home {
+            // closed keeping the consoles: if they are gone next time (a reboot), they
+            // open again
+            let mut open: Vec<&String> = self
+                .sessions
+                .iter()
+                .filter(|(_, s)| !s.exited())
+                .map(|(t, _)| t)
+                .collect();
+            open.sort();
+            write_state(
+                &h.dir,
+                "last_run.json",
+                &serde_json::json!({ "clean": !self.keep_consoles, "consoles": open }),
+            );
+            if !self.keep_consoles {
+                host::shutdown(&h.dir);
             }
         }
     }
@@ -3998,20 +4370,11 @@ impl eframe::App for App {
         }
         // a notification was clicked: show its console (the window is already in front)
         if let Some(t) = notify::take_clicked() {
-            if let Some((sp, _)) = t.split_once('/') {
-                let sp = sp.to_string();
-                self.select(&sp);
-                if self.sessions.contains_key(&t) {
-                    self.tabs.insert(sp, Some(t.clone()));
-                    if let Some(s) = self.sessions.get_mut(&t) {
-                        s.want_focus = true;
-                    }
-                }
-                self.attention.remove(&t);
-            }
+            self.show_console(&t);
         }
         self.watch_attention(ctx);
         self.sync_claude_colors();
+        self.adopt_consoles();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -4427,7 +4790,7 @@ impl App {
         self.quitting = false;
         self.scan(true);
         match self.cfg.settings.startup.on_app_close {
-            OnAppClose::KeepRunning => {}
+            OnAppClose::KeepRunning => self.keep_consoles = true,
             OnAppClose::StopAll => {
                 if let Some(l) = &mut self.live {
                     l.stop_space(None);
@@ -4450,7 +4813,23 @@ impl App {
                 ui.set_width(380.0);
                 ui.label(RichText::new("Close AgentDeck?").size(17.0).strong());
                 ui.label(format!("{n} pane(s) are running."));
-                let inside = self.sessions.values().filter(|s| !s.exited()).count();
+                let inside = self
+                    .sessions
+                    .values()
+                    .filter(|s| !s.exited() && !s.is_hosted())
+                    .count();
+                let kept = self
+                    .sessions
+                    .values()
+                    .filter(|s| !s.exited() && s.is_hosted())
+                    .count();
+                if kept > 0 {
+                    ui.label(format!(
+                        "If you keep them running, the {kept} console(s) in tabs carry on \
+                         in the background and come back in their tabs when AgentDeck opens \
+                         again."
+                    ));
+                }
                 if inside > 0 {
                     ui.label(
                         RichText::new(format!(
@@ -4479,6 +4858,9 @@ impl App {
             if let Some(l) = &mut self.live {
                 l.stop_space(None);
             }
+        }
+        if choice == 1 || choice == 2 {
+            self.keep_consoles = choice == 1;
         }
         if choice == 1 || choice == 2 {
             self.allow_close = true;

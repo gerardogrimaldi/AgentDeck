@@ -30,7 +30,11 @@ on_app_start        = "autostart"   # nothing | autostart | restore
 #   autostart : start spaces/panes marked autostart
 #   restore   : start exactly what was running when the app last closed
 on_app_close        = "ask"     # keep-running | stop-all | ask
-#   keep-running : panes survive the window (detached processes / terminal host)
+#   keep-running : panes survive the window (detached processes / terminal host); the
+#                  consoles in tabs keep running and come back in their tabs next time
+#   ask          : asks when something runs; "Keep them running" does the same
+# Consoles that were open when the PC restarted (or the window crashed) open again on the
+# next start, whatever on_app_start says; Claude Code panes resume the session they had.
 startup_delay       = "0s"      # wait after login before starting anything
 max_parallel_starts = 4         # avoid a CPU spike at login
 ```

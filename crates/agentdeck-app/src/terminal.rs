@@ -529,27 +529,7 @@ impl Session {
 
     /// Everything it printed, scrollback included, as plain text (wrapped lines joined).
     pub fn all_text(&self) -> String {
-        let term = self.term.lock();
-        let grid = term.grid();
-        let cols = grid.columns();
-        let mut out = String::new();
-        let mut line = String::new();
-        for l in -(grid.history_size() as i32)..grid.screen_lines() as i32 {
-            let row = &grid[Line(l)];
-            for c in 0..cols {
-                let cell = &row[Column(c)];
-                if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    line.push(if cell.c == '\t' { ' ' } else { cell.c });
-                }
-            }
-            if !row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
-                out.push_str(line.trim_end());
-                out.push('\n');
-                line.clear();
-            }
-        }
-        out.push_str(line.trim_end());
-        out.trim_end().to_string() + "\n"
+        grid_text(self.term.lock().grid())
     }
 
     /// The link under `p` (a point on the grid), if any and if it leads somewhere.
@@ -1661,6 +1641,46 @@ fn key_bytes(key: egui::Key, m: egui::Modifiers, app_cursor: bool) -> Option<Vec
         // made Alt+V reach programs twice)
         _ => None,
     }
+}
+
+/// A grid's text, scrollback included (wrapped lines joined, trailing blanks trimmed).
+pub fn grid_text(grid: &Grid<Cell>) -> String {
+    let cols = grid.columns();
+    let mut out = String::new();
+    let mut line = String::new();
+    for l in -(grid.history_size() as i32)..grid.screen_lines() as i32 {
+        let row = &grid[Line(l)];
+        for c in 0..cols {
+            let cell = &row[Column(c)];
+            if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                line.push(if cell.c == '\t' { ' ' } else { cell.c });
+            }
+        }
+        if !row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+            out.push_str(line.trim_end());
+            out.push('\n');
+            line.clear();
+        }
+    }
+    out.push_str(line.trim_end());
+    out.trim_end().to_string() + "\n"
+}
+
+/// What `bytes` (a program's raw output) shows on a `cols`×`rows` terminal, as text.
+pub fn render_text(bytes: &[u8], cols: usize, rows: usize) -> String {
+    let config = Config {
+        scrolling_history: 10_000,
+        ..Config::default()
+    };
+    let mut term = Term::new(
+        config,
+        &TermSize::new(cols.max(10), rows.max(3)),
+        alacritty_terminal::event::VoidListener,
+    );
+    let mut parser: alacritty_terminal::vte::ansi::Processor =
+        alacritty_terminal::vte::ansi::Processor::new();
+    parser.advance(&mut term, bytes);
+    grid_text(term.grid())
 }
 
 #[cfg(test)]

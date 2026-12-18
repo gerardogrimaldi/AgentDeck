@@ -31,6 +31,13 @@ an AI agent.
   scrollback, and a tab's right-click menu saves the output or types into several consoles
   at once.
 - Claude Code panes keep their color in step with the session's `/color`, both ways.
+- Consoles keep running when the window closes and come back in their tabs; after a reboot
+  they open again, and Claude Code panes resume their session.
+- An inbox in the top bar: every console, the ones waiting for you first, then working,
+  quiet and ended; click one to jump to it.
+- Agents can drive other agents: `agentdeck console start | send | wait | read` (and the same
+  as MCP tools) start a pane in the background, give it a task, wait for it and read the
+  answer.
 - Process supervision: start order, dependencies, readiness checks (port, output pattern or
   delay), pre-start commands, and automatic restart with backoff.
 - Live status for every pane: running, ready, idle, exited or failed.

@@ -30,6 +30,14 @@ fn bad_dur(s: &str) -> String {
     format!("'{s}' is not a duration (use e.g. 500ms, 2s, 10m, 1h)")
 }
 
+/// A session id as agents write them (letters, digits, `-`, `_`), nothing a shell would read.
+pub fn is_session_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 100
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 pub fn is_slug(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64

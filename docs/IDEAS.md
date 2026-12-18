@@ -24,7 +24,20 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Token usage and cost** per pane, from the session files.
 - **Working / done on the tab**: a small spinner while an agent prints, a check when it finished — see at a glance which agents are busy, without notifications.
 - **Notification history**: a bell in the top bar listing the last "waiting for you" and crash messages; click one to jump to its tab.
-- **Restore consoles after a reboot**: reopen the tabs that were open; Claude panes resume their last session.
+- **Restore consoles after a reboot**: done (see "Come back after a reboot").
+
+## From looking at herdr
+
+- **Agents drive other agents**: done (`agentdeck console start | send | wait | read`, also as MCP tools).
+- **Consoles keep running when AgentDeck closes**: done (they come back in their tabs).
+- **Inbox**: done (top bar: needs you → working → quiet → ended; click to jump).
+- **Answer agents from the phone**: a small web page AgentDeck serves on the local network or Tailscale (inbox, console, Esc/Ctrl keys, paste a screenshot).
+- **Come back after a reboot**: done (Claude panes resume their session; Codex panes start fresh).
+- **Worktree per task**: a space nested under its repo, on its own branch, with an agent started in it.
+- **Remote agents that outlive the connection**: SSH panes keep running on the server while the laptop sleeps, with their status in the sidebar.
+- **Board view**: agents as cards in columns (needs you / working / done).
+- **Status signal from any program** (OSC 7501 `state=working|blocked|done`), so tools made for herdr light up here too.
+- **Attach from another terminal**: `agentdeck console attach <pane>` takes over a console in any terminal; Ctrl+\ lets go.
 
 ## Remote
 

@@ -1,0 +1,425 @@
+//! Talking to the console host: the background process (`agentdeck-app --host`) that owns
+//! the consoles of embedded panes, so they outlive the window. The window, the CLI and the
+//! MCP server all connect to it over a localhost socket, guarded by a random token kept in
+//! the config folder (`state/host.json`).
+//!
+//! Frames: one byte of kind, four bytes of length (little endian), then the data.
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Bumped when the frames change; only a host of the same protocol is talked to.
+pub const PROTOCOL: u32 = 1;
+
+// frame kinds: client → host
+pub const HELLO: u8 = 1;
+pub const INPUT: u8 = 2;
+pub const RESIZE: u8 = 3;
+pub const CLOSE: u8 = 4;
+// host → client
+pub const OUTPUT: u8 = 10;
+pub const EXIT: u8 = 11;
+pub const REPLY: u8 = 12;
+pub const REPLAYED: u8 = 13;
+
+pub fn write_frame(w: &mut impl Write, kind: u8, data: &[u8]) -> std::io::Result<()> {
+    let mut f = Vec::with_capacity(5 + data.len());
+    f.push(kind);
+    f.extend((data.len() as u32).to_le_bytes());
+    f.extend(data);
+    w.write_all(&f)?;
+    w.flush()
+}
+
+pub fn read_frame(r: &mut impl Read) -> std::io::Result<(u8, Vec<u8>)> {
+    let mut h = [0u8; 5];
+    r.read_exact(&mut h)?;
+    let len = u32::from_le_bytes([h[1], h[2], h[3], h[4]]) as usize;
+    if len > 64 * 1024 * 1024 {
+        return Err(std::io::Error::other("frame too large"));
+    }
+    let mut data = vec![0u8; len];
+    r.read_exact(&mut data)?;
+    Ok((h[0], data))
+}
+
+/// Where the running host listens (`state/host.json`).
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Info {
+    pub port: u16,
+    pub token: String,
+    pub pid: u32,
+    pub protocol: u32,
+}
+
+pub fn info_path(home: &Path) -> PathBuf {
+    home.join("state").join("host.json")
+}
+
+/// The first frame of every connection: what the client wants.
+#[derive(Serialize, Deserialize, Default)]
+pub struct Hello {
+    pub token: String,
+    pub op: String,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default)]
+    pub cols: u16,
+    #[serde(default)]
+    pub rows: u16,
+    /// "input": the bytes to type. "read": unused.
+    #[serde(default)]
+    pub data: String,
+    /// "read": how many lines from the end (0 = all).
+    #[serde(default)]
+    pub lines: u32,
+    /// "input": the text is a paste (several lines): bracketed when the program asked for
+    /// that, so an agent's prompt takes it as one message.
+    #[serde(default)]
+    pub paste: bool,
+}
+
+/// A console the host keeps.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Listed {
+    pub target: String,
+    pub exit: Option<i32>,
+    /// Milliseconds since it last printed anything.
+    #[serde(default)]
+    pub quiet_ms: u64,
+    /// Milliseconds since it started.
+    #[serde(default)]
+    pub age_ms: u64,
+    /// A window is showing it.
+    #[serde(default)]
+    pub shown: bool,
+}
+
+pub fn read_info(home: &Path) -> Option<Info> {
+    std::fs::read_to_string(info_path(home))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .filter(|i: &Info| i.protocol == PROTOCOL)
+}
+
+/// Open a connection and send the hello (the token is filled in here).
+pub fn connect(info: &Info, hello: Hello) -> Result<TcpStream> {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], info.port));
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(800))?;
+    s.set_nodelay(true).ok();
+    let hello = Hello {
+        token: info.token.clone(),
+        ..hello
+    };
+    write_frame(&mut s, HELLO, &serde_json::to_vec(&hello)?)?;
+    Ok(s)
+}
+
+/// One question, one answer.
+pub fn ask(info: &Info, hello: Hello) -> Result<Vec<u8>> {
+    let mut s = connect(info, hello)?;
+    s.set_read_timeout(Some(Duration::from_secs(10))).ok();
+    let (kind, data) = read_frame(&mut s)
+        .context("no answer from the console host (an older AgentDeck? restart it)")?;
+    if kind != REPLY {
+        bail!("unexpected answer from the console host");
+    }
+    Ok(data)
+}
+
+fn op(info: &Info, name: &str) -> Result<Vec<u8>> {
+    ask(
+        info,
+        Hello {
+            op: name.into(),
+            ..Default::default()
+        },
+    )
+}
+
+/// The running host, if there is one (never starts it).
+pub fn running(home: &Path) -> Option<Info> {
+    let info = read_info(home)?;
+    op(&info, "ping").ok().map(|_| info)
+}
+
+/// The running host, started from `app_exe --host` if needed.
+pub fn ensure(home: &Path, app_exe: &Path) -> Result<Info> {
+    if let Some(i) = running(home) {
+        return Ok(i);
+    }
+    let mut c = std::process::Command::new(app_exe);
+    c.arg("--host");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // its own process group, no console window
+        c.creation_flags(0x0000_0200 | 0x0800_0000);
+    }
+    c.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let child = c.spawn().context("starting the console host")?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Some(i) = read_info(home) {
+            if i.pid == child.id() && op(&i, "ping").is_ok() {
+                return Ok(i);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    bail!("the console host did not start")
+}
+
+/// Consoles the host is keeping (empty when no host runs).
+pub fn list(home: &Path) -> Vec<Listed> {
+    running(home)
+        .and_then(|i| op(&i, "list").ok())
+        .and_then(|d| serde_json::from_slice(&d).ok())
+        .unwrap_or_default()
+}
+
+/// End every console and the host.
+pub fn shutdown(home: &Path) {
+    if let Some(i) = read_info(home) {
+        let _ = op(&i, "shutdown");
+    }
+}
+
+/// An answer that is either Ok(T) or an error message.
+#[derive(Serialize, Deserialize)]
+pub enum Answer<T> {
+    Ok(T),
+    Err(String),
+}
+
+impl<T> Answer<T> {
+    pub fn into_result(self) -> Result<T> {
+        match self {
+            Answer::Ok(t) => Ok(t),
+            Answer::Err(e) => bail!(e),
+        }
+    }
+}
+
+fn host(home: &Path) -> Result<Info> {
+    running(home).context("AgentDeck's consoles are not running (open AgentDeck first)")
+}
+
+fn answer<T: serde::de::DeserializeOwned>(info: &Info, hello: Hello) -> Result<T> {
+    let d = ask(info, hello)?;
+    serde_json::from_slice::<Answer<T>>(&d)
+        .context("unexpected answer from the console host")?
+        .into_result()
+}
+
+/// What a console shows: its last `lines` lines (0 = everything kept), as plain text.
+pub fn read(home: &Path, target: &str, lines: u32) -> Result<String> {
+    answer(
+        &host(home)?,
+        Hello {
+            op: "read".into(),
+            target: target.into(),
+            lines,
+            ..Default::default()
+        },
+    )
+}
+
+/// Type into a console, as if from the keyboard.
+pub fn input(home: &Path, target: &str, data: &str) -> Result<()> {
+    answer(
+        &host(home)?,
+        Hello {
+            op: "input".into(),
+            target: target.into(),
+            data: data.into(),
+            ..Default::default()
+        },
+    )
+}
+
+/// Type `text` into a console (several lines go in as one paste), then press Enter a moment
+/// later when `enter` (an agent's prompt takes Enter right after the text as part of it).
+pub fn send(home: &Path, target: &str, text: &str, enter: bool) -> Result<()> {
+    if !text.is_empty() {
+        let text = text.replace("\r\n", "\n");
+        let text = text.trim_end_matches('\n');
+        answer::<()>(
+            &host(home)?,
+            Hello {
+                op: "input".into(),
+                target: target.into(),
+                data: text.into(),
+                paste: text.contains('\n'),
+                ..Default::default()
+            },
+        )?;
+    }
+    if enter {
+        if !text.is_empty() {
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        input(home, target, "\r")?;
+    }
+    Ok(())
+}
+
+/// Start an embedded pane of the config in the background host: `cli_exe exec-pane target`
+/// in its folder. The window, when open, shows it as a tab.
+pub fn start_pane(
+    home: &crate::Home,
+    cfg: &crate::Config,
+    target: &str,
+    cli_exe: &Path,
+) -> Result<()> {
+    let (space, pane) = target
+        .split_once('/')
+        .context("give a pane as space/pane")?;
+    let spec = crate::launch::resolve(cfg, space, pane)?;
+    if spec.open_in != crate::OpenIn::Embedded {
+        bail!("{target} opens in Windows Terminal, not inside AgentDeck: use `agentdeck start`");
+    }
+    if !spec.cwd.is_dir() {
+        bail!("{target}: folder {} does not exist", spec.cwd.display());
+    }
+    let _ = std::fs::remove_file(home.ready_marker(target));
+    let app = cli_exe.with_file_name(if cfg!(windows) {
+        "agentdeck-app.exe"
+    } else {
+        "agentdeck-app"
+    });
+    start(
+        &home.dir,
+        &app,
+        target,
+        cli_exe,
+        &["exec-pane".to_string(), target.to_string()],
+        &spec.cwd,
+    )
+}
+
+/// Start `program args` in `cwd` as the console of `target`, with nobody watching it yet
+/// (an open window picks it up as a tab). Fails if that console is already running.
+pub fn start(
+    home: &Path,
+    app_exe: &Path,
+    target: &str,
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+) -> Result<()> {
+    let info = ensure(home, app_exe)?;
+    answer(
+        &info,
+        Hello {
+            op: "start".into(),
+            target: target.into(),
+            program: program.display().to_string(),
+            args: args.to_vec(),
+            cwd: cwd.display().to_string(),
+            cols: 120,
+            rows: 40,
+            ..Default::default()
+        },
+    )
+}
+
+/// How a wait ended.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Waited {
+    /// Printed nothing for the quiet time (an agent waiting for input, a build done).
+    Quiet,
+    /// The program ended, with this exit code.
+    Exited(i32),
+    /// The time limit passed first.
+    TimedOut,
+}
+
+/// Wait until `target` has printed nothing for `quiet`, or ended, or `limit` passed. The
+/// quiet time counts from the call at the earliest, so text just sent has time to land.
+pub fn wait(home: &Path, target: &str, quiet: Duration, limit: Duration) -> Result<Waited> {
+    let began = Instant::now();
+    loop {
+        let info = host(home)?;
+        let all: Vec<Listed> = serde_json::from_slice(&op(&info, "list")?)?;
+        let c = all
+            .iter()
+            .find(|c| c.target == target)
+            .with_context(|| format!("no console {target}"))?;
+        if let Some(code) = c.exit {
+            return Ok(Waited::Exited(code));
+        }
+        if began.elapsed() >= quiet && c.quiet_ms >= quiet.as_millis() as u64 {
+            return Ok(Waited::Quiet);
+        }
+        if began.elapsed() >= limit {
+            return Ok(Waited::TimedOut);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Keys by name, for `send --key`.
+pub fn key(name: &str) -> Option<&'static str> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "enter" | "return" => "\r",
+        "esc" | "escape" => "\x1b",
+        "tab" => "\t",
+        "ctrl+c" | "ctrl-c" => "\x03",
+        "ctrl+d" | "ctrl-d" => "\x04",
+        "up" => "\x1b[A",
+        "down" => "\x1b[B",
+        "right" => "\x1b[C",
+        "left" => "\x1b[D",
+        "backspace" => "\x7f",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_round_trip() {
+        let mut v = Vec::new();
+        write_frame(&mut v, OUTPUT, b"hello").unwrap();
+        write_frame(&mut v, EXIT, &3i32.to_le_bytes()).unwrap();
+        let mut r = std::io::Cursor::new(v);
+        assert_eq!(read_frame(&mut r).unwrap(), (OUTPUT, b"hello".to_vec()));
+        assert_eq!(
+            read_frame(&mut r).unwrap(),
+            (EXIT, 3i32.to_le_bytes().to_vec())
+        );
+        assert!(read_frame(&mut r).is_err());
+    }
+
+    #[test]
+    fn answers() {
+        let ok: Answer<String> = serde_json::from_str(r#"{"Ok":"hi"}"#).unwrap();
+        assert_eq!(ok.into_result().unwrap(), "hi");
+        let bad: Answer<()> = serde_json::from_str(r#"{"Err":"no such console"}"#).unwrap();
+        assert!(bad.into_result().is_err());
+        assert_eq!(key("Esc"), Some("\x1b"));
+        assert_eq!(key("nope"), None);
+    }
+
+    #[test]
+    fn old_list_still_reads() {
+        let l: Vec<Listed> = serde_json::from_str(r#"[{"target":"a/b","exit":null}]"#).unwrap();
+        assert_eq!(l[0].quiet_ms, 0);
+    }
+}
