@@ -27,6 +27,8 @@ pub struct Available {
     pub tag: String,
     pub notes: String,
     pub page: String,
+    /// Release date, YYYY-MM-DD (empty when unknown).
+    pub published: String,
     zip_url: String,
     sha_url: Option<String>,
     pub size: u64,
@@ -39,6 +41,8 @@ struct GhRelease {
     #[serde(default)]
     body: Option<String>,
     #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
     draft: bool,
     #[serde(default)]
     prerelease: bool,
@@ -50,6 +54,49 @@ struct GhAsset {
     name: String,
     browser_download_url: String,
     size: u64,
+}
+
+/// "2026-12-18T15:58:01Z" → "2026-12-18".
+fn day(ts: Option<&str>) -> String {
+    ts.and_then(|t| t.get(..10)).unwrap_or_default().to_string()
+}
+
+/// A published release: its notes, date and page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReleaseInfo {
+    pub version: String,
+    pub notes: String,
+    pub published: String,
+    pub page: String,
+}
+
+/// Where all releases are listed.
+pub fn releases_page() -> String {
+    format!("https://github.com/{REPO}/releases")
+}
+
+/// The release of one version (e.g. "0.1.22"), for its notes and date.
+pub fn release(version: &str) -> Result<ReleaseInfo> {
+    let tag = format!("v{}", version.trim_start_matches('v'));
+    let url = format!("https://api.github.com/repos/{REPO}/releases/tags/{tag}");
+    let mut resp = agent()
+        .get(&url)
+        .header("User-Agent", &user_agent())
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .with_context(|| format!("asking GitHub for release {tag}"))?;
+    let text = resp
+        .body_mut()
+        .read_to_string()
+        .context("reading GitHub's answer")?;
+    let rel: GhRelease =
+        serde_json::from_str(&text).context("GitHub's answer was not a release")?;
+    Ok(ReleaseInfo {
+        version: rel.tag_name.trim_start_matches('v').to_string(),
+        notes: rel.body.unwrap_or_default(),
+        published: day(rel.published_at.as_deref()),
+        page: rel.html_url,
+    })
 }
 
 /// "v1.2.3" / "1.2.3" → (1, 2, 3). Anything after a '-' is ignored.
@@ -121,6 +168,7 @@ pub fn check() -> Result<Option<Available>> {
         tag: rel.tag_name.clone(),
         notes: rel.body.unwrap_or_default(),
         page: rel.html_url,
+        published: day(rel.published_at.as_deref()),
         zip_url: zip.browser_download_url.clone(),
         sha_url: sha.map(|a| a.browser_download_url.clone()),
         size: zip.size,

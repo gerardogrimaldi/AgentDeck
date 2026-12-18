@@ -32,6 +32,14 @@ pub struct Pal {
 
 static PAL: RwLock<Option<Pal>> = RwLock::new(None);
 static FONTS_KEY: RwLock<String> = RwLock::new(String::new());
+static BOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The bold font family, when one could be loaded.
+pub fn bold_family() -> Option<FontFamily> {
+    BOLD.load(std::sync::atomic::Ordering::Relaxed)
+        .then(|| FontFamily::Name("bold".into()))
+}
+
 /// Console fonts chosen by single panes (registered as extra font families).
 static PANE_FONTS: RwLock<Vec<String>> = RwLock::new(Vec::new());
 
@@ -76,12 +84,12 @@ fn pal() -> Pal {
 pub fn bg_alt() -> Color32 {
     pal().bg_alt
 }
-/// The outer frame: top bar and sidebars.
 /// A console wants a look (badge on its tab and space).
 pub fn attention() -> Color32 {
     Color32::from_rgb(0xF9, 0x73, 0x16)
 }
 
+/// The outer frame: top bar and sidebars.
 pub fn chrome() -> Color32 {
     pal().bg
 }
@@ -389,6 +397,28 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
                 Err(e) => notes.push(format!("font {}: {e}", path.display())),
             }
         }
+        // a bold face for **bold** text (release notes), when Windows has Segoe UI Bold
+        let bold_ok = match std::fs::read(
+            std::path::Path::new(&windir)
+                .join("Fonts")
+                .join("segoeuib.ttf"),
+        ) {
+            Ok(bytes) => {
+                defs.font_data
+                    .insert("bold".into(), Arc::new(FontData::from_owned(bytes)));
+                let mut list = vec!["bold".to_string()];
+                list.extend(
+                    defs.families
+                        .get(&FontFamily::Proportional)
+                        .cloned()
+                        .unwrap_or_default(),
+                );
+                defs.families.insert(FontFamily::Name("bold".into()), list);
+                true
+            }
+            Err(_) => false,
+        };
+        BOLD.store(bold_ok, std::sync::atomic::Ordering::Relaxed);
         ctx.set_fonts(defs);
         if let Ok(mut w) = PANE_LOADED.write() {
             *w = loaded;

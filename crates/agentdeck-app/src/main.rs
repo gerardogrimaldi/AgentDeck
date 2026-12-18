@@ -17,6 +17,7 @@ mod terminal;
 mod theme;
 mod theme_editor;
 mod updater;
+mod whats_new;
 
 use agentdeck_core::launch;
 use agentdeck_core::live::{Live, PaneLive, State};
@@ -160,6 +161,8 @@ pub struct App {
     keep_consoles: bool,
     /// Asking whether to keep the consoles running through an update restart.
     restart_dialog: bool,
+    /// The "Software update" panel (what's new).
+    whats_new: whats_new::WhatsNew,
     /// Where the pointer grabbed the dragged item, from its top.
     drag_off: f32,
     /// Last measured height of each pane card, for the drag layout.
@@ -231,6 +234,7 @@ impl App {
             drop_offer: None,
             keep_consoles: false,
             restart_dialog: false,
+            whats_new: Default::default(),
             drag_off: 0.0,
             card_h: Default::default(),
             updater: updater::Updater::new(),
@@ -267,6 +271,21 @@ impl App {
                 agentdeck_core::update::mark_checked(&h.dir);
                 app.updater.check(ctx, up.auto_install);
             }
+        }
+        // first start of a new version: show what's new in it (not on a fresh install)
+        let seen = app
+            .home
+            .as_ref()
+            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v["seen_version"].as_str().map(String::from));
+        // someone who used an earlier version (a fresh install has no state yet)
+        let had_state = app
+            .home
+            .as_ref()
+            .is_some_and(|h| h.dir.join("state").join("state.json").exists());
+        if seen.as_deref() != Some(agentdeck_core::update::CURRENT) {
+            app.whats_new.open = had_state && !whats_new::NOTES.trim().is_empty();
         }
         app.sidebar_slim = app
             .home
@@ -1041,12 +1060,21 @@ impl App {
 
     fn toggle_sidebar(&mut self) {
         self.sidebar_slim = !self.sidebar_slim;
+        self.save_ui_state();
+    }
+
+    /// state/ui.json: sidebar width, and the version whose "what's new" was shown.
+    fn save_ui_state(&self) {
         if let Some(h) = &self.home {
             let dir = h.dir.join("state");
             let _ = std::fs::create_dir_all(&dir);
             let _ = std::fs::write(
                 dir.join("ui.json"),
-                serde_json::json!({ "sidebar_slim": self.sidebar_slim }).to_string(),
+                serde_json::json!({
+                    "sidebar_slim": self.sidebar_slim,
+                    "seen_version": agentdeck_core::update::CURRENT,
+                })
+                .to_string(),
             );
         }
     }
@@ -2969,11 +2997,19 @@ impl App {
                 self.update_dismissed = None;
             }
         } else {
-            ui.label(
-                RichText::new(format!("v{}", agentdeck_core::update::CURRENT))
-                    .small()
-                    .color(theme::muted()),
-            );
+            let r = ui
+                .add(
+                    egui::Label::new(
+                        RichText::new(format!("v{}", agentdeck_core::update::CURRENT))
+                            .small()
+                            .color(theme::muted()),
+                    )
+                    .sense(Sense::click()),
+                )
+                .on_hover_text("What's new, and updates");
+            if r.clicked() {
+                self.whats_new.open = true;
+            }
         }
     }
 
@@ -3026,6 +3062,9 @@ impl App {
                                     .clicked()
                                 {
                                     action = Some("install");
+                                }
+                                if ui.small_button("What's new").clicked() {
+                                    action = Some("whats-new");
                                 }
                             }
                             U::Installing(done, total) => {
@@ -3091,6 +3130,7 @@ impl App {
                 }
             }
             Some("retry") => self.updater.check(ctx, false),
+            Some("whats-new") => self.whats_new.open = true,
             _ => {
                 if outside {
                     self.update_dismissed = Some(key);
@@ -3438,6 +3478,24 @@ impl eframe::App for App {
         self.drop_ui(ui.ctx(), hovering, drop_pos);
         if self.restart_dialog {
             self.restart_dialog_ui(ui.ctx());
+        }
+        let was_open = self.whats_new.open;
+        match self.whats_new.show(ui.ctx(), &self.updater.state()) {
+            Some(whats_new::Action::Check) => self.updater.check(ui.ctx(), false),
+            Some(whats_new::Action::Install) => self.updater.install(ui.ctx()),
+            Some(whats_new::Action::Restart) => {
+                self.whats_new.open = false;
+                if self.sessions.values().any(|s| s.is_hosted() && !s.exited()) {
+                    self.restart_dialog = true;
+                } else {
+                    self.allow_close = true;
+                    updater::restart(ui.ctx());
+                }
+            }
+            None => {}
+        }
+        if was_open && !self.whats_new.open {
+            self.save_ui_state(); // seen: don't show it again for this version
         }
     }
 }
