@@ -597,11 +597,19 @@ impl Session {
 
         // Files dropped on the window: type their paths, as Windows Terminal does
         // (quoted when they have spaces), so agents like Claude Code can pick them up.
-        let dropped = if fresh {
+        // only files let go over this console (elsewhere the window imports them)
+        let drop_pos: Option<egui::Pos2> =
+            ui.ctx().data(|d| d.get_temp(crate::chrome::drop_pos_id()));
+        let over_me = drop_pos.is_none_or(|p| rect.contains(p));
+        let dropped = if fresh && over_me {
             ui.input(|i| i.raw.dropped_files.clone())
         } else {
             Vec::new()
         };
+        if !dropped.is_empty() {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(crate::chrome::drop_taken_id(), true));
+        }
         let paths: Vec<String> = dropped
             .iter()
             .map(|f| f.path())
@@ -629,7 +637,7 @@ impl Session {
             self.write(out);
             resp.request_focus();
         }
-        let files_hovering = ui.input(|i| !i.raw.hovered_files.is_empty());
+        let files_hovering = over_me && ui.input(|i| !i.raw.hovered_files.is_empty());
 
         // ---------- paint
         let painter = ui.painter_at(rect);

@@ -193,6 +193,45 @@ pub fn hwnd(frame: &eframe::Frame) -> isize {
     0
 }
 
+/// Where the mouse is in the window (egui points), asked from Windows. Needed while files
+/// are dragged in: Windows sends the window no mouse moves during a drag.
+pub fn cursor_pos(hwnd: isize, pixels_per_point: f32) -> Option<Pos2> {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct Point {
+            x: i32,
+            y: i32,
+        }
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetCursorPos(p: *mut Point) -> i32;
+            fn ScreenToClient(hwnd: isize, p: *mut Point) -> i32;
+        }
+        if hwnd == 0 {
+            return None;
+        }
+        let mut pt = Point { x: 0, y: 0 };
+        // SAFETY: a local struct written by the calls; a valid window handle.
+        let ok = unsafe { GetCursorPos(&mut pt) != 0 && ScreenToClient(hwnd, &mut pt) != 0 };
+        ok.then(|| Pos2::new(pt.x as f32, pt.y as f32) / pixels_per_point.max(0.1))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hwnd, pixels_per_point);
+        None
+    }
+}
+
+/// Key in the egui memory for where files are being dragged or dropped this frame.
+pub fn drop_pos_id() -> egui::Id {
+    egui::Id::unique("agentdeck-drop-pos")
+}
+/// Set by a console that took this frame's dropped files.
+pub fn drop_taken_id() -> egui::Id {
+    egui::Id::unique("agentdeck-drop-taken")
+}
+
 /// A search-field-looking button that opens the command palette.
 pub fn search_button(ui: &mut egui::Ui, width: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());

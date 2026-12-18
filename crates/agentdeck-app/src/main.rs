@@ -5,6 +5,7 @@
 
 mod chrome;
 mod discover_panel;
+mod drop_import;
 mod editor;
 mod notify;
 mod palette;
@@ -143,6 +144,8 @@ pub struct App {
     /// The main window (taskbar flash, notifications).
     hwnd: isize,
     tray: notify::Tray,
+    /// Files dropped on the window, waiting for "Add" in the import dialog.
+    drop_offer: Option<drop_import::Offer>,
     /// Where the pointer grabbed the dragged item, from its top.
     drag_off: f32,
     /// Last measured height of each pane card, for the drag layout.
@@ -211,6 +214,7 @@ impl App {
             last_crash_scan: Instant::now(),
             hwnd: 0,
             tray: notify::Tray::default(),
+            drop_offer: None,
             drag_off: 0.0,
             card_h: Default::default(),
             updater: updater::Updater::new(),
@@ -1428,6 +1432,189 @@ impl App {
         }
     }
 
+    /// Files over the window but not over a console: say what a drop does; when dropped,
+    /// offer what they would add (spaces, profiles, themes) in a dialog.
+    fn drop_ui(&mut self, ctx: &egui::Context, hovering: bool, pos: Option<egui::Pos2>) {
+        let taken = ctx.data(|d| d.get_temp::<bool>(chrome::drop_taken_id()).unwrap_or(false));
+        let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        });
+        if !dropped.is_empty() && !taken {
+            let o = drop_import::offer(&self.cfg, &dropped);
+            if o.is_empty() {
+                self.note(o.notes.join("; "), true);
+            } else {
+                self.drop_offer = Some(o);
+            }
+        }
+        // over a console the console lights up; elsewhere a hint covers the window
+        let over_console = pos.is_some_and(|p| {
+            ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("agentdeck-console-area")))
+                .is_some_and(|r| r.contains(p))
+        });
+        if hovering {
+            // no mouse moves arrive during a drag: look again soon to follow the pointer
+            ctx.request_repaint_after(Duration::from_millis(60));
+        }
+        if hovering && !over_console {
+            let screen = ctx.content_rect();
+            let painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::unique("drop-hint"),
+            ));
+            let a = theme::accent();
+            painter.rect(
+                screen.shrink(6.0),
+                theme::panel_radius(),
+                Color32::from_black_alpha(140),
+                egui::Stroke::new(2.0, a),
+                egui::StrokeKind::Inside,
+            );
+            let lines = [
+                ("Drop to add", 20.0, theme::text()),
+                ("a folder → a new space for it", 14.0, theme::muted()),
+                ("an AgentDeck config → its spaces", 14.0, theme::muted()),
+                (
+                    ".bat / .cmd / .ps1 launcher → imported as a space",
+                    14.0,
+                    theme::muted(),
+                ),
+                ("a theme file → installed", 14.0, theme::muted()),
+                (
+                    "(drop on a console instead to type the path)",
+                    12.0,
+                    theme::muted(),
+                ),
+            ];
+            let mut y = screen.center().y - 80.0;
+            for (t, size, col) in lines {
+                let g = painter.layout_no_wrap(t.into(), egui::FontId::proportional(size), col);
+                painter.galley(egui::pos2(screen.center().x - g.size().x / 2.0, y), g, col);
+                y += size + 12.0;
+            }
+        }
+        let Some(o) = &self.drop_offer else { return };
+        let mut add = false;
+        let mut close = false;
+        egui::Modal::new(egui::Id::unique("agentdeck-drop"))
+            .frame(theme::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(520.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Add to AgentDeck").size(18.0).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if chrome::close_x(ui).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical()
+                    .max_height(360.0)
+                    .show(ui, |ui| {
+                        for s in &o.spaces {
+                            let col = theme::hex(s.color.as_deref()).unwrap_or(theme::accent());
+                            ui.horizontal(|ui| {
+                                let (r, _) =
+                                    ui.allocate_exact_size(Vec2::new(12.0, 18.0), Sense::hover());
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_center_size(r.center(), Vec2::splat(10.0)),
+                                    3.0,
+                                    col,
+                                );
+                                ui.label(
+                                    RichText::new(format!("Space “{}”", s.display_name())).strong(),
+                                );
+                                let taken = self.cfg.space(&s.id).is_some();
+                                let mut what = vec![match s.panes.len() {
+                                    0 => "no panes yet".to_string(),
+                                    1 => "1 pane".to_string(),
+                                    n => format!("{n} panes"),
+                                }];
+                                if taken {
+                                    what.push(format!("“{}” exists: added as a copy", s.id));
+                                }
+                                ui.label(
+                                    RichText::new(what.join(" · "))
+                                        .small()
+                                        .color(theme::muted()),
+                                );
+                            });
+                            if let Some(f) = &s.folder {
+                                ui.label(RichText::new(f).small().color(theme::muted()));
+                            }
+                            ui.add_space(4.0);
+                        }
+                        for (k, _) in &o.profiles {
+                            ui.label(format!("Profile “{k}”"));
+                        }
+                        for (name, _) in &o.themes {
+                            ui.label(format!("Theme “{name}” (installed and switched to)"));
+                        }
+                        for n in &o.notes {
+                            ui.label(
+                                RichText::new(format!("• {n}"))
+                                    .small()
+                                    .color(theme::waiting()),
+                            );
+                        }
+                    });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Add").strong())
+                                .fill(theme::darken(theme::accent())),
+                        )
+                        .clicked()
+                    {
+                        add = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if add {
+            let Some(o) = self.drop_offer.take() else {
+                return;
+            };
+            let mut added = Vec::new();
+            if !o.spaces.is_empty() || !o.profiles.is_empty() {
+                let mut ids = Vec::new();
+                self.edit(|c| ids = drop_import::apply(c, &o));
+                added.extend(ids.iter().map(|i| format!("space {i}")));
+                if let Some(first) = ids.first() {
+                    self.select(first);
+                }
+            }
+            if let Some(h) = self.home.clone() {
+                for (name, path) in &o.themes {
+                    let dest = agentdeck_core::theme::file_path(&h.dir, name);
+                    let _ = std::fs::create_dir_all(agentdeck_core::theme::dir(&h.dir));
+                    match std::fs::copy(path, &dest) {
+                        Ok(_) => {
+                            let n = name.clone();
+                            self.edit(|c| c.settings.theme = n);
+                            added.push(format!("theme {name}"));
+                        }
+                        Err(e) => self.note(format!("theme {name}: {e}"), true),
+                    }
+                }
+            }
+            if !added.is_empty() {
+                self.note(format!("added {}", added.join(", ")), false);
+            }
+        } else if close {
+            self.drop_offer = None;
+        }
+    }
+
     fn doctor_ui(&mut self, ctx: &egui::Context) {
         use agentdeck_core::doctor::Level;
         let Some(checks) = self.doctor.clone() else {
@@ -2176,6 +2363,9 @@ impl App {
             let split_on = split::count(&layout) > 1;
             let area = ui.available_rect_before_wrap();
             ui.allocate_rect(area, Sense::hover());
+            // where consoles are (a drop elsewhere imports instead of typing a path)
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(egui::Id::unique("agentdeck-console-area"), area));
             let gap = 10.0;
             let cols = layout.len() as f32;
             let col_w = (area.width() - gap * (cols - 1.0)) / cols;
@@ -2814,6 +3004,27 @@ impl eframe::App for App {
             self.hwnd = chrome::hwnd(frame);
             self.corners_done = true;
         }
+        // files dragged over or dropped on the window: where the mouse is (consoles check it)
+        let (hovering, dropping) = ui.input(|i| {
+            (
+                !i.raw.hovered_files.is_empty(),
+                !i.raw.dropped_files.is_empty(),
+            )
+        });
+        let drop_pos = (hovering || dropping)
+            .then(|| chrome::cursor_pos(self.hwnd, ui.ctx().pixels_per_point()))
+            .flatten();
+        ui.ctx().data_mut(|d| {
+            match drop_pos {
+                Some(p) => {
+                    d.insert_temp(chrome::drop_pos_id(), p);
+                }
+                None => d.remove::<egui::Pos2>(chrome::drop_pos_id()),
+            }
+            d.remove::<bool>(chrome::drop_taken_id());
+            // set again below while consoles are drawn
+            d.remove::<egui::Rect>(egui::Id::unique("agentdeck-console-area"));
+        });
         chrome::resize_edges(ui.ctx());
         self.watch_file();
         // fonts picked by single panes (registered once; cheap when nothing changed)
@@ -3095,6 +3306,7 @@ impl eframe::App for App {
         if self.doctor.is_some() {
             self.doctor_ui(ui.ctx());
         }
+        self.drop_ui(ui.ctx(), hovering, drop_pos);
     }
 }
 
