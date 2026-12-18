@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod chrome;
+mod console_text;
 mod discover_panel;
 mod drop_import;
 mod editor;
@@ -28,6 +29,16 @@ use eframe::egui::{self, Color32, RichText, Sense, Vec2};
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
+
+/// Choices in a tab's right-click menu.
+#[derive(Clone, Copy, PartialEq)]
+enum TabMenu {
+    Find,
+    Save,
+    BroadcastAll,
+    BroadcastToggle,
+    BroadcastStop,
+}
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
@@ -140,6 +151,8 @@ pub struct App {
     drag_pane: Option<String>,
     /// Tab being dragged in the top bar ("space/pane").
     drag_tab: Option<String>,
+    /// Per space: consoles that get what's typed into any of them (broadcast).
+    broadcast: std::collections::HashMap<String, HashSet<String>>,
     /// A tab let go over the console area this frame: the space view splits with it.
     split_drop: Option<String>,
     /// Split view of each space: consoles shown together (see split.rs).
@@ -238,6 +251,7 @@ impl App {
             drag_space: None,
             drag_pane: None,
             drag_tab: None,
+            broadcast: Default::default(),
             split_drop: None,
             splits: Default::default(),
             attention: Default::default(),
@@ -2143,6 +2157,7 @@ impl App {
                 let mut tab_order: Vec<String> = Vec::new();
                 let mut tab_target: Option<usize> = None;
                 let mut float_tab: Option<String> = None;
+                let mut tab_menu: Option<(String, TabMenu)> = None;
                 let tabs_out = egui::ScrollArea::horizontal()
                     .id_salt("tabs")
                     .max_width(tabs_w)
@@ -2305,6 +2320,42 @@ impl App {
                                 } else if clicked {
                                     act = Some((t.clone(), 0));
                                 }
+                                // right click: find, save the output, broadcast typing
+                                let members = self.broadcast.get(&sid);
+                                let in_bc = members.is_some_and(|m| m.contains(t));
+                                let any_bc = members.is_some_and(|m| !m.is_empty());
+                                resp.context_menu(|ui| {
+                                    let mut pick = |ui: &mut egui::Ui, label: &str, m: TabMenu| {
+                                        if ui.button(label).clicked() {
+                                            tab_menu = Some((t.clone(), m));
+                                            ui.close();
+                                        }
+                                    };
+                                    pick(ui, "Find…   Ctrl+Shift+F", TabMenu::Find);
+                                    pick(ui, "Save output…", TabMenu::Save);
+                                    ui.separator();
+                                    pick(
+                                        ui,
+                                        "Type into all consoles of this space",
+                                        TabMenu::BroadcastAll,
+                                    );
+                                    pick(
+                                        ui,
+                                        if in_bc {
+                                            "Stop typing into this console with the others"
+                                        } else {
+                                            "Type into this console with the others"
+                                        },
+                                        TabMenu::BroadcastToggle,
+                                    );
+                                    if any_bc {
+                                        pick(
+                                            ui,
+                                            "Stop typing into several consoles",
+                                            TabMenu::BroadcastStop,
+                                        );
+                                    }
+                                });
                                 if self.drag_tab.is_none() {
                                     let title = sess.title().unwrap_or_else(|| t.clone());
                                     resp.on_hover_text(match attention {
@@ -2395,6 +2446,12 @@ impl App {
                         }
                     }
                 }
+                if let Some((t, m)) = tab_menu {
+                    self.tab_menu(&sid, &t, m);
+                    if m == TabMenu::Find {
+                        act = Some((t, 0));
+                    }
+                }
                 // tabs don't all fit: a ▾ lists every one of them
                 if tabs_out.content_size.x > tabs_out.inner_rect.width() + 1.0 {
                     let more = ui
@@ -2481,12 +2538,60 @@ impl App {
         }
     }
 
+    /// A choice from a tab's right-click menu.
+    fn tab_menu(&mut self, sid: &str, t: &str, m: TabMenu) {
+        match m {
+            TabMenu::Find => {
+                if let Some(s) = self.sessions.get_mut(t) {
+                    s.open_find();
+                }
+            }
+            TabMenu::Save => {
+                let Some(text) = self.sessions.get(t).map(|s| s.all_text()) else {
+                    return;
+                };
+                let file = rfd::FileDialog::new()
+                    .set_title("Save the console's output")
+                    .set_file_name(format!("{}.txt", t.replace('/', "-")))
+                    .add_filter("Text", &["txt", "log"])
+                    .save_file();
+                if let Some(f) = file {
+                    match std::fs::write(&f, text) {
+                        Ok(()) => self.note(format!("Saved {}", f.display()), false),
+                        Err(e) => self.note(format!("Couldn't save {}: {e}", f.display()), true),
+                    }
+                }
+            }
+            TabMenu::BroadcastAll => {
+                let all: HashSet<String> = self
+                    .sessions
+                    .iter()
+                    .filter(|(k, s)| k.starts_with(&format!("{sid}/")) && !s.exited())
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                self.broadcast.insert(sid.to_string(), all);
+            }
+            TabMenu::BroadcastToggle => {
+                let m = self.broadcast.entry(sid.to_string()).or_default();
+                if !m.remove(t) {
+                    m.insert(t.to_string());
+                }
+            }
+            TabMenu::BroadcastStop => {
+                self.broadcast.remove(sid);
+            }
+        }
+    }
+
     fn close_tab(&mut self, t: &str) {
         if let Some(s) = self.sessions.remove(t) {
             s.close();
         }
         self.close_when_done.remove(t);
         let sid = t.split('/').next().unwrap_or_default().to_string();
+        if let Some(m) = self.broadcast.get_mut(&sid) {
+            m.remove(t);
+        }
         if self.tabs.get(&sid).cloned().flatten().as_deref() == Some(t) {
             self.tabs.insert(sid, None);
         }
@@ -2516,13 +2621,54 @@ impl App {
             .as_ref()
             .and_then(|p| theme::hex(p.color.as_deref()))
             .unwrap_or(color);
+        // typing into several consoles: say so above each of them
+        let members: Vec<String> = self
+            .broadcast
+            .get(&space.id)
+            .filter(|m| m.len() > 1 && m.contains(t))
+            .map(|m| m.iter().filter(|o| *o != t).cloned().collect())
+            .unwrap_or_default();
+        if !members.is_empty() {
+            let mut stop = false;
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "⚠ What you type here also goes to {} other console{}",
+                        members.len(),
+                        if members.len() == 1 { "" } else { "s" }
+                    ))
+                    .color(theme::attention()),
+                );
+                stop = ui.small_button("Stop").clicked();
+            });
+            if stop {
+                self.broadcast.remove(&space.id);
+            }
+        }
         if let Some(sess) = self.sessions.get_mut(t) {
+            // relative paths in its output (for Ctrl+click) are from the pane's folder
+            if sess.cwd.is_none() {
+                if let Some(p) = pane.as_ref() {
+                    sess.cwd = launch::resolve(&self.cfg, &space.id, &p.id)
+                        .map(|s| s.cwd)
+                        .ok()
+                        .or_else(|| Some(Default::default()));
+                }
+            }
             let family = pane
                 .as_ref()
                 .and_then(|p| p.font.as_deref())
                 .and_then(theme::pane_font_family)
                 .unwrap_or(egui::FontFamily::Monospace);
             sess.ui(ui, &colors, size, family, pane_color);
+            let typed = sess.take_typed();
+            if !typed.is_empty() {
+                for o in &members {
+                    if let Some(s) = self.sessions.get(o).filter(|s| !s.exited()) {
+                        s.write(typed.clone());
+                    }
+                }
+            }
         }
     }
 
@@ -3535,6 +3681,12 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
                 ("Ctrl+V".into(), "paste"),
                 ("Shift+drag".into(), "select while a program has the mouse"),
                 ("Drop a file".into(), "type its path"),
+                (
+                    "Ctrl+Shift+F".into(),
+                    "find (Enter older, Shift+Enter newer)",
+                ),
+                ("Ctrl+click".into(), "open a link or file"),
+                ("Right-click a tab".into(), "save output, type into several"),
             ],
         ),
     ];

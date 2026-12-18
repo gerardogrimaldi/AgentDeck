@@ -6,18 +6,18 @@
 use agentdeck_core::theme::TerminalColors;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
-use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{Color as AColor, CursorShape, NamedColor, Rgb};
 use eframe::egui::{self, text::LayoutJob, Color32, FontId, Rect, Sense, TextFormat, Vec2};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -92,6 +92,10 @@ impl Activity {
     /// Something was typed into it after this moment (ms on its own clock, see `now`).
     pub fn input_after(&self, ms: u64) -> bool {
         self.last_input_ms.load(Ordering::Relaxed) > ms
+    }
+    /// Changes whenever output arrives.
+    pub fn output_stamp(&self) -> u64 {
+        self.last_output_ms.load(Ordering::Relaxed)
     }
     /// Its clock, for `input_after`.
     pub fn now(&self) -> u64 {
@@ -177,6 +181,87 @@ pub struct Session {
     /// Frame whose input was already handled (see `fresh` in `ui`).
     input_frame: Option<u64>,
     last_cell: Option<(usize, usize)>,
+    /// Folder the program started in: relative paths in its output are from here.
+    pub cwd: Option<PathBuf>,
+    /// The find bar (Ctrl+Shift+F), while open.
+    find: Option<Find>,
+    /// What was typed into it since the window last asked (to type it into others too).
+    typed: Vec<u8>,
+    /// Last path checked for Ctrl+click, and where it is (stat once, not every frame).
+    link_cache: Option<(String, Option<PathBuf>)>,
+}
+
+/// Search in the console's text, scrollback included.
+#[derive(Default)]
+struct Find {
+    query: String,
+    /// (line, column) of each match, oldest first; `len` characters long.
+    hits: Vec<(i32, usize)>,
+    len: usize,
+    current: Option<usize>,
+    /// What the hits were found for: the query, the output so far, and when.
+    scanned: Option<(String, u64, std::time::Instant)>,
+    /// Put the keyboard in the field on the next frame.
+    focus: bool,
+    /// The field had the keyboard last frame.
+    has_focus: bool,
+}
+
+/// What a Ctrl+click opens.
+enum Target {
+    Url(String),
+    File(PathBuf),
+}
+
+/// The text of the screen line `at` together with the lines it wraps into (one char per
+/// cell), and where each char is.
+fn logical_line(grid: &Grid<Cell>, at: Line) -> (Vec<char>, Vec<Point>) {
+    let cols = grid.columns();
+    let top = -(grid.history_size() as i32);
+    let bottom = grid.screen_lines() as i32 - 1;
+    let wraps = |l: i32| {
+        grid[Line(l)][Column(cols - 1)]
+            .flags
+            .contains(Flags::WRAPLINE)
+    };
+    let mut start = at.0;
+    while start > top && at.0 - start < 20 && wraps(start - 1) {
+        start -= 1;
+    }
+    let mut end = at.0;
+    while end < bottom && end - at.0 < 20 && wraps(end) {
+        end += 1;
+    }
+    let mut chars = Vec::new();
+    let mut points = Vec::new();
+    for l in start..=end {
+        let row = &grid[Line(l)];
+        for c in 0..cols {
+            let cell = &row[Column(c)];
+            chars.push(if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                ' '
+            } else {
+                cell.c
+            });
+            points.push(Point::new(Line(l), Column(c)));
+        }
+    }
+    (chars, points)
+}
+
+/// One screen line as characters, one per cell.
+fn row_chars(grid: &Grid<Cell>, l: i32) -> Vec<char> {
+    let row = &grid[Line(l)];
+    (0..grid.columns())
+        .map(|c| {
+            let cell = &row[Column(c)];
+            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                ' '
+            } else {
+                cell.c
+            }
+        })
+        .collect()
 }
 
 impl Session {
@@ -258,6 +343,10 @@ impl Session {
             copied_at: None,
             input_frame: None,
             last_cell: None,
+            cwd: None,
+            find: None,
+            typed: Vec::new(),
+            link_cache: None,
         })
     }
 
@@ -367,6 +456,10 @@ impl Session {
             copied_at: None,
             input_frame: None,
             last_cell: None,
+            cwd: None,
+            find: None,
+            typed: Vec::new(),
+            link_cache: None,
         })
     }
 
@@ -413,6 +506,133 @@ impl Session {
             out.push('\n');
         }
         out
+    }
+
+    /// Open the find bar (or put the keyboard back in it).
+    pub fn open_find(&mut self) {
+        self.find.get_or_insert_with(Find::default).focus = true;
+    }
+
+    /// What was typed into it since the last call.
+    pub fn take_typed(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.typed)
+    }
+
+    /// Everything it printed, scrollback included, as plain text (wrapped lines joined).
+    pub fn all_text(&self) -> String {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let cols = grid.columns();
+        let mut out = String::new();
+        let mut line = String::new();
+        for l in -(grid.history_size() as i32)..grid.screen_lines() as i32 {
+            let row = &grid[Line(l)];
+            for c in 0..cols {
+                let cell = &row[Column(c)];
+                if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    line.push(if cell.c == '\t' { ' ' } else { cell.c });
+                }
+            }
+            if !row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+                out.push_str(line.trim_end());
+                out.push('\n');
+                line.clear();
+            }
+        }
+        out.push_str(line.trim_end());
+        out.trim_end().to_string() + "\n"
+    }
+
+    /// The link under `p` (a point on the grid), if any and if it leads somewhere.
+    fn link_at(&mut self, p: Point) -> Option<(Vec<Point>, Target)> {
+        let (chars, points) = {
+            let term = self.term.lock();
+            logical_line(term.grid(), p.line)
+        };
+        let i = points.iter().position(|q| *q == p)?;
+        let f = crate::console_text::link_at(&chars, i)?;
+        let target = match f.link {
+            crate::console_text::Link::Url(u) => Target::Url(u),
+            crate::console_text::Link::Path { path, .. } => {
+                let hit = match &self.link_cache {
+                    Some((k, v)) if *k == path => v.clone(),
+                    _ => {
+                        let v = crate::console_text::resolve(&path, self.cwd.as_deref());
+                        self.link_cache = Some((path, v.clone()));
+                        v
+                    }
+                };
+                Target::File(hit?)
+            }
+        };
+        Some((points[f.start..f.end].to_vec(), target))
+    }
+
+    /// Scroll so grid line `l` is on screen (about in the middle), if it isn't.
+    fn show_line(&self, l: i32) {
+        let mut t = self.term.lock();
+        let lines = t.screen_lines() as i32;
+        let hist = t.grid().history_size() as i32;
+        let cur = t.grid().display_offset() as i32;
+        if l < -cur || l > lines - 1 - cur {
+            let want = (lines / 2 - l).clamp(0, hist);
+            t.scroll_display(Scroll::Delta(want - cur));
+        }
+    }
+
+    /// Find again when the query or the output changed (output: at most a few times a second).
+    fn rescan(&mut self) {
+        let stamp = self.activity.output_stamp();
+        let Some(f) = self.find.as_mut() else {
+            return;
+        };
+        let fresh_query = f.scanned.as_ref().is_none_or(|(q, _, _)| *q != f.query);
+        let stale = f.scanned.as_ref().is_some_and(|(_, s, at)| {
+            *s != stamp && at.elapsed() > std::time::Duration::from_millis(300)
+        });
+        if !fresh_query && !stale {
+            return;
+        }
+        let q: Vec<char> = f.query.chars().collect();
+        let mut hits = Vec::new();
+        if !q.is_empty() {
+            let term = self.term.lock();
+            let grid = term.grid();
+            for l in -(grid.history_size() as i32)..grid.screen_lines() as i32 {
+                for c in crate::console_text::find_in(&row_chars(grid, l), &q) {
+                    hits.push((l, c));
+                }
+            }
+        }
+        f.len = q.len();
+        f.scanned = Some((f.query.clone(), stamp, std::time::Instant::now()));
+        if fresh_query {
+            // a new search starts at the newest match
+            f.current = hits.len().checked_sub(1);
+            f.hits = hits;
+            if let Some(&(l, _)) = f.current.and_then(|i| f.hits.get(i)) {
+                self.show_line(l);
+            }
+        } else {
+            f.current = f.current.map(|c| c.min(hits.len().saturating_sub(1)));
+            f.hits = hits;
+        }
+    }
+
+    /// Go to the next (`+1`, newer) or previous (`-1`, older) match.
+    fn step_find(&mut self, by: i32) {
+        let Some(f) = self.find.as_mut() else {
+            return;
+        };
+        if f.hits.is_empty() {
+            return;
+        }
+        let n = f.hits.len() as i32;
+        let c = f.current.map_or(n - 1, |c| c as i32);
+        let next = (c + by).rem_euclid(n) as usize;
+        f.current = Some(next);
+        let l = f.hits[next].0;
+        self.show_line(l);
     }
 
     fn resize(&mut self, cols: usize, lines: usize, cell: Vec2) {
@@ -488,6 +708,17 @@ impl Session {
             });
         }
 
+        // Ctrl+Shift+F: find in this console
+        let find_focused = self.find.as_ref().is_some_and(|f| f.has_focus);
+        if (focused || find_focused)
+            && fresh
+            && ui.input_mut(|i| {
+                i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::F)
+            })
+        {
+            self.open_find();
+        }
+
         let pal = Palette::new(colors);
         let point_at = |pos: egui::Pos2, display_offset: usize| -> (Point, Side) {
             let x = ((pos.x - inner.left()) / cell.x).max(0.0);
@@ -502,6 +733,30 @@ impl Session {
             (Point::new(Line(line), Column(col)), side)
         };
 
+        // Ctrl + pointer over a URL or an existing file: underline it, click opens it
+        let link = if ui.input(|i| i.modifiers.ctrl) {
+            ui.input(|i| i.pointer.hover_pos())
+                .filter(|p| inner.contains(*p) && resp.hovered())
+                .and_then(|p| {
+                    let off = self.term.lock().grid().display_offset();
+                    self.link_at(point_at(p, off).0)
+                })
+        } else {
+            None
+        };
+        if let Some((_, target)) = &link {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if fresh && resp.clicked() {
+                match target {
+                    Target::Url(u) => ui.ctx().open_url(egui::OpenUrl::new_tab(u)),
+                    // the Windows default app for that kind of file (a folder opens in Explorer)
+                    Target::File(f) => {
+                        let _ = std::process::Command::new("explorer").arg(f).spawn();
+                    }
+                }
+            }
+        }
+
         // ---------- input
         {
             let mut term = self.term.lock();
@@ -510,7 +765,7 @@ impl Session {
             let shift = ui.input(|i| i.modifiers.shift);
             // The program asked for the mouse (menus, lists, buttons in full-screen apps):
             // send it the clicks, drags and moves. Shift + mouse still selects text here.
-            if mode_now.intersects(TermMode::MOUSE_MODE) && !shift {
+            if mode_now.intersects(TermMode::MOUSE_MODE) && !shift && link.is_none() {
                 let events = if fresh {
                     ui.input(|i| i.events.clone())
                 } else {
@@ -755,6 +1010,7 @@ impl Session {
                 if !out.is_empty() {
                     term.scroll_display(Scroll::Bottom);
                     drop(term);
+                    self.typed.extend_from_slice(&out);
                     self.write(out);
                 }
             }
@@ -808,6 +1064,21 @@ impl Session {
         let files_hovering = over_me && ui.input(|i| !i.raw.hovered_files.is_empty());
 
         // ---------- paint
+        self.rescan();
+        // search matches on screen: (line, from column, to column, the current one)
+        let marks: Vec<(i32, usize, usize, bool)> = match &self.find {
+            Some(f) if f.len > 0 => {
+                let off = self.term.lock().grid().display_offset() as i32;
+                let (top, bottom) = (-off, lines as i32 - 1 - off);
+                f.hits
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (l, _))| (top..=bottom).contains(l))
+                    .map(|(i, (l, c))| (*l, *c, c + f.len, f.current == Some(i)))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, crate::theme::radius(), pal.bg);
         let term = self.term.lock();
@@ -832,6 +1103,17 @@ impl Session {
             }
             if selection.is_some_and(|s| s.contains(ic.point)) {
                 bg = pal.selection;
+            }
+            if let Some(m) = marks
+                .iter()
+                .find(|(l, a, b, _)| *l == ic.point.line.0 && (*a..*b).contains(&ic.point.column.0))
+            {
+                bg = if m.3 {
+                    Color32::from_rgb(0xF9, 0x73, 0x16)
+                } else {
+                    Color32::from_rgb(0xEA, 0xB3, 0x08)
+                };
+                fg = Color32::from_rgb(0x11, 0x11, 0x11);
             }
             if c.flags.contains(Flags::HIDDEN) {
                 fg = bg;
@@ -925,6 +1207,20 @@ impl Session {
                 ),
             };
         }
+        // the link under Ctrl + pointer, underlined
+        if let Some((cells, _)) = &link {
+            for p in cells {
+                let row = p.line.0 + display_offset;
+                if (0..lines as i32).contains(&row) {
+                    let x = inner.left() + p.column.0 as f32 * cell.x;
+                    let y = inner.top() + (row + 1) as f32 * cell.y - 1.0;
+                    painter.line_segment(
+                        [egui::pos2(x, y), egui::pos2(x + cell.x, y)],
+                        egui::Stroke::new(1.0, accent),
+                    );
+                }
+            }
+        }
         // scrollbar on the right: thumb = what's on screen within the whole history
         let history = term.grid().history_size();
         let offset = content.display_offset;
@@ -1010,7 +1306,8 @@ impl Session {
                 self.copied_at = None;
             }
         }
-        if offset > 0 {
+        self.find_bar(ui, rect, resp.id, accent);
+        if offset > 0 && self.find.is_none() {
             painter.text(
                 rect.right_top() + Vec2::new(-10.0, 8.0),
                 egui::Align2::RIGHT_TOP,
@@ -1018,6 +1315,93 @@ impl Session {
                 FontId::proportional(11.0),
                 pal.fg.gamma_multiply(0.6),
             );
+        }
+    }
+
+    /// The find bar, at the console's top right.
+    fn find_bar(&mut self, ui: &mut egui::Ui, rect: Rect, id: egui::Id, accent: Color32) {
+        let Some(f) = self.find.as_mut() else {
+            return;
+        };
+        let w = 330.0_f32.min(rect.width() - 24.0);
+        let r = Rect::from_min_size(
+            egui::pos2(rect.right() - 30.0 - w, rect.top() + 8.0),
+            Vec2::new(w, 34.0),
+        );
+        let mut step = 0;
+        let mut close = false;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+            egui::Frame::new()
+                .fill(crate::theme::card())
+                .stroke(egui::Stroke::new(1.0, accent))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(8, 4))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let te = ui.add(
+                            egui::TextEdit::singleline(&mut f.query)
+                                .id(id.with("find"))
+                                .hint_text("Find")
+                                .desired_width((w - 160.0).max(60.0)),
+                        );
+                        if f.focus {
+                            te.request_focus();
+                            f.focus = false;
+                        }
+                        let (enter, shift, esc) = ui.input(|i| {
+                            (
+                                i.key_pressed(egui::Key::Enter),
+                                i.modifiers.shift,
+                                i.key_pressed(egui::Key::Escape),
+                            )
+                        });
+                        // Enter: older match, Shift+Enter: newer (the field keeps the keyboard)
+                        if te.lost_focus() && enter {
+                            step = if shift { 1 } else { -1 };
+                            te.request_focus();
+                        }
+                        if esc && (te.has_focus() || te.lost_focus()) {
+                            close = true;
+                        }
+                        f.has_focus = te.has_focus();
+                        let count = match (f.hits.len(), f.current) {
+                            (0, _) if f.query.is_empty() => String::new(),
+                            (0, _) => "No results".into(),
+                            (n, Some(c)) => format!("{} / {n}", c + 1),
+                            (n, None) => format!("{n}"),
+                        };
+                        ui.label(
+                            egui::RichText::new(count)
+                                .small()
+                                .color(crate::theme::muted()),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("×").on_hover_text("Close (Esc)").clicked() {
+                                close = true;
+                            }
+                            if ui
+                                .small_button("↓")
+                                .on_hover_text("Newer (Shift+Enter)")
+                                .clicked()
+                            {
+                                step = 1;
+                            }
+                            if ui
+                                .small_button("↑")
+                                .on_hover_text("Older (Enter)")
+                                .clicked()
+                            {
+                                step = -1;
+                            }
+                        });
+                    });
+                });
+        });
+        if close {
+            self.find = None;
+            self.want_focus = true;
+        } else if step != 0 {
+            self.step_find(step);
         }
     }
 }
