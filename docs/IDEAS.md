@@ -8,11 +8,11 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 
 ## Consoles
 
-- **Search the scrollback** (Ctrl+Shift+F).
-- **Clickable links and file paths** in the console: open URLs, or `file.rs:120` in your editor.
-- **Type into several consoles at once** (broadcast).
+- **Search the scrollback** (Ctrl+Shift+F): done.
+- **Clickable links and file paths** in the console: done (Ctrl+click; files open in their default app).
+- **Type into several consoles at once** (broadcast): done (right-click a tab).
 - **Images in the console** (Sixel / Kitty protocols).
-- **Save a console's output** to a file.
+- **Save a console's output** to a file: done (right-click a tab).
 
 ## Agents
 
