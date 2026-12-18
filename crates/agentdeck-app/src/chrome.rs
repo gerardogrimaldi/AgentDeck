@@ -281,6 +281,49 @@ pub fn cursor_pos(hwnd: isize, pixels_per_point: f32) -> Option<Pos2> {
     }
 }
 
+/// The usable part (no taskbar) of the screen the mouse is on, in physical pixels:
+/// (left, top, right, bottom).
+pub fn work_area_at_mouse() -> Option<[i32; 4]> {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct Point {
+            x: i32,
+            y: i32,
+        }
+        #[repr(C)]
+        struct MonitorInfo {
+            size: u32,
+            monitor: [i32; 4],
+            work: [i32; 4],
+            flags: u32,
+        }
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetPhysicalCursorPos(p: *mut [i32; 2]) -> i32;
+            fn MonitorFromPoint(p: Point, flags: u32) -> isize;
+            fn GetMonitorInfoW(m: isize, info: *mut MonitorInfo) -> i32;
+        }
+        let mut pt = [0i32; 2];
+        let mut mi = MonitorInfo {
+            size: std::mem::size_of::<MonitorInfo>() as u32,
+            monitor: [0; 4],
+            work: [0; 4],
+            flags: 0,
+        };
+        // SAFETY: local structs written by the calls.
+        let ok = unsafe {
+            GetPhysicalCursorPos(&mut pt) != 0 && {
+                let m = MonitorFromPoint(Point { x: pt[0], y: pt[1] }, 2); // nearest
+                m != 0 && GetMonitorInfoW(m, &mut mi) != 0
+            }
+        };
+        ok.then_some(mi.work)
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// Key in the egui memory for where files are being dragged or dropped this frame.
 pub fn drop_pos_id() -> egui::Id {
     egui::Id::unique("agentdeck-drop-pos")

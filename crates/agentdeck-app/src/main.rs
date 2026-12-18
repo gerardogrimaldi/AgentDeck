@@ -14,6 +14,7 @@ mod palette;
 mod settings;
 mod single;
 mod split;
+mod switcher;
 mod terminal;
 mod theme;
 mod theme_editor;
@@ -164,6 +165,10 @@ pub struct App {
     quitting: bool,
     /// The tray (and its hidden window) exists; the hotkey last registered.
     tray_ready: bool,
+    /// The space switcher (hotkey), how the window was before it, spaces by recent use.
+    switcher: switcher::Switcher,
+    switcher_before: Option<notify::Before>,
+    recent_spaces: Vec<String>,
     hotkey_applied: Option<String>,
     hotkey_checked: bool,
     /// The "still running in the tray" notification was shown this session.
@@ -244,6 +249,9 @@ impl App {
             keep_consoles: false,
             quitting: false,
             tray_ready: false,
+            switcher: Default::default(),
+            switcher_before: None,
+            recent_spaces: Vec::new(),
             hotkey_applied: None,
             hotkey_checked: true,
             told_tray: false,
@@ -922,6 +930,40 @@ impl App {
 
     pub fn select(&mut self, space: &str) {
         self.selected = Some(space.to_string());
+    }
+
+    /// Move `step` tabs along the selected space's tab bar (Overview, then its open consoles
+    /// in pane order), wrapping around.
+    fn cycle_tab(&mut self, step: i32) {
+        let Some(sid) = self.selected.clone() else {
+            return;
+        };
+        let Some(space) = self.cfg.space(&sid) else {
+            return;
+        };
+        let mut order: Vec<Option<String>> = vec![None];
+        for p in &space.panes {
+            let t = format!("{sid}/{}", p.id);
+            if self.sessions.contains_key(&t) {
+                order.push(Some(t));
+            }
+        }
+        // consoles of panes no longer in the config come last, like on the tab bar
+        for t in self.sessions.keys() {
+            if t.starts_with(&format!("{sid}/")) && !order.contains(&Some(t.clone())) {
+                order.push(Some(t.clone()));
+            }
+        }
+        let cur = self.tabs.get(&sid).cloned().flatten();
+        let at = order.iter().position(|o| *o == cur).unwrap_or(0) as i32;
+        let n = order.len() as i32;
+        let next = order[((at + step).rem_euclid(n)) as usize].clone();
+        if let Some(t) = &next {
+            if let Some(s) = self.sessions.get_mut(t) {
+                s.want_focus = true;
+            }
+        }
+        self.tabs.insert(sid, next);
     }
 
     /// Consoles shown right now: the selected space's tab, and the split it belongs to.
@@ -1738,6 +1780,136 @@ impl App {
             }
         } else if close {
             self.drop_offer = None;
+        }
+    }
+
+    /// The space switcher in its own small window, in the middle of the screen the mouse
+    /// is on, above everything.
+    fn switcher_window(&mut self, ctx: &egui::Context) {
+        // tall enough for the longer list: the spaces, or the biggest space's tabs
+        let n = self
+            .cfg
+            .spaces
+            .iter()
+            .map(|s| s.panes.len() + 1)
+            .chain(std::iter::once(self.cfg.spaces.len()))
+            .max()
+            .unwrap_or(1);
+        let size = egui::vec2(480.0, switcher::height(n));
+        let ppp = ctx.pixels_per_point().max(0.1);
+        let pos = chrome::work_area_at_mouse().map(|[l, t, r, b]| {
+            let (cx, cy) = ((l + r) as f32 / 2.0, (t + b) as f32 / 2.0);
+            egui::pos2(cx / ppp - size.x / 2.0, cy / ppp - size.y / 2.0)
+        });
+        let mut builder = egui::ViewportBuilder::default()
+            .with_title("AgentDeck")
+            .with_inner_size(size)
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_always_on_top()
+            .with_taskbar(false)
+            .with_active(true);
+        if let Some(p) = pos {
+            builder = builder.with_position(p);
+        }
+        let running = self.running.clone();
+        let cfg = self.cfg.clone();
+        let recent = self.recent_spaces.clone();
+        // each space's tabs: Overview, then its panes (open / running / not started)
+        let tab_rows: std::collections::HashMap<String, Vec<switcher::TabRow>> = cfg
+            .spaces
+            .iter()
+            .map(|s| {
+                let scol = theme::hex(s.color.as_deref()).unwrap_or(theme::accent());
+                let mut v = vec![switcher::TabRow {
+                    target: None,
+                    name: "Overview".into(),
+                    color: scol,
+                    open: true,
+                    running: false,
+                }];
+                for p in &s.panes {
+                    let t = format!("{}/{}", s.id, p.id);
+                    v.push(switcher::TabRow {
+                        open: self.sessions.contains_key(&t),
+                        running: running.contains_key(&t),
+                        target: Some(t),
+                        name: p.display_name().to_string(),
+                        color: theme::hex(p.color.as_deref()).unwrap_or(scol),
+                    });
+                }
+                (s.id.clone(), v)
+            })
+            .collect();
+        let sw = &mut self.switcher;
+        let first = sw.frames_shown() == 0;
+        let picked = ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("agentdeck-switcher"),
+            builder,
+            |ctx, _class| {
+                if first {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                let mut out = None;
+                egui::CentralPanel::default()
+                    .frame(
+                        egui::Frame::new()
+                            .fill(theme::panel())
+                            .stroke(egui::Stroke::new(1.0, theme::accent().gamma_multiply(0.5)))
+                            .inner_margin(16),
+                    )
+                    .show(ctx, |ui| {
+                        out = sw.ui(
+                            ui,
+                            &cfg,
+                            &recent,
+                            |id| {
+                                running
+                                    .keys()
+                                    .filter(|t| t.split_once('/').is_some_and(|(s, _)| s == id))
+                                    .count()
+                            },
+                            |id| tab_rows.get(id).cloned().unwrap_or_default(),
+                        );
+                    });
+                out
+            },
+        );
+        match picked {
+            Some(switcher::Picked::Space(id)) => {
+                self.select(&id);
+                if let Some(Some(t)) = self.tabs.get(&id) {
+                    if let Some(s) = self.sessions.get_mut(t) {
+                        s.want_focus = true;
+                    }
+                }
+                notify::show_main();
+                self.switcher_before = None;
+            }
+            Some(switcher::Picked::Tab {
+                space,
+                target,
+                start,
+            }) => {
+                self.select(&space);
+                match target {
+                    None => {
+                        self.tabs.insert(space, None);
+                    }
+                    Some(t) if start => self.start(&t, false),
+                    Some(t) => {
+                        self.tabs.insert(space, Some(t.clone()));
+                        if let Some(s) = self.sessions.get_mut(&t) {
+                            s.want_focus = true;
+                        }
+                    }
+                }
+                notify::show_main();
+                self.switcher_before = None;
+            }
+            // Esc / clicked elsewhere: AgentDeck's window stays as it was
+            Some(switcher::Picked::Dismissed) => self.switcher_before = None,
+            None => {}
         }
     }
 
@@ -3217,6 +3389,29 @@ impl eframe::App for App {
             self.quitting = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        // the hotkey: open the space switcher; pressed again while it shows, put AgentDeck away
+        if let Some(before) = notify::take_hotkey() {
+            if self.switcher.open {
+                self.switcher.open = false; // pressed again: close it
+            } else {
+                self.switcher.show_it();
+                self.switcher_before = Some(before);
+            }
+        }
+        if self.switcher.open {
+            // the switcher is drawn by `ui`, which doesn't run while AgentDeck is hidden or
+            // minimized unless asked, one frame at a time
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
+        }
+        // spaces by recent use (for the switcher)
+        if let Some(sel) = &self.selected {
+            if self.recent_spaces.first() != Some(sel) {
+                self.recent_spaces.retain(|s| s != sel);
+                self.recent_spaces.insert(0, sel.clone());
+                self.recent_spaces.truncate(20);
+            }
+        }
         if let Some((sp, what)) = notify::take_space_action() {
             match what {
                 notify::SpaceAction::Open => self.select(&sp),
@@ -3313,6 +3508,19 @@ impl eframe::App for App {
             self.tray.install(ui.ctx(), self.hwnd);
             self.tray_ready = true;
             self.corners_done = true;
+        }
+        // Ctrl+Tab / Ctrl+Shift+Tab: next / previous tab of this space (taken before the
+        // consoles see the keys)
+        let (next, prev) = ui.input_mut(|i| {
+            let prev = i.consume_key(
+                egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+                egui::Key::Tab,
+            );
+            let next = i.consume_key(egui::Modifiers::CTRL, egui::Key::Tab);
+            (next, prev)
+        });
+        if next || prev {
+            self.cycle_tab(if next { 1 } else { -1 });
         }
         // files dragged over or dropped on the window: where the mouse is (consoles check it)
         let (hovering, dropping) = ui.input(|i| {
@@ -3619,6 +3827,9 @@ impl eframe::App for App {
         self.drop_ui(ui.ctx(), hovering, drop_pos);
         if self.restart_dialog {
             self.restart_dialog_ui(ui.ctx());
+        }
+        if self.switcher.open {
+            self.switcher_window(ui.ctx());
         }
         let was_open = self.whats_new.open;
         match self.whats_new.show(ui.ctx(), &self.updater.state()) {

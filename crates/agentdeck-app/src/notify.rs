@@ -225,22 +225,42 @@ pub fn set_hotkey(spec: &str) {
 #[cfg(windows)]
 static OWNER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
-/// The hotkey: AgentDeck in front → hide it to the tray; otherwise bring it up.
+/// The hotkey: let the app open the space switcher (its own window; AgentDeck's window is
+/// only brought up once a space is picked).
 #[cfg(windows)]
 fn toggle_window() {
     let main = CLICK.lock().map(|c| c.main).unwrap_or(0);
     if main == 0 {
         return;
     }
-    // SAFETY: plain queries and calls on our own window.
-    let in_front = unsafe {
-        IsWindowVisible(main) != 0 && IsIconic(main) == 0 && GetForegroundWindow() == main
+    // SAFETY: plain queries on our own window.
+    let before = unsafe {
+        if IsWindowVisible(main) == 0 {
+            Before::Hidden
+        } else if IsIconic(main) != 0 {
+            Before::Minimized
+        } else if GetForegroundWindow() == main {
+            Before::InFront
+        } else {
+            Before::Behind
+        }
     };
-    if in_front {
-        hide_to_tray();
-    } else {
-        bring_up();
+    let ctx = match CLICK.lock() {
+        Ok(mut c) => {
+            c.hotkey = Some(before);
+            c.ctx.clone()
+        }
+        Err(_) => None,
+    };
+    if let Some(c) = ctx {
+        c.request_repaint();
     }
+}
+
+/// Bring AgentDeck's window to the front (shown, restored).
+pub fn show_main() {
+    #[cfg(windows)]
+    bring_up();
 }
 
 /// What a click on a notification should open, and who to tell.
@@ -259,6 +279,22 @@ struct Click {
     spaces: Vec<(String, String, usize)>,
     /// A space action picked in the tray menu: (space id, what).
     space_action: Option<(String, SpaceAction)>,
+    /// The hotkey was pressed: Some(how the window was just before).
+    hotkey: Option<Before>,
+}
+
+/// How the window was when the hotkey brought it up (to put it back on Esc).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Before {
+    InFront,
+    Hidden,
+    Minimized,
+    Behind,
+}
+
+/// The hotkey was pressed since the last call, and how the window was before it.
+pub fn take_hotkey() -> Option<Before> {
+    CLICK.lock().ok().and_then(|mut c| c.hotkey.take())
 }
 
 /// What the tray menu can do with a space.
@@ -337,6 +373,7 @@ static CLICK: std::sync::Mutex<Click> = std::sync::Mutex::new(Click {
     paused_changed: false,
     spaces: Vec::new(),
     space_action: None,
+    hotkey: None,
 });
 
 /// "Quit AgentDeck" was picked in the tray menu since the last call.
