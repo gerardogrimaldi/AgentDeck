@@ -84,8 +84,23 @@ pub fn drag_area(ui: &mut egui::Ui, rect: Rect) {
 }
 
 /// Minimize / maximize / close, drawn as thin icons (right-to-left layout expected).
+/// How far the top bar's buttons sit above the middle of their row: the row ends on the
+/// panel, so the middle reads low.
+const BAR_LIFT: f32 = 3.0;
+
+/// Room for a top-bar button, and the smaller box its hover background fills, centered a
+/// little higher so it stays clear of the panel below.
+fn bar_slot(ui: &mut egui::Ui, size: Vec2) -> (Rect, egui::Response) {
+    let (slot, resp) = ui.allocate_exact_size(size, Sense::click());
+    let r = Rect::from_center_size(
+        slot.center() - Vec2::new(0.0, BAR_LIFT),
+        Vec2::new(size.x, (size.y - 4.0).max(20.0)),
+    );
+    (r, resp)
+}
+
 pub fn window_buttons(ui: &mut egui::Ui) {
-    let size = Vec2::new(44.0, 30.0);
+    let size = Vec2::new(40.0, 30.0);
     let ink = |hovered: bool| {
         if hovered {
             theme::text()
@@ -95,7 +110,7 @@ pub fn window_buttons(ui: &mut egui::Ui) {
     };
 
     // close
-    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    let (r, resp) = bar_slot(ui, size);
     if resp.hovered() {
         ui.painter().rect_filled(
             r,
@@ -119,7 +134,7 @@ pub fn window_buttons(ui: &mut egui::Ui) {
     }
 
     // maximize / restore
-    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    let (r, resp) = bar_slot(ui, size);
     if resp.hovered() {
         ui.painter()
             .rect_filled(r, theme::radius().min(8.0), theme::hover());
@@ -151,7 +166,7 @@ pub fn window_buttons(ui: &mut egui::Ui) {
     }
 
     // minimize
-    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    let (r, resp) = bar_slot(ui, size);
     if resp.hovered() {
         ui.painter()
             .rect_filled(r, theme::radius().min(8.0), theme::hover());
@@ -374,7 +389,8 @@ pub fn search_button(ui: &mut egui::Ui, width: f32) -> egui::Response {
 
 /// A small icon button with a hand-drawn "+".
 pub fn plus_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+    let (slot, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+    let r = slot.translate(Vec2::new(0.0, -BAR_LIFT));
     if resp.hovered() {
         ui.painter().rect_filled(r, 6.0, theme::hover());
     }
@@ -397,7 +413,7 @@ pub fn plus_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
 /// A small keyboard icon button (the shortcuts card).
 /// The inbox button of the top bar: a tray, with how many consoles wait for you.
 pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(44.0, 30.0), Sense::click());
+    let (r, resp) = bar_slot(ui, Vec2::new(36.0, 30.0));
     if resp.hovered() {
         ui.painter()
             .rect_filled(r, theme::radius().min(8.0), theme::hover());
@@ -452,7 +468,7 @@ pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
 }
 
 pub fn keys_button(ui: &mut egui::Ui) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(44.0, 30.0), Sense::click());
+    let (r, resp) = bar_slot(ui, Vec2::new(36.0, 30.0));
     if resp.hovered() {
         ui.painter()
             .rect_filled(r, theme::radius().min(8.0), theme::hover());

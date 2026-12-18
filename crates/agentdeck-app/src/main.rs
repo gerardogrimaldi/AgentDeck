@@ -2288,7 +2288,7 @@ impl App {
                 };
                 // tabs scroll sideways instead of running into the window buttons
                 // room for: +, inbox, keyboard and the window buttons
-                let tabs_w = (ui.available_width() - 290.0).max(80.0);
+                let tabs_w = (ui.available_width() - 250.0).max(80.0);
                 let mut tab_list: Vec<(String, String, bool)> = Vec::new();
                 let mut tab_drag: Option<Option<String>> = None;
                 let mut tab_drop = false;
@@ -2649,6 +2649,8 @@ impl App {
             }
             // the rest: drag area + window buttons
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // close together, as one group
+                ui.spacing_mut().item_spacing.x = 2.0;
                 chrome::window_buttons(ui);
                 let keys = chrome::keys_button(ui);
                 egui::Popup::from_toggle_button_response(&keys)
