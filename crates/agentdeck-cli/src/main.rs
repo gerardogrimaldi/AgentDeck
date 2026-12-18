@@ -1150,7 +1150,7 @@ fn console_cmd(home: &Home, json: bool, c: ConsoleCmd) -> Result<ExitCode> {
                     .map(|c| {
                         let state = match c.exit {
                             Some(code) => format!("ended ({code})"),
-                            None if c.quiet_ms >= 5000 => {
+                            None if c.quiet_ms >= 2000 => {
                                 format!("quiet {}s", c.quiet_ms / 1000)
                             }
                             None => "printing".into(),

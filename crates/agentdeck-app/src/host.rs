@@ -58,8 +58,10 @@ struct Console {
     /// When it last printed something, and when it started.
     last_out: Mutex<Instant>,
     started: Instant,
-    /// Its size now (columns, rows), for reading its screen.
+    /// Its size now (columns, rows), for reading its screen, and when it last changed
+    /// (Windows redraws the console then: that isn't the program printing).
     size: Mutex<(u16, u16)>,
+    resized: Mutex<Option<Instant>>,
     /// The program asked for bracketed paste (ESC[?2004h) and hasn't turned it off.
     bracketed: std::sync::atomic::AtomicBool,
 }
@@ -340,6 +342,7 @@ impl Host {
             last_out: Mutex::new(Instant::now()),
             started: Instant::now(),
             size: Mutex::new((h.cols.max(10), h.rows.max(3))),
+            resized: Mutex::new(None),
             bracketed: Default::default(),
         });
         if let Ok(mut m) = self.consoles.lock() {
@@ -354,8 +357,16 @@ impl Host {
                     Ok(0) | Err(_) => break,
                     Ok(n) => n,
                 };
-                if let Ok(mut t) = c2.last_out.lock() {
-                    *t = Instant::now();
+                let redraw = c2
+                    .resized
+                    .lock()
+                    .ok()
+                    .and_then(|r| *r)
+                    .is_some_and(|r| r.elapsed() < Duration::from_millis(600));
+                if !redraw {
+                    if let Ok(mut t) = c2.last_out.lock() {
+                        *t = Instant::now();
+                    }
                 }
                 if let Some(on) = bracketed_paste(&buf[..n]) {
                     c2.bracketed.store(on, Ordering::Relaxed);
@@ -429,6 +440,11 @@ impl Host {
                     let rows = u16::from_le_bytes([data[2], data[3]]);
                     if let Ok(mut s) = c.size.lock() {
                         *s = (cols.max(10), rows.max(3));
+                    }
+                    // Windows redraws the console after a resize (also a window connecting
+                    // and sending its size): output right after isn't the program's
+                    if let Ok(mut r) = c.resized.lock() {
+                        *r = Some(Instant::now());
                     }
                     if let Ok(m) = c.master.lock() {
                         let _ = m.resize(PtySize {
