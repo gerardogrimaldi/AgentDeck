@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-agentdeck-core = { version = "0.1.21", path = "../agentdeck-core" }
+agentdeck-core = { version = "0.1.22", path = "../agentdeck-core" }
 alacritty_terminal = "0.26.0"
 anyhow = "1.0.105"
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links"] }
