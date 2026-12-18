@@ -124,7 +124,8 @@ A console in the window that wants a look gets an orange dot on its tab and on i
 the sidebar, until you look at it:
 
 - an agent pane that worked (printed output) for a few seconds and went quiet: it finished and
-  waits for your next prompt;
+  waits for your next prompt (once per prompt: after that, only once you've typed into it
+  again; and not at all for programs that ring the bell or send their own notifications);
 - a program that rang the terminal bell, or asked for a notification with its own message
   (OSC 9 / OSC 777, as Claude Code and other tools do): that message is what the
   Windows notification says;
@@ -133,5 +134,6 @@ the sidebar, until you look at it:
 
 When AgentDeck is in the background, the taskbar button also flashes and a Windows
 notification shows up: always for agents and the bell, and for other panes on the events listed
-in their `notify` (`crash`, `exit`, `ready`).
+in their `notify` (`crash`, `exit`, `ready`). A tab that already has the orange dot doesn't
+notify again until you've looked at it.
 
