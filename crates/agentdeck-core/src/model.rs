@@ -287,8 +287,44 @@ pub struct Pane {
     /// Font of this pane's terminal (an installed font name). Empty = the theme's console font.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
+    /// Run this pane on another machine over SSH, or inside WSL, instead of on Windows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<Remote>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub startup: PaneStartup,
+}
+
+/// Where a pane runs when it isn't a local Windows process. Set `ssh` or `wsl`, not both.
+/// The pane's command (or agent) runs there; a console pane opens a login shell there.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Remote {
+    /// SSH destination: a host from ~/.ssh/config, or user@host. Uses Windows' ssh.exe,
+    /// so keys, agents and ~/.ssh/config work as they do in a terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// Private key file (ssh -i).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+    /// WSL distribution, e.g. "Ubuntu". Empty = the default distribution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wsl: Option<String>,
+    /// Folder on the remote side to start in. For WSL, empty = the space folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+}
+
+impl Remote {
+    /// Short label: "ssh host" or "WSL Ubuntu".
+    pub fn label(&self) -> String {
+        match (&self.ssh, &self.wsl) {
+            (Some(h), _) => format!("ssh {h}"),
+            (None, Some(d)) if !d.is_empty() => format!("WSL {d}"),
+            _ => "WSL".into(),
+        }
+    }
 }
 
 impl Pane {

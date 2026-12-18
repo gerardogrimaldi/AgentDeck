@@ -2051,7 +2051,13 @@ impl App {
                 s
             }
             (None, Some(c)) => c.join(" "),
+            _ if pane.remote.is_some() => "shell".to_string(),
             _ => format!("shell ({})", self.cfg.settings.default_shell),
+        };
+        // where it runs, when not on this PC: "shell · ssh box"
+        let what = match &pane.remote {
+            Some(r) => format!("{what} · {}", r.label()),
+            None => what,
         };
         let mut facts = Vec::new();
         if !pane.startup.depends_on.is_empty() {

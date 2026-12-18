@@ -12,6 +12,7 @@ pub mod live;
 pub mod log;
 pub mod model;
 pub mod packaged;
+pub mod remote;
 pub mod schema;
 pub mod secrets;
 pub mod store;

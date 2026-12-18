@@ -111,6 +111,7 @@ startup = { autostart = true, on_open = "autostart-panes", order = 10 }
 | `font_size` | number | space's, then theme's | terminal font size in points (spaces have it too) |
 | `font` | string | theme's console font | console font of this pane (an installed font name) |
 | `open_in` | enum | settings | `embedded`: a terminal tab inside the AgentDeck window — it ends when the window closes. `windows-terminal`: a colored Windows Terminal tab that keeps running on its own |
+| `remote` | table | — | run the pane over SSH or in WSL instead of on Windows (below) |
 | `startup` | table | all off | autostart, delay, `depends_on`, `ready` check, restart policy and backoff, stop behavior, pre-start command, notifications — see [STARTUP.md](STARTUP.md) |
 
 Spaces also have a `startup` table (autostart on app start, behavior on open/close,
@@ -128,6 +129,34 @@ order, delay, day/hour window, skip-if-folder-missing). App-wide defaults are in
 `agent.program` overrides the program path when it isn't on PATH
 (e.g. `program = '%LOCALAPPDATA%\Programs\Ollama\ollama.exe'`).
 | `custom` | `command` as given, marked as an agent for status/attention |
+
+## Remote panes (SSH, WSL)
+
+A pane with a `remote` table runs somewhere else; its command or agent runs there, and a
+console pane opens a login shell there. Set `ssh` or `wsl`, not both.
+
+```toml
+[[spaces.panes]]
+id = "vps"
+kind = "console"
+[spaces.panes.remote]
+ssh = "deploy@my-server"   # or a Host from ~/.ssh/config
+port = 2222                # optional
+identity = "~/.ssh/id_ed25519"  # optional (ssh -i)
+dir = "~/app"              # optional: folder on the server
+
+[[spaces.panes]]
+id = "linux-dev"
+command = ["npm", "run", "dev"]
+[spaces.panes.remote]
+wsl = "Ubuntu"             # "" = the default distribution
+# dir = "~/app"            # optional; empty = the space folder as seen from WSL
+```
+
+SSH uses Windows' own `ssh.exe`, so keys, the SSH agent and `~/.ssh/config` work as they do in
+a terminal. Hosts from `~/.ssh/config` and installed WSL distributions are listed in
+**Discover → SSH / WSL**, ready to add as a pane. To reconnect when a connection drops, set
+the pane's `startup.restart = "on-failure"` (ssh exits with 255 when it loses the server).
 
 ## Importing old launchers
 

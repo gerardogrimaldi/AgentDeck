@@ -15,6 +15,29 @@ pub struct DiscoverDraft {
     hide_used: bool,
     space: String,
     problems: Vec<String>,
+    /// Places a console can open in: SSH hosts from ~/.ssh/config, WSL distributions.
+    remotes: Vec<Remote>,
+    /// Show only the SSH hosts and WSL distributions.
+    remote_only: bool,
+}
+
+fn remotes() -> Vec<Remote> {
+    let mut v: Vec<Remote> = agentdeck_core::remote::ssh_hosts()
+        .into_iter()
+        .map(|h| Remote {
+            ssh: Some(h),
+            ..Default::default()
+        })
+        .collect();
+    v.extend(
+        agentdeck_core::remote::wsl_distros()
+            .into_iter()
+            .map(|d| Remote {
+                wsl: Some(d),
+                ..Default::default()
+            }),
+    );
+    v
 }
 
 impl DiscoverDraft {
@@ -29,6 +52,8 @@ impl DiscoverDraft {
                 .or_else(|| cfg.spaces.first().map(|s| s.id.clone()))
                 .unwrap_or_default(),
             problems: vec![],
+            remotes: remotes(),
+            remote_only: false,
         }
     }
 
@@ -39,7 +64,7 @@ impl DiscoverDraft {
     pub fn ui(&mut self, ui: &mut egui::Ui, cfg: &Config) -> Outcome {
         crate::editor::pinned_title(ui, "Discover");
         ui.label(
-            RichText::new("Sessions and local models already on this PC. Add one as a pane: it resumes in its own folder, with the right Claude account.")
+            RichText::new("Sessions, local models, SSH hosts (~/.ssh/config) and WSL distributions on this PC. Add one as a pane: sessions resume in their own folder, with the right Claude account.")
                 .small()
                 .color(theme::muted()),
         );
@@ -52,13 +77,26 @@ impl DiscoverDraft {
             );
             if ui.button("⟳").on_hover_text("Search again").clicked() {
                 self.found = discover::discover(cfg);
+                self.remotes = remotes();
             }
         });
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.source, None, "all");
-            ui.selectable_value(&mut self.source, Some(Source::Claude), "Claude");
-            ui.selectable_value(&mut self.source, Some(Source::Codex), "Codex");
-            ui.selectable_value(&mut self.source, Some(Source::Ollama), "Ollama");
+            for (v, label) in [
+                (None, "all"),
+                (Some(Source::Claude), "Claude"),
+                (Some(Source::Codex), "Codex"),
+                (Some(Source::Ollama), "Ollama"),
+            ] {
+                let on = !self.remote_only && self.source == v;
+                if ui.selectable_label(on, label).clicked() {
+                    self.source = v;
+                    self.remote_only = false;
+                }
+            }
+            if ui.selectable_label(self.remote_only, "SSH / WSL").clicked() {
+                self.remote_only = true;
+                self.source = None;
+            }
             ui.checkbox(&mut self.hide_used, "hide added");
         });
         ui.horizontal(|ui| {
@@ -91,8 +129,70 @@ impl DiscoverDraft {
             .unwrap_or(0);
         let q = self.filter.to_lowercase();
         let mut action: Option<(usize, bool)> = None; // (index, new space?)
+        let mut add_remote: Option<Remote> = None;
+        if self.source.is_none() {
+            for r in &self.remotes {
+                let label = r.label();
+                if !q.is_empty() && !crate::palette::fuzzy(&q, &label.to_lowercase()) {
+                    continue;
+                }
+                let used: Vec<String> = cfg
+                    .spaces
+                    .iter()
+                    .flat_map(|s| {
+                        s.panes
+                            .iter()
+                            .filter(|p| {
+                                p.remote
+                                    .as_ref()
+                                    .is_some_and(|x| x.ssh == r.ssh && x.wsl == r.wsl)
+                            })
+                            .map(move |p| format!("{}/{}", s.id, p.id))
+                    })
+                    .collect();
+                if self.hide_used && !used.is_empty() {
+                    continue;
+                }
+                egui::Frame::new()
+                    .fill(theme::card())
+                    .corner_radius(theme::radius())
+                    .inner_margin(8)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let badge = if r.ssh.is_some() { "SSH" } else { "WSL" };
+                            ui.label(RichText::new(badge).small().color(theme::accent()));
+                            let name = r.ssh.clone().or_else(|| r.wsl.clone()).unwrap_or_default();
+                            ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .small_button("+ add")
+                                        .on_hover_text(
+                                            "Add a console on it to the space chosen above",
+                                        )
+                                        .clicked()
+                                    {
+                                        add_remote = Some(r.clone());
+                                    }
+                                    if !used.is_empty() {
+                                        ui.label(
+                                            RichText::new(format!("✓ in {}", used.join(", ")))
+                                                .small()
+                                                .color(theme::running()),
+                                        );
+                                    }
+                                },
+                            );
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+        }
         for (i, f) in self.found.iter().enumerate() {
-            if self.source.as_ref().is_some_and(|s| *s != f.source)
+            if self.remote_only
+                || self.source.as_ref().is_some_and(|s| *s != f.source)
                 || (self.hide_used && !f.used_by.is_empty())
             {
                 continue;
@@ -168,6 +268,35 @@ impl DiscoverDraft {
         let mut out = Outcome::Keep;
         if ui.button("Close").clicked() {
             out = Outcome::Close;
+        }
+        if let Some(r) = add_remote {
+            let mut c = cfg.clone();
+            let name = r.ssh.clone().or_else(|| r.wsl.clone()).unwrap_or_default();
+            match c.space_mut(&self.space) {
+                Some(sp) => {
+                    let base = slugify(&name);
+                    let base = if base.is_empty() {
+                        "remote".to_string()
+                    } else {
+                        base
+                    };
+                    let mut id = base.clone();
+                    let mut n = 2;
+                    while sp.pane(&id).is_some() {
+                        id = format!("{base}-{n}");
+                        n += 1;
+                    }
+                    sp.panes.push(Pane {
+                        id: id.clone(),
+                        name: Some(name.clone()),
+                        kind: PaneKind::Console,
+                        remote: Some(r),
+                        ..Default::default()
+                    });
+                    out = Outcome::SaveKeepOpen(c, format!("added {}/{id} — {name}", self.space));
+                }
+                None => self.problems = vec!["Pick a space to add it to".into()],
+            }
         }
         if let Some((i, new_space)) = action {
             let f = self.found[i].clone();

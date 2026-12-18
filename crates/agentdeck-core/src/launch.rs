@@ -36,7 +36,11 @@ pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec
         .clone()
         .or_else(|| space.folder.clone())
         .unwrap_or_else(|| "~".to_string());
-    let cwd = PathBuf::from(expand(&cwd_raw));
+    let mut cwd = PathBuf::from(expand(&cwd_raw));
+    // over SSH the folder lives on the other machine: start ssh.exe in the home folder
+    if pane.remote.as_ref().is_some_and(|r| r.ssh.is_some()) && !cwd.is_dir() {
+        cwd = PathBuf::from(expand("~"));
+    }
 
     let mut env = BTreeMap::new();
     if let Some(pr) = &pane.profile {
@@ -72,6 +76,82 @@ pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec
 }
 
 pub fn build_argv(cfg: &Config, pane: &Pane) -> Result<Vec<String>> {
+    match &pane.remote {
+        Some(r) => {
+            let inner = if pane.agent.is_none() && pane.command.is_none() {
+                Vec::new() // a console: the remote login shell
+            } else {
+                local_argv(cfg, pane)?
+            };
+            Ok(remote_argv(r, &inner))
+        }
+        None => local_argv(cfg, pane),
+    }
+}
+
+/// Wrap a command so it runs over SSH or in WSL. Empty `inner` = an interactive shell.
+pub fn remote_argv(r: &Remote, inner: &[String]) -> Vec<String> {
+    if let Some(host) = &r.ssh {
+        let mut v: Vec<String> = vec!["ssh".into(), "-t".into()];
+        if let Some(p) = r.port {
+            v.extend(["-p".into(), p.to_string()]);
+        }
+        if let Some(i) = &r.identity {
+            v.extend(["-i".into(), expand(i)]);
+        }
+        v.push(host.clone());
+        let run = if inner.is_empty() {
+            "exec \"$SHELL\" -l".to_string()
+        } else {
+            inner
+                .iter()
+                .map(|a| sh_quote(a))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        match r.dir.as_deref().filter(|d| !d.is_empty()) {
+            Some(d) => v.push(format!("cd {} && {run}", sh_dir(d))),
+            None if !inner.is_empty() => v.push(run),
+            None => {}
+        }
+        return v;
+    }
+    let mut v: Vec<String> = vec!["wsl.exe".into()];
+    if let Some(d) = r.wsl.as_deref().filter(|d| !d.is_empty()) {
+        v.extend(["-d".into(), d.to_string()]);
+    }
+    if let Some(d) = r.dir.as_deref().filter(|d| !d.is_empty()) {
+        v.extend(["--cd".into(), d.to_string()]);
+    }
+    if !inner.is_empty() {
+        v.push("--".into());
+        v.extend(inner.iter().cloned());
+    }
+    v
+}
+
+/// Quote one argument for a POSIX shell.
+fn sh_quote(a: &str) -> String {
+    if !a.is_empty()
+        && a.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c))
+    {
+        a.to_string()
+    } else {
+        format!("'{}'", a.replace('\'', "'\\''"))
+    }
+}
+
+/// A remote folder for `cd`: `~` stays unquoted so the remote shell expands it.
+fn sh_dir(d: &str) -> String {
+    match d.strip_prefix("~/") {
+        Some(rest) => format!("~/{}", sh_quote(rest)),
+        None if d == "~" => "~".into(),
+        None => sh_quote(d),
+    }
+}
+
+fn local_argv(cfg: &Config, pane: &Pane) -> Result<Vec<String>> {
     if let Some(a) = &pane.agent {
         let mut v: Vec<String> = Vec::new();
         let prog = |default: &str| {
@@ -368,6 +448,61 @@ mod tests {
         "##,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn remote_panes() {
+        let ssh = Remote {
+            ssh: Some("box".into()),
+            port: Some(2222),
+            dir: Some("~/my app".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            remote_argv(&ssh, &[]),
+            [
+                "ssh",
+                "-t",
+                "-p",
+                "2222",
+                "box",
+                "cd ~/'my app' && exec \"$SHELL\" -l"
+            ]
+        );
+        assert_eq!(
+            remote_argv(&ssh, &["claude".into(), "--resume".into(), "a b".into()]),
+            [
+                "ssh",
+                "-t",
+                "-p",
+                "2222",
+                "box",
+                "cd ~/'my app' && claude --resume 'a b'"
+            ]
+        );
+        let plain = Remote {
+            ssh: Some("me@host".into()),
+            ..Default::default()
+        };
+        assert_eq!(remote_argv(&plain, &[]), ["ssh", "-t", "me@host"]);
+        let wsl = Remote {
+            wsl: Some("Ubuntu".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            remote_argv(&wsl, &["npm".into(), "run".into(), "dev".into()]),
+            ["wsl.exe", "-d", "Ubuntu", "--", "npm", "run", "dev"]
+        );
+        assert_eq!(
+            remote_argv(
+                &Remote {
+                    wsl: Some(String::new()),
+                    ..Default::default()
+                },
+                &[]
+            ),
+            ["wsl.exe"]
+        );
     }
 
     #[test]

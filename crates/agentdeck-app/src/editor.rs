@@ -530,6 +530,19 @@ enum Mode {
 }
 
 #[derive(PartialEq, Clone, Copy)]
+enum RunsOn {
+    Local,
+    Ssh,
+    Wsl,
+}
+
+/// WSL distributions, read once (wsl.exe takes a moment).
+fn wsl_distros() -> &'static [String] {
+    static D: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    D.get_or_init(agentdeck_core::remote::wsl_distros)
+}
+
+#[derive(PartialEq, Clone, Copy)]
 enum ReadyKind {
     None,
     Port,
@@ -558,6 +571,12 @@ pub struct PaneDraft {
     open_in: Option<OpenIn>,
     font_size: Option<f32>,
     font: Option<String>,
+    runs_on: RunsOn,
+    ssh_host: String,
+    ssh_port: String,
+    ssh_identity: String,
+    wsl_distro: String,
+    remote_dir: String,
     env: Vec<(String, String)>,
     secrets: Vec<(String, String)>,
     startup: PaneStartup,
@@ -594,6 +613,12 @@ impl PaneDraft {
             open_in: None,
             font_size: None,
             font: None,
+            runs_on: RunsOn::Local,
+            ssh_host: String::new(),
+            ssh_port: String::new(),
+            ssh_identity: String::new(),
+            wsl_distro: String::new(),
+            remote_dir: String::new(),
             env: vec![],
             secrets: vec![],
             startup: PaneStartup::default(),
@@ -643,6 +668,18 @@ impl PaneDraft {
         d.open_in = p.open_in;
         d.font_size = p.font_size;
         d.font = p.font.clone();
+        if let Some(r) = &p.remote {
+            d.runs_on = if r.ssh.is_some() {
+                RunsOn::Ssh
+            } else {
+                RunsOn::Wsl
+            };
+            d.ssh_host = r.ssh.clone().unwrap_or_default();
+            d.ssh_port = r.port.map(|x| x.to_string()).unwrap_or_default();
+            d.ssh_identity = r.identity.clone().unwrap_or_default();
+            d.wsl_distro = r.wsl.clone().unwrap_or_default();
+            d.remote_dir = r.dir.clone().unwrap_or_default();
+        }
         d.env = p.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         d.secrets = p
             .env_from
@@ -722,6 +759,37 @@ impl PaneDraft {
         p.open_in = self.open_in;
         p.font_size = self.font_size;
         p.font = self.font.clone().filter(|f| !f.trim().is_empty());
+        let opt = |s: &str| Some(s.trim().to_string()).filter(|x| !x.is_empty());
+        p.remote = match self.runs_on {
+            RunsOn::Local => None,
+            RunsOn::Ssh => {
+                if self.ssh_host.trim().is_empty() {
+                    errs.push("SSH needs a host".into());
+                }
+                let port = match self.ssh_port.trim() {
+                    "" => None,
+                    x => match x.parse::<u16>() {
+                        Ok(n) => Some(n),
+                        Err(_) => {
+                            errs.push("SSH port must be a number 1-65535".into());
+                            None
+                        }
+                    },
+                };
+                Some(Remote {
+                    ssh: opt(&self.ssh_host),
+                    port,
+                    identity: opt(&self.ssh_identity),
+                    wsl: None,
+                    dir: opt(&self.remote_dir),
+                })
+            }
+            RunsOn::Wsl => Some(Remote {
+                wsl: Some(self.wsl_distro.trim().to_string()),
+                dir: opt(&self.remote_dir),
+                ..Default::default()
+            }),
+        };
         p.env = self
             .env
             .iter()
@@ -859,10 +927,16 @@ impl PaneDraft {
             }
             Mode::Shell => {
                 ui.label(
-                    RichText::new(format!(
-                        "Opens {} (Settings → default shell)",
-                        cfg.settings.default_shell
-                    ))
+                    RichText::new(match self.runs_on {
+                        RunsOn::Local => format!(
+                            "Opens {} (Settings → default shell)",
+                            cfg.settings.default_shell
+                        ),
+                        RunsOn::Ssh => {
+                            "Opens a login shell on the SSH host (Where → Runs on)".into()
+                        }
+                        RunsOn::Wsl => "Opens a shell in WSL (Where → Runs on)".into(),
+                    })
                     .color(theme::muted()),
                 );
             }
@@ -955,6 +1029,88 @@ impl PaneDraft {
                 .num_columns(2)
                 .spacing([10.0, 8.0])
                 .show(ui, |ui| {
+                    row(
+                        ui,
+                        "Runs on",
+                        "This PC, another machine over SSH, or a WSL Linux",
+                        |ui| {
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(&mut self.runs_on, RunsOn::Local, "this PC");
+                                ui.selectable_value(&mut self.runs_on, RunsOn::Ssh, "SSH");
+                                ui.selectable_value(&mut self.runs_on, RunsOn::Wsl, "WSL");
+                            });
+                        },
+                    );
+                    match self.runs_on {
+                        RunsOn::Local => {}
+                        RunsOn::Ssh => {
+                            row(
+                                ui,
+                                "Host",
+                                "A host from ~/.ssh/config, or user@host. Keys and ~/.ssh/config work as in a terminal.",
+                                |ui| {
+                                    ui.horizontal(|ui| {
+                                        let hosts = agentdeck_core::remote::ssh_hosts();
+                                        let w = ui.available_width()
+                                            - if hosts.is_empty() { 0.0 } else { 30.0 };
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.ssh_host)
+                                                .hint_text("user@host")
+                                                .desired_width(w.max(100.0)),
+                                        );
+                                        if !hosts.is_empty() {
+                                            egui::ComboBox::from_id_salt("ssh-hosts")
+                                                .selected_text("")
+                                                .width(18.0)
+                                                .show_ui(ui, |ui| {
+                                                    for h in hosts {
+                                                        if ui.selectable_label(self.ssh_host == h, &h).clicked() {
+                                                            self.ssh_host = h;
+                                                        }
+                                                    }
+                                                });
+                                        }
+                                    });
+                                },
+                            );
+                            row(ui, "Port", "Empty = 22, or the port in ~/.ssh/config", |ui| {
+                                text(ui, &mut self.ssh_port, "22");
+                            });
+                            row(ui, "Key file", "Private key (ssh -i). Empty = ssh's usual keys", |ui| {
+                                text(ui, &mut self.ssh_identity, "~/.ssh/id_ed25519");
+                            });
+                        }
+                        RunsOn::Wsl => {
+                            row(ui, "Distribution", "Empty = the default WSL distribution", |ui| {
+                                egui::ComboBox::from_id_salt("wsl-distro")
+                                    .selected_text(if self.wsl_distro.is_empty() {
+                                        "(default)".to_string()
+                                    } else {
+                                        self.wsl_distro.clone()
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut self.wsl_distro, String::new(), "(default)");
+                                        for d in wsl_distros() {
+                                            ui.selectable_value(&mut self.wsl_distro, d.clone(), d);
+                                        }
+                                    });
+                            });
+                        }
+                    }
+                    if self.runs_on != RunsOn::Local {
+                        row(
+                            ui,
+                            "Remote folder",
+                            if self.runs_on == RunsOn::Ssh {
+                                "Folder on the other machine, like ~/app. Empty = home."
+                            } else {
+                                "Linux folder, like ~/app. Empty = the space folder as seen from WSL."
+                            },
+                            |ui| {
+                                text(ui, &mut self.remote_dir, "~/project");
+                            },
+                        );
+                    }
                     row(ui, "Folder", "Empty = the space folder", |ui| {
                         folder_field(ui, &mut self.cwd, space.folder.as_deref().unwrap_or("~"))
                     });
