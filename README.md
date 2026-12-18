@@ -27,6 +27,10 @@ an AI agent.
 - Embedded terminals (ConPTY with `alacritty_terminal`) with scrollback, mouse selection,
   clipboard integration and mouse reporting for full-screen programs. Panes can alternatively
   open in Windows Terminal.
+- In the consoles: Ctrl+click opens links and file paths, Ctrl+Shift+F finds in the
+  scrollback, and a tab's right-click menu saves the output or types into several consoles
+  at once.
+- Claude Code panes keep their color in step with the session's `/color`, both ways.
 - Process supervision: start order, dependencies, readiness checks (port, output pattern or
   delay), pre-start commands, and automatic restart with backoff.
 - Live status for every pane: running, ready, idle, exited or failed.
