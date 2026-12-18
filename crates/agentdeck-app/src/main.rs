@@ -7,6 +7,7 @@ mod chrome;
 mod discover_panel;
 mod drop_import;
 mod editor;
+mod host;
 mod notify;
 mod palette;
 mod settings;
@@ -26,8 +27,17 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 fn main() -> eframe::Result {
-    // One window per config folder: a second launch hands over its request and focuses the first.
     let args: Vec<String> = std::env::args().collect();
+    // the background process that keeps consoles running (no window)
+    if args.iter().any(|a| a == "--host") {
+        if let Ok(home) = Home::locate() {
+            if let Err(e) = host::serve(&home.dir) {
+                agentdeck_core::log::write(&home.dir, "host", &format!("error: {e:#}"));
+            }
+        }
+        return Ok(());
+    }
+    // One window per config folder: a second launch hands over its request and focuses the first.
     let arg_value = |f: &str| {
         args.iter()
             .position(|a| a == f)
@@ -146,6 +156,10 @@ pub struct App {
     tray: notify::Tray,
     /// Files dropped on the window, waiting for "Add" in the import dialog.
     drop_offer: Option<drop_import::Offer>,
+    /// Restarting for an update with "keep consoles": leave the background host running.
+    keep_consoles: bool,
+    /// Asking whether to keep the consoles running through an update restart.
+    restart_dialog: bool,
     /// Where the pointer grabbed the dragged item, from its top.
     drag_off: f32,
     /// Last measured height of each pane card, for the drag layout.
@@ -215,6 +229,8 @@ impl App {
             hwnd: 0,
             tray: notify::Tray::default(),
             drop_offer: None,
+            keep_consoles: false,
+            restart_dialog: false,
             drag_off: 0.0,
             card_h: Default::default(),
             updater: updater::Updater::new(),
@@ -268,6 +284,27 @@ impl App {
         if let Ok(exe) = std::env::current_exe() {
             if let Err(e) = autostart::sync_launch_with_windows(st.launch_with_windows, &exe) {
                 app.note(format!("launch with Windows: {e:#}"), true);
+            }
+        }
+        // consoles still running in the background host (after an update restart): pick them up
+        if let Some(h) = app.home.clone() {
+            for c in host::list(&h.dir) {
+                match terminal::Session::hosted(ctx, &h.dir, &c.target, None) {
+                    Ok(mut sess) => {
+                        sess.want_focus = false;
+                        app.sessions.insert(c.target.clone(), sess);
+                    }
+                    Err(e) => app.note(format!("{}: {e:#}", c.target), true),
+                }
+            }
+            if !app.sessions.is_empty() {
+                app.note(
+                    format!(
+                        "{} console(s) kept running through the restart",
+                        app.sessions.len()
+                    ),
+                    false,
+                );
             }
         }
         // `--edit <space>[/<pane>]` / `--edit new` / `--edit profiles`: open an editor right away.
@@ -633,14 +670,38 @@ impl App {
             }
             self.ready_marked.remove(&tgt);
             let args = vec!["exec-pane".to_string(), tgt.clone()];
-            match terminal::Session::spawn(
-                &self.ctx,
-                &tgt,
-                &exe,
-                &args,
-                &spec.cwd,
-                Default::default(),
-            ) {
+            // in the background host when on (falls back to a console in this window)
+            let hosted = match (&self.home, self.cfg.settings.background_consoles) {
+                (Some(h), true) => match terminal::Session::hosted(
+                    &self.ctx,
+                    &h.dir,
+                    &tgt,
+                    Some((&exe, &args, &spec.cwd)),
+                ) {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        agentdeck_core::log::write(
+                            &h.dir,
+                            "window",
+                            &format!("{tgt}: console host unavailable, using the window: {e:#}"),
+                        );
+                        None
+                    }
+                },
+                _ => None,
+            };
+            let spawned = match hosted {
+                Some(s) => Ok(s),
+                None => terminal::Session::spawn(
+                    &self.ctx,
+                    &tgt,
+                    &exe,
+                    &args,
+                    &spec.cwd,
+                    Default::default(),
+                ),
+            };
+            match spawned {
                 Ok(sess) => {
                     self.sessions.insert(tgt.clone(), sess);
                     // a fresh run: its end and errors get reported again
@@ -1615,6 +1676,54 @@ impl App {
         }
     }
 
+    /// Restart for an update while consoles run: keep them running or close them.
+    fn restart_dialog_ui(&mut self, ctx: &egui::Context) {
+        let n = self
+            .sessions
+            .values()
+            .filter(|s| s.is_hosted() && !s.exited())
+            .count();
+        let mut choice: Option<bool> = None;
+        let mut cancel = false;
+        egui::Modal::new(egui::Id::unique("agentdeck-restart"))
+            .frame(theme::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(460.0);
+                ui.label(RichText::new("Restart to update").size(18.0).strong());
+                ui.add_space(6.0);
+                ui.label(format!(
+                    "{n} console(s) are running. Keep them running through the restart? \
+                     They come back in their tabs when AgentDeck opens again."
+                ));
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Keep them running").strong())
+                                .fill(theme::darken(theme::accent())),
+                        )
+                        .clicked()
+                    {
+                        choice = Some(true);
+                    }
+                    if ui.button("Close them").clicked() {
+                        choice = Some(false);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if let Some(keep) = choice {
+            self.restart_dialog = false;
+            self.keep_consoles = keep;
+            self.allow_close = true;
+            updater::restart(ctx);
+        } else if cancel {
+            self.restart_dialog = false;
+        }
+    }
+
     fn doctor_ui(&mut self, ctx: &egui::Context) {
         use agentdeck_core::doctor::Level;
         let Some(checks) = self.doctor.clone() else {
@@ -1994,7 +2103,9 @@ impl App {
     }
 
     fn close_tab(&mut self, t: &str) {
-        self.sessions.remove(t);
+        if let Some(s) = self.sessions.remove(t) {
+            s.close();
+        }
         self.close_when_done.remove(t);
         let sid = t.split('/').next().unwrap_or_default().to_string();
         if self.tabs.get(&sid).cloned().flatten().as_deref() == Some(t) {
@@ -2307,7 +2418,9 @@ impl App {
                     if act == Some("pane-stop") {
                         self.stop(&t);
                     } else {
-                        self.sessions.remove(&t);
+                        if let Some(s) = self.sessions.remove(&t) {
+                            s.close();
+                        }
                         self.start(&t, false);
                     }
                 }
@@ -2970,8 +3083,12 @@ impl App {
         match action {
             Some("install") => self.updater.install(ctx),
             Some("restart") => {
-                self.allow_close = true;
-                updater::restart(ctx);
+                if self.sessions.values().any(|s| s.is_hosted() && !s.exited()) {
+                    self.restart_dialog = true;
+                } else {
+                    self.allow_close = true;
+                    updater::restart(ctx);
+                }
             }
             Some("retry") => self.updater.check(ctx, false),
             _ => {
@@ -2992,6 +3109,18 @@ fn short(s: &str) -> String {
 }
 
 impl eframe::App for App {
+    /// The window is going away: end the background consoles too, unless restarting for an
+    /// update with "keep them running".
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if !self.keep_consoles {
+            if let Some(h) = &self.home {
+                if self.sessions.values().any(|s| s.is_hosted()) {
+                    host::shutdown(&h.dir);
+                }
+            }
+        }
+    }
+
     /// Runs before every frame, and also while the window is minimized or hidden (when
     /// `ui` doesn't), so finished agents and crashes are noticed in the background too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -3307,6 +3436,9 @@ impl eframe::App for App {
             self.doctor_ui(ui.ctx());
         }
         self.drop_ui(ui.ctx(), hovering, drop_pos);
+        if self.restart_dialog {
+            self.restart_dialog_ui(ui.ctx());
+        }
     }
 }
 

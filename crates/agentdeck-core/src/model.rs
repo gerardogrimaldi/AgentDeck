@@ -59,6 +59,14 @@ pub struct Settings {
     pub startup: AppStartup,
     #[serde(skip_serializing_if = "is_default")]
     pub updates: Updates,
+    /// Run the window's consoles in a small background process, so they can keep running
+    /// while AgentDeck restarts for an update (it asks first).
+    #[serde(skip_serializing_if = "is_true")]
+    pub background_consoles: bool,
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
 }
 
 /// Updates from GitHub Releases.
@@ -88,6 +96,7 @@ impl Default for Settings {
             open_in: OpenIn::Embedded,
             startup: AppStartup::default(),
             updates: Updates::default(),
+            background_consoles: true,
         }
     }
 }

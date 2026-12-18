@@ -123,6 +123,19 @@ impl SettingsWindow {
                 });
 
             ui.add_space(20.0);
+            ui.label(RichText::new("CONSOLES").small().color(theme::muted()));
+            ui.add_space(4.0);
+            ui.checkbox(
+                &mut d.background_consoles,
+                "Keep consoles in a background process (they can survive an update; asks first)",
+            );
+            ui.label(
+                RichText::new("Closing AgentDeck still ends them. Applies to consoles started after the change.")
+                    .small()
+                    .color(theme::muted()),
+            );
+
+            ui.add_space(20.0);
             ui.label(RichText::new("UPDATES").small().color(theme::muted()));
             ui.add_space(4.0);
             if agentdeck_core::packaged::is_packaged() {

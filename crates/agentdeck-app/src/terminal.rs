@@ -4,8 +4,8 @@
 //! Windows Terminal tabs, so env, dependencies, pre-start and restart work the same.
 
 use agentdeck_core::theme::TerminalColors;
-use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
-use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, Notifier};
+use alacritty_terminal::event::{Event, EventListener, WindowSize};
+use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
@@ -26,9 +26,30 @@ struct Listener {
     ctx: egui::Context,
     exited: Arc<AtomicBool>,
     title: Arc<Mutex<Option<String>>>,
-    writer: Arc<Mutex<Option<EventLoopSender>>>,
+    writer: Arc<Mutex<Option<Out>>>,
     clipboard: Arc<Mutex<Option<String>>>,
     activity: Arc<Activity>,
+    /// Replaying what a hosted console printed before: answers to the terminal queries in
+    /// there are stale and must not reach the program.
+    replaying: Arc<AtomicBool>,
+}
+
+/// Where keys and terminal answers go: the in-window ConPTY, or a console in the host.
+#[derive(Clone)]
+enum Out {
+    Local(EventLoopSender),
+    Hosted(Arc<crate::host::Conn>),
+}
+
+impl Out {
+    fn input(&self, b: Vec<u8>) {
+        match self {
+            Out::Local(w) => {
+                let _ = w.send(Msg::Input(b.into()));
+            }
+            Out::Hosted(c) => c.input(&b),
+        }
+    }
 }
 
 /// What a console has been up to, for attention badges and notifications.
@@ -86,8 +107,10 @@ impl EventListener for Listener {
                 }
             }
             Event::PtyWrite(s) => {
-                if let Some(w) = self.writer.lock().ok().and_then(|w| w.clone()) {
-                    let _ = w.send(Msg::Input(s.into_bytes().into()));
+                if !self.replaying.load(Ordering::Relaxed) {
+                    if let Some(w) = self.writer.lock().ok().and_then(|w| w.clone()) {
+                        w.input(s.into_bytes());
+                    }
                 }
             }
             Event::ClipboardStore(_, s) => {
@@ -114,7 +137,7 @@ pub struct Session {
     /// Take keyboard focus on the next frame (new tab, tab switch).
     pub want_focus: bool,
     term: Arc<FairMutex<Term<Listener>>>,
-    notifier: Notifier,
+    out: Out,
     exited: Arc<AtomicBool>,
     title: Arc<Mutex<Option<String>>>,
     clipboard: Arc<Mutex<Option<String>>>,
@@ -152,6 +175,7 @@ impl Session {
         activity.exit_code.store(i64::MIN, Ordering::Relaxed);
         activity.touch();
         let listener = Listener {
+            replaying: Arc::new(AtomicBool::new(false)),
             activity: activity.clone(),
             ctx: ctx.clone(),
             exited: exited.clone(),
@@ -192,13 +216,13 @@ impl Session {
         let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
         let sender = event_loop.channel();
         if let Ok(mut w) = writer.lock() {
-            *w = Some(sender.clone());
+            *w = Some(Out::Local(sender.clone()));
         }
         let _ = event_loop.spawn();
         Ok(Session {
             want_focus: true,
             term,
-            notifier: Notifier(sender),
+            out: Out::Local(sender),
             exited,
             title,
             clipboard,
@@ -214,6 +238,118 @@ impl Session {
         })
     }
 
+    /// Start `program args…` in the console host (it outlives this window), or with
+    /// `program` None connect to the console the host already has for `target`.
+    pub fn hosted(
+        ctx: &egui::Context,
+        home: &Path,
+        target: &str,
+        program: Option<(&Path, &[String], &Path)>,
+    ) -> anyhow::Result<Session> {
+        let (cols, lines) = (100usize, 30usize);
+        let (conn, mut reader) =
+            crate::host::Conn::open(home, target, program, cols as u16, lines as u16)?;
+        let conn = Arc::new(conn);
+        let exited = Arc::new(AtomicBool::new(false));
+        let title = Arc::new(Mutex::new(None));
+        let clipboard = Arc::new(Mutex::new(None));
+        let activity = Arc::new(Activity::default());
+        activity.exit_code.store(i64::MIN, Ordering::Relaxed);
+        activity.touch();
+        let replaying = Arc::new(AtomicBool::new(true));
+        let listener = Listener {
+            ctx: ctx.clone(),
+            exited: exited.clone(),
+            title: title.clone(),
+            writer: Arc::new(Mutex::new(Some(Out::Hosted(conn.clone())))),
+            clipboard: clipboard.clone(),
+            activity: activity.clone(),
+            replaying: replaying.clone(),
+        };
+        let config = Config {
+            scrolling_history: 10_000,
+            ..Config::default()
+        };
+        let term = Arc::new(FairMutex::new(Term::new(
+            config,
+            &TermSize::new(cols, lines),
+            listener,
+        )));
+        // the first frame says whether it worked
+        reader
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .ok();
+        let first = crate::host::read_frame(&mut reader)?;
+        if first.0 == crate::host::REPLY {
+            let msg: String = serde_json::from_slice(&first.1).unwrap_or_default();
+            anyhow::bail!("console host: {msg}");
+        }
+        reader.set_read_timeout(None).ok();
+        let (t2, ctx2, ex2, act2) = (term.clone(), ctx.clone(), exited.clone(), activity.clone());
+        std::thread::spawn(move || {
+            let mut parser: alacritty_terminal::vte::ansi::Processor =
+                alacritty_terminal::vte::ansi::Processor::new();
+            let mut frame = Ok(first);
+            loop {
+                let (kind, data) = match frame {
+                    Ok(f) => f,
+                    Err(_) => {
+                        // the host went away
+                        ex2.store(true, Ordering::SeqCst);
+                        ctx2.request_repaint();
+                        break;
+                    }
+                };
+                match kind {
+                    crate::host::OUTPUT => {
+                        parser.advance(&mut *t2.lock(), &data);
+                        if !replaying.load(Ordering::Relaxed) {
+                            act2.touch();
+                        }
+                    }
+                    crate::host::REPLAYED => replaying.store(false, Ordering::Relaxed),
+                    crate::host::EXIT if data.len() == 4 => {
+                        let code = i32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+                        act2.exit_code.store(code as i64, Ordering::Relaxed);
+                        ex2.store(true, Ordering::SeqCst);
+                    }
+                    _ => {}
+                }
+                ctx2.request_repaint();
+                frame = crate::host::read_frame(&mut reader);
+            }
+        });
+        Ok(Session {
+            want_focus: true,
+            term,
+            out: Out::Hosted(conn),
+            exited,
+            title,
+            clipboard,
+            activity,
+            cols,
+            lines,
+            scroll_acc: 0.0,
+            selecting: false,
+            mouse_down: None,
+            copied_at: None,
+            input_frame: None,
+            last_cell: None,
+        })
+    }
+
+    /// The tab is being closed: end its program (a hosted console would otherwise live on).
+    pub fn close(&self) {
+        if let Out::Hosted(c) = &self.out {
+            c.close();
+        }
+    }
+
+    /// Runs in the console host (survives a restart of the window).
+    pub fn is_hosted(&self) -> bool {
+        matches!(self.out, Out::Hosted(_))
+    }
+
     pub fn exited(&self) -> bool {
         self.exited.load(Ordering::SeqCst)
     }
@@ -225,7 +361,7 @@ impl Session {
     pub fn write(&self, bytes: impl Into<Vec<u8>>) {
         let b: Vec<u8> = bytes.into();
         if !b.is_empty() && !self.exited() {
-            self.notifier.notify(b);
+            self.out.input(b);
         }
     }
 
@@ -253,12 +389,17 @@ impl Session {
         self.cols = cols;
         self.lines = lines;
         self.term.lock().resize(TermSize::new(cols, lines));
-        self.notifier.on_resize(WindowSize {
-            num_lines: lines as u16,
-            num_cols: cols as u16,
-            cell_width: cell.x.round().max(1.0) as u16,
-            cell_height: cell.y.round().max(1.0) as u16,
-        });
+        match &self.out {
+            Out::Local(w) => {
+                let _ = w.send(Msg::Resize(WindowSize {
+                    num_lines: lines as u16,
+                    num_cols: cols as u16,
+                    cell_width: cell.x.round().max(1.0) as u16,
+                    cell_height: cell.y.round().max(1.0) as u16,
+                }));
+            }
+            Out::Hosted(c) => c.resize(cols as u16, lines as u16),
+        }
     }
 
     /// Draw the terminal filling the available space and handle its input.
@@ -360,13 +501,7 @@ impl Session {
                             let (c, r) = (pt.column.0 + 1, (pt.line.0 + 1).max(1) as usize);
                             self.mouse_down = if pressed { Some(b) } else { None };
                             self.last_cell = Some((c, r));
-                            self.notifier.notify(mouse_seq(
-                                mode_now,
-                                b + mods(modifiers),
-                                c,
-                                r,
-                                !pressed,
-                            ));
+                            self.write(mouse_seq(mode_now, b + mods(modifiers), c, r, !pressed));
                         }
                         egui::Event::PointerMoved(pos) if inner.contains(pos) => {
                             let (pt, _) = point_at(pos, 0);
@@ -383,7 +518,7 @@ impl Session {
                                         TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION,
                                     ) =>
                                 {
-                                    self.notifier.notify(mouse_seq(
+                                    self.write(mouse_seq(
                                         mode_now,
                                         32 + b + mods(m),
                                         cell_now.0,
@@ -393,7 +528,7 @@ impl Session {
                                 }
                                 // plain movement (any-event tracking only)
                                 None if mode_now.contains(TermMode::MOUSE_MOTION) => {
-                                    self.notifier.notify(mouse_seq(
+                                    self.write(mouse_seq(
                                         mode_now,
                                         35 + mods(m),
                                         cell_now.0,
@@ -508,7 +643,7 @@ impl Session {
                                         (32 + row.min(223)) as u8,
                                     ]
                                 };
-                                self.notifier.notify(seq);
+                                self.write(seq);
                             }
                         } else if mode.contains(TermMode::ALT_SCREEN)
                             && mode.contains(TermMode::ALTERNATE_SCROLL)
@@ -520,7 +655,7 @@ impl Session {
                                 (false, false) => b"\x1b[B",
                             };
                             for _ in 0..n.unsigned_abs() {
-                                self.notifier.notify(seq.to_vec());
+                                self.write(seq.to_vec());
                             }
                         } else {
                             term.scroll_display(Scroll::Delta(n));
@@ -856,7 +991,13 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.notifier.0.send(Msg::Shutdown);
+        match &self.out {
+            Out::Local(w) => {
+                let _ = w.send(Msg::Shutdown);
+            }
+            // the console keeps running in the host; only this window stops listening
+            Out::Hosted(c) => c.detach(),
+        }
     }
 }
 
