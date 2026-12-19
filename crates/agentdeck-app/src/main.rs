@@ -3691,7 +3691,7 @@ impl App {
                 _ => self.theme.font.mono.size,
             });
         // Ctrl+wheel over the console sizes its font (egui reports it as a zoom)
-        if ui.rect_contains_pointer(ui.max_rect()) {
+        if self.cfg.settings.ctrl_wheel_zoom && ui.rect_contains_pointer(ui.max_rect()) {
             let z = ui.input(|i| i.zoom_delta());
             if z != 1.0 {
                 self.zoom_console(t, z);

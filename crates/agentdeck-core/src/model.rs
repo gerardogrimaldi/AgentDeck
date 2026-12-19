@@ -67,6 +67,9 @@ pub struct Settings {
     /// while AgentDeck restarts for an update (it asks first).
     #[serde(skip_serializing_if = "is_true")]
     pub background_consoles: bool,
+    /// Ctrl + mouse wheel over a console makes its text bigger or smaller.
+    #[serde(skip_serializing_if = "is_true")]
+    pub ctrl_wheel_zoom: bool,
 }
 
 pub const DEFAULT_HOTKEY: &str = "ctrl+alt+space";
@@ -107,6 +110,7 @@ impl Default for Settings {
             startup: AppStartup::default(),
             updates: Updates::default(),
             background_consoles: true,
+            ctrl_wheel_zoom: true,
             hotkey: DEFAULT_HOTKEY.into(),
         }
     }

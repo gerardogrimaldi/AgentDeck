@@ -862,7 +862,8 @@ pub fn tab(
     );
     if active {
         // it flows into the panel below: small inward curves at its bottom corners
-        let f = (r as f32).clamp(4.0, 10.0);
+        // no wider than the gap between tabs, so they never cut into the next tab
+        let f = (r as f32).clamp(3.0, 6.0);
         for (corner, sign) in [(rect.left_bottom(), -1.0), (rect.right_bottom(), 1.0)] {
             let sq = Rect::from_two_pos(corner, corner + Vec2::new(sign * f, -f));
             let fp = p.with_clip_rect(sq.intersect(p.clip_rect()));

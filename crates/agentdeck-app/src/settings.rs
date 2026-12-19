@@ -138,6 +138,10 @@ impl SettingsWindow {
                     .small()
                     .color(theme::muted()),
             );
+            ui.checkbox(
+                &mut d.ctrl_wheel_zoom,
+                "Ctrl + mouse wheel makes a console's text bigger or smaller",
+            );
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {

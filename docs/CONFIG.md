@@ -37,8 +37,9 @@ version = 1
 theme = "midnight"
 default_shell = "pwsh"            # pwsh | powershell | cmd | bash | <path>
 open_in = "embedded"              # embedded (tab in the window, default) | windows-terminal
-background_consoles = true        # consoles live in a background process and can survive an
-                                  # update restart (AgentDeck asks); closing still ends them
+background_consoles = true        # consoles live in a background process: they survive an
+                                  # update, a close that keeps them, and reopen after a reboot
+ctrl_wheel_zoom = true            # Ctrl + mouse wheel sizes a console's text (Ctrl+= / - / 0 too)
 
 [settings.startup]                # full reference: STARTUP.md
 launch_with_windows = false
