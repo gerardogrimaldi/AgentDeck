@@ -200,6 +200,10 @@ pub struct App {
     adopt_at: Instant,
     /// Tasks (git worktrees): the New task dialog, confirmations, changed lines.
     tasks: tasks_ui::TaskUi,
+    /// Agents at work (a spinner on their tab) or done with what they were asked (a check),
+    /// and since when each one has been printing.
+    work: std::collections::HashMap<String, Work>,
+    work_since: std::collections::HashMap<String, Instant>,
     /// Spaces whose tasks are folded away in the sidebar (state/ui.json).
     tasks_hidden: HashSet<String>,
     /// Consoles open last time that died with the PC (a reboot): opened again on start.
@@ -308,6 +312,8 @@ impl App {
             adopt_at: Instant::now(),
             tasks: Default::default(),
             tasks_hidden: HashSet::new(),
+            work: Default::default(),
+            work_since: Default::default(),
             reopen: Vec::new(),
             open_saved: Vec::new(),
             claude_ids: Default::default(),
@@ -2622,10 +2628,15 @@ impl App {
                                 current.as_deref() == Some(t.as_str()),
                             ));
                             let attention = self.attention.get(t.as_str());
-                            let dot = if attention.is_some() {
-                                theme::attention()
-                            } else {
-                                dot
+                            // an agent at work spins, one that finished shows a check
+                            let dot = match (self.work.get(t.as_str()), attention.is_some()) {
+                                (Some(Work::Done(_)), true) => {
+                                    chrome::Mark::Done(theme::attention())
+                                }
+                                (_, true) => chrome::Mark::Dot(theme::attention()),
+                                (Some(Work::Busy), _) => chrome::Mark::Spin(theme::waiting()),
+                                (Some(Work::Done(_)), _) => chrome::Mark::Done(theme::running()),
+                                (None, _) => chrome::Mark::Dot(dot),
                             };
                             let (clicked, close, resp) = chrome::tab(
                                 ui,
@@ -2757,7 +2768,7 @@ impl App {
                         egui::pos2(p.x - self.drag_off, top),
                         Vec2::new(w, chrome::TAB_H),
                     );
-                    chrome::tab_float(ui.ctx(), r, &name, dot, Some(pipe));
+                    chrome::tab_float(ui.ctx(), r, &name, dot.map(chrome::Mark::Dot), Some(pipe));
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 }
                 if tab_drop || (self.drag_tab.is_some() && !ui.input(|i| i.pointer.any_down())) {
@@ -2915,6 +2926,48 @@ impl App {
     /// Claude Code panes: the pane's color and the session's `/color` follow each other.
     /// Claude → pane: the session file says so, the pane's color is saved. Pane → Claude:
     /// `/color <nearest>` is typed in once Claude is idle and nothing is typed on its line.
+    /// Which agents are at work and which finished, for their tabs: printing for a second
+    /// or more = at work; quiet again after 3+ seconds of work = done, until you type into it.
+    fn track_work(&mut self) {
+        let now = Instant::now();
+        let mut seen = HashSet::new();
+        for (t, sess) in &self.sessions {
+            let agent = t
+                .split_once('/')
+                .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
+                .is_some_and(|p| p.agent.is_some() || p.kind == PaneKind::Agent);
+            if !agent || sess.exited() {
+                continue;
+            }
+            seen.insert(t.clone());
+            let act = &sess.activity;
+            let idle = act.idle_for();
+            if idle < Duration::from_millis(1500) && act.age() > Duration::from_secs(2) {
+                let since = *self.work_since.entry(t.clone()).or_insert(now);
+                if now.duration_since(since) >= Duration::from_secs(1) {
+                    self.work.insert(t.clone(), Work::Busy);
+                }
+            } else if idle >= Duration::from_secs(3) {
+                if let Some(since) = self.work_since.remove(t) {
+                    let worked = now.duration_since(since).saturating_sub(idle);
+                    if worked >= Duration::from_secs(3) {
+                        self.work.insert(t.clone(), Work::Done(act.now()));
+                    } else if self.work.get(t) == Some(&Work::Busy) {
+                        self.work.remove(t);
+                    }
+                }
+            }
+            // you typed into it after it finished: no more check
+            if let Some(Work::Done(at)) = self.work.get(t) {
+                if act.input_after(*at) {
+                    self.work.remove(t);
+                }
+            }
+        }
+        self.work.retain(|t, _| seen.contains(t));
+        self.work_since.retain(|t, _| seen.contains(t));
+    }
+
     /// What a task's consoles are doing, for its row.
     fn task_state(&self, s: &Space) -> tasks_ui::TaskState {
         use tasks_ui::TaskState;
@@ -4539,6 +4592,13 @@ impl App {
     }
 }
 
+/// An agent's tab: at work, or done (since this moment on its console's clock).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Work {
+    Busy,
+    Done(u64),
+}
+
 /// What a task's right-click menu asks for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum TaskAct {
@@ -4916,6 +4976,7 @@ impl eframe::App for App {
             self.show_console(&t);
         }
         self.watch_attention(ctx);
+        self.track_work();
         self.sync_claude_colors();
         self.adopt_consoles();
         let done: Vec<(String, bool)> = self

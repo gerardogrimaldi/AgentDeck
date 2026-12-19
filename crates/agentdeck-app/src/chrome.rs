@@ -609,12 +609,49 @@ pub fn tab_width(ui: &egui::Ui, label: &str, dot: bool, stripe: bool, closable: 
     w.max(if closable { TAB_MIN_W } else { 0.0 })
 }
 
+/// What a tab shows before its name.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mark {
+    /// Its state as a colored dot (running, waiting, stopped, needs you).
+    Dot(Color32),
+    /// An agent at work: a small spinning arc.
+    Spin(Color32),
+    /// An agent that finished what it was asked: a check (orange until you've seen it).
+    Done(Color32),
+}
+
+fn paint_mark(p: &egui::Painter, c: Pos2, m: Mark) {
+    match m {
+        Mark::Dot(d) => {
+            p.circle_filled(c, 3.5, d);
+        }
+        Mark::Spin(col) => {
+            let t = p.ctx().input(|i| i.time) as f32;
+            let start = t * 5.0;
+            let pts: Vec<Pos2> = (0..=16)
+                .map(|i| {
+                    let a = start + i as f32 / 16.0 * std::f32::consts::PI * 1.4;
+                    c + Vec2::new(a.cos(), a.sin()) * 4.5
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, Stroke::new(1.8, col)));
+            p.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(33));
+        }
+        Mark::Done(col) => {
+            let s = Stroke::new(2.0, col);
+            p.line_segment([c + Vec2::new(-4.5, 0.0), c + Vec2::new(-1.5, 3.0)], s);
+            p.line_segment([c + Vec2::new(-1.5, 3.0), c + Vec2::new(4.5, -3.5)], s);
+        }
+    }
+}
+
 /// Dot, color stripe and name of a tab, inside `rect`.
 fn paint_tab_face(
     p: &egui::Painter,
     rect: Rect,
     label: &str,
-    dot: Option<Color32>,
+    dot: Option<Mark>,
     stripe: Option<Color32>,
     text: Color32,
 ) {
@@ -628,7 +665,7 @@ fn paint_tab_face(
     );
     let mut x = rect.left() + TAB_PAD;
     if let Some(d) = dot {
-        p.circle_filled(Pos2::new(x + 3.5, mid), 3.5, d);
+        paint_mark(p, Pos2::new(x + 3.5, mid), d);
         x += 15.0;
     }
     // the pane's color, like the stripe on its card
@@ -651,7 +688,7 @@ pub fn tab_float(
     ctx: &egui::Context,
     rect: Rect,
     label: &str,
-    dot: Option<Color32>,
+    dot: Option<Mark>,
     stripe: Option<Color32>,
 ) {
     let p = ctx.layer_painter(egui::LayerId::new(
@@ -779,7 +816,7 @@ pub fn tab(
     ui: &mut egui::Ui,
     id: egui::Id,
     label: &str,
-    dot: Option<Color32>,
+    dot: Option<Mark>,
     stripe: Option<Color32>,
     active: bool,
     closable: bool,
