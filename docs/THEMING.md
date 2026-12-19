@@ -1,7 +1,6 @@
 # Theming
 
-> Status: **implemented** (milestone 4). Terminal colors and `tab_style` are stored now and used
-> by the terminals inside the window (milestone 5).
+> Status: **implemented**. Terminal colors are used by the consoles inside the window.
 
 Every visual of the window is a **token** in a theme file. Themes live in
 `Documents\AgentDeck\themes\<name>.toml` and reload live when saved. Built-in themes:
@@ -52,9 +51,9 @@ opacity = 0.92               # see-through; applies after restarting the app
 | `colors.terminal` | `foreground`, `background`, `cursor`, the 8 ANSI colors and their `bright_*` versions |
 | `font` | `ui` and `mono` (`family`, `size`, optional `file`), `heading_scale`, `ligatures` |
 | `shape` | `radius_window`, `radius_panel`, `radius_button`, `border_width`, `shadow` (`blur`, `offset`, `color`) |
-| `layout` | `sidebar_width`, `editor_width`, `sidebar_row`, `density`, `spacing`, `tab_style` |
+| `layout` | `sidebar_width`, `editor_width`, `sidebar_row`, `density` (`compact` = smaller text and tighter frame, `comfortable` = default, `spacious` = bigger and roomier), `spacing` (`tab_style` is ignored) |
 | `window` | `opacity` |
-| top level | `name`, `extends`, `dark` (base for widgets egui draws itself) |
+| top level | `name`, `extends` (`dark` is ignored: dark or light comes from `colors.bg`) |
 
 Colors are `#RRGGBB` or `#RRGGBBAA`. Sizes are checked against sensible ranges; an invalid theme
 is not applied and the window says why.

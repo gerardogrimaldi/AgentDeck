@@ -2,7 +2,7 @@
 
 use crate::editor::Outcome;
 use crate::theme;
-use agentdeck_core::theme::{self as th, Density, TabStyle, Theme};
+use agentdeck_core::theme::{self as th, Density, Theme};
 use eframe::egui::{self, RichText};
 use std::path::PathBuf;
 
@@ -100,7 +100,6 @@ impl ThemeDraft {
             ui.label("Save as");
             ui.add(egui::TextEdit::singleline(&mut self.save_name).desired_width(200.0));
         });
-        ui.checkbox(&mut self.draft.dark, "Dark theme");
 
         let d = &mut self.draft;
         section(ui, "Colors", true, |ui| {
@@ -264,17 +263,6 @@ impl ThemeDraft {
                         &mut d.layout.editor_width,
                         320.0..=900.0,
                     );
-                    ui.label("Terminal tabs");
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut d.layout.tab_style, TabStyle::Pill, "pill");
-                        ui.selectable_value(
-                            &mut d.layout.tab_style,
-                            TabStyle::Underline,
-                            "underline",
-                        );
-                        ui.selectable_value(&mut d.layout.tab_style, TabStyle::Block, "block");
-                    });
-                    ui.end_row();
                 });
         });
         section(ui, "Window", false, |ui| {

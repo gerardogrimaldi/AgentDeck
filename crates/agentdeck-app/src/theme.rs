@@ -233,8 +233,16 @@ fn palette_of(t: &Theme) -> Pal {
         sidebar_width: t.layout.sidebar_width,
         editor_width: t.layout.editor_width,
         sidebar_row: t.layout.sidebar_row * t.layout.density.factor().max(0.85),
-        dark: t.dark,
+        dark: is_dark(t),
     }
+}
+
+/// A dark theme or a light one, from its background (not a setting: it can't disagree with
+/// the colors).
+pub fn is_dark(t: &Theme) -> bool {
+    let b = c(&t.colors.bg);
+    let l = 0.2126 * b.r() as f32 + 0.7152 * b.g() as f32 + 0.0722 * b.b() as f32;
+    l < 128.0
 }
 
 fn cr(r: f32) -> CornerRadius {
@@ -249,7 +257,8 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
         *w = Some(p);
     }
     let k = &t.colors;
-    ctx.set_visuals(if t.dark {
+    let dark = is_dark(t);
+    ctx.set_visuals(if dark {
         egui::Visuals::dark()
     } else {
         egui::Visuals::light()
@@ -258,7 +267,7 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
     let sp = t.layout.spacing * d;
     ctx.all_styles_mut(|s| {
         let v = &mut s.visuals;
-        v.dark_mode = t.dark;
+        v.dark_mode = dark;
         v.panel_fill = p.bg;
         v.window_fill = p.bg_alt;
         v.faint_bg_color = p.card;

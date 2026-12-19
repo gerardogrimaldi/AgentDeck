@@ -17,6 +17,7 @@ pub struct Theme {
     /// Inherit every token not set here from this theme (built-in or file).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extends: Option<String>,
+    /// Not used any more: dark or light comes from `colors.bg`. Kept so theme files load.
     pub dark: bool,
     pub colors: Colors,
     pub font: Fonts,
@@ -127,7 +128,7 @@ pub struct Layout {
     pub density: Density,
     /// Base gap between items (multiplied by density).
     pub spacing: f32,
-    /// Style of terminal tabs (milestone 5).
+    /// Not used (tabs have one style). Kept so theme files load.
     pub tab_style: TabStyle,
     /// Height of a space row in the sidebar.
     pub sidebar_row: f32,
