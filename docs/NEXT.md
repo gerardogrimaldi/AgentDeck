@@ -31,6 +31,8 @@ Short handover for continuing work.
 | 15 | Drag a tab out; several windows | L |
 | 16 | Images in the console (Sixel/Kitty) | L |
 | 17 | Linux/macOS builds | L |
+| 18 | Git identity per space (name, email, SSH key, gh account) | M |
+| 19 | Agent account per space (Claude / Codex login) | M |
 | — | Code signing: skip (paid) | — |
 
 ## Plan
@@ -68,12 +70,20 @@ Short handover for continuing work.
 16. **Images**: depends on alacritty_terminal support; research first, likely Kitty graphics only.
 17. **Linux/macOS**: replace ConPTY-specific bits, tray, and the named pipe with a Unix socket;
     CI matrix. Last.
+18. **Git identity per space**: `[spaces.git]` with `name`, `email`, `ssh_key`, `gh_config`;
+    every pane of the space gets `GIT_AUTHOR_*`/`GIT_COMMITTER_*`, `GIT_SSH_COMMAND="ssh -i <key>
+    -o IdentitiesOnly=yes"` and `GH_CONFIG_DIR`. Shown on the space header ("as work@…");
+    a check that the space's repo remote matches the account. Pane values still win.
+19. **Agent account per space**: `space.profile` as the default for its panes (pane's own wins);
+    a profile can set `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. "Add account…" in the profile
+    editor makes the folder and opens a console to log in there (the user logs in, never us).
+    The bottom bar and Spending show which account a session uses.
 
 ## Working in parallel
 
 - One agent per group; items in a group touch the same code, so don't split them:
   A = 1–5 (done), B = 6–7 (Overview/inbox),
-  C = 8–9 (host and CLI), D = 10–12 (`runs_on`, SSH), E = 13–14 (config), F = 15–17.
+  C = 8–9 (host and CLI), D = 10–12 (`runs_on`, SSH), E = 13–14 (config), F = 15–17, G = 18–19 (accounts).
 - Claim a group: write `(taken: <branch>)` after its items in the table, in your branch.
 - Own branch per agent, ideally its own worktree: `git worktree add ../agentdeck-<group> -b <branch>`.
   Each worktree has its own `target\`, so builds and `stop-test.ps1` don't clash; give each a
