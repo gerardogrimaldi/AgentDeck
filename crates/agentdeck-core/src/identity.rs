@@ -36,6 +36,15 @@ public static class AdAumid {
   static extern int SHGetPropertyStoreFromParsingName(string path, IntPtr bc, int flags, ref Guid iid, out IPS store);
   [DllImport("ole32.dll")]
   static extern int PropVariantClear(IntPtr pv);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+  static extern uint GetLongPathNameW(string shortPath, System.Text.StringBuilder longPath, uint size);
+  // the same file can be written as a short (8.3) or a long path: compare the long form
+  public static string Long(string p) {
+    if (String.IsNullOrEmpty(p)) return "";
+    var sb = new System.Text.StringBuilder(1024);
+    uint n = GetLongPathNameW(p, sb, 1024);
+    return (n > 0 && n < 1024) ? sb.ToString() : p;
+  }
   static PK Key() { return new PK { f = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), p = 5 }; }
   static IntPtr Blank() {
     IntPtr pv = Marshal.AllocCoTaskMem(32);

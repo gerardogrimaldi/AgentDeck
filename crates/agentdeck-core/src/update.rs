@@ -370,7 +370,7 @@ foreach ($d in ($env:AD_DIRS -split '\|')) {
   Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
     try {
       $s = $sh.CreateShortcut($_.FullName)
-      if ($s.TargetPath -ine $app) { return }
+      if ([AdAumid]::Long($s.TargetPath) -ine [AdAumid]::Long($app)) { return }
       $changed = $false
       if ($s.IconLocation -ne "$ico,0") { $s.IconLocation = "$ico,0"; $s.Save(); $changed = $true }
       if ([AdAumid]::Get($_.FullName) -ne $aumid) {
@@ -647,13 +647,11 @@ mod tests {
             ))
         };
         let ico = inst.join(format!("agentdeck-{CURRENT}.ico"));
-        assert_eq!(
-            icon_of("ours.lnk").to_lowercase(),
-            format!("{},0", ico.display()).to_lowercase()
-        );
-        assert_eq!(
-            icon_of("custom.lnk").to_lowercase(),
-            format!("{},0", ico.display()).to_lowercase(),
+        // (the temp folder can be written with short names, so compare only the end)
+        let want = format!("agentdeck-{CURRENT}.ico,0").to_lowercase();
+        assert!(icon_of("ours.lnk").to_lowercase().ends_with(&want));
+        assert!(
+            icon_of("custom.lnk").to_lowercase().ends_with(&want),
             "another icon is replaced too"
         );
         assert!(icon_of("other.lnk").contains("other.exe"));
