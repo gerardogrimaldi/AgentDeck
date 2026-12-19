@@ -200,6 +200,8 @@ pub struct App {
     adopt_at: Instant,
     /// Tasks (git worktrees): the New task dialog, confirmations, changed lines.
     tasks: tasks_ui::TaskUi,
+    /// Spaces whose tasks are folded away in the sidebar (state/ui.json).
+    tasks_hidden: HashSet<String>,
     /// Consoles open last time that died with the PC (a reboot): opened again on start.
     reopen: Vec<String>,
     /// The open consoles last written to state/last_run.json.
@@ -305,6 +307,7 @@ impl App {
             keep_consoles: false,
             adopt_at: Instant::now(),
             tasks: Default::default(),
+            tasks_hidden: HashSet::new(),
             reopen: Vec::new(),
             open_saved: Vec::new(),
             claude_ids: Default::default(),
@@ -389,6 +392,13 @@ impl App {
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .and_then(|v| v["sidebar_slim"].as_bool())
             .unwrap_or(false);
+        app.tasks_hidden = app
+            .home
+            .as_ref()
+            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| serde_json::from_value(v["tasks_hidden"].clone()).ok())
+            .unwrap_or_default();
         if let Some(h) = &app.home {
             app.restore_targets = h.load_running();
         }
@@ -1384,6 +1394,7 @@ impl App {
                     "sidebar_slim": self.sidebar_slim,
                     "seen_version": agentdeck_core::update::CURRENT,
                     "notifications_paused": notify::paused(),
+                    "tasks_hidden": self.tasks_hidden,
                 })
                 .to_string(),
             );
@@ -1529,6 +1540,7 @@ impl App {
         let mut drop_before: Option<String> = None;
         let mut float: Option<(egui::Rect, String)> = None;
         let mut new_task_for: Option<String> = None;
+        let mut toggle_tasks: Option<String> = None;
         let mut task_act: Option<(String, TaskAct)> = None;
         self.tasks.refresh(&self.cfg);
         egui::ScrollArea::vertical()
@@ -1542,7 +1554,7 @@ impl App {
                     s.parent().is_none_or(|p| self.cfg.space(p).is_none())
                 }) {
                     ordered.push(s);
-                    if dragging.is_none() {
+                    if dragging.is_none() && !self.tasks_hidden.contains(&s.id) {
                         ordered.extend(
                             self.cfg
                                 .spaces
@@ -1609,13 +1621,32 @@ impl App {
                     );
                     // right-click: a space makes tasks, a task has its own menu
                     let sid_menu = s.id.clone();
+                    let n_tasks = self
+                        .cfg
+                        .spaces
+                        .iter()
+                        .filter(|t| t.parent() == Some(s.id.as_str()))
+                        .count();
+                    let hidden = self.tasks_hidden.contains(&s.id);
                     resp.context_menu(|ui| {
                         if is_task {
                             if let Some(a) = task_menu(ui) {
                                 task_act = Some((sid_menu.clone(), a));
                             }
-                        } else if ui.button("New task…").clicked() {
-                            new_task_for = Some(sid_menu.clone());
+                        } else {
+                            if ui.button("New task…").clicked() {
+                                new_task_for = Some(sid_menu.clone());
+                            }
+                            if n_tasks > 0 {
+                                let label = if hidden {
+                                    format!("Show its tasks ({n_tasks})")
+                                } else {
+                                    format!("Hide its tasks ({n_tasks})")
+                                };
+                                if ui.button(label).clicked() {
+                                    toggle_tasks = Some(sid_menu.clone());
+                                }
+                            }
                         }
                     });
                     // start only after a real move (a click must stay a click)
@@ -1668,7 +1699,9 @@ impl App {
                         }
                         continue;
                     }
-                    let gear = paint_space_row(ui, ui.painter(), draw, s, selected, hot, live);
+                    let folded = if self.tasks_hidden.contains(&s.id) { n_tasks } else { 0 };
+                    let gear =
+                        paint_space_row(ui, ui.painter(), draw, s, selected, hot, live, folded);
                     // a console in this space wants a look: a dot on the space's square
                     if self
                         .attention
@@ -1744,7 +1777,7 @@ impl App {
                     .iter()
                     .filter(|pn| self.running.contains_key(&format!("{}/{}", s.id, pn.id)))
                     .count();
-                paint_space_row(ui, &painter, r, &s, false, false, live);
+                paint_space_row(ui, &painter, r, &s, false, false, live, 0);
             }
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
@@ -1756,6 +1789,12 @@ impl App {
         }
         if let Some(id) = new_task_for {
             self.open_new_task(&id);
+        }
+        if let Some(id) = toggle_tasks {
+            if !self.tasks_hidden.remove(&id) {
+                self.tasks_hidden.insert(id);
+            }
+            self.save_ui_state();
         }
         if let Some((id, a)) = task_act {
             self.task_action(&id, a);
@@ -5478,6 +5517,7 @@ fn paint_space_row(
     selected: bool,
     hot: bool,
     live: usize,
+    folded: usize,
 ) -> egui::Rect {
     if selected || hot {
         p.rect_filled(
@@ -5507,8 +5547,17 @@ fn paint_space_row(
         theme::running(),
     );
     let badge_w = badge_g.size().x;
+    // its tasks are hidden: say how many
+    let fold_g = (folded > 0).then(|| {
+        p.layout_no_wrap(
+            format!("{folded} task{}", if folded == 1 { "" } else { "s" }),
+            egui::FontId::proportional(crate::theme::fs(11.5)),
+            theme::muted(),
+        )
+    });
+    let fold_w = fold_g.as_ref().map_or(0.0, |g| g.size().x + 10.0);
     let gear_w = if hot && selected { 28.0 } else { 0.0 };
-    let max_w = (r.width() - 32.0 - badge_w - gear_w - 20.0).max(20.0);
+    let max_w = (r.width() - 32.0 - badge_w - gear_w - fold_w - 20.0).max(20.0);
     let mut job = egui::text::LayoutJob::simple_singleline(
         s.display_name().to_string(),
         egui::FontId::proportional(crate::theme::fs(14.0)),
@@ -5535,6 +5584,15 @@ fn paint_space_row(
         badge_g,
         theme::running(),
     );
+    if let Some(g) = fold_g {
+        let gap = if badge_w > 0.0 { 10.0 } else { 0.0 };
+        let x = r.right() - 10.0 - badge_w - gap - gear_w - g.size().x;
+        p.galley(
+            egui::pos2(x, r.center().y - g.size().y / 2.0),
+            g,
+            theme::muted(),
+        );
+    }
     egui::Rect::from_center_size(
         r.right_center() - Vec2::new(14.0 + badge_w + if badge_w > 0.0 { 12.0 } else { 0.0 }, 0.0),
         Vec2::splat(24.0),
