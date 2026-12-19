@@ -70,14 +70,16 @@ come next and what is done). The user manual is `docs/MANUAL.md`; keep it true.
 
 ## Testing the window without touching the maintainer's app
 
+- Helper scripts are in `tools/dev/` (see its README): `start-test.ps1`, `stop-test.ps1`,
+  `shot.ps1`, `click.ps1`, `close.ps1`.
 - Run the debug build with its own config folder: set `AGENTDECK_HOME` to a scratch folder
-  and start `target\debug\agentdeck-app.exe`. Panes in that config can point at a scratch
+  and start `target\debug\agentdeck-app.exe` (`start-test.ps1` does this). Panes in that config can point at a scratch
   work folder.
 - Drive consoles from the CLI: `agentdeck console start | send | wait | read | list`.
 - Capture the window with `PrintWindow` (only that window, never the whole screen). Don't
   send synthetic clicks or keys to a window that isn't in front; ask the maintainer to click.
 - To rebuild you must stop the whole test copy: the console host runs from the same exe.
-  Stop by `target\…` path, then delete `<AGENTDECK_HOME>\state\host.json`.
+  Stop by `target\…` path, then delete `<AGENTDECK_HOME>\state\host.json` (`stop-test.ps1`).
 - Simulate a reboot by killing the test copy's processes (host and consoles too) and
   reopening: consoles that were open come back, Claude panes resume.
 

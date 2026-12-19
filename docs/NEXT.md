@@ -1,0 +1,90 @@
+# Next
+
+Short handover for continuing work.
+
+**Start here:** read `AGENTS.md` (rules, layout, release, testing), then this file, then
+`tools/dev/README.md` (test scripts). Build: `cargo build`; test: `tools/dev/start-test.ps1`.
+
+## Where things stand
+
+- Released: v0.1.32 (bottom bar, tab icons, VS Code at the line, Rename, Recent, git on spaces).
+- Branch: `main`, clean. New work goes on a branch; release only when the owner says so.
+- Known rough edge: restarting an open tab from the CLI leaves the window on the old console.
+
+## The list, in order
+
+| # | Item | Size |
+|---|------|------|
+| 1 | Codex tokens and cost in the bottom bar | S |
+| 2 | Each bottom-bar block on/off in Settings | S |
+| 3 | "Tokens and plan use" mode for subscriptions | S |
+| 4 | CPU/memory history on hover | S |
+| 5 | Fix: CLI restart of an open tab | S |
+| 6 | One prompt to several agents, compare answers | M |
+| 7 | Board view (needs you / working / done columns) | M |
+| 8 | `agentdeck console attach <pane>` | M |
+| 9 | Answer agents from the phone (web page on LAN/Tailscale) | L |
+| 10 | Auto-reconnect SSH; remote agents that outlive the connection | M |
+| 11 | Port forwarding per space | M |
+| 12 | Docker panes (`docker exec`) | S |
+| 13 | Space templates; share a space as a file (no secrets) | M |
+| 14 | Custom keyboard shortcuts | M |
+| 15 | Drag a tab out; several windows | L |
+| 16 | Images in the console (Sixel/Kitty) | L |
+| 17 | Linux/macOS builds | L |
+| — | Code signing: skip (paid) | — |
+
+## Plan
+
+1. **Codex tokens**: new reader next to `usage.rs` for Codex session jsonl `token_count` events
+   (`~/.codex/sessions/**`); match a pane to its newest file by cwd and start time; reuse `Summary`.
+   Add GPT prices to the table or show tokens only when the model is unknown.
+2. **Block toggles**: `Settings.bottom_bar` becomes a struct of bools (keep `true` → all on for old
+   configs via a serde untagged/default); checkboxes in Settings → Bottom bar; `bottom_bar()` skips blocks.
+3. **Plan mode**: setting `cost_display = dollars | tokens`; in tokens mode hide `$` and show
+   tokens today plus context %. No guessing of plan limits.
+4. **History**: `sysstats.rs` keeps a ring of the last 60 samples (2 min) per target and for the PC;
+   tooltip draws a small line with `egui::Painter`.
+5. **CLI restart**: when the host reports a new console id for a target that has an open tab,
+   `adopt_consoles` swaps the tab's session to the new id instead of keeping the dead one.
+6. **Multi-prompt**: Ctrl+K "Ask several…" → pick panes → `console::send` to each → a split view
+   of their `read` outputs side by side once each `wait` returns Quiet.
+7. **Board**: an Overview mode toggle; columns from the inbox classifier (`inbox_items`); cards
+   reuse pane cards; drag between columns is not needed (state comes from the agent).
+8. **Attach**: CLI connects to the host pipe, puts the terminal in raw mode, streams `read`
+   output and forwards keystrokes through `input`; Ctrl+\ detaches; window shows "attached elsewhere".
+9. **Phone**: optional tiny HTTP server in the host (off by default, bound to a chosen interface,
+   token in the URL shown as a QR in Settings); pages: inbox, console text, send box, Esc/Ctrl-C keys.
+   Security review before release.
+10. **SSH**: wrap the remote command in `tmux new -A -s agentdeck-<pane>` when tmux exists; reconnect
+    with backoff on drop; status from the reattached session.
+11. **Ports**: per-space `forwards = ["3000"]` adds `-L` to the SSH pane; show them on the space header.
+12. **Docker**: new `runs_on = docker` with `container`; command becomes `docker exec -it <c> <cmd>`;
+    Discover lists running containers.
+13. **Templates/share**: export a space to `.agentdeck-space.toml` without env/secrets and with paths
+    as variables; import maps variables; templates are the same files shipped in the repo.
+14. **Shortcuts**: one table of actions → default keys; `[keys]` in config overrides; Settings editor
+    with conflict warning.
+15. **Windows**: egui viewports; a tab moves by handing its console id to the new viewport.
+16. **Images**: depends on alacritty_terminal support; research first, likely Kitty graphics only.
+17. **Linux/macOS**: replace ConPTY-specific bits, tray, and the named pipe with a Unix socket;
+    CI matrix. Last.
+
+## Working in parallel
+
+- One agent per group; items in a group touch the same code, so don't split them:
+  A = 1–5 (bottom bar, `usage.rs`, `sysstats.rs`, `bottom_bar()`), B = 6–7 (Overview/inbox),
+  C = 8–9 (host and CLI), D = 10–12 (`runs_on`, SSH), E = 13–14 (config), F = 15–17.
+- Claim a group: write `(taken: <branch>)` after its items in the table, in your branch.
+- Own branch per agent, ideally its own worktree: `git worktree add ../agentdeck-<group> -b <branch>`.
+  Each worktree has its own `target\`, so builds and `stop-test.ps1` don't clash; give each a
+  different `-DevHome`.
+- Keep `main.rs` edits small and local; put new code in new modules.
+- Never release, push `main` or tag. When done: rebase on `main`, run the checks, and leave a
+  short summary (what changed, how to test it) for the maintainer.
+
+## Every change
+
+`cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`; test in the scratch home
+copy, never the installed app; update `docs/MANUAL.md` and `docs/IDEAS.md`; grep for personal
+data before committing (public repo).
