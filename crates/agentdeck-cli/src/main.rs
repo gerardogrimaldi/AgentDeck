@@ -1073,7 +1073,7 @@ fn exec_pane(home: &Home, target: &Target, resume: Option<String>) -> Result<Exi
             .pane
             .clone()
             .context("exec-pane needs <space>/<pane>")?;
-        if let Some(id) = resume.filter(|r| util::is_session_id(r)) {
+        if let Some(id) = resume.filter(|r| util::is_session_ref(r)) {
             if let Some(a) = cfg
                 .spaces
                 .iter_mut()

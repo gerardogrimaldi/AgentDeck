@@ -137,6 +137,9 @@ edit the same files.
 - **Updates** restart AgentDeck the same way: keep the consoles and they carry on.
 - **After a restart of the PC** the consoles that were open open again; Claude Code panes
   resume the conversation they had.
+- **Whenever a Claude Code pane starts** (also after it stopped by itself) it picks up the
+  conversation it had last: by its name (`/rename`) when that name is used only once in the
+  folder, otherwise by its id. A pane with its own `resume` in the config keeps that one.
 - To choose for good, Settings → Startup → *When AgentDeck closes*: keep running, stop all,
   or ask.
 

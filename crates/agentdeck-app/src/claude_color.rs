@@ -183,7 +183,7 @@ fn new_sessions(cwd: &Path, after: SystemTime) -> Vec<PathBuf> {
         .collect()
 }
 
-fn resumed_file(id: &str) -> Option<PathBuf> {
+pub fn resumed_file(id: &str) -> Option<PathBuf> {
     let file = format!("{id}.jsonl");
     agentdeck_core::discover::claude_dirs()
         .into_iter()

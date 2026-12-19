@@ -96,6 +96,44 @@ fn shorten(s: &str, n: usize) -> String {
     }
 }
 
+/// The custom name (`/rename`) a session file ends with, if any.
+fn custom_title(path: &Path) -> Option<String> {
+    read_tail(path, TAIL)
+        .lines()
+        .filter(|l| l.contains("\"custom-title\""))
+        .filter_map(|l| str_field(l, "customTitle"))
+        .next_back()
+}
+
+/// What to give `claude --resume` for a session: its name when it has one that no other
+/// session in the same project folder has (so it can't be mixed up), else its id.
+pub fn claude_resume_arg(id: &str) -> String {
+    let file = format!("{id}.jsonl");
+    for dir in claude_dirs() {
+        let Ok(projects) = std::fs::read_dir(dir.join("projects")) else {
+            continue;
+        };
+        for project in projects.filter_map(|e| e.ok()) {
+            let path = project.path().join(&file);
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = custom_title(&path) else {
+                return id.to_string();
+            };
+            let taken = std::fs::read_dir(project.path())
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p != &path && p.extension().and_then(|x| x.to_str()) == Some("jsonl"))
+                .any(|p| custom_title(&p).as_deref() == Some(name.as_str()));
+            return if taken { id.to_string() } else { name };
+        }
+    }
+    id.to_string()
+}
+
 /// Claude Code config dirs: ~/.claude, ~/.claude-*, and $CLAUDE_CONFIG_DIR.
 pub fn claude_dirs() -> Vec<PathBuf> {
     let mut v = Vec::new();

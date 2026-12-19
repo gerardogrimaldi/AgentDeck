@@ -587,6 +587,17 @@ impl App {
         }
     }
 
+    /// The session a Claude pane had last (followed by its watch, or saved before), when the
+    /// pane has no fixed `resume` and the session's file still exists.
+    fn last_claude_session(&self, space: &str, pane: &str) -> Option<String> {
+        let a = self.cfg.space(space)?.pane(pane)?.agent.as_ref()?;
+        if a.resume.is_some() || !matches!(a.kind, AgentKind::Claude | AgentKind::OllamaClaude) {
+            return None;
+        }
+        let id = self.claude_ids.get(&format!("{space}/{pane}"))?;
+        claude_color::resumed_file(id).map(|_| id.clone())
+    }
+
     /// Keep state/last_run.json (consoles open) and state/claude_sessions.json current.
     fn save_open(&mut self) {
         let Some(h) = self.home.clone() else { return };
@@ -977,9 +988,19 @@ impl App {
             }
             self.ready_marked.remove(&tgt);
             let mut args = vec!["exec-pane".to_string(), tgt.clone()];
-            match self.resume_next.remove(&tgt) {
+            // a Claude pane without its own `resume` picks up the session it had last, on
+            // every start (not only after a reboot): by the session's name when it has a
+            // unique one, else by id
+            let resume = self
+                .resume_next
+                .remove(&tgt)
+                .or_else(|| self.last_claude_session(s, p));
+            match resume {
                 Some(id) => {
-                    args.extend(["--resume".to_string(), id.clone()]);
+                    args.extend([
+                        "--resume".to_string(),
+                        agentdeck_core::discover::claude_resume_arg(&id),
+                    ]);
                     self.resumed.insert(tgt.clone(), id);
                 }
                 None => {

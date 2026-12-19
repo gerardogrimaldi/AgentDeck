@@ -30,12 +30,13 @@ fn bad_dur(s: &str) -> String {
     format!("'{s}' is not a duration (use e.g. 500ms, 2s, 10m, 1h)")
 }
 
-/// A session id as agents write them (letters, digits, `-`, `_`), nothing a shell would read.
-pub fn is_session_id(s: &str) -> bool {
+/// A session id or a session name (`/rename`) to give `--resume`: any text without control
+/// characters that can't pass for an option (no leading `-`).
+pub fn is_session_ref(s: &str) -> bool {
     !s.is_empty()
-        && s.len() <= 100
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && s.chars().count() <= 100
+        && !s.starts_with('-')
+        && !s.chars().any(char::is_control)
 }
 
 pub fn is_slug(s: &str) -> bool {
@@ -161,6 +162,16 @@ mod tests {
         assert!(is_color("#2E7D32"));
         assert!(is_color("#2E7D3280"));
         assert!(!is_color("2E7D32"));
+    }
+
+    #[test]
+    fn session_refs() {
+        assert!(is_session_ref("00000000-1111-2222-3333-444444444444"));
+        assert!(is_session_ref("Release-notes"));
+        assert!(is_session_ref("My Game"));
+        assert!(!is_session_ref(""));
+        assert!(!is_session_ref("--model"));
+        assert!(!is_session_ref("a\nb"));
     }
 
     #[test]

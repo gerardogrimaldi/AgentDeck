@@ -35,6 +35,8 @@ on_app_close        = "ask"     # keep-running | stop-all | ask
 #   ask          : asks when something runs; "Keep them running" does the same
 # Consoles that were open when the PC restarted (or the window crashed) open again on the
 # next start, whatever on_app_start says; Claude Code panes resume the session they had.
+# A Claude Code pane without its own `agent.resume` also resumes its last session every time it
+# starts (by its `/rename` name when unique in the folder, else by id).
 startup_delay       = "0s"      # wait after login before starting anything
 max_parallel_starts = 4         # avoid a CPU spike at login
 ```

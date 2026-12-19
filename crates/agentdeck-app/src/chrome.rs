@@ -549,7 +549,7 @@ pub fn gear_button(ui: &mut egui::Ui) -> egui::Response {
     let radius_at = |a: f32| {
         // distance from the nearest tooth's middle, as a share of one tooth's slice
         let u = ((a / pitch).rem_euclid(1.0) - 0.5).abs();
-        let (top, base) = (0.15, 0.30); // half-widths of a tooth's top and base
+        let (top, base) = (0.12, 0.30); // half-widths of a tooth's top and base
         let s = if u <= top {
             1.0
         } else if u >= base {
