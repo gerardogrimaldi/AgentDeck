@@ -163,24 +163,22 @@ pub fn sparkline(ui: &mut eframe::egui::Ui, h: &[(f32, u64)], mem_max: u64, titl
             .collect();
         p.add(Shape::line(cpu, Stroke::new(1.5, crate::theme::running())));
     }
-    ui.horizontal(|ui| {
-        let peak = h.iter().map(|s| s.0).fold(0.0f32, f32::max);
-        ui.label(
-            eframe::egui::RichText::new(format!("— CPU (peak {peak:.0}%)"))
-                .small()
-                .color(crate::theme::running()),
-        );
-        ui.label(
-            eframe::egui::RichText::new("▮ memory")
-                .small()
-                .color(crate::theme::accent()),
-        );
-        ui.label(
-            eframe::egui::RichText::new("last 2 min")
-                .small()
-                .color(crate::theme::muted()),
-        );
-    });
+    let peak = h.iter().map(|s| s.0).fold(0.0f32, f32::max);
+    let (cpu_now, mem_now) = h.last().copied().unwrap_or_default();
+    ui.label(
+        eframe::egui::RichText::new(format!("— CPU {cpu_now:.0}% now, peak {peak:.0}%"))
+            .small()
+            .color(crate::theme::running()),
+    );
+    ui.label(
+        eframe::egui::RichText::new(if mem_max > 0 {
+            format!("▮ Memory {} of {}", bytes(mem_now), bytes(mem_max))
+        } else {
+            format!("▮ Memory {}", bytes(mem_now))
+        })
+        .small()
+        .color(crate::theme::accent()),
+    );
 }
 
 /// "312 MB", "1.4 GB".
