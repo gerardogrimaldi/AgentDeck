@@ -1579,11 +1579,15 @@ impl App {
                 if dragging.is_none() {
                     slots = visible.iter().map(|s| Some(*s)).collect();
                 }
+                // a task's row holds two lines (name, branch and changes)
+                let task_h = row_h.max((theme::fs(14.0) + theme::fs(11.5)) * 1.35 + 12.0);
                 for slot in slots {
-                    let (rect, _) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), row_h),
-                        Sense::hover(),
-                    );
+                    let h = match slot {
+                        Some(s) if s.task.is_some() => task_h,
+                        _ => row_h,
+                    };
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
                     let Some(s) = slot else {
                         // dotted outline where the space will drop
                         let id = dragging.clone().unwrap_or_default();

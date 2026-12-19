@@ -337,56 +337,51 @@ pub fn paint_task_row(
     let x = row.left() + 30.0;
     let name_f = theme::fs(14.0);
     let sub_f = theme::fs(11.5);
-    let two = row.height() >= name_f + sub_f + 8.0;
-    let name_y = if two {
-        row.center().y - (name_f + sub_f + 2.0) / 2.0
-    } else {
-        row.center().y - name_f / 2.0 - 2.0
-    };
-    let right_room = 30.0;
-    let max_w = (row.right() - right_room - x).max(20.0);
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        s.display_name().to_string(),
-        egui::FontId::proportional(name_f),
-        ink,
-    );
-    job.wrap = egui::text::TextWrapping {
-        max_width: max_w,
-        max_rows: 1,
-        break_anywhere: true,
-        overflow_character: Some('…'),
-    };
-    let g = ui.ctx().fonts_mut(|f| f.layout_job(job));
-    let name_h = g.size().y;
-    p.galley(egui::pos2(x, name_y), g, ink);
-    if two {
-        // "task/x · +4 −1"
-        let branch = s
-            .task
-            .as_ref()
-            .map(|t| t.branch.clone())
-            .unwrap_or_default();
-        let mut job = egui::text::LayoutJob::default();
-        let font = egui::FontId::proportional(sub_f);
-        let fmt = |c: Color32| egui::TextFormat {
-            font_id: font.clone(),
-            color: c,
-            ..Default::default()
-        };
-        job.append(&branch, 0.0, fmt(theme::muted()));
-        if let Some(c) = changes.filter(|c| c.added + c.removed + c.files > 0) {
-            job.append(" · ", 0.0, fmt(theme::muted()));
-            job.append(&format!("+{}", c.added), 0.0, fmt(theme::running()));
-            job.append(&format!(" −{}", c.removed), 0.0, fmt(theme::failed()));
-        }
+    let max_w = (row.right() - 30.0 - x).max(20.0);
+    let one_line = |job: &mut egui::text::LayoutJob| {
         job.wrap = egui::text::TextWrapping {
             max_width: max_w,
             max_rows: 1,
             break_anywhere: true,
             overflow_character: Some('…'),
         };
-        let g = ui.ctx().fonts_mut(|f| f.layout_job(job));
-        p.galley(egui::pos2(x, name_y + name_h + 1.0), g, theme::muted());
+    };
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        s.display_name().to_string(),
+        egui::FontId::proportional(name_f),
+        ink,
+    );
+    one_line(&mut job);
+    let name_g = ui.ctx().fonts_mut(|f| f.layout_job(job));
+    // "task/x · +4 −1"
+    let branch = s
+        .task
+        .as_ref()
+        .map(|t| t.branch.clone())
+        .unwrap_or_default();
+    let mut job = egui::text::LayoutJob::default();
+    let font = egui::FontId::proportional(sub_f);
+    let fmt = |c: Color32| egui::TextFormat {
+        font_id: font.clone(),
+        color: c,
+        ..Default::default()
+    };
+    job.append(&branch, 0.0, fmt(theme::muted()));
+    if let Some(c) = changes.filter(|c| c.added + c.removed > 0) {
+        job.append(" · ", 0.0, fmt(theme::muted()));
+        job.append(&format!("+{}", c.added), 0.0, fmt(theme::running()));
+        job.append(&format!(" −{}", c.removed), 0.0, fmt(theme::failed()));
+    }
+    one_line(&mut job);
+    let sub_g = ui.ctx().fonts_mut(|f| f.layout_job(job));
+    // both lines, centered in the row by their real heights (the second only if it fits)
+    let (nh, sh) = (name_g.size().y, sub_g.size().y);
+    if nh + sh <= row.height() - 4.0 {
+        let top = row.center().y - (nh + sh) / 2.0;
+        p.galley(egui::pos2(x, top), name_g, ink);
+        p.galley(egui::pos2(x, top + nh), sub_g, theme::muted());
+    } else {
+        p.galley(egui::pos2(x, row.center().y - nh / 2.0), name_g, ink);
     }
     let c = row.right_center() - Vec2::new(16.0, 0.0);
     match state {
