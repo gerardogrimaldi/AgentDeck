@@ -156,7 +156,7 @@ impl DiscoverDraft {
                 egui::Frame::new()
                     .fill(theme::card())
                     .corner_radius(theme::radius())
-                    .inner_margin(8)
+                    .inner_margin(crate::theme::m(10.0))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
@@ -205,7 +205,7 @@ impl DiscoverDraft {
             egui::Frame::new()
                 .fill(theme::card())
                 .corner_radius(theme::radius())
-                .inner_margin(8)
+                .inner_margin(crate::theme::m(10.0))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {

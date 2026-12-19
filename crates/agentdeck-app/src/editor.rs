@@ -1483,7 +1483,7 @@ impl ProfilesDraft {
             egui::Frame::new()
                 .fill(theme::card())
                 .corner_radius(6.0)
-                .inner_margin(8)
+                .inner_margin(crate::theme::m(10.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.add(

@@ -87,7 +87,19 @@ pub fn fs(base: f32) -> f32 {
     let ui = if ui > 0.0 { ui } else { 16.0 };
     (base * ui / 14.0).round()
 }
+/// The interface text size now (theme size × density), in hundredths.
 static UI_SIZE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Room around the window's edges for the density now, in hundredths.
+static ROOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+
+/// How roomy the window's frame is (1 = comfortable; compact less, spacious more).
+pub fn room() -> f32 {
+    ROOM.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0
+}
+/// A margin of the window's frame, scaled to the density.
+pub fn m(base: f32) -> i8 {
+    (base * room()).round().clamp(0.0, 120.0) as i8
+}
 
 pub fn bg_alt() -> Color32 {
     pal().bg_alt
@@ -287,12 +299,12 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
         v.widgets.noninteractive.corner_radius = cr(t.shape.radius_panel);
         v.widgets.hovered.bg_stroke.color = p.accent.gamma_multiply(0.6);
         s.spacing.item_spacing = egui::vec2(sp, sp);
-        s.spacing.button_padding = egui::vec2(12.0 * d, 6.0 * d);
-        s.spacing.interact_size.y = (26.0 * d).max(20.0);
-        // roomier menus and popups
-        s.spacing.menu_margin = egui::Margin::same((8.0 * d) as i8);
-        s.spacing.menu_spacing = 4.0 * d;
-        s.spacing.window_margin = egui::Margin::same((20.0 * d) as i8);
+        s.spacing.button_padding = egui::vec2(14.0 * d, 8.0 * d);
+        s.spacing.interact_size.y = (30.0 * d).max(20.0);
+        // roomy menus and popups, like the window's frame
+        s.spacing.menu_margin = egui::Margin::same((12.0 * d) as i8);
+        s.spacing.menu_spacing = 6.0 * d;
+        s.spacing.window_margin = egui::Margin::same((24.0 * d) as i8);
         s.spacing.icon_spacing = 8.0;
         // fewer lines: no guide line beside indented sections, separators only as spacing
         v.indent_has_left_vline = false;
@@ -307,8 +319,12 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
             spread: 0,
             color: Color32::from_black_alpha(110),
         };
-        let ui = t.font.ui.size;
+        let ui = t.font.ui.size * t.layout.density.text();
         UI_SIZE.store((ui * 100.0) as u32, std::sync::atomic::Ordering::Relaxed);
+        ROOM.store(
+            (t.layout.density.room() * 100.0) as u32,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         // code-looking text in the app (commands on cards, color codes) follows the interface
         // size; the console size (font.mono.size) only sizes the consoles
         let mono = (ui * 0.93).round();
@@ -454,7 +470,7 @@ pub fn modal_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(bg_alt())
         .corner_radius(panel_radius().max(10.0))
-        .inner_margin(egui::Margin::same(24))
+        .inner_margin(egui::Margin::same(m(28.0)))
         .shadow(egui::Shadow {
             offset: [0, 12],
             blur: 40,

@@ -1457,8 +1457,9 @@ impl App {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
-        self.sidebar_w = ui.max_rect().width() + 30.0; // its left + right margins
-                                                       // footer: running count, version / update, settings
+        // its left + right margins
+        self.sidebar_w = ui.max_rect().width() + (theme::m(18.0) + theme::m(12.0)) as f32;
+        // footer: running count, version / update, settings
         egui::Panel::bottom("sidebar-footer")
             .show_separator_line(false)
             .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -2271,13 +2272,13 @@ impl App {
         ui.horizontal(|ui| {
             // left block, aligned with the sidebar
             ui.allocate_ui_with_layout(
-                Vec2::new(left_w - 18.0, 30.0),
+                Vec2::new(left_w - theme::m(18.0) as f32, 30.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     if self.sidebar_slim {
                         toggle = sidebar_toggle(ui, true).clicked();
                     } else {
-                        let w = (left_w - 18.0 - 46.0).max(60.0);
+                        let w = (left_w - theme::m(18.0) as f32 - 46.0).max(60.0);
                         open_palette = chrome::search_button(ui, w).clicked();
                         toggle = sidebar_toggle(ui, false).clicked();
                     }
@@ -3816,7 +3817,7 @@ impl App {
         egui::Frame::new()
             .fill(theme::card())
             .corner_radius(theme::panel_radius().min(12.0))
-            .inner_margin(egui::Margin::symmetric(16, 12))
+            .inner_margin(egui::Margin::symmetric(theme::m(20.0), theme::m(16.0)))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 // buttons on the title row; only very narrow cards put them on their own row
@@ -3993,7 +3994,7 @@ impl App {
                 egui::Frame::popup(ui.style())
                     .fill(theme::card())
                     .corner_radius(theme::radius())
-                    .inner_margin(egui::Margin::same(12))
+                    .inner_margin(egui::Margin::same(theme::m(16.0)))
                     .show(ui, |ui| {
                         ui.set_width(220.0);
                         match &state {
@@ -4554,15 +4555,15 @@ impl eframe::App for App {
         }
 
         egui::Panel::top("topbar")
-            .exact_size(58.0)
+            .exact_size(40.0 + 18.0 * theme::room())
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()
                     .fill(theme::chrome())
                     .inner_margin(egui::Margin {
-                        left: 18,
-                        right: 12,
-                        top: 16,
+                        left: theme::m(18.0),
+                        right: theme::m(12.0),
+                        top: theme::m(16.0),
                         bottom: 0,
                     }),
             )
@@ -4591,10 +4592,10 @@ impl eframe::App for App {
                     egui::Frame::new()
                         .fill(theme::chrome())
                         .inner_margin(egui::Margin {
-                            left: 18,
-                            right: 12,
-                            top: 10,
-                            bottom: 16,
+                            left: theme::m(18.0),
+                            right: theme::m(12.0),
+                            top: theme::m(10.0),
+                            bottom: theme::m(16.0),
                         }),
                 )
                 .show(ui, |ui| self.sidebar(ui));
@@ -4612,16 +4613,16 @@ impl eframe::App for App {
                         .fill(theme::chrome())
                         .inner_margin(egui::Margin {
                             left: 0,
-                            right: 14,
+                            right: theme::m(14.0),
                             top: 0,
-                            bottom: 14,
+                            bottom: theme::m(14.0),
                         }),
                 )
                 .show(ui, |ui| {
                     egui::Frame::new()
                         .fill(theme::panel())
                         .corner_radius(theme::panel_radius())
-                        .inner_margin(egui::Margin::symmetric(14, 4))
+                        .inner_margin(egui::Margin::symmetric(theme::m(20.0), theme::m(8.0)))
                         .show(ui, |ui| {
                             ui.set_min_size(ui.available_size());
                             // title and close button pinned at the top, outside the scrolling content
@@ -4745,12 +4746,12 @@ impl eframe::App for App {
             }
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::chrome()).inner_margin(egui::Margin { left: 0, right: 14, top: 0, bottom: 14 }))
+            .frame(egui::Frame::new().fill(theme::chrome()).inner_margin(egui::Margin { left: 0, right: theme::m(14.0), top: 0, bottom: theme::m(14.0) }))
             .show(ui, |ui| {
               egui::Frame::new()
                 .fill(theme::panel())
                 .corner_radius(theme::panel_radius())
-                .inner_margin(egui::Margin { left: 18, right: 18, top: 10, bottom: 14 })
+                .inner_margin(egui::Margin { left: theme::m(22.0), right: theme::m(22.0), top: theme::m(14.0), bottom: theme::m(18.0) })
                 .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 if let Some(e) = self.load_error.clone() {

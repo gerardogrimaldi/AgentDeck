@@ -143,6 +143,22 @@ pub enum Density {
 }
 
 impl Density {
+    /// Text size against the theme's font sizes: compact is the older, smaller look.
+    pub fn text(self) -> f32 {
+        match self {
+            Density::Compact => 0.875,
+            Density::Comfortable => 1.0,
+            Density::Spacious => 1.1,
+        }
+    }
+    /// Room around the window's edges, the bars and the panel.
+    pub fn room(self) -> f32 {
+        match self {
+            Density::Compact => 0.6,
+            Density::Comfortable => 1.0,
+            Density::Spacious => 1.35,
+        }
+    }
     pub fn factor(self) -> f32 {
         match self {
             Density::Compact => 0.75,

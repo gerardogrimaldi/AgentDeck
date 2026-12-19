@@ -161,7 +161,10 @@ impl WhatsNew {
                 egui::Frame::new()
                     .fill(theme::chrome())
                     .corner_radius(theme::radius())
-                    .inner_margin(egui::Margin::symmetric(16, 12))
+                    .inner_margin(egui::Margin::symmetric(
+                        crate::theme::m(20.0),
+                        crate::theme::m(16.0),
+                    ))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         egui::ScrollArea::vertical()

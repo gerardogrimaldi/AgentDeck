@@ -131,10 +131,10 @@ impl SettingsWindow {
             ui.add_space(4.0);
             ui.checkbox(
                 &mut d.background_consoles,
-                "Keep consoles in a background process (they can survive an update; asks first)",
+                "Keep consoles in a background process (they outlive the window)",
             );
             ui.label(
-                RichText::new("Closing AgentDeck still ends them. Applies to consoles started after the change.")
+                RichText::new("They keep running through an update, and when AgentDeck closes keeping them; after a restart of the PC they open again. Applies to consoles started after the change.")
                     .small()
                     .color(theme::muted()),
             );
