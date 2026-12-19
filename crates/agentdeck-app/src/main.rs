@@ -175,6 +175,8 @@ pub struct App {
     drag_tab: Option<String>,
     /// Claude Code panes: their session file, followed for `/color`; and the sync state.
     claude_watch: std::collections::HashMap<String, claude_color::Watch>,
+    /// When each console the host runs really started (a reopened window attaches later).
+    console_started: std::collections::HashMap<String, SystemTime>,
     /// Codex panes: their session file, followed for tokens and plan use.
     codex_watch: std::collections::HashMap<String, codex_usage::Watch>,
     color_sync: std::collections::HashMap<String, ColorSync>,
@@ -318,6 +320,7 @@ impl App {
             drag_tab: None,
             broadcast: Default::default(),
             claude_watch: Default::default(),
+            console_started: Default::default(),
             codex_watch: Default::default(),
             color_sync: Default::default(),
             split_drop: None,
@@ -3907,7 +3910,17 @@ impl App {
         self.adopt_at = Instant::now();
         self.save_open();
         let Some(h) = self.home.clone() else { return };
-        for c in host::list(&h.dir) {
+        let listed = host::list(&h.dir);
+        for c in &listed {
+            if let Some(at) = SystemTime::now().checked_sub(Duration::from_millis(c.age_ms)) {
+                // keep the first answer: later ones only differ by rounding
+                let e = self.console_started.entry(c.target.clone()).or_insert(at);
+                if c.age_ms < 5_000 {
+                    *e = at; // started again
+                }
+            }
+        }
+        for c in listed {
             let restarted =
                 c.exit.is_none() && self.sessions.get(&c.target).is_some_and(|s| s.exited());
             if c.shown || (self.sessions.contains_key(&c.target) && !restarted) {
@@ -3943,6 +3956,13 @@ impl App {
             let Some((sid, pid)) = t.split_once('/') else {
                 continue;
             };
+            // a console of the host: wait until its real start time is known (a reopened
+            // window attaches later; its session file is older than the tab)
+            if self.sessions.get(t).is_some_and(|s| s.is_hosted())
+                && !self.console_started.contains_key(t)
+            {
+                continue;
+            }
             let Some(space) = self.cfg.space(sid) else {
                 continue;
             };
@@ -3962,9 +3982,11 @@ impl App {
                         _ => launch::resolve(&self.cfg, sid, pid).ok().map(|s| s.cwd),
                     };
                     if let Some(cwd) = cwd {
-                        let since = SystemTime::now()
-                            .checked_sub(sess.activity.age())
-                            .unwrap_or_else(SystemTime::now);
+                        let since = self.console_started.get(t).copied().unwrap_or_else(|| {
+                            SystemTime::now()
+                                .checked_sub(sess.activity.age())
+                                .unwrap_or_else(SystemTime::now)
+                        });
                         self.codex_watch.insert(
                             t.clone(),
                             codex_usage::Watch::start(cwd, agent.resume.clone(), since),
@@ -3997,9 +4019,11 @@ impl App {
                         Err(_) => continue,
                     },
                 };
-                let since = SystemTime::now()
-                    .checked_sub(sess.activity.age())
-                    .unwrap_or_else(SystemTime::now);
+                let since = self.console_started.get(t).copied().unwrap_or_else(|| {
+                    SystemTime::now()
+                        .checked_sub(sess.activity.age())
+                        .unwrap_or_else(SystemTime::now)
+                });
                 self.claude_watch.insert(
                     t.clone(),
                     claude_color::Watch::start(
@@ -5805,8 +5829,9 @@ impl eframe::App for App {
         }
         self.watch_attention(ctx);
         self.track_work();
-        self.sync_claude_colors();
+        // first: it learns when the host's consoles really started (the usage readers need it)
         self.adopt_consoles();
+        self.sync_claude_colors();
         let done: Vec<(String, bool)> = self
             .tasks
             .results
