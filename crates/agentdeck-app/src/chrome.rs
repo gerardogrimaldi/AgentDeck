@@ -732,7 +732,8 @@ pub fn tab_fade(ui: &mut egui::Ui, strip: Rect, left: bool, hidden: usize) -> bo
         } else {
             r.right() - 4.0 - size.x / 2.0
         },
-        r.center().y,
+        // on the tab labels' line (the fade reaches down to the panel)
+        r.center().y - TAB_LIFT,
     );
     let pill = Rect::from_center_size(c, size);
     let resp = ui
