@@ -1,12 +1,107 @@
 # AgentDeck — notes for coding agents
 
-- Read `docs/PLAN.md` first; it is the source of truth for scope and milestones.
-- Config format: `docs/CONFIG.md`. AI interface: `docs/AI-INTERFACE.md`. Theming: `docs/THEMING.md`.
-  Startup/supervision: `docs/STARTUP.md`.
-- This repo is **public**: never commit personal configs, session ids, real paths, keys or tokens.
-  Personal config lives in `Documents\AgentDeck\` on the user's machine, outside the repo.
-- Toolchain: Rust stable, `x86_64-pc-windows-gnu` (no Visual Studio needed).
-- All config reads/writes go through `agentdeck-core` (validation + atomic save + backup).
-- Build/test: see `docs/BUILDING.md`. Before committing: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
-- `crates/agentdeck-core/src/home_agents.md` is the AGENTS.md written into the user's config folder; keep it in sync with the CLI.
-- Keep the docs in sync with the code in the same commit.
+Read this first, then `docs/PLAN.md` (scope and architecture) and `docs/IDEAS.md` (what could
+come next and what is done). The user manual is `docs/MANUAL.md`; keep it true.
+
+## Ground rules
+
+- This repo is **public**: never commit personal configs, session ids, real paths, account
+  names, keys or tokens. Personal config lives in `Documents\AgentDeck\` on the user's
+  machine, outside the repo. Grep your diff for personal data before every commit.
+- **Don't push, tag or release unless the maintainer asks** ("release", "deploy", yes to a
+  release question). Commit on a branch; the maintainer tests first.
+- The maintainer runs their own AgentDeck (installed under `%LOCALAPPDATA%\Programs\AgentDeck`)
+  with live Claude sessions inside it. **Never stop, restart or update it**, never kill
+  `agentdeck-app` by name: stop only processes you started, by PID or by their
+  `target\…` path. Restarting their app ends their sessions.
+- Don't install builds on the maintainer's machine unless asked.
+- Answering a program's security question (Claude's "trust this folder?", a permission
+  prompt) is the maintainer's call, not yours.
+- Keep docs in sync with the code in the same commit: `README.md`, `docs/MANUAL.md`,
+  `docs/CONFIG.md`, `docs/STARTUP.md`, `docs/AI-INTERFACE.md`, `docs/IDEAS.md`, and
+  `crates/agentdeck-core/src/home_agents.md` (the AGENTS.md written into the user's config
+  folder; it must match the CLI and MCP tools).
+- Write user-facing text plainly: short sentences, no jargon, say what happens.
+
+## Build and check
+
+- Toolchain: Rust stable, `x86_64-pc-windows-gnu` with WinLibs MinGW on `PATH`
+  (`docs/BUILDING.md`). No Visual Studio.
+- Before every commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+- `target\` gets big (several GB): `cargo clean` after a release.
+
+## Layout
+
+- `crates/agentdeck-core`: config model, validation, atomic save + backups (`store.rs`),
+  launching and supervising panes (`launch.rs`, `supervise.rs`), live process scan
+  (`live.rs`), discovery of Claude/Codex sessions and Ollama models (`discover.rs`), git
+  worktree tasks (`task.rs`), the console-host protocol client (`console.rs`), the manual
+  (`manual.rs`, built from `docs/MANUAL.md`), updates (`update.rs`). All config reads and
+  writes go through here.
+- `crates/agentdeck-cli`: the `agentdeck` command (`--json` everywhere) and the MCP server
+  (`mcp.rs`). `agentdeck exec-pane <space>/<pane>` is the supervisor every console runs under.
+- `crates/agentdeck-app`: the egui window.
+  - `main.rs`: app state, sidebar, top bar with tabs, panes, the bottom bar, dialogs, attention.
+  - `terminal.rs`: one console (alacritty_terminal grid, input, links, find, zoom).
+  - `host.rs`: the background console host (`agentdeck-app --host`); consoles outlive the
+    window; it answers ConPTY's cursor query when no window is attached.
+  - `chrome.rs`: window chrome, tabs (slide, fade, flares), icons (`Glyph`).
+  - `usage.rs`: tokens/context/cost from Claude session files (list prices in the code;
+    update them from Anthropic's pricing page when models change).
+  - `sysstats.rs`: PC and per-console CPU/memory (sysinfo, background thread).
+  - `claude_color.rs`: follows each Claude pane's session file (color sync, session id for
+    resume, usage).
+  - `help.rs`: the F1 manual panel. `osc_notify.rs`: OSC 9/777 notifications and OSC 7501
+    status. `console_text.rs`: links and paths in console text.
+- `crates/agentdeck-setup`: the installer. `packaging/`: MSIX and winget manifests.
+
+## Releasing (only when asked)
+
+1. Bump `version` in the root `Cargo.toml` and the `agentdeck-core = { version = … }` lines
+   in `crates/*/Cargo.toml` (auto-update compares versions).
+2. Write `docs/releases/vX.Y.Z.md` (Highlights / Also, plain words): it is the GitHub release
+   text and the in-app "What's new".
+3. Commit "Release vX.Y.Z", fast-forward `main`, push, then tag `vX.Y.Z` and push the tag.
+   `.github/workflows/release.yml` builds the installer, zip and SHA-256 files.
+4. Watch the run (`gh run watch`), check `gh release view vX.Y.Z` has six assets.
+5. `cargo clean`.
+6. The manual is also on the maintainer's site; when `docs/MANUAL.md` changes, it needs a
+   copy there (the maintainer's site repo, `tools/agentdeck-manual.md` + its generator).
+
+## Testing the window without touching the maintainer's app
+
+- Run the debug build with its own config folder: set `AGENTDECK_HOME` to a scratch folder
+  and start `target\debug\agentdeck-app.exe`. Panes in that config can point at a scratch
+  work folder.
+- Drive consoles from the CLI: `agentdeck console start | send | wait | read | list`.
+- Capture the window with `PrintWindow` (only that window, never the whole screen). Don't
+  send synthetic clicks or keys to a window that isn't in front; ask the maintainer to click.
+- To rebuild you must stop the whole test copy: the console host runs from the same exe.
+  Stop by `target\…` path, then delete `<AGENTDECK_HOME>\state\host.json`.
+- Simulate a reboot by killing the test copy's processes (host and consoles too) and
+  reopening: consoles that were open come back, Claude panes resume.
+
+## Where things stand
+
+Recent work (see `git log`): consoles that keep running when the window closes and come back
+after a reboot; agents driving agents (`agentdeck console …`, MCP tools); inbox with Recent;
+git worktree tasks; tab strip with fades, counts, wheel scroll and flares; built-in manual
+(F1); OSC 7501; font zoom; Ctrl+click opens VS Code at the line; tab Rename/Restart/Close
+others; branch and changes on each space; agent icons on tabs; the bottom bar.
+
+The bottom bar (test version) shows the tab in front (icon, model, state; for Claude its
+context, tokens, cost and a Spending card), the space's git, consoles needing you, today's
+spend and the PC's CPU/RAM. The design mock is a canvas the maintainer has. Still to do:
+Codex tokens (its session files have `token_count` events), per-block on/off settings,
+a "tokens and plan use" mode for subscription users.
+
+Open items in `docs/IDEAS.md`; the big ones: answering agents from the phone (a page served
+on the LAN/Tailscale), config sync across PCs (a synced config folder, per-PC paths via
+variables and a local overrides file, secrets kept local), remote agents that outlive the
+connection, tabs in their own windows.
+
+Known rough edges:
+- Restarting from the CLI a console the window already shows (`console start` on an open
+  tab) leaves the window on the old, ended console; reopen the tab.
+- Prices in `usage.rs` are list prices; on a subscription the dollars are "what it would
+  cost on the API".

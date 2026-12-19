@@ -73,6 +73,20 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 - **Claude Code colors.** A Claude pane's color and the session's `/color` follow each
   other: change one and the other changes too.
 
+## The bottom bar
+
+The bar under the consoles tells you about the tab in front and about this PC:
+
+- **The tab:** its icon, name and what it is doing (working, done, quiet, needs you). For a
+  Claude console also its model, a **Context** meter (how full the model's memory is), the
+  tokens used and what the session would cost, estimated from list prices. Click the cost
+  for **Spending**: every Claude console with its model, tokens and cost, and today's total.
+  Local models (Ollama) cost nothing.
+- **Other consoles:** the CPU and memory their programs use.
+- **On the right:** the space's branch and uncommitted changes, how many consoles need you,
+  today's spending, and this PC's CPU and memory.
+- Turn it off in Settings → Consoles.
+
 ## Inbox and notifications
 
 - **The inbox** (the tray icon in the top bar) lists every console: first the ones that
