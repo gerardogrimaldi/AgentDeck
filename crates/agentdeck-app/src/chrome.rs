@@ -695,7 +695,8 @@ pub fn tab_gap(ui: &mut egui::Ui, id: egui::Id, w: f32) {
 /// Returns (clicked, close clicked).
 /// The fade over the tab strip's edge where tabs are scrolled out of sight, with how many
 /// are hidden that way. True when that count was clicked.
-pub fn tab_fade(ui: &mut egui::Ui, strip: Rect, left: bool, hidden: usize) -> bool {
+/// `row_mid`: the middle of the tabs' row (their names sit a little above it).
+pub fn tab_fade(ui: &mut egui::Ui, strip: Rect, row_mid: f32, left: bool, hidden: usize) -> bool {
     let w = 90.0;
     let r = if left {
         Rect::from_min_max(
@@ -753,8 +754,8 @@ pub fn tab_fade(ui: &mut egui::Ui, strip: Rect, left: bool, hidden: usize) -> bo
         } else {
             r.right() - 4.0 - size.x / 2.0
         },
-        // on the tab labels' line (the fade reaches down to the panel)
-        r.center().y - TAB_LIFT,
+        // on the tab names' line (the fade reaches down to the panel)
+        row_mid - TAB_LIFT,
     );
     let pill = Rect::from_center_size(c, size);
     let resp = ui
