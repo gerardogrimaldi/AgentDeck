@@ -375,11 +375,13 @@ impl App {
             .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .and_then(|v| v["seen_version"].as_str().map(String::from));
-        // someone who used an earlier version (a fresh install has no state yet)
-        let had_state = app
-            .home
-            .as_ref()
-            .is_some_and(|h| h.dir.join("state").join("state.json").exists());
+        // someone who used an earlier version (a fresh install has no state yet): a version
+        // seen before, or what ran last time (state.json sits in the config folder itself)
+        let had_state = seen.is_some()
+            || app
+                .home
+                .as_ref()
+                .is_some_and(|h| h.dir.join("state.json").exists());
         if seen.as_deref() != Some(agentdeck_core::update::CURRENT) {
             app.whats_new.open = had_state && !whats_new::NOTES.trim().is_empty();
         }
