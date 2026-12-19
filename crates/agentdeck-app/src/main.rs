@@ -3867,6 +3867,7 @@ impl App {
                 .and_then(theme::pane_font_family)
                 .unwrap_or(egui::FontFamily::Monospace);
             sess.ui(ui, &colors, size, family, pane_color);
+            let opened = sess.opened.take();
             let typed = sess.take_typed();
             if !typed.is_empty() {
                 for o in &members {
@@ -3874,6 +3875,9 @@ impl App {
                         s.write(typed.clone());
                     }
                 }
+            }
+            if let Some(m) = opened {
+                self.note(m, false);
             }
         }
     }

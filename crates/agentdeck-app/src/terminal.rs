@@ -199,6 +199,8 @@ pub struct Session {
     pub line_dirty: bool,
     /// Ctrl+click on a file opens it in VS Code at its line (Settings); set by the window.
     pub files_in_editor: bool,
+    /// A file was just opened from it (what to say in the status line).
+    pub opened: Option<String>,
     /// Last path checked for Ctrl+click, and where it is (stat once, not every frame).
     link_cache: Option<(String, Option<PathBuf>)>,
 }
@@ -252,27 +254,50 @@ pub fn vscode() -> Option<PathBuf> {
 }
 
 /// Open a file Ctrl+clicked in a console: in VS Code at its line when wanted and
-/// installed, else with Windows' default app (a folder opens in Explorer).
-fn open_file(f: &Path, line: Option<u32>, editor: bool) {
+/// installed, else with Windows' default app (a folder opens in Explorer). Says what it did,
+/// for the status line.
+fn open_file(f: &Path, line: Option<u32>, editor: bool) -> String {
+    let name = f
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| f.display().to_string());
     if editor && f.is_file() {
         if let Some(code) = vscode() {
             let at = match line {
                 Some(l) => format!("{}:{l}", f.display()),
                 None => f.display().to_string(),
             };
-            let mut c = std::process::Command::new("cmd");
-            c.arg("/c").arg(code).arg("-g").arg(at);
+            // Code.exe itself (beside bin\code.cmd) starts much faster than the script,
+            // which runs a Node.js helper first
+            let exe = code
+                .parent()
+                .and_then(|b| b.parent())
+                .map(|d| d.join("Code.exe"))
+                .filter(|e| e.is_file());
+            let mut c = match &exe {
+                Some(e) => std::process::Command::new(e),
+                None => {
+                    let mut c = std::process::Command::new("cmd");
+                    c.arg("/c").arg(&code);
+                    c
+                }
+            };
+            c.arg("-g").arg(at);
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
                 c.creation_flags(0x0800_0000); // no console window
             }
             if c.spawn().is_ok() {
-                return;
+                return match line {
+                    Some(l) => format!("Opening {name} at line {l} in VS Code…"),
+                    None => format!("Opening {name} in VS Code…"),
+                };
             }
         }
     }
     let _ = std::process::Command::new("explorer").arg(f).spawn();
+    format!("Opening {name}…")
 }
 
 /// The text of the screen line `at` together with the lines it wraps into (one char per
@@ -410,6 +435,7 @@ impl Session {
             typed: Vec::new(),
             line_dirty: false,
             files_in_editor: true,
+            opened: None,
             link_cache: None,
         })
     }
@@ -536,6 +562,7 @@ impl Session {
             typed: Vec::new(),
             line_dirty: false,
             files_in_editor: true,
+            opened: None,
             link_cache: None,
         })
     }
@@ -806,7 +833,9 @@ impl Session {
             if fresh && resp.clicked() {
                 match target {
                     Target::Url(u) => ui.ctx().open_url(egui::OpenUrl::new_tab(u)),
-                    Target::File(f, line) => open_file(f, *line, self.files_in_editor),
+                    Target::File(f, line) => {
+                        self.opened = Some(open_file(f, *line, self.files_in_editor));
+                    }
                 }
             }
         }
