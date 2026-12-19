@@ -4148,54 +4148,64 @@ fn short_age(d: Duration) -> String {
 
 /// The inbox card: every console by state. Returns the one clicked.
 fn inbox_card(ui: &mut egui::Ui, items: &[InboxItem]) -> Option<String> {
-    ui.set_width(340.0);
+    let room = theme::room();
+    ui.set_width(380.0 * room.max(0.85));
     let mut picked = None;
     if items.is_empty() {
         ui.label(RichText::new("No consoles open.").color(theme::muted()));
         return None;
     }
+    let (name_f, what_f) = (theme::fs(14.0), theme::fs(12.0));
+    let pad = 10.0 * room;
+    let row_h = name_f + what_f + 8.0 + 2.0 * pad;
     let mut last = None;
     egui::ScrollArea::vertical()
-        .max_height(460.0)
+        .max_height(520.0)
         .show(ui, |ui| {
+            // room for the scrollbar, so it never sits on the rows
+            ui.set_width(ui.available_width() - 14.0);
+            ui.spacing_mut().item_spacing.y = 4.0 * room;
             for it in items {
                 if last != Some(it.group) {
-                    if last.is_some() {
-                        ui.add_space(6.0);
-                    }
+                    ui.add_space(if last.is_some() { 12.0 * room } else { 2.0 });
                     let (title, color) = match it.group {
                         Inbox::NeedsYou => ("Needs you", theme::waiting()),
                         Inbox::Working => ("Working", theme::running()),
                         Inbox::Quiet => ("Quiet", theme::muted()),
                         Inbox::Ended => ("Ended", theme::muted()),
                     };
-                    ui.label(RichText::new(title).small().strong().color(color));
+                    ui.horizontal(|ui| {
+                        ui.add_space(pad);
+                        ui.label(RichText::new(title).small().strong().color(color));
+                    });
+                    ui.add_space(2.0 * room);
                     last = Some(it.group);
                 }
                 let (rect, resp) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::click());
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::click());
                 let p = ui.painter();
                 if resp.hovered() {
-                    p.rect_filled(rect, theme::radius().min(8.0), theme::hover());
+                    p.rect_filled(rect, theme::radius().min(10.0), theme::hover());
                 }
+                let inner = rect.shrink2(Vec2::new(pad + 2.0, pad));
                 p.circle_filled(
-                    egui::pos2(rect.left() + 12.0, rect.center().y),
-                    4.5,
+                    egui::pos2(inner.left() + 5.0, inner.top() + name_f * 0.6),
+                    5.0,
                     it.color,
                 );
-                let x = rect.left() + 26.0;
+                let x = inner.left() + 22.0;
                 p.text(
-                    egui::pos2(x, rect.top() + 4.0),
+                    egui::pos2(x, inner.top()),
                     egui::Align2::LEFT_TOP,
                     &it.name,
-                    egui::FontId::proportional(crate::theme::fs(14.0)),
+                    egui::FontId::proportional(name_f),
                     theme::text(),
                 );
                 p.text(
-                    egui::pos2(rect.right() - 8.0, rect.top() + 5.0),
+                    egui::pos2(inner.right(), inner.top() + 1.0),
                     egui::Align2::RIGHT_TOP,
                     &it.space,
-                    egui::FontId::proportional(crate::theme::fs(12.0)),
+                    egui::FontId::proportional(what_f),
                     theme::muted(),
                 );
                 let what_color = if it.group == Inbox::NeedsYou {
@@ -4204,10 +4214,10 @@ fn inbox_card(ui: &mut egui::Ui, items: &[InboxItem]) -> Option<String> {
                     theme::muted()
                 };
                 p.text(
-                    egui::pos2(x, rect.top() + 22.0),
-                    egui::Align2::LEFT_TOP,
+                    egui::pos2(x, inner.bottom()),
+                    egui::Align2::LEFT_BOTTOM,
                     &it.what,
-                    egui::FontId::proportional(crate::theme::fs(12.0)),
+                    egui::FontId::proportional(what_f),
                     what_color,
                 );
                 if resp
