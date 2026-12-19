@@ -1457,8 +1457,8 @@ impl App {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
-        self.sidebar_w = ui.max_rect().width() + 20.0;
-        // footer: running count, version / update, settings
+        self.sidebar_w = ui.max_rect().width() + 30.0; // its left + right margins
+                                                       // footer: running count, version / update, settings
         egui::Panel::bottom("sidebar-footer")
             .show_separator_line(false)
             .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -2271,13 +2271,13 @@ impl App {
         ui.horizontal(|ui| {
             // left block, aligned with the sidebar
             ui.allocate_ui_with_layout(
-                Vec2::new(left_w - 10.0, 30.0),
+                Vec2::new(left_w - 18.0, 30.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     if self.sidebar_slim {
                         toggle = sidebar_toggle(ui, true).clicked();
                     } else {
-                        let w = (left_w - 10.0 - 46.0).max(60.0);
+                        let w = (left_w - 18.0 - 46.0).max(60.0);
                         open_palette = chrome::search_button(ui, w).clicked();
                         toggle = sidebar_toggle(ui, false).clicked();
                     }
@@ -4554,15 +4554,15 @@ impl eframe::App for App {
         }
 
         egui::Panel::top("topbar")
-            .exact_size(46.0)
+            .exact_size(58.0)
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()
                     .fill(theme::chrome())
                     .inner_margin(egui::Margin {
-                        left: 10,
-                        right: 6,
-                        top: 10,
+                        left: 18,
+                        right: 12,
+                        top: 16,
                         bottom: 0,
                     }),
             )
@@ -4591,10 +4591,10 @@ impl eframe::App for App {
                     egui::Frame::new()
                         .fill(theme::chrome())
                         .inner_margin(egui::Margin {
-                            left: 10,
-                            right: 10,
-                            top: 8,
-                            bottom: 8,
+                            left: 18,
+                            right: 12,
+                            top: 10,
+                            bottom: 16,
                         }),
                 )
                 .show(ui, |ui| self.sidebar(ui));
@@ -4612,9 +4612,9 @@ impl eframe::App for App {
                         .fill(theme::chrome())
                         .inner_margin(egui::Margin {
                             left: 0,
-                            right: 8,
+                            right: 14,
                             top: 0,
-                            bottom: 8,
+                            bottom: 14,
                         }),
                 )
                 .show(ui, |ui| {
@@ -4745,7 +4745,7 @@ impl eframe::App for App {
             }
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::chrome()).inner_margin(egui::Margin { left: 0, right: 8, top: 0, bottom: 8 }))
+            .frame(egui::Frame::new().fill(theme::chrome()).inner_margin(egui::Margin { left: 0, right: 14, top: 0, bottom: 14 }))
             .show(ui, |ui| {
               egui::Frame::new()
                 .fill(theme::panel())
