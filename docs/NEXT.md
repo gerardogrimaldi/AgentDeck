@@ -31,8 +31,8 @@ Short handover for continuing work.
 | 15 | Drag a tab out; several windows | L |
 | 16 | Images in the console (Sixel/Kitty) | L |
 | 17 | Linux/macOS builds | L |
-| 18 | Git identity per space (name, email, SSH key, gh account) | M |
-| 19 | Agent account per space (Claude / Codex login) | M |
+| 18 | Git identity per space, any number of accounts, warn + fix | M |
+| 19 | Agent account per space and per task (Claude / Codex login) | M |
 | — | Code signing: skip (paid) | — |
 
 ## Plan
@@ -70,14 +70,24 @@ Short handover for continuing work.
 16. **Images**: depends on alacritty_terminal support; research first, likely Kitty graphics only.
 17. **Linux/macOS**: replace ConPTY-specific bits, tray, and the named pipe with a Unix socket;
     CI matrix. Last.
-18. **Git identity per space**: `[spaces.git]` with `name`, `email`, `ssh_key`, `gh_config`;
-    every pane of the space gets `GIT_AUTHOR_*`/`GIT_COMMITTER_*`, `GIT_SSH_COMMAND="ssh -i <key>
-    -o IdentitiesOnly=yes"` and `GH_CONFIG_DIR`. Shown on the space header ("as work@…");
-    a check that the space's repo remote matches the account. Pane values still win.
-19. **Agent account per space**: `space.profile` as the default for its panes (pane's own wins);
-    a profile can set `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. "Add account…" in the profile
-    editor makes the folder and opens a console to log in there (the user logs in, never us).
-    The bottom bar and Spending show which account a session uses.
+18. **Git identity per space** (decided with the maintainer):
+    - **Settings → Accounts** holds any number of git identities: name + email (the label on
+      commits) **and** how pushes prove who you are (an SSH key, or a `gh` login folder). Both
+      are needed: name/email alone doesn't change which account pushes.
+    - A space picks one: its panes get `GIT_AUTHOR_*`/`GIT_COMMITTER_*`,
+      `GIT_SSH_COMMAND="ssh -i <key> -o IdentitiesOnly=yes"` and `GH_CONFIG_DIR`. Pane values win.
+    - The space header shows it ("as work"). If the repo's remote or local config belongs to
+      another account: a warning with **Fix**, which (after asking) sets the repo's local
+      `user.name`/`user.email` and its remote to the right key. Only that repo changes.
+19. **Agent account per space**:
+    - **Settings → Accounts** also holds any number of agent accounts: Claude (`CLAUDE_CONFIG_DIR`)
+      and Codex (`CODEX_HOME`) logins, each its own folder. "Add account…" makes the folder and
+      opens a console to log in there (the user logs in, never AgentDeck).
+    - A space picks one as the default for its agents (a pane's own profile wins). The bottom
+      bar and Spending show which account a session uses.
+    - **Tasks** (worktrees) use their space's accounts by default; New task… has an
+      **Accounts** row ("same as space", or another git identity / agent account), saved with
+      the task and shown on its tab. Use: the same repo on a second subscription.
 
 ## Working in parallel
 
