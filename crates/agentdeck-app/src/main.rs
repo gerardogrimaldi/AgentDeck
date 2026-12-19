@@ -1722,6 +1722,11 @@ impl App {
             let bell = act.bell.swap(false, std::sync::atomic::Ordering::Relaxed);
             if sess.exited() {
                 if self.exit_seen.insert(t.clone()) {
+                    // it ended on "Press Enter to close this tab" (even if Enter came before
+                    // the next look at its screen): the tab closes, as it said
+                    if crash_code(sess).is_some() {
+                        self.crash_seen.insert(t.clone());
+                    }
                     match act.exit_code() {
                         Some(c) if c != 0 => raised.push((
                             t.clone(),
@@ -1738,15 +1743,7 @@ impl App {
                 && !self.crash_seen.contains(t)
                 && act.idle_for() > Duration::from_millis(300)
             {
-                // the screen's rows joined (a long line wraps), its last such message
-                let tail: String = sess.recent_text(120).lines().map(str::trim_end).collect();
-                let code = tail
-                    .rfind("exited with ")
-                    .map(|i| &tail[i + "exited with ".len()..])
-                    // spaces at a wrap point get trimmed away: compare without them
-                    .filter(|rest| rest.replace(" ", "").contains("PressEntertoclosethistab"))
-                    .and_then(|rest| rest.split(['.', ';']).next());
-                if let Some(code) = code {
+                if let Some(code) = crash_code(sess) {
                     self.crash_seen.insert(t.clone());
                     raised.push((
                         t.clone(),
@@ -5306,6 +5303,19 @@ fn write_state(home: &std::path::Path, name: &str, v: &serde_json::Value) {
     if std::fs::write(&tmp, serde_json::to_vec_pretty(v).unwrap_or_default()).is_ok() {
         let _ = std::fs::rename(&tmp, &p);
     }
+}
+
+/// The exit code in a supervised console's last "exited with N. Press Enter to close this
+/// tab." line, if its screen ends on one.
+fn crash_code(sess: &terminal::Session) -> Option<String> {
+    // the screen's rows joined (a long line wraps), its last such message
+    let tail: String = sess.recent_text(120).lines().map(str::trim_end).collect();
+    tail.rfind("exited with ")
+        .map(|i| &tail[i + "exited with ".len()..])
+        // spaces at a wrap point get trimmed away: compare without them
+        .filter(|rest| rest.replace(" ", "").contains("PressEntertoclosethistab"))
+        .and_then(|rest| rest.split(['.', ';']).next())
+        .map(|c| c.trim().to_string())
 }
 
 /// "12s", "4m", "2h".
