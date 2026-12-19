@@ -679,6 +679,12 @@ pub fn tab_float(
 }
 
 /// An empty tab-sized slot (where a dragged tab will land); `id` keeps the drag alive.
+/// The top bar's bottom edge (where the panel starts) this frame.
+static TAB_FLOOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub fn set_tab_floor(y: f32) {
+    TAB_FLOOR.store(y.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn tab_gap(ui: &mut egui::Ui, id: egui::Id, w: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, TAB_H), Sense::hover());
     ui.interact(rect, id, Sense::drag());
@@ -786,7 +792,15 @@ pub fn tab(
     let x = ui
         .ctx()
         .animate_value_with_time(id.with("x"), slot.left() - origin, 0.14);
-    let rect = slot.translate(Vec2::new(x - (slot.left() - origin), 0.0));
+    let mut rect = slot.translate(Vec2::new(x - (slot.left() - origin), 0.0));
+    // the name and the × stay where the row puts them
+    let face = rect;
+    // down to the bar's bottom edge, so the tab always rests on the panel (the bar grows
+    // with the density, the tab's row doesn't)
+    let floor = f32::from_bits(TAB_FLOOR.load(std::sync::atomic::Ordering::Relaxed));
+    if floor > rect.bottom() && floor - rect.bottom() < 40.0 {
+        rect.max.y = floor;
+    }
     let p = ui.painter();
     let r = theme::panel_radius().min(10.0) as u8;
     // the active tab is the panel; the others have no background (like the "+")
@@ -820,7 +834,7 @@ pub fn tab(
     }
     paint_tab_face(
         p,
-        rect,
+        face,
         label,
         dot,
         stripe,
@@ -833,7 +847,7 @@ pub fn tab(
     let mut close = false;
     if closable {
         let cr = Rect::from_center_size(
-            Pos2::new(rect.right() - 16.0, rect.center().y - TAB_LIFT),
+            Pos2::new(face.right() - 16.0, face.center().y - TAB_LIFT),
             Vec2::splat(18.0),
         );
         let hover_x = ui.rect_contains_pointer(cr);

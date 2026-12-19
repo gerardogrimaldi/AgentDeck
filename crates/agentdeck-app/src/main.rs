@@ -2260,6 +2260,7 @@ impl App {
                                              // so the tabs and buttons drawn on top of it keep their own clicks
                                              // from the window's very top edge (the bar's margin included) down to the bar's end
         let inner = ui.max_rect();
+        chrome::set_tab_floor(inner.bottom());
         let screen = ui.ctx().content_rect();
         let bar = egui::Rect::from_min_max(
             egui::pos2(screen.left(), screen.top()),
