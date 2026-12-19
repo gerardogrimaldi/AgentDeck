@@ -80,6 +80,8 @@ pub struct TaskUi {
     pub new: Option<NewTaskDraft>,
     pub confirm: Option<Confirm>,
     changes: Arc<Mutex<HashMap<String, Changes>>>,
+    /// Spaces (not tasks) in a git repo: the branch and the work not committed yet.
+    working: Arc<Mutex<HashMap<String, (String, Changes)>>>,
     refreshing: Arc<AtomicBool>,
     last: Option<Instant>,
     /// Messages from work done in the background (merge, PR…), for the status line.
@@ -96,30 +98,46 @@ impl TaskUi {
         {
             return;
         }
-        let tasks: Vec<Space> = cfg
+        let spaces: Vec<Space> = cfg
             .spaces
             .iter()
-            .filter(|s| s.task.is_some())
+            .filter(|s| s.folder.as_deref().is_some_and(|f| !f.is_empty()))
             .cloned()
             .collect();
         self.last = Some(Instant::now());
-        if tasks.is_empty() {
+        if spaces.is_empty() {
             return;
         }
         self.refreshing.store(true, Ordering::Relaxed);
-        let (out, flag) = (self.changes.clone(), self.refreshing.clone());
+        let (out, work, flag) = (
+            self.changes.clone(),
+            self.working.clone(),
+            self.refreshing.clone(),
+        );
         std::thread::spawn(move || {
             let mut m = HashMap::new();
-            for s in &tasks {
-                if let Some(c) = task::changes(s) {
-                    m.insert(s.id.clone(), c);
+            let mut w = HashMap::new();
+            for s in &spaces {
+                if s.task.is_some() {
+                    if let Some(c) = task::changes(s) {
+                        m.insert(s.id.clone(), c);
+                    }
+                } else if let Some(x) = task::working(s) {
+                    w.insert(s.id.clone(), x);
                 }
             }
             if let Ok(mut o) = out.lock() {
                 *o = m;
             }
+            if let Ok(mut o) = work.lock() {
+                *o = w;
+            }
             flag.store(false, Ordering::Relaxed);
         });
+    }
+    /// A space's branch and the work not committed yet, when it is in a git repo.
+    pub fn working(&self, id: &str) -> Option<(String, Changes)> {
+        self.working.lock().ok()?.get(id).cloned()
     }
     pub fn changes(&self, id: &str) -> Option<Changes> {
         self.changes.lock().ok()?.get(id).copied()

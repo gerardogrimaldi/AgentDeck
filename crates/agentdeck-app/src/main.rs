@@ -53,6 +53,7 @@ enum TabMenu {
     Save,
     Restart,
     CloseOthers,
+    Rename,
     BroadcastAll,
     BroadcastToggle,
     BroadcastStop,
@@ -249,6 +250,10 @@ pub struct App {
     tab_scroll_to: Option<f32>,
     /// Font size of a console made bigger or smaller with Ctrl+=/−/wheel (this run only).
     font_zoom: std::collections::HashMap<String, f32>,
+    /// What consoles wanted lately, newest first (target, name, what, when), for the inbox.
+    history: std::collections::VecDeque<(String, String, String, Instant)>,
+    /// Renaming a tab (its pane): target, the name typed, put the keyboard in the field.
+    renaming: Option<(String, String, bool)>,
     /// When a console was first seen ended (for state/last_run.json).
     ended_at: std::collections::HashMap<String, Instant>,
     /// Tabs closed with × while running: removed once their program has ended.
@@ -346,6 +351,8 @@ impl App {
             tab_strip: None,
             tab_scroll_to: None,
             font_zoom: Default::default(),
+            renaming: None,
+            history: Default::default(),
             ended_at: Default::default(),
             close_when_done: HashSet::new(),
             corners_done: false,
@@ -1208,6 +1215,68 @@ impl App {
 
     /// Move `step` tabs along the selected space's tab bar (Overview, then its open consoles
     /// in pane order), wrapping around.
+    /// The small "Rename" box of a tab: the pane's name (empty = its id).
+    fn rename_dialog(&mut self, ctx: &egui::Context) {
+        let Some((t, mut name, focus)) = self.renaming.take() else {
+            return;
+        };
+        let mut done: Option<bool> = None;
+        let resp = egui::Modal::new(egui::Id::unique("agentdeck-rename"))
+            .frame(theme::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(320.0);
+                ui.label(RichText::new("Rename tab").size(theme::fs(17.0)).strong());
+                ui.add_space(8.0);
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut name)
+                        .hint_text(t.split_once('/').map(|x| x.1).unwrap_or_default())
+                        .desired_width(f32::INFINITY),
+                );
+                if focus {
+                    field.request_focus();
+                }
+                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    done = Some(true);
+                }
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Rename").strong())
+                                .fill(theme::darken(theme::accent())),
+                        )
+                        .clicked()
+                    {
+                        done = Some(true);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        done = Some(false);
+                    }
+                });
+            });
+        if resp.should_close() && done.is_none() {
+            done = Some(false);
+        }
+        match done {
+            None => self.renaming = Some((t, name, false)),
+            Some(false) => {}
+            Some(true) => {
+                if let Some((sid, pid)) = t.split_once('/') {
+                    let (sid, pid) = (sid.to_string(), pid.to_string());
+                    let name = name.trim().to_string();
+                    self.edit(|c| {
+                        if let Some(p) = c
+                            .space_mut(&sid)
+                            .and_then(|s| s.panes.iter_mut().find(|p| p.id == pid))
+                        {
+                            p.name = (!name.is_empty() && name != pid).then_some(name);
+                        }
+                    });
+                }
+            }
+        }
+    }
+
     /// Scale a console's font by `f` (0 = back to its own size), for this run.
     fn zoom_console(&mut self, t: &str, f: f32) {
         if f == 0.0 {
@@ -1428,6 +1497,19 @@ impl App {
             if focused && visible.contains(&t) {
                 continue; // they are looking at it
             }
+            // for the inbox's "Recent": the last 30 things consoles wanted
+            let name = t
+                .split_once('/')
+                .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
+                .map(|p| p.display_name().to_string())
+                .unwrap_or_else(|| t.clone());
+            self.history.push_front((
+                t.clone(),
+                name,
+                what.trim_start_matches("· ").to_string(),
+                now,
+            ));
+            self.history.truncate(30);
             // already waiting for a look: no new notification until it gets one
             let again = self.attention.contains_key(&t);
             self.attention.insert(t.clone(), what.clone());
@@ -1840,8 +1922,16 @@ impl App {
                         } else {
                             String::new()
                         };
+                        let git = match self.tasks.working(&s.id) {
+                            Some((b, c)) if c.files > 0 => format!(
+                                "\n{b} · {} changed (+{} −{})",
+                                c.files, c.added, c.removed
+                            ),
+                            Some((b, _)) => format!("\n{b} · nothing to commit"),
+                            None => String::new(),
+                        };
                         resp.on_hover_text(format!(
-                            "{}\n{}{tip}",
+                            "{}\n{}{git}{tip}",
                             s.display_name(),
                             s.folder.clone().unwrap_or_default()
                         ));
@@ -2777,6 +2867,7 @@ impl App {
                                         pick(ui, "Find…   Ctrl+Shift+F", TabMenu::Find);
                                         pick(ui, "Save output…", TabMenu::Save);
                                         ui.separator();
+                                        pick(ui, "Rename…", TabMenu::Rename);
                                         pick(ui, "Restart", TabMenu::Restart);
                                         pick(ui, "Close other tabs", TabMenu::CloseOthers);
                                         ui.separator();
@@ -2968,7 +3059,18 @@ impl App {
                 egui::Popup::from_toggle_button_response(&inbox)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| {
-                        if let Some(t) = inbox_card(ui, &items) {
+                        let recent: Vec<(String, String, String)> = self
+                            .history
+                            .iter()
+                            .map(|(t, n, w, at)| {
+                                (
+                                    t.clone(),
+                                    n.clone(),
+                                    format!("{w} · {} ago", short_age(at.elapsed())),
+                                )
+                            })
+                            .collect();
+                        if let Some(t) = inbox_card(ui, &items, &recent) {
                             jump = Some(t);
                             ui.close();
                         }
@@ -3623,6 +3725,14 @@ impl App {
                     }
                 }
             }
+            TabMenu::Rename => {
+                let name = t
+                    .split_once('/')
+                    .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
+                    .map(|p| p.display_name().to_string())
+                    .unwrap_or_default();
+                self.renaming = Some((t.to_string(), name, true));
+            }
             TabMenu::Restart => {
                 // end it right away and start it again in the same tab
                 if let Some(s) = self.sessions.remove(t) {
@@ -3741,6 +3851,7 @@ impl App {
             }
         }
         if let Some(sess) = self.sessions.get_mut(t) {
+            sess.files_in_editor = self.cfg.settings.open_files_in_vscode;
             // relative paths in its output (for Ctrl+click) are from the pane's folder
             if sess.cwd.is_none() {
                 if let Some(p) = pane.as_ref() {
@@ -3991,6 +4102,33 @@ impl App {
                             )
                             .truncate(),
                         );
+                        // its repo: the branch, and the work not committed yet
+                        if let Some((branch, c)) = self.tasks.working(&space.id) {
+                            ui.label(RichText::new(branch).small().color(theme::accent()))
+                                .on_hover_text("The branch checked out in this space's folder");
+                            if c.files > 0 {
+                                let r = ui.label(
+                                    RichText::new(format!("{} changed", c.files))
+                                        .small()
+                                        .color(theme::muted()),
+                                );
+                                if c.added > 0 {
+                                    ui.label(
+                                        RichText::new(format!("+{}", c.added))
+                                            .small()
+                                            .color(theme::running()),
+                                    );
+                                }
+                                if c.removed > 0 {
+                                    ui.label(
+                                        RichText::new(format!("−{}", c.removed))
+                                            .small()
+                                            .color(theme::failed()),
+                                    );
+                                }
+                                r.on_hover_text("Files changed or new, not committed yet");
+                            }
+                        }
                         ui.add(
                             egui::Label::new(
                                 RichText::new(space.folder.clone().unwrap_or_else(|| "~".into()))
@@ -4834,11 +4972,15 @@ fn short_age(d: Duration) -> String {
 }
 
 /// The inbox card: every console by state. Returns the one clicked.
-fn inbox_card(ui: &mut egui::Ui, items: &[InboxItem]) -> Option<String> {
+fn inbox_card(
+    ui: &mut egui::Ui,
+    items: &[InboxItem],
+    recent: &[(String, String, String)],
+) -> Option<String> {
     let room = theme::room();
     ui.set_width(380.0 * room.max(0.85));
     let mut picked = None;
-    if items.is_empty() {
+    if items.is_empty() && recent.is_empty() {
         ui.label(RichText::new("No consoles open.").color(theme::muted()));
         return None;
     }
@@ -4912,6 +5054,60 @@ fn inbox_card(ui: &mut egui::Ui, items: &[InboxItem]) -> Option<String> {
                     .clicked()
                 {
                     picked = Some(it.target.clone());
+                }
+            }
+            // what consoles wanted lately, newest first (one line each)
+            if !recent.is_empty() {
+                ui.add_space(12.0 * room);
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    ui.label(
+                        RichText::new("Recent")
+                            .small()
+                            .strong()
+                            .color(theme::muted()),
+                    );
+                });
+                ui.add_space(2.0 * room);
+                let line_h = name_f + 2.0 * pad * 0.6;
+                for (t, name, what) in recent {
+                    let (rect, resp) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), line_h),
+                        Sense::click(),
+                    );
+                    let p = ui.painter();
+                    if resp.hovered() {
+                        p.rect_filled(rect, theme::radius().min(10.0), theme::hover());
+                    }
+                    let inner = rect.shrink2(Vec2::new(pad + 2.0, 0.0));
+                    let g = p.layout_no_wrap(
+                        name.clone(),
+                        egui::FontId::proportional(what_f + 1.0),
+                        theme::text(),
+                    );
+                    let name_w = g.size().x;
+                    p.galley(
+                        egui::pos2(inner.left(), inner.center().y - g.size().y / 2.0),
+                        g,
+                        theme::text(),
+                    );
+                    let clip = egui::Rect::from_min_max(
+                        egui::pos2(inner.left() + name_w + 8.0, rect.top()),
+                        rect.right_bottom(),
+                    );
+                    p.with_clip_rect(clip).text(
+                        egui::pos2(inner.left() + name_w + 8.0, inner.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        what,
+                        egui::FontId::proportional(what_f),
+                        theme::muted(),
+                    );
+                    if resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        picked = Some(t.clone());
+                    }
                 }
             }
         });
@@ -5591,6 +5787,7 @@ impl eframe::App for App {
             self.switcher_window(ui.ctx());
         }
         self.help.show(ui.ctx());
+        self.rename_dialog(ui.ctx());
         let was_open = self.whats_new.open;
         match self.whats_new.show(ui.ctx(), &self.updater.state()) {
             Some(whats_new::Action::Check) => self.updater.check(ui.ctx(), false),

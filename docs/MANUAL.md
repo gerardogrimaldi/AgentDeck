@@ -22,6 +22,8 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 - **The sidebar** lists your spaces. Click one to open it; drag to reorder; right-click for
   *Edit space*, *Duplicate*, *New task…* and more. A number beside a space is how many of
   its panes are running; an orange dot means one of them needs you.
+- **Git at a glance.** When a space's folder is a git repo, its header shows the branch and
+  the work not committed yet (`main · 3 changed +40 −2`); the sidebar's tooltip says it too.
 - **The Overview tab** shows a card per pane: what it runs, its state (running, ready, idle,
   ended, failed), and ▶ / ■ to start or stop it. **⋯** on a card edits, duplicates or
   removes the pane.
@@ -46,8 +48,8 @@ bar) to read it, and **Ctrl+K** finds any section by name.
   *5 ›*). Scroll the tabs with the **mouse wheel**, or click the count.
 - **On an agent's tab** a small spinner means it is working; a check means it finished
   (orange until you look). An orange dot means it needs you.
-- **Right-click a tab** for: *Find…*, *Save output…*, *Restart*, *Close other tabs*, and
-  typing into several consoles at once.
+- **Right-click a tab** for: *Find…*, *Save output…*, *Rename…*, *Restart*, *Close other
+  tabs*, and typing into several consoles at once.
 
 ## Consoles
 
@@ -57,7 +59,8 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 - **Pictures for Claude Code.** Copy a screenshot (Win+Shift+S) and press **Ctrl+V** or
   **Alt+V** in a Claude console.
 - **Links and files.** **Ctrl+click** a web link to open it, or a file path
-  (`src/main.rs:42`) to open the file.
+  (`src/main.rs:42`) to open the file: in VS Code at that line when it's installed, else
+  with its Windows app (Settings → Consoles).
 - **Find.** **Ctrl+Shift+F** searches everything the console printed. **Enter** goes to
   older matches, **Shift+Enter** to newer ones, **Esc** closes it.
 - **Text size.** **Ctrl+=** bigger, **Ctrl+−** smaller, **Ctrl+0** back to normal, or
@@ -75,6 +78,8 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 - **The inbox** (the tray icon in the top bar) lists every console: first the ones that
   **need you**, then those **working**, then **quiet** and **ended** ones. The orange number
   on it counts the ones waiting for you. Click a row to jump to that console.
+- **Recent**, at the bottom of the inbox, lists the last things consoles wanted (needs you,
+  finished, crashed) with how long ago; click one to go there.
 - **When does a console need you?** When an agent finished and waits for your next
   message, rang the bell, sent a notification (Claude Code does), reported it is blocked
   (see *Program status* below), or when a pane ended or crashed.

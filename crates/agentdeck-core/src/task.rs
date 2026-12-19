@@ -240,6 +240,20 @@ pub fn changes(task: &Space) -> Option<Changes> {
     Some(c)
 }
 
+/// A space's repo now: the branch checked out and the work not committed yet (files
+/// changed or new, lines added and removed). None when its folder isn't in a git repo.
+pub fn working(s: &Space) -> Option<(String, Changes)> {
+    let dir = folder_of(s).filter(|d| d.is_dir())?;
+    let branch = current_branch(&dir).ok()?;
+    let mut c = git(&dir, &["diff", "--shortstat", "HEAD"])
+        .map(|o| parse_shortstat(&o))
+        .unwrap_or_default();
+    if let Ok(o) = git(&dir, &["ls-files", "--others", "--exclude-standard"]) {
+        c.files += o.lines().filter(|l| !l.trim().is_empty()).count() as u32;
+    }
+    Some((branch, c))
+}
+
 /// " 3 files changed, 10 insertions(+), 2 deletions(-)" → Changes.
 pub fn parse_shortstat(s: &str) -> Changes {
     let mut c = Changes::default();

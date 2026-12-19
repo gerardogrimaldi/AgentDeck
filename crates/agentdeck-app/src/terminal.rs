@@ -197,6 +197,8 @@ pub struct Session {
     /// Something was typed on the current line (not yet sent with Enter or dropped with
     /// Ctrl+C): the window doesn't type its own commands into it then.
     pub line_dirty: bool,
+    /// Ctrl+click on a file opens it in VS Code at its line (Settings); set by the window.
+    pub files_in_editor: bool,
     /// Last path checked for Ctrl+click, and where it is (stat once, not every frame).
     link_cache: Option<(String, Option<PathBuf>)>,
 }
@@ -220,7 +222,57 @@ struct Find {
 /// What a Ctrl+click opens.
 enum Target {
     Url(String),
-    File(PathBuf),
+    /// A file or folder, and the line it pointed at.
+    File(PathBuf, Option<u32>),
+}
+
+/// VS Code's command (code.cmd), if it is installed: on PATH, or where its installer puts it.
+pub fn vscode() -> Option<PathBuf> {
+    static FOUND: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            let on_path = std::env::var_os("PATH").and_then(|p| {
+                std::env::split_paths(&p)
+                    .map(|d| d.join("code.cmd"))
+                    .find(|f| f.is_file())
+            });
+            on_path.or_else(|| {
+                [
+                    std::env::var_os("LOCALAPPDATA")
+                        .map(|d| PathBuf::from(d).join(r"Programs\Microsoft VS Code\bin\code.cmd")),
+                    std::env::var_os("ProgramFiles")
+                        .map(|d| PathBuf::from(d).join(r"Microsoft VS Code\bin\code.cmd")),
+                ]
+                .into_iter()
+                .flatten()
+                .find(|f| f.is_file())
+            })
+        })
+        .clone()
+}
+
+/// Open a file Ctrl+clicked in a console: in VS Code at its line when wanted and
+/// installed, else with Windows' default app (a folder opens in Explorer).
+fn open_file(f: &Path, line: Option<u32>, editor: bool) {
+    if editor && f.is_file() {
+        if let Some(code) = vscode() {
+            let at = match line {
+                Some(l) => format!("{}:{l}", f.display()),
+                None => f.display().to_string(),
+            };
+            let mut c = std::process::Command::new("cmd");
+            c.arg("/c").arg(code).arg("-g").arg(at);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                c.creation_flags(0x0800_0000); // no console window
+            }
+            if c.spawn().is_ok() {
+                return;
+            }
+        }
+    }
+    let _ = std::process::Command::new("explorer").arg(f).spawn();
 }
 
 /// The text of the screen line `at` together with the lines it wraps into (one char per
@@ -357,6 +409,7 @@ impl Session {
             find: None,
             typed: Vec::new(),
             line_dirty: false,
+            files_in_editor: true,
             link_cache: None,
         })
     }
@@ -482,6 +535,7 @@ impl Session {
             find: None,
             typed: Vec::new(),
             line_dirty: false,
+            files_in_editor: true,
             link_cache: None,
         })
     }
@@ -556,7 +610,7 @@ impl Session {
         let f = crate::console_text::link_at(&chars, i)?;
         let target = match f.link {
             crate::console_text::Link::Url(u) => Target::Url(u),
-            crate::console_text::Link::Path { path, .. } => {
+            crate::console_text::Link::Path { path, line } => {
                 let hit = match &self.link_cache {
                     Some((k, v)) if *k == path => v.clone(),
                     _ => {
@@ -565,7 +619,7 @@ impl Session {
                         v
                     }
                 };
-                Target::File(hit?)
+                Target::File(hit?, line)
             }
         };
         Some((points[f.start..f.end].to_vec(), target))
@@ -752,10 +806,7 @@ impl Session {
             if fresh && resp.clicked() {
                 match target {
                     Target::Url(u) => ui.ctx().open_url(egui::OpenUrl::new_tab(u)),
-                    // the Windows default app for that kind of file (a folder opens in Explorer)
-                    Target::File(f) => {
-                        let _ = std::process::Command::new("explorer").arg(f).spawn();
-                    }
+                    Target::File(f, line) => open_file(f, *line, self.files_in_editor),
                 }
             }
         }

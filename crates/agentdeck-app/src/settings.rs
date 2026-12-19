@@ -142,6 +142,14 @@ impl SettingsWindow {
                 &mut d.ctrl_wheel_zoom,
                 "Ctrl + mouse wheel makes a console's text bigger or smaller",
             );
+            ui.checkbox(
+                &mut d.open_files_in_vscode,
+                if crate::terminal::vscode().is_some() {
+                    "Ctrl+click on a file opens it in VS Code, at its line"
+                } else {
+                    "Ctrl+click on a file opens it in VS Code, at its line (VS Code not found: the default app is used)"
+                },
+            );
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {

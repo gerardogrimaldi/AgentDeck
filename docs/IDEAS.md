@@ -14,17 +14,17 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Images in the console** (Sixel / Kitty protocols).
 - **Font zoom per console**: done (Ctrl+= / Ctrl+− / Ctrl+0, Ctrl+wheel; for this run).
 - **Ctrl+V pastes a picture** into Claude Code (as Alt+V does): done.
-- **Open files in an editor at the line**: Ctrl+click opens VS Code at `file:line` when it's installed (a setting; the default app otherwise).
+- **Open files in an editor at the line**: done (VS Code at `file:line` when installed; Settings → Consoles).
 - **Save a console's output** to a file: done (right-click a tab).
 
 ## Agents
 
 - **Git worktrees per agent**: done (tasks: New task… on a space).
-- **Current branch and changed-file count** on each space.
+- **Current branch and changed-file count** on each space: done (space header and sidebar tooltip).
 - **One prompt to several agents**, to compare the answers.
 - **Token usage and cost** per pane, from the session files.
 - **Working / done on the tab**: done (spinner while working, check when finished).
-- **Notification history**: a bell in the top bar listing the last "waiting for you" and crash messages; click one to jump to its tab.
+- **Notification history**: done ("Recent" at the bottom of the inbox).
 - **Restore consoles after a reboot**: done (see "Come back after a reboot").
 
 ## From looking at herdr
@@ -52,7 +52,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Several windows** / a second monitor.
 - **Custom keyboard shortcuts** in Settings.
 - **Move tabs with the keyboard**: done (Ctrl+Shift+PageUp / PageDown).
-- **More in a tab's right-click menu**: Restart and Close others done; Rename still to do.
+- **More in a tab's right-click menu**: done (Rename, Restart, Close others).
 
 ## Setup and sharing
 

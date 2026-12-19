@@ -70,6 +70,10 @@ pub struct Settings {
     /// Ctrl + mouse wheel over a console makes its text bigger or smaller.
     #[serde(skip_serializing_if = "is_true")]
     pub ctrl_wheel_zoom: bool,
+    /// Ctrl+click on a file in a console opens it in VS Code at its line (when installed);
+    /// false = the Windows default app.
+    #[serde(skip_serializing_if = "is_true")]
+    pub open_files_in_vscode: bool,
 }
 
 pub const DEFAULT_HOTKEY: &str = "ctrl+alt+space";
@@ -111,6 +115,7 @@ impl Default for Settings {
             updates: Updates::default(),
             background_consoles: true,
             ctrl_wheel_zoom: true,
+            open_files_in_vscode: true,
             hotkey: DEFAULT_HOTKEY.into(),
         }
     }
