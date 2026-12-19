@@ -62,6 +62,9 @@ pub struct Activity {
     /// The program has rung the bell or sent a notification of its own: it says when it
     /// needs you, so AgentDeck stops guessing from its output.
     pub signals: AtomicBool,
+    /// The status the program reports itself (OSC 7501), and that it changed since looked at.
+    pub status: Mutex<Option<crate::osc_notify::State>>,
+    pub status_new: AtomicBool,
     /// Milliseconds since `start` when something was last typed into it (0 = never).
     last_input_ms: std::sync::atomic::AtomicU64,
     /// Milliseconds since `start` when output last arrived.
@@ -426,6 +429,17 @@ impl Session {
                         // notifications the terminal library would drop (not old ones replayed)
                         let notes = scanner.feed(&data);
                         parser.advance(&mut *t2.lock(), &data);
+                        // its own status: the last one counts, also from the replay (that's
+                        // where it is now), but only a live one is news
+                        if let Some(st) = scanner.take_state() {
+                            if let Ok(mut s) = act2.status.lock() {
+                                *s = Some(st);
+                            }
+                            act2.signals.store(true, Ordering::Relaxed);
+                            if !replaying.load(Ordering::Relaxed) {
+                                act2.status_new.store(true, Ordering::Relaxed);
+                            }
+                        }
                         if !replaying.load(Ordering::Relaxed) {
                             act2.touch();
                             if !notes.is_empty() {
@@ -988,6 +1002,9 @@ impl Session {
                             _ => out.push(0x03),
                         },
                         egui::Event::Cut => out.push(0x18),
+                        // Ctrl+V with a picture on the clipboard (no text): what Alt+V does,
+                        // which is how Claude Code takes an image on Windows
+                        egui::Event::PasteImage(_) => out.extend(b"\x1bv"),
                         egui::Event::Key {
                             key,
                             pressed: true,

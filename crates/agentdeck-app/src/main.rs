@@ -50,6 +50,8 @@ struct ColorSync {
 enum TabMenu {
     Find,
     Save,
+    Restart,
+    CloseOthers,
     BroadcastAll,
     BroadcastToggle,
     BroadcastStop,
@@ -242,6 +244,10 @@ pub struct App {
     /// scroll position to jump to (a hidden-tabs count was clicked).
     tab_strip: Option<egui::Rect>,
     tab_scroll_to: Option<f32>,
+    /// Font size of a console made bigger or smaller with Ctrl+=/−/wheel (this run only).
+    font_zoom: std::collections::HashMap<String, f32>,
+    /// When a console was first seen ended (for state/last_run.json).
+    ended_at: std::collections::HashMap<String, Instant>,
     /// Tabs closed with × while running: removed once their program has ended.
     close_when_done: HashSet<String>,
     corners_done: bool,
@@ -335,6 +341,8 @@ impl App {
             sidebar_w: 260.0,
             tab_strip: None,
             tab_scroll_to: None,
+            font_zoom: Default::default(),
+            ended_at: Default::default(),
             close_when_done: HashSet::new(),
             corners_done: false,
             doctor: None,
@@ -549,10 +557,27 @@ impl App {
     /// Keep state/last_run.json (consoles open) and state/claude_sessions.json current.
     fn save_open(&mut self) {
         let Some(h) = self.home.clone() else { return };
+        // when each console was first seen ended: one that ended moments ago still counts
+        // as open (a PC shutting down ends the consoles before the window)
+        let now = Instant::now();
+        for (t, s) in &self.sessions {
+            if s.exited() {
+                self.ended_at.entry(t.clone()).or_insert(now);
+            } else {
+                self.ended_at.remove(t);
+            }
+        }
+        self.ended_at.retain(|t, _| self.sessions.contains_key(t));
         let mut open: Vec<String> = self
             .sessions
             .iter()
-            .filter(|(_, s)| !s.exited())
+            .filter(|(t, s)| {
+                !s.exited()
+                    || self
+                        .ended_at
+                        .get(*t)
+                        .is_some_and(|at| at.elapsed() < Duration::from_secs(20))
+            })
             .map(|(t, _)| t.clone())
             .collect();
         open.sort();
@@ -1172,6 +1197,52 @@ impl App {
 
     /// Move `step` tabs along the selected space's tab bar (Overview, then its open consoles
     /// in pane order), wrapping around.
+    /// Scale a console's font by `f` (0 = back to its own size), for this run.
+    fn zoom_console(&mut self, t: &str, f: f32) {
+        if f == 0.0 {
+            self.font_zoom.remove(t);
+        } else {
+            let z = self.font_zoom.get(t).copied().unwrap_or(1.0) * f;
+            self.font_zoom.insert(t.to_string(), z.clamp(0.5, 3.0));
+        }
+    }
+
+    /// Move the shown tab of this space one place left (-1) or right (1) among the open ones.
+    fn move_tab(&mut self, step: i32) {
+        let Some(sid) = self.selected.clone() else {
+            return;
+        };
+        let Some(cur) = self.tabs.get(&sid).cloned().flatten() else {
+            return;
+        };
+        let Some(space) = self.cfg.space(&sid) else {
+            return;
+        };
+        let open: Vec<usize> = space
+            .panes
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| self.sessions.contains_key(&format!("{sid}/{}", p.id)))
+            .map(|(i, _)| i)
+            .collect();
+        let pid = cur
+            .split_once('/')
+            .map(|x| x.1)
+            .unwrap_or_default()
+            .to_string();
+        let Some(me) = space.panes.iter().position(|p| p.id == pid) else {
+            return;
+        };
+        let Some(k) = open.iter().position(|i| *i == me) else {
+            return;
+        };
+        let j = k as i32 + step;
+        if j < 0 || j as usize >= open.len() {
+            return;
+        }
+        self.move_pane_to(&sid, &pid, open[j as usize]);
+    }
+
     fn cycle_tab(&mut self, step: i32) {
         let Some(sid) = self.selected.clone() else {
             return;
@@ -1281,6 +1352,14 @@ impl App {
                 }
             }
             if bell {
+                raised.push((t.clone(), "needs you".into(), true));
+            }
+            // the program says it itself (OSC 7501): blocked = needs you
+            if act
+                .status_new
+                .swap(false, std::sync::atomic::Ordering::Relaxed)
+                && act.status.lock().ok().and_then(|s| *s) == Some(osc_notify::State::Blocked)
+            {
                 raised.push((t.clone(), "needs you".into(), true));
             }
             // the program's own message (OSC 9 / 777), e.g. Claude Code's notifications
@@ -2687,6 +2766,9 @@ impl App {
                                         pick(ui, "Find…   Ctrl+Shift+F", TabMenu::Find);
                                         pick(ui, "Save output…", TabMenu::Save);
                                         ui.separator();
+                                        pick(ui, "Restart", TabMenu::Restart);
+                                        pick(ui, "Close other tabs", TabMenu::CloseOthers);
+                                        ui.separator();
                                         pick(
                                             ui,
                                             "Type into all consoles of this space",
@@ -2943,6 +3025,26 @@ impl App {
             }
             seen.insert(t.clone());
             let act = &sess.activity;
+            // a program that reports its own status (OSC 7501) is taken at its word
+            if let Some(st) = act.status.lock().ok().and_then(|s| *s) {
+                use osc_notify::State;
+                match st {
+                    State::Working => {
+                        self.work.insert(t.clone(), Work::Busy);
+                    }
+                    State::Done | State::Idle | State::Blocked => {
+                        if self.work.get(t) == Some(&Work::Busy) {
+                            self.work.insert(t.clone(), Work::Done(act.now()));
+                        }
+                    }
+                }
+                if let Some(Work::Done(at)) = self.work.get(t) {
+                    if act.input_after(*at) {
+                        self.work.remove(t);
+                    }
+                }
+                continue;
+            }
             let idle = act.idle_for();
             if idle < Duration::from_millis(1500) && act.age() > Duration::from_secs(2) {
                 let since = *self.work_since.entry(t.clone()).or_insert(now);
@@ -3507,6 +3609,32 @@ impl App {
                     }
                 }
             }
+            TabMenu::Restart => {
+                // end it right away and start it again in the same tab
+                if let Some(s) = self.sessions.remove(t) {
+                    s.close();
+                }
+                self.close_when_done.remove(t);
+                self.start(t, false);
+            }
+            TabMenu::CloseOthers => {
+                let others: Vec<String> = self
+                    .sessions
+                    .keys()
+                    .filter(|k| k.starts_with(&format!("{sid}/")) && k.as_str() != t)
+                    .cloned()
+                    .collect();
+                for o in others {
+                    // as × does: a finished one closes, a running one is stopped first
+                    if self.sessions.get(&o).is_some_and(|s| s.exited()) {
+                        self.close_tab(&o);
+                    } else {
+                        self.stop(&o);
+                        self.close_when_done.insert(o);
+                    }
+                }
+                self.tabs.insert(sid.to_string(), Some(t.to_string()));
+            }
             TabMenu::BroadcastAll => {
                 let all: HashSet<String> = self
                     .sessions
@@ -3562,6 +3690,14 @@ impl App {
                 Some(editor::Editor::Theme(d)) => d.draft.font.mono.size,
                 _ => self.theme.font.mono.size,
             });
+        // Ctrl+wheel over the console sizes its font (egui reports it as a zoom)
+        if ui.rect_contains_pointer(ui.max_rect()) {
+            let z = ui.input(|i| i.zoom_delta());
+            if z != 1.0 {
+                self.zoom_console(t, z);
+            }
+        }
+        let size = (size * self.font_zoom.get(t).copied().unwrap_or(1.0) * 2.0).round() / 2.0;
         let pane_color = pane
             .as_ref()
             .and_then(|p| theme::hex(p.color.as_deref()))
@@ -4795,6 +4931,7 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
             vec![
                 ("Ctrl+Tab".into(), "next tab"),
                 ("Ctrl+Shift+Tab".into(), "previous tab"),
+                ("Ctrl+Shift+PgUp / PgDn".into(), "move the tab left / right"),
                 ("Ctrl+↓ / Ctrl+↑".into(), "next / previous space"),
                 ("Ctrl+1 … 9".into(), "go to space 1 … 9"),
                 ("Ctrl+`".into(), "back to the previous space"),
@@ -4809,7 +4946,8 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
             "Consoles",
             vec![
                 ("Ctrl+C".into(), "copy the selection (else stop)"),
-                ("Ctrl+V".into(), "paste"),
+                ("Ctrl+V".into(), "paste (a picture too, for Claude)"),
+                ("Ctrl+= / − / 0".into(), "bigger, smaller, normal text"),
                 ("Shift+drag".into(), "select while a program has the mouse"),
                 ("Drop a file".into(), "type its path"),
                 (
@@ -4817,7 +4955,10 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
                     "find (Enter older, Shift+Enter newer)",
                 ),
                 ("Ctrl+click".into(), "open a link or file"),
-                ("Right-click a tab".into(), "save output, type into several"),
+                (
+                    "Right-click a tab".into(),
+                    "restart, close others, save output",
+                ),
             ],
         ),
     ];
@@ -4850,16 +4991,12 @@ impl eframe::App for App {
     /// The window is going away: end the background consoles too, unless restarting for an
     /// update with "keep them running".
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // the consoles open now (ones that just ended count, see save_open)
+        self.save_open();
         if let Some(h) = &self.home {
             // closed keeping the consoles: if they are gone next time (a reboot), they
             // open again
-            let mut open: Vec<&String> = self
-                .sessions
-                .iter()
-                .filter(|(_, s)| !s.exited())
-                .map(|(t, _)| t)
-                .collect();
-            open.sort();
+            let open = &self.open_saved;
             write_state(
                 &h.dir,
                 "last_run.json",
@@ -5014,6 +5151,40 @@ impl eframe::App for App {
         });
         if next || prev {
             self.cycle_tab(if next { 1 } else { -1 });
+        }
+        // Ctrl+Shift+PageUp/PageDown: move this tab left / right
+        let (left, right) = ui.input_mut(|i| {
+            let m = egui::Modifiers::CTRL | egui::Modifiers::SHIFT;
+            (
+                i.consume_key(m, egui::Key::PageUp),
+                i.consume_key(m, egui::Key::PageDown),
+            )
+        });
+        if left || right {
+            self.move_tab(if right { 1 } else { -1 });
+        }
+        // Ctrl+= / Ctrl+- / Ctrl+0: this console's font bigger, smaller, back (Ctrl+wheel too)
+        if let Some(t) = self
+            .selected
+            .as_ref()
+            .and_then(|s| self.tabs.get(s).cloned().flatten())
+        {
+            let step = ui.input_mut(|i| {
+                if i.consume_key(egui::Modifiers::CTRL, egui::Key::Equals)
+                    || i.consume_key(egui::Modifiers::CTRL, egui::Key::Plus)
+                {
+                    Some(1.1)
+                } else if i.consume_key(egui::Modifiers::CTRL, egui::Key::Minus) {
+                    Some(1.0 / 1.1)
+                } else if i.consume_key(egui::Modifiers::CTRL, egui::Key::Num0) {
+                    Some(0.0)
+                } else {
+                    None
+                }
+            });
+            if let Some(f) = step {
+                self.zoom_console(&t, f);
+            }
         }
         // spaces: Ctrl+↑/↓ previous/next, Ctrl+1…9 jump, Ctrl+` back to the previous one
         let (up, down, back, jump) = ui.input_mut(|i| {

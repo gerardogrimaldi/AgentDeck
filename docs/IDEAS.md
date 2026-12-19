@@ -12,7 +12,8 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Clickable links and file paths** in the console: done (Ctrl+click; files open in their default app).
 - **Type into several consoles at once** (broadcast): done (right-click a tab).
 - **Images in the console** (Sixel / Kitty protocols).
-- **Font zoom per console**: Ctrl+scroll, Ctrl+= / Ctrl+−.
+- **Font zoom per console**: done (Ctrl+= / Ctrl+− / Ctrl+0, Ctrl+wheel; for this run).
+- **Ctrl+V pastes a picture** into Claude Code (as Alt+V does): done.
 - **Open files in an editor at the line**: Ctrl+click opens VS Code at `file:line` when it's installed (a setting; the default app otherwise).
 - **Save a console's output** to a file: done (right-click a tab).
 
@@ -22,7 +23,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Current branch and changed-file count** on each space.
 - **One prompt to several agents**, to compare the answers.
 - **Token usage and cost** per pane, from the session files.
-- **Working / done on the tab**: a small spinner while an agent prints, a check when it finished — see at a glance which agents are busy, without notifications.
+- **Working / done on the tab**: done (spinner while working, check when finished).
 - **Notification history**: a bell in the top bar listing the last "waiting for you" and crash messages; click one to jump to its tab.
 - **Restore consoles after a reboot**: done (see "Come back after a reboot").
 
@@ -36,7 +37,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Worktree per task**: done (nested under the space; merge, PR or discard from its menu).
 - **Remote agents that outlive the connection**: SSH panes keep running on the server while the laptop sleeps, with their status in the sidebar.
 - **Board view**: agents as cards in columns (needs you / working / done).
-- **Status signal from any program** (OSC 7501 `state=working|blocked|done`), so tools made for herdr light up here too.
+- **Status signal from any program**: done (OSC 7501 `state=working|blocked|done|idle`; blocked = needs you).
 - **Attach from another terminal**: `agentdeck console attach <pane>` takes over a console in any terminal; Ctrl+\ lets go.
 
 ## Remote
@@ -50,8 +51,8 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Drag a tab out** into its own window; move tabs between spaces.
 - **Several windows** / a second monitor.
 - **Custom keyboard shortcuts** in Settings.
-- **Move tabs with the keyboard**: Ctrl+Shift+PageUp / PageDown.
-- **More in a tab's right-click menu**: Rename, Restart, Close others.
+- **Move tabs with the keyboard**: done (Ctrl+Shift+PageUp / PageDown).
+- **More in a tab's right-click menu**: Restart and Close others done; Rename still to do.
 
 ## Setup and sharing
 

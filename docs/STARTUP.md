@@ -133,6 +133,9 @@ the sidebar, until you look at it:
 - a program that rang the terminal bell, or asked for a notification with its own message
   (OSC 9 / OSC 777, as Claude Code and other tools do): that message is what the
   Windows notification says;
+- a program that reports its own status with OSC 7501 (`ESC ] 7501 ; state=blocked ESC \`,
+  the open program status protocol): `blocked` = needs you; `working` / `done` / `idle` drive
+  the spinner and the check on its tab instead of AgentDeck guessing from the output;
 - a pane that ended, or stopped with an error;
 - a pane that became ready (with `notify = ["ready"]`).
 

@@ -2,6 +2,8 @@
 //! Windows Terminal style) and OSC 777 (`ESC ] 777 ; notify ; title ; body BEL`, rxvt style).
 //! alacritty_terminal ignores both, so the raw output is scanned before it is drawn.
 //! OSC 9 with a number first (`9;4;…` progress, ConEmu's other `9;n` codes) is not a message.
+//! Also the program's own status, OSC 7501 (`ESC ] 7501 ; state=blocked:app=x ESC \`, the
+//! open "program status protocol" herdr uses): working, blocked (needs you), done or idle.
 
 /// Longest OSC kept while waiting for its end (anything longer is not a notification).
 const MAX: usize = 4096;
@@ -12,6 +14,17 @@ pub struct Scanner {
     osc: Option<Vec<u8>>,
     /// The previous byte was ESC.
     esc: bool,
+    /// The last status the program reported (OSC 7501), not yet taken.
+    state: Option<State>,
+}
+
+/// A program's own status (OSC 7501).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Working,
+    Blocked,
+    Done,
+    Idle,
 }
 
 /// What a program asked to show: (title, body). Title may be empty.
@@ -37,6 +50,8 @@ impl Scanner {
                         }
                         if let Some(n) = parse(buf) {
                             out.push(n);
+                        } else if let Some(st) = parse_state(buf) {
+                            self.state = Some(st);
                         }
                         self.osc = None;
                         self.esc = false;
@@ -52,6 +67,28 @@ impl Scanner {
         }
         out
     }
+}
+
+impl Scanner {
+    /// The status the program reported last since the previous call, if any.
+    pub fn take_state(&mut self) -> Option<State> {
+        self.state.take()
+    }
+}
+
+fn parse_state(osc: &[u8]) -> Option<State> {
+    let s = String::from_utf8_lossy(osc);
+    let rest = s.strip_prefix("7501;")?;
+    let v = rest
+        .split([';', ':'])
+        .find_map(|kv| kv.trim().strip_prefix("state="))?;
+    Some(match v.trim().to_ascii_lowercase().as_str() {
+        "working" | "busy" | "running" => State::Working,
+        "blocked" | "needs_you" | "needs-you" | "waiting" | "input" => State::Blocked,
+        "done" | "finished" => State::Done,
+        "idle" => State::Idle,
+        _ => return None,
+    })
 }
 
 fn parse(osc: &[u8]) -> Option<Note> {
@@ -86,6 +123,20 @@ fn parse(osc: &[u8]) -> Option<Note> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn program_status() {
+        let mut s = Scanner::default();
+        assert!(s
+            .feed(b"x\x1b]7501;state=blocked:app=my-agent\x1b\\y")
+            .is_empty());
+        assert_eq!(s.take_state(), Some(State::Blocked));
+        assert_eq!(s.take_state(), None);
+        s.feed(b"\x1b]7501;app=a;state=working\x07");
+        assert_eq!(s.take_state(), Some(State::Working));
+        s.feed(b"\x1b]7501;state=nonsense\x07");
+        assert_eq!(s.take_state(), None);
+    }
 
     #[test]
     fn finds_messages() {
