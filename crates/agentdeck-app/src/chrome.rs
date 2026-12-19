@@ -679,7 +679,7 @@ pub fn tab_gap(ui: &mut egui::Ui, id: egui::Id, w: f32) {
 /// The fade over the tab strip's edge where tabs are scrolled out of sight, with how many
 /// are hidden that way. True when that count was clicked.
 pub fn tab_fade(ui: &mut egui::Ui, strip: Rect, left: bool, hidden: usize) -> bool {
-    let w = 56.0;
+    let w = 90.0;
     let r = if left {
         Rect::from_min_max(
             strip.left_top(),
@@ -692,18 +692,28 @@ pub fn tab_fade(ui: &mut egui::Ui, strip: Rect, left: bool, hidden: usize) -> bo
         )
     };
     let solid = theme::chrome();
-    let clear = Color32::from_rgba_unmultiplied(solid.r(), solid.g(), solid.b(), 0);
-    let (a, b) = if left { (solid, clear) } else { (clear, solid) };
+    let with = |a: f32| {
+        Color32::from_rgba_unmultiplied(solid.r(), solid.g(), solid.b(), (a * 255.0) as u8)
+    };
+    // solid at the edge, then easing out to nothing: (distance from the edge, opacity)
+    let stops = [(0.0, 1.0), (0.35, 0.92), (0.7, 0.45), (1.0, 0.0)];
     let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(r.left_top(), a);
-    mesh.colored_vertex(r.right_top(), b);
-    mesh.colored_vertex(r.right_bottom(), b);
-    mesh.colored_vertex(r.left_bottom(), a);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    // above the tabs (they are drawn in the strip's own layer)
-    let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique(("tab-fade", left)));
-    let p = ui.ctx().layer_painter(layer).with_clip_rect(strip);
+    for (i, (t, a)) in stops.iter().enumerate() {
+        let x = if left {
+            r.left() + t * w
+        } else {
+            r.right() - t * w
+        };
+        mesh.colored_vertex(Pos2::new(x, r.top()), with(*a));
+        mesh.colored_vertex(Pos2::new(x, r.bottom()), with(*a));
+        if i > 0 {
+            let k = (i * 2) as u32;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k, k + 1);
+        }
+    }
+    // in the bar's own layer, after the tabs: on top of them
+    let p = ui.painter().with_clip_rect(r);
     p.add(egui::Shape::mesh(mesh));
     if hidden == 0 {
         return false;

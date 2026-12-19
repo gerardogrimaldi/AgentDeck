@@ -2611,6 +2611,13 @@ impl App {
                 // scrolls that way)
                 let strip = tabs_out.inner_rect;
                 self.tab_strip = Some(strip);
+                // the tabs reach down into the panel: the fade covers them top to bottom
+                let fade_strip = tab_rects.iter().fold(strip, |a, r| {
+                    egui::Rect::from_x_y_ranges(
+                        strip.x_range(),
+                        a.top().min(r.top())..=a.bottom().max(r.bottom()),
+                    )
+                });
                 let off = tabs_out.state.clamped_offset().x;
                 let max_off = (tabs_out.content_size.x - strip.width()).max(0.0);
                 let left_n = tab_rects
@@ -2622,10 +2629,10 @@ impl App {
                     .filter(|r| r.center().x > strip.right())
                     .count();
                 let step = strip.width() * 0.7;
-                if off > 0.5 && chrome::tab_fade(ui, strip, true, left_n) {
+                if off > 0.5 && chrome::tab_fade(ui, fade_strip, true, left_n) {
                     self.tab_scroll_to = Some((off - step).max(0.0));
                 }
-                if off < max_off - 0.5 && chrome::tab_fade(ui, strip, false, right_n) {
+                if off < max_off - 0.5 && chrome::tab_fade(ui, fade_strip, false, right_n) {
                     self.tab_scroll_to = Some((off + step).min(max_off));
                 }
                 // "+": start a pane of this space, or add one
