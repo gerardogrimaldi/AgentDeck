@@ -72,7 +72,11 @@ impl WhatsNew {
                 ui.set_width(560.0);
                 ui.set_max_width(560.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("⟳").size(20.0).color(theme::accent()));
+                    ui.label(
+                        RichText::new("⟳")
+                            .size(crate::theme::fs(20.0))
+                            .color(theme::accent()),
+                    );
                     ui.label(
                         RichText::new("Software update")
                             .font(FontId::new(
@@ -96,7 +100,7 @@ impl WhatsNew {
                     .show(ui, |ui| {
                         ui.label(
                             RichText::new(format!("Version v{version}"))
-                                .size(16.0)
+                                .size(crate::theme::fs(16.0))
                                 .strong(),
                         );
                     });
@@ -148,7 +152,11 @@ impl WhatsNew {
                     }
                 }
                 ui.add_space(12.0);
-                ui.label(RichText::new("What's new").size(16.0).color(theme::muted()));
+                ui.label(
+                    RichText::new("What's new")
+                        .size(crate::theme::fs(16.0))
+                        .color(theme::muted()),
+                );
                 ui.add_space(4.0);
                 egui::Frame::new()
                     .fill(theme::chrome())
@@ -277,7 +285,7 @@ fn markdown(ui: &mut egui::Ui, text: &str) {
 fn inline(s: &str, strong: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
     let normal = TextFormat {
-        font_id: FontId::proportional(14.0),
+        font_id: FontId::proportional(crate::theme::fs(14.0)),
         color: theme::text(),
         ..Default::default()
     };

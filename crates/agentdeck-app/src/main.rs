@@ -1871,7 +1871,11 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(520.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Add to AgentDeck").size(18.0).strong());
+                    ui.label(
+                        RichText::new("Add to AgentDeck")
+                            .size(crate::theme::fs(18.0))
+                            .strong(),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if chrome::close_x(ui).clicked() {
                             close = true;
@@ -2123,7 +2127,11 @@ impl App {
             .frame(theme::modal_frame())
             .show(ctx, |ui| {
                 ui.set_width(460.0);
-                ui.label(RichText::new("Restart to update").size(18.0).strong());
+                ui.label(
+                    RichText::new("Restart to update")
+                        .size(crate::theme::fs(18.0))
+                        .strong(),
+                );
                 ui.add_space(6.0);
                 ui.label(format!(
                     "{n} console(s) are running. Keep them running through the restart? \
@@ -2169,7 +2177,11 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(640.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Diagnostics").size(18.0).strong());
+                    ui.label(
+                        RichText::new("Diagnostics")
+                            .size(crate::theme::fs(18.0))
+                            .strong(),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if chrome::close_x(ui).clicked() {
                             close = true;
@@ -3197,7 +3209,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let keep = ui.visuals().widgets.inactive;
                 chrome::flat_buttons(ui);
-                ui.menu_button(RichText::new("⋯").size(15.0), |ui| {
+                ui.menu_button(RichText::new("⋯").size(crate::theme::fs(15.0)), |ui| {
                     // in a console tab the menu starts with that pane, then the space
                     if let Some((name, _, _)) = &pane_head {
                         if ui
@@ -3312,8 +3324,10 @@ impl App {
                         ui.scope(|ui| {
                             ui.set_max_width((room - status_w).max(40.0));
                             ui.add(
-                                egui::Label::new(RichText::new(name).size(15.0).strong())
-                                    .truncate(),
+                                egui::Label::new(
+                                    RichText::new(name).size(crate::theme::fs(15.0)).strong(),
+                                )
+                                .truncate(),
                             );
                         });
                         let (r, resp) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
@@ -3326,7 +3340,9 @@ impl App {
                     } else {
                         ui.add(
                             egui::Label::new(
-                                RichText::new(space.display_name()).size(15.0).strong(),
+                                RichText::new(space.display_name())
+                                    .size(crate::theme::fs(15.0))
+                                    .strong(),
                             )
                             .truncate(),
                         );
@@ -3480,7 +3496,7 @@ impl App {
                     let focused = Some(t) == self.tabs.get(&sid).and_then(|x| x.as_ref());
                     let g = ui.painter().layout_no_wrap(
                         name,
-                        egui::FontId::proportional(12.5),
+                        egui::FontId::proportional(crate::theme::fs(12.5)),
                         if focused {
                             theme::text()
                         } else {
@@ -3704,7 +3720,7 @@ impl App {
                         egui::pos2(r.left() + 18.0, r.center().y),
                         egui::Align2::LEFT_CENTER,
                         name,
-                        egui::FontId::proportional(15.0),
+                        egui::FontId::proportional(crate::theme::fs(15.0)),
                         theme::text(),
                     );
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -3813,8 +3829,12 @@ impl App {
                         color,
                     );
                     ui.add(
-                        egui::Label::new(RichText::new(pane.display_name()).strong().size(15.0))
-                            .truncate(),
+                        egui::Label::new(
+                            RichText::new(pane.display_name())
+                                .strong()
+                                .size(crate::theme::fs(15.0)),
+                        )
+                        .truncate(),
                     );
                     ui.label(
                         RichText::new(format!("{:?}", pane.kind).to_lowercase())
@@ -4167,14 +4187,14 @@ fn inbox_card(ui: &mut egui::Ui, items: &[InboxItem]) -> Option<String> {
                     egui::pos2(x, rect.top() + 4.0),
                     egui::Align2::LEFT_TOP,
                     &it.name,
-                    egui::FontId::proportional(14.0),
+                    egui::FontId::proportional(crate::theme::fs(14.0)),
                     theme::text(),
                 );
                 p.text(
                     egui::pos2(rect.right() - 8.0, rect.top() + 5.0),
                     egui::Align2::RIGHT_TOP,
                     &it.space,
-                    egui::FontId::proportional(12.0),
+                    egui::FontId::proportional(crate::theme::fs(12.0)),
                     theme::muted(),
                 );
                 let what_color = if it.group == Inbox::NeedsYou {
@@ -4186,7 +4206,7 @@ fn inbox_card(ui: &mut egui::Ui, items: &[InboxItem]) -> Option<String> {
                     egui::pos2(x, rect.top() + 22.0),
                     egui::Align2::LEFT_TOP,
                     &it.what,
-                    egui::FontId::proportional(12.0),
+                    egui::FontId::proportional(crate::theme::fs(12.0)),
                     what_color,
                 );
                 if resp
@@ -4621,7 +4641,9 @@ impl eframe::App for App {
                                         |ui| {
                                             ui.add(
                                                 egui::Label::new(
-                                                    RichText::new(title).size(18.0).strong(),
+                                                    RichText::new(title)
+                                                        .size(crate::theme::fs(18.0))
+                                                        .strong(),
                                                 )
                                                 .truncate(),
                                             );
@@ -4848,7 +4870,11 @@ impl App {
             .frame(crate::theme::modal_frame())
             .show(ctx, |ui| {
                 ui.set_width(380.0);
-                ui.label(RichText::new("Close AgentDeck?").size(17.0).strong());
+                ui.label(
+                    RichText::new("Close AgentDeck?")
+                        .size(crate::theme::fs(17.0))
+                        .strong(),
+                );
                 ui.label(format!("{n} pane(s) are running."));
                 let inside = self
                     .sessions
@@ -4929,7 +4955,7 @@ fn card_controls(
 ) {
     chrome::flat_buttons(ui);
     ui.spacing_mut().button_padding = Vec2::new(9.0, 5.0);
-    ui.menu_button(RichText::new("⋯").size(15.0), |ui| {
+    ui.menu_button(RichText::new("⋯").size(crate::theme::fs(15.0)), |ui| {
         if ui.button("Edit pane").clicked() {
             *act = Some(CardAct::Edit);
         }
@@ -4947,14 +4973,14 @@ fn card_controls(
     }
     if running {
         if ui
-            .button(RichText::new("■").size(12.0))
+            .button(RichText::new("■").size(crate::theme::fs(12.0)))
             .on_hover_text("Stop (and its programs)")
             .clicked()
         {
             *act = Some(CardAct::Stop);
         }
     } else if ui
-        .button(RichText::new("▶").size(12.0))
+        .button(RichText::new("▶").size(crate::theme::fs(12.0)))
         .on_hover_text("Start (with what it depends on)")
         .clicked()
     {
@@ -5027,13 +5053,17 @@ fn paint_space_row(
     } else {
         String::new()
     };
-    let badge_g = p.layout_no_wrap(badge, egui::FontId::proportional(12.0), theme::running());
+    let badge_g = p.layout_no_wrap(
+        badge,
+        egui::FontId::proportional(crate::theme::fs(12.0)),
+        theme::running(),
+    );
     let badge_w = badge_g.size().x;
     let gear_w = if hot && selected { 28.0 } else { 0.0 };
     let max_w = (r.width() - 32.0 - badge_w - gear_w - 20.0).max(20.0);
     let mut job = egui::text::LayoutJob::simple_singleline(
         s.display_name().to_string(),
-        egui::FontId::proportional(14.0),
+        egui::FontId::proportional(crate::theme::fs(14.0)),
         if selected {
             theme::text()
         } else {

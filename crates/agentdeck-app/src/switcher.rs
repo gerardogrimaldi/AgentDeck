@@ -255,9 +255,13 @@ impl Switcher {
         // ---- draw
         ui.horizontal(|ui| {
             if in_tabs {
-                ui.label(RichText::new("‹").size(16.0).color(theme::muted()));
+                ui.label(
+                    RichText::new("‹")
+                        .size(crate::theme::fs(16.0))
+                        .color(theme::muted()),
+                );
             }
-            ui.label(RichText::new(&title).size(16.0).strong());
+            ui.label(RichText::new(&title).size(crate::theme::fs(16.0)).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     RichText::new(if in_tabs {
@@ -348,14 +352,14 @@ impl Switcher {
                         egui::pos2(x0 + 54.0, rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         &r.label,
-                        egui::FontId::proportional(15.0),
+                        egui::FontId::proportional(crate::theme::fs(15.0)),
                         theme::text(),
                     );
                     p.text(
                         rect.right_center() - Vec2::new(12.0, 0.0),
                         egui::Align2::RIGHT_CENTER,
                         &r.note,
-                        egui::FontId::proportional(12.0),
+                        egui::FontId::proportional(crate::theme::fs(12.0)),
                         r.note_color,
                     );
                     if resp.clicked() {

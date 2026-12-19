@@ -372,7 +372,7 @@ pub fn search_button(ui: &mut egui::Ui, width: f32) -> egui::Response {
         rect.left_center() + Vec2::new(30.0, 0.0),
         egui::Align2::LEFT_CENTER,
         "Search or run",
-        egui::FontId::proportional(13.5),
+        egui::FontId::proportional(crate::theme::fs(13.5)),
         theme::muted(),
     );
     if width > 190.0 {
@@ -380,7 +380,7 @@ pub fn search_button(ui: &mut egui::Ui, width: f32) -> egui::Response {
             rect.right_center() - Vec2::new(10.0, 0.0),
             egui::Align2::RIGHT_CENTER,
             "Ctrl K",
-            egui::FontId::proportional(11.5),
+            egui::FontId::proportional(crate::theme::fs(11.5)),
             theme::muted().gamma_multiply(0.8),
         );
     }
@@ -457,7 +457,7 @@ pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
         } else {
             waiting.to_string()
         };
-        let font = egui::FontId::proportional(10.0);
+        let font = egui::FontId::proportional(crate::theme::fs(10.0));
         let g = p.layout_no_wrap(label, font, Color32::BLACK);
         let size = Vec2::new((g.size().x + 6.0).max(14.0), 14.0);
         let badge = Rect::from_center_size(at, size);
@@ -596,7 +596,7 @@ const TAB_LIFT: f32 = 3.0;
 pub fn tab_width(ui: &egui::Ui, label: &str, dot: bool, stripe: bool, closable: bool) -> f32 {
     let g = ui.painter().layout_no_wrap(
         label.to_string(),
-        egui::FontId::proportional(TAB_FONT),
+        egui::FontId::proportional(theme::fs(TAB_FONT)),
         theme::text(),
     );
     let w = TAB_PAD
@@ -623,7 +623,7 @@ fn paint_tab_face(
     let mid = rect.center().y - TAB_LIFT;
     let g = p.layout_no_wrap(
         label.to_string(),
-        egui::FontId::proportional(TAB_FONT),
+        egui::FontId::proportional(theme::fs(TAB_FONT)),
         text,
     );
     let mut x = rect.left() + TAB_PAD;
@@ -735,7 +735,11 @@ pub fn tab_fade(ui: &mut egui::Ui, strip: Rect, left: bool, hidden: usize) -> bo
     } else {
         format!("{hidden} ›")
     };
-    let g = p.layout_no_wrap(label, egui::FontId::proportional(14.5), theme::text());
+    let g = p.layout_no_wrap(
+        label,
+        egui::FontId::proportional(crate::theme::fs(14.5)),
+        theme::text(),
+    );
     let size = Vec2::new(g.size().x + 18.0, 28.0);
     let c = Pos2::new(
         if left {

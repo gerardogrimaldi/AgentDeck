@@ -1282,7 +1282,7 @@ impl Session {
                 let a = (1.2 - age).min(0.3) / 0.3;
                 let g = painter.layout_no_wrap(
                     "Copied".into(),
-                    FontId::proportional(12.0),
+                    FontId::proportional(crate::theme::fs(12.0)),
                     Color32::WHITE.gamma_multiply(a),
                 );
                 let r = egui::Rect::from_min_size(
@@ -1302,7 +1302,7 @@ impl Session {
                 rect.right_top() + Vec2::new(-10.0, 8.0),
                 egui::Align2::RIGHT_TOP,
                 format!("↑ {} lines", offset),
-                FontId::proportional(11.0),
+                FontId::proportional(crate::theme::fs(11.0)),
                 pal.fg.gamma_multiply(0.6),
             );
         }

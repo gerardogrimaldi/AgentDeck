@@ -33,7 +33,7 @@ impl SettingsWindow {
         let resp = egui::Modal::new(egui::Id::unique("agentdeck-settings")).frame(crate::theme::modal_frame()).show(ctx, |ui| {
             ui.set_width(520.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Settings").size(18.0).strong());
+                ui.label(RichText::new("Settings").size(crate::theme::fs(18.0)).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::chrome::close_x(ui).clicked() {
                         close = true;

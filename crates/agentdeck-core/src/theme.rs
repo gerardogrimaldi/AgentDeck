@@ -248,7 +248,7 @@ impl Default for Fonts {
         Fonts {
             ui: FontSpec {
                 family: s("Segoe UI Variable"),
-                size: 14.0,
+                size: 16.0,
                 file: None,
             },
             mono: FontSpec {
@@ -300,9 +300,9 @@ impl Default for Layout {
             sidebar_width: 260.0,
             editor_width: 500.0,
             density: Density::Comfortable,
-            spacing: 8.0,
+            spacing: 10.0,
             tab_style: TabStyle::Pill,
-            sidebar_row: 34.0,
+            sidebar_row: 42.0,
         }
     }
 }

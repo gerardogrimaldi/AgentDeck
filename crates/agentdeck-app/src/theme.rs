@@ -81,6 +81,14 @@ fn pal() -> Pal {
         .unwrap_or_else(|| palette_of(&Theme::default()))
 }
 
+/// A text size made for the original 14 pt interface, scaled to the interface size now.
+pub fn fs(base: f32) -> f32 {
+    let ui = UI_SIZE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
+    let ui = if ui > 0.0 { ui } else { 16.0 };
+    (base * ui / 14.0).round()
+}
+static UI_SIZE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 pub fn bg_alt() -> Color32 {
     pal().bg_alt
 }
@@ -300,6 +308,7 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
             color: Color32::from_black_alpha(110),
         };
         let ui = t.font.ui.size;
+        UI_SIZE.store((ui * 100.0) as u32, std::sync::atomic::Ordering::Relaxed);
         // code-looking text in the app (commands on cards, color codes) follows the interface
         // size; the console size (font.mono.size) only sizes the consoles
         let mono = (ui * 0.93).round();
