@@ -202,11 +202,31 @@ pub struct Space {
     pub startup: SpaceStartup,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panes: Vec<Pane>,
+    /// Set when this space is a task: a git worktree of another space's repo, on its own
+    /// branch, shown nested under that space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskInfo>,
+}
+
+/// A task space: where its worktree came from.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TaskInfo {
+    /// The space whose repo it branched from.
+    pub parent: String,
+    /// Its branch, e.g. "task/fix-login".
+    pub branch: String,
+    /// The branch it started from (and merges back into), e.g. "main".
+    pub base: String,
 }
 
 impl Space {
     pub fn display_name(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.id)
+    }
+    /// The space this one is a task of, if it is one.
+    pub fn parent(&self) -> Option<&str> {
+        self.task.as_ref().map(|t| t.parent.as_str())
     }
     pub fn pane(&self, id: &str) -> Option<&Pane> {
         self.panes.iter().find(|p| p.id == id)

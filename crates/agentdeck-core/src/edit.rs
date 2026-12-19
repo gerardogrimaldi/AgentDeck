@@ -122,6 +122,10 @@ pub fn rename_space(cfg: &mut Config, old: &str, new: &str) {
         s.id = new.to_string();
     }
     for s in &mut cfg.spaces {
+        // its tasks follow it
+        if let Some(t) = s.task.as_mut().filter(|t| t.parent == old) {
+            t.parent = new.to_string();
+        }
         for p in &mut s.panes {
             for d in &mut p.startup.depends_on {
                 if let Some(rest) = d.strip_prefix(&format!("{old}/")) {

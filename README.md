@@ -35,6 +35,9 @@ an AI agent.
   they open again, and Claude Code panes resume their session.
 - An inbox in the top bar: every console, the ones waiting for you first, then working,
   quiet and ended; click one to jump to it.
+- Tasks: a git worktree of a space's repo on its own branch, nested under the space with its
+  changed lines and what its agent is doing; merge it back, open a PR or discard it from its
+  right-click menu. Two agents never edit the same files.
 - Agents can drive other agents: `agentdeck console start | send | wait | read` (and the same
   as MCP tools) start a pane in the background, give it a task, wait for it and read the
   answer.

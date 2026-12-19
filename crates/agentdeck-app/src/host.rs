@@ -251,6 +251,19 @@ impl Host {
                 };
                 write_frame(&mut conn, REPLY, &serde_json::to_vec(&a)?)?;
             }
+            "close" => {
+                let c = self
+                    .consoles
+                    .lock()
+                    .ok()
+                    .and_then(|mut m| m.remove(&hello.target));
+                if let Some(c) = c {
+                    if let Ok(mut k) = c.killer.lock() {
+                        let _ = k.kill();
+                    }
+                }
+                write_frame(&mut conn, REPLY, &serde_json::to_vec(&Answer::Ok(()))?)?;
+            }
             "read" => {
                 let a = match self.get(&hello.target) {
                     Some(c) => Answer::Ok(c.text(hello.lines)),

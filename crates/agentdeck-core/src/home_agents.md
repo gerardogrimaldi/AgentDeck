@@ -60,7 +60,12 @@ agentdeck console read <space>/<pane> --lines 60             what it shows now
 agentdeck console list                                       consoles running, quiet for how long
 ```
 
-A console knows its own name in `AGENTDECK_CONSOLE`. Add a pane first if needed
+A console knows its own name in `AGENTDECK_CONSOLE`.
+
+Give a helper its own branch so it never edits your files: `agentdeck task new <space> <name>
+--agent codex --prompt "…"` makes a git worktree beside the repo (branch `task/<name>`) as a
+space nested under `<space>`; its consoles are `<space>-<name>/codex` (or `/claude`, `/shell`).
+`agentdeck task list | merge | pr | discard --yes` finish it. Add a pane first if needed
 (`agentdeck pane add <space> <id> --agent codex`).
 
 Editing `agentdeck.toml` by hand is fine too; run `agentdeck validate` afterwards.
@@ -71,7 +76,7 @@ AI agents can also use the MCP server: `claude mcp add agentdeck -- agentdeck mc
 Tools: get_config, list_spaces, upsert_space, upsert_pane, set, set_startup, set_profile,
 delete (confirm: true), start, stop, status, read_pane_output, show_editor, themes, validate,
 discover_sessions, add_discovered, list_consoles, start_in_background, send_to_pane,
-wait_for_pane.
+wait_for_pane, create_task, list_tasks.
 
 ## Rules
 

@@ -39,6 +39,8 @@ agentdeck status [--json]
 agentdeck output <space>/<pane> [--lines N]  last output of a running pane
 agentdeck discover [--json]                  sessions found on this PC
 agentdeck import <file>… [--write]
+agentdeck task new <space> <name> [--from B] [--agent claude|codex|shell] [--shell] [--prompt "…"]
+agentdeck task list | merge <task> | pr <task> | discard <task> --yes
 agentdeck console list                       consoles running inside AgentDeck
 agentdeck console start <space>/<pane> [--prompt "…"]
 agentdeck console send <space>/<pane> "text" [--no-enter] [--key esc|enter|tab|ctrl+c|up…]
@@ -54,6 +56,20 @@ agentdeck space add my-api --name "My API" --folder ~\code\api --color "#1565C0"
 agentdeck pane add my-api dev --kind server --command "npm start" --autostart --ready-port 3000 --restart on-failure
 agentdeck pane add my-api claude --agent claude --profile claude-work
 agentdeck theme set accent=#FF7A1A radius.window=12 font.ui.size=14
+```
+
+### Tasks (worktrees)
+
+A task is a space whose folder is a `git worktree` of another space's repo, on the branch
+`task/<name>`, in `<repo>-tasks/<name>` beside the repo. It shows nested under its space.
+`task new` copies the agent settings (profile, flags) of the space's own Claude/Codex pane and
+starts it; `--prompt` types a first message once it settles. `merge` refuses while work isn't
+committed, when the repo's folder is on another branch, or on conflicts (nothing changes
+then). Give each helper agent its own task so they never edit the same files:
+
+```
+agentdeck task new myapp fix-login --agent codex --prompt "fix the login redirect"
+agentdeck console wait myapp-fix-login/codex --quiet 10s --lines 40
 ```
 
 ### Agents driving other agents
@@ -109,6 +125,8 @@ args = ["mcp"]
 | `set_profile` | create/update an env profile |
 | `start` / `stop` / `status` | run control (through the window for embedded panes) |
 | `read_pane_output` | last N lines of a console (also with the window closed) |
+| `create_task` | a task (worktree on its own branch) with an agent or shell started in it and an optional first prompt |
+| `list_tasks` | tasks with branch, base, folder and lines added/removed |
 | `list_consoles` | consoles running inside AgentDeck: quiet for how long, ended or not |
 | `start_in_background` | start an embedded pane without the window, optionally typing a first prompt once it settles |
 | `send_to_pane` | type text (+ Enter, or keys like esc) into a console |

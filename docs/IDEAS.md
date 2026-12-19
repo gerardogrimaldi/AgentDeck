@@ -18,7 +18,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 
 ## Agents
 
-- **Git worktrees per agent**, so two agents don't edit the same files.
+- **Git worktrees per agent**: done (tasks: New task… on a space).
 - **Current branch and changed-file count** on each space.
 - **One prompt to several agents**, to compare the answers.
 - **Token usage and cost** per pane, from the session files.
@@ -33,7 +33,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Inbox**: done (top bar: needs you → working → quiet → ended; click to jump).
 - **Answer agents from the phone**: a small web page AgentDeck serves on the local network or Tailscale (inbox, console, Esc/Ctrl keys, paste a screenshot).
 - **Come back after a reboot**: done (Claude panes resume their session; Codex panes start fresh).
-- **Worktree per task**: a space nested under its repo, on its own branch, with an agent started in it.
+- **Worktree per task**: done (nested under the space; merge, PR or discard from its menu).
 - **Remote agents that outlive the connection**: SSH panes keep running on the server while the laptop sleeps, with their status in the sidebar.
 - **Board view**: agents as cards in columns (needs you / working / done).
 - **Status signal from any program** (OSC 7501 `state=working|blocked|done`), so tools made for herdr light up here too.

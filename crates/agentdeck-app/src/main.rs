@@ -17,6 +17,7 @@ mod settings;
 mod single;
 mod split;
 mod switcher;
+mod tasks_ui;
 mod terminal;
 mod theme;
 mod theme_editor;
@@ -197,6 +198,8 @@ pub struct App {
     keep_consoles: bool,
     /// When the host was last asked for consoles started elsewhere (the command line).
     adopt_at: Instant,
+    /// Tasks (git worktrees): the New task dialog, confirmations, changed lines.
+    tasks: tasks_ui::TaskUi,
     /// Consoles open last time that died with the PC (a reboot): opened again on start.
     reopen: Vec<String>,
     /// The open consoles last written to state/last_run.json.
@@ -301,6 +304,7 @@ impl App {
             drop_offer: None,
             keep_consoles: false,
             adopt_at: Instant::now(),
+            tasks: Default::default(),
             reopen: Vec::new(),
             open_saved: Vec::new(),
             claude_ids: Default::default(),
@@ -707,6 +711,37 @@ impl App {
     }
 
     /// Move a space so it ends up at index `to` (0 = first).
+    /// Move a space before another (None: to the end); tasks stay right under their space.
+    fn move_space_before(&mut self, id: &str, before: Option<&str>) {
+        let (id, before) = (id.to_string(), before.map(String::from));
+        self.edit(|c| {
+            if let Some(i) = c.spaces.iter().position(|s| s.id == id) {
+                let sp = c.spaces.remove(i);
+                let at = before
+                    .and_then(|b| c.spaces.iter().position(|s| s.id == b))
+                    .unwrap_or(c.spaces.len());
+                c.spaces.insert(at, sp);
+            }
+            // each space followed by its tasks
+            let all = std::mem::take(&mut c.spaces);
+            let ids: HashSet<String> = all.iter().map(|s| s.id.clone()).collect();
+            let (tasks, tops): (Vec<Space>, Vec<Space>) = all
+                .into_iter()
+                .partition(|s| s.parent().is_some_and(|p| ids.contains(p)));
+            for t in tops {
+                let tid = t.id.clone();
+                c.spaces.push(t);
+                c.spaces.extend(
+                    tasks
+                        .iter()
+                        .filter(|x| x.parent() == Some(tid.as_str()))
+                        .cloned(),
+                );
+            }
+        });
+    }
+
+    #[allow(dead_code)]
     fn move_space_to(&mut self, id: &str, to: usize) {
         let id = id.to_string();
         if self.cfg.spaces.iter().position(|s| s.id == id) == Some(to) {
@@ -1490,16 +1525,34 @@ impl App {
         let (ptr, down) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_down()));
         let mut drag_start: Option<String> = None;
         let mut drop: Option<(String, usize)> = None;
+        // the space the dragged one lands before (None: at the end)
+        let mut drop_before: Option<String> = None;
         let mut float: Option<(egui::Rect, String)> = None;
+        let mut new_task_for: Option<String> = None;
+        let mut task_act: Option<(String, TaskAct)> = None;
+        self.tasks.refresh(&self.cfg);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let pitch = row_h + ui.spacing().item_spacing.y;
                 let top = ui.cursor().top();
-                let visible: Vec<&Space> = self
-                    .cfg
-                    .spaces
-                    .iter()
+                // each space, then its tasks under it (while dragging a space, no tasks)
+                let mut ordered: Vec<&Space> = Vec::new();
+                for s in self.cfg.spaces.iter().filter(|s| {
+                    s.parent().is_none_or(|p| self.cfg.space(p).is_none())
+                }) {
+                    ordered.push(s);
+                    if dragging.is_none() {
+                        ordered.extend(
+                            self.cfg
+                                .spaces
+                                .iter()
+                                .filter(|t| t.parent() == Some(s.id.as_str())),
+                        );
+                    }
+                }
+                let visible: Vec<&Space> = ordered
+                    .into_iter()
                     .filter(|s| {
                         q.is_empty() || {
                             let hay = format!("{} {} {}", s.id, s.display_name(), s.tags.join(" "))
@@ -1540,11 +1593,27 @@ impl App {
                         continue;
                     };
                     let rid = egui::Id::unique(("space-row", &s.id));
+                    let is_task = s.task.is_some();
                     let resp = ui.interact(
                         rect,
                         rid,
-                        if can_drag { Sense::click_and_drag() } else { Sense::click() },
+                        if can_drag && !is_task {
+                            Sense::click_and_drag()
+                        } else {
+                            Sense::click()
+                        },
                     );
+                    // right-click: a space makes tasks, a task has its own menu
+                    let sid_menu = s.id.clone();
+                    resp.context_menu(|ui| {
+                        if is_task {
+                            if let Some(a) = task_menu(ui) {
+                                task_act = Some((sid_menu.clone(), a));
+                            }
+                        } else if ui.button("New task…").clicked() {
+                            new_task_for = Some(sid_menu.clone());
+                        }
+                    });
                     // start only after a real move (a click must stay a click)
                     if resp.dragged() && self.drag_space.is_none() && drag_start.is_none() {
                         if let Some((o, now)) =
@@ -1567,6 +1636,34 @@ impl App {
                     let selected = self.selected.as_deref() == Some(s.id.as_str());
                     // pointer anywhere over the row (its gear on top included), so the gear doesn't flicker
                     let hot = ui.rect_contains_pointer(rect) && dragging.is_none();
+                    if is_task {
+                        tasks_ui::paint_task_row(
+                            ui,
+                            ui.painter(),
+                            draw,
+                            s,
+                            selected,
+                            hot,
+                            self.task_state(s),
+                            self.tasks.changes(&s.id),
+                            !self.cfg.spaces.iter().any(|o| {
+                                o.parent() == s.parent()
+                                    && self.cfg.spaces.iter().position(|x| x.id == o.id)
+                                        > self.cfg.spaces.iter().position(|x| x.id == s.id)
+                            }),
+                        );
+                        if resp.clicked() {
+                            clicked = Some(s.id.clone());
+                        }
+                        if hot {
+                            resp.on_hover_text(format!(
+                                "{}\n{}",
+                                s.task.as_ref().map(|t| t.branch.as_str()).unwrap_or(""),
+                                s.folder.clone().unwrap_or_default()
+                            ));
+                        }
+                        continue;
+                    }
                     let gear = paint_space_row(ui, ui.painter(), draw, s, selected, hot, live);
                     // a console in this space wants a look: a dot on the space's square
                     if self
@@ -1598,6 +1695,7 @@ impl App {
                 }
                 if let (Some(id), Some(t)) = (dragging.clone(), target) {
                     if !down {
+                        drop_before = others.get(t).map(|s| s.id.clone());
                         drop = Some((id, t));
                     }
                 }
@@ -1652,6 +1750,12 @@ impl App {
         if new_space {
             self.new_space();
         }
+        if let Some(id) = new_task_for {
+            self.open_new_task(&id);
+        }
+        if let Some((id, a)) = task_act {
+            self.task_action(&id, a);
+        }
         if let Some(id) = edit_space {
             // the gear also switches to that space, so the editor matches what you see
             self.selected = Some(id.clone());
@@ -1662,9 +1766,9 @@ impl App {
         if let Some(id) = drag_start {
             self.drag_space = Some(id);
         }
-        if let Some((id, t)) = drop {
+        if let Some((id, _)) = drop {
             self.drag_space = None;
-            self.move_space_to(&id, t);
+            self.move_space_before(&id, drop_before.as_deref());
         } else if self.drag_space.is_some() && !down {
             self.drag_space = None;
         }
@@ -2742,6 +2846,265 @@ impl App {
     /// Claude Code panes: the pane's color and the session's `/color` follow each other.
     /// Claude → pane: the session file says so, the pane's color is saved. Pane → Claude:
     /// `/color <nearest>` is typed in once Claude is idle and nothing is typed on its line.
+    /// What a task's consoles are doing, for its row.
+    fn task_state(&self, s: &Space) -> tasks_ui::TaskState {
+        use tasks_ui::TaskState;
+        let prefix = format!("{}/", s.id);
+        if self.attention.keys().any(|t| t.starts_with(&prefix)) {
+            return TaskState::NeedsYou;
+        }
+        let live: Vec<_> = self
+            .sessions
+            .iter()
+            .filter(|(t, sess)| t.starts_with(&prefix) && !sess.exited())
+            .collect();
+        if live.is_empty() {
+            TaskState::Idle
+        } else if live
+            .iter()
+            .any(|(_, sess)| sess.activity.idle_for() < Duration::from_secs(2))
+        {
+            TaskState::Working
+        } else if live.iter().any(|(t, _)| {
+            t.split_once('/')
+                .and_then(|(_, p)| s.pane(p))
+                .is_some_and(|p| p.agent.is_some())
+        }) {
+            TaskState::Done
+        } else {
+            TaskState::Running
+        }
+    }
+
+    /// The New task dialog for a space (a note when its folder isn't a git repo).
+    fn open_new_task(&mut self, id: &str) {
+        let Some(s) = self.cfg.space(id) else { return };
+        let s = match s.parent().and_then(|p| self.cfg.space(p)) {
+            Some(parent) => parent.clone(), // a task's own menu: a sibling task
+            None => s.clone(),
+        };
+        match tasks_ui::NewTaskDraft::for_space(&s) {
+            Ok(d) => self.tasks.new = Some(d),
+            Err(e) => self.note(e, true),
+        }
+    }
+
+    /// Create the task from the dialog, start what it asked for, type the first message.
+    fn create_task(&mut self) {
+        let Some(mut d) = self.tasks.new.take() else {
+            return;
+        };
+        let mut c = self.cfg.clone();
+        let made = agentdeck_core::task::create(
+            &mut c,
+            &agentdeck_core::task::NewTask {
+                parent: &d.parent,
+                name: &d.name,
+                from: d.base_branch(),
+                starter: d.starter,
+                shell: d.shell,
+            },
+        );
+        let id = match made {
+            Ok(id) => id,
+            Err(e) => {
+                d.error = Some(format!("{e:#}"));
+                self.tasks.new = Some(d);
+                return;
+            }
+        };
+        if let Err(p) = self.save_config(c) {
+            self.note(format!("task not saved: {}", p.join("; ")), true);
+            return;
+        }
+        self.select(&id);
+        self.start(&id, false);
+        let agent = self
+            .cfg
+            .space(&id)
+            .and_then(|s| s.panes.iter().find(|p| p.agent.is_some()))
+            .map(|p| format!("{id}/{}", p.id));
+        if let (Some(t), Some(h)) = (agent, self.home.clone()) {
+            self.tabs.insert(id.clone(), Some(t.clone()));
+            let prompt = d.prompt.trim().to_string();
+            if !prompt.is_empty() {
+                let results = self.tasks.results.clone();
+                std::thread::spawn(move || {
+                    use agentdeck_core::console;
+                    let r =
+                        console::wait(&h.dir, &t, Duration::from_secs(3), Duration::from_secs(90))
+                            .and_then(|_| console::send(&h.dir, &t, &prompt, true));
+                    if let Err(e) = r {
+                        if let Ok(mut v) = results.lock() {
+                            v.push((format!("{t}: the first message wasn't sent ({e:#})"), true));
+                        }
+                    }
+                });
+            }
+        }
+        self.tasks.stale();
+        self.note(format!("task {id} created"), false);
+    }
+
+    fn task_action(&mut self, id: &str, a: TaskAct) {
+        use tasks_ui::{Confirm, ConfirmKind};
+        let Some(s) = self.cfg.space(id).cloned() else {
+            return;
+        };
+        let Some(info) = s.task.clone() else { return };
+        let folder = agentdeck_core::task::folder_of(&s).unwrap_or_default();
+        match a {
+            TaskAct::Code => {
+                let mut c = std::process::Command::new("cmd");
+                c.args(["/c", "code"]).arg(&folder);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    c.creation_flags(0x0800_0000);
+                }
+                let ok = c.status().is_ok_and(|st| st.success());
+                if !ok {
+                    let _ = std::process::Command::new("explorer").arg(&folder).spawn();
+                    self.note("VS Code wasn't found: opened the folder instead", false);
+                }
+            }
+            TaskAct::Merge => {
+                self.tasks.confirm = Some(Confirm {
+                    kind: ConfirmKind::Merge,
+                    task: id.into(),
+                    title: format!("Merge {} into {}?", info.branch, info.base),
+                    text: format!(
+                        "Its commits go into {} in the repo's folder, then the task's folder and \
+                         branch are removed and its consoles close. Work not committed yet stops \
+                         the merge, and so do conflicts (nothing is changed then).",
+                        info.base
+                    ),
+                });
+            }
+            TaskAct::Discard => {
+                let (dirty, commits) =
+                    agentdeck_core::task::discard_loses(&self.cfg, id).unwrap_or((0, 0));
+                let lose = match (dirty, commits) {
+                    (0, 0) => "Nothing in it is lost: it has no changes.".to_string(),
+                    (d, c) => format!(
+                        "This throws away {d} changed file(s) and {c} commit(s) not merged. It can't be undone."
+                    ),
+                };
+                self.tasks.confirm = Some(Confirm {
+                    kind: ConfirmKind::Discard,
+                    task: id.into(),
+                    title: format!("Discard {}?", s.display_name()),
+                    text: format!(
+                        "Its folder and its branch {} are deleted and its consoles close. {lose}",
+                        info.branch
+                    ),
+                });
+            }
+            TaskAct::Pr => {
+                let (cfg, id, results) =
+                    (self.cfg.clone(), id.to_string(), self.tasks.results.clone());
+                self.note(
+                    format!("pushing {} and opening a pull request…", info.branch),
+                    false,
+                );
+                std::thread::spawn(move || {
+                    let r = agentdeck_core::task::push_and_pr(&cfg, &id);
+                    if let Ok(mut v) = results.lock() {
+                        v.push(match r {
+                            Ok(url) => (format!("pull request: {url}"), false),
+                            Err(e) => (format!("{e:#}"), true),
+                        });
+                    }
+                });
+            }
+            TaskAct::Console => {
+                if s.pane("shell").is_none() {
+                    let sid = id.to_string();
+                    self.edit(|c| {
+                        if let Some(sp) = c.space_mut(&sid) {
+                            sp.panes.push(Pane {
+                                id: "shell".into(),
+                                ..Default::default()
+                            });
+                        }
+                    });
+                }
+                self.start(&format!("{id}/shell"), false);
+            }
+        }
+    }
+
+    /// Merge or discard, after the confirmation: close its consoles, then do the git work
+    /// off the UI thread (the window picks up the saved config).
+    fn run_task_op(&mut self, c: tasks_ui::Confirm) {
+        let prefix = format!("{}/", c.task);
+        let open: Vec<String> = self
+            .sessions
+            .keys()
+            .filter(|t| t.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for t in open {
+            self.close_tab(&t);
+        }
+        if self.selected.as_deref() == Some(c.task.as_str()) {
+            self.selected = self
+                .cfg
+                .space(&c.task)
+                .and_then(|s| s.parent())
+                .map(String::from);
+        }
+        let Some(h) = self.home.clone() else { return };
+        let results = self.tasks.results.clone();
+        self.note(
+            match c.kind {
+                tasks_ui::ConfirmKind::Merge => "merging…",
+                tasks_ui::ConfirmKind::Discard => "discarding…",
+            },
+            false,
+        );
+        std::thread::spawn(move || {
+            // the closed consoles let go of the folder a moment later
+            let mut last = String::new();
+            for attempt in 0..6 {
+                std::thread::sleep(Duration::from_millis(if attempt == 0 { 600 } else { 900 }));
+                let Ok(mut cfg) = h.load() else { continue };
+                let r = match c.kind {
+                    tasks_ui::ConfirmKind::Merge => agentdeck_core::task::merge(&mut cfg, &c.task),
+                    tasks_ui::ConfirmKind::Discard => {
+                        agentdeck_core::task::discard(&mut cfg, &c.task)
+                    }
+                };
+                match r {
+                    Ok(msg) => {
+                        let saved = h.save(&cfg).map(|_| msg).map_err(|e| format!("{e:#}"));
+                        if let Ok(mut v) = results.lock() {
+                            v.push(match saved {
+                                Ok(m) => (m, false),
+                                Err(e) => (e, true),
+                            });
+                        }
+                        return;
+                    }
+                    Err(e) => {
+                        last = format!("{e:#}");
+                        // only a folder still in use is worth another try
+                        let busy = last.contains("Permission denied")
+                            || last.contains("being used")
+                            || last.contains("Invalid argument")
+                            || last.contains("failed to delete");
+                        if !busy {
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Ok(mut v) = results.lock() {
+                v.push((last, true));
+            }
+        });
+    }
+
     /// Bring up a console: its space, its tab, the keyboard in it.
     fn show_console(&mut self, t: &str) {
         let Some((sp, _)) = t.split_once('/') else {
@@ -3255,6 +3618,9 @@ impl App {
                     if ui.button("+ Add pane").clicked() {
                         act = Some("pane");
                     }
+                    if ui.button("New task…").clicked() {
+                        act = Some("task-new");
+                    }
                     if ui.button("Edit space").clicked() {
                         act = Some("edit");
                     }
@@ -3417,6 +3783,7 @@ impl App {
                     &space,
                 ))))
             }
+            Some("task-new") => self.open_new_task(&sid),
             Some("edit") => {
                 self.editor = Some(editor::Editor::Space(Box::new(editor::SpaceDraft::edit(
                     &space,
@@ -4103,6 +4470,41 @@ impl App {
     }
 }
 
+/// What a task's right-click menu asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TaskAct {
+    Code,
+    Merge,
+    Pr,
+    Console,
+    Discard,
+}
+
+/// A task's right-click menu.
+fn task_menu(ui: &mut egui::Ui) -> Option<TaskAct> {
+    let mut a = None;
+    if ui.button("Open in VS Code").clicked() {
+        a = Some(TaskAct::Code);
+    }
+    if ui.button("Merge into its branch…").clicked() {
+        a = Some(TaskAct::Merge);
+    }
+    if ui.button("Push and open a PR…").clicked() {
+        a = Some(TaskAct::Pr);
+    }
+    ui.separator();
+    if ui.button("New console in this task").clicked() {
+        a = Some(TaskAct::Console);
+    }
+    if ui
+        .button(RichText::new("Discard task…").color(theme::failed()))
+        .clicked()
+    {
+        a = Some(TaskAct::Discard);
+    }
+    a
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Inbox {
     NeedsYou,
@@ -4447,6 +4849,16 @@ impl eframe::App for App {
         self.watch_attention(ctx);
         self.sync_claude_colors();
         self.adopt_consoles();
+        let done: Vec<(String, bool)> = self
+            .tasks
+            .results
+            .lock()
+            .map(|mut v| v.drain(..).collect())
+            .unwrap_or_default();
+        for (m, err) in done {
+            self.tasks.stale();
+            self.note(m, err);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -4806,6 +5218,23 @@ impl eframe::App for App {
         }
         if self.close_dialog {
             self.close_dialog_ui(ui.ctx());
+        }
+        if let Some(d) = self.tasks.new.as_mut() {
+            match tasks_ui::new_task_ui(ui.ctx(), d) {
+                Some(true) => self.create_task(),
+                Some(false) => self.tasks.new = None,
+                None => {}
+            }
+        }
+        if let Some(c) = self.tasks.confirm.clone() {
+            match tasks_ui::confirm_ui(ui.ctx(), &c) {
+                Some(true) => {
+                    self.tasks.confirm = None;
+                    self.run_task_op(c);
+                }
+                Some(false) => self.tasks.confirm = None,
+                None => {}
+            }
         }
         if self.doctor.is_some() {
             self.doctor_ui(ui.ctx());

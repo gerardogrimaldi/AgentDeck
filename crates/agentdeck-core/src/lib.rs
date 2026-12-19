@@ -18,6 +18,7 @@ pub mod schema;
 pub mod secrets;
 pub mod store;
 pub mod supervise;
+pub mod task;
 pub mod theme;
 pub mod update;
 pub mod util;

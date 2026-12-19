@@ -115,6 +115,9 @@ enum Cmd {
     },
     /// Check this PC: programs the panes need, folders, Claude accounts, recent errors.
     Doctor,
+    /// Tasks: a git worktree of a space's repo on its own branch, shown under that space.
+    #[command(subcommand)]
+    Task(TaskCmd),
     /// Consoles inside AgentDeck, for agents driving other agents: start one in the
     /// background, type into it, wait until it goes quiet, read what it shows.
     #[command(subcommand)]
@@ -135,6 +138,50 @@ enum Cmd {
 enum OnOff {
     On,
     Off,
+}
+
+#[derive(Subcommand)]
+enum TaskCmd {
+    /// Tasks of every space (or one), with their branch and changes.
+    List { space: Option<String> },
+    /// New task: a worktree beside the repo on branch task/<name>, with an agent in it.
+    New {
+        /// The space whose repo to branch from.
+        space: String,
+        name: String,
+        /// Branch to start from (default: the repo's current branch).
+        #[arg(long)]
+        from: Option<String>,
+        /// What to start in it.
+        #[arg(long, value_enum, default_value = "claude")]
+        agent: StarterArg,
+        /// Also open a shell in it.
+        #[arg(long)]
+        shell: bool,
+        /// First message for the agent, typed once it settles.
+        #[arg(long)]
+        prompt: Option<String>,
+        /// Only create it, start nothing.
+        #[arg(long)]
+        no_start: bool,
+    },
+    /// Merge a task into the branch it came from, then remove it.
+    Merge { task: String },
+    /// Push the task's branch and open a pull request (GitHub CLI).
+    Pr { task: String },
+    /// Throw a task away: its folder, its branch and any work in it.
+    Discard {
+        task: String,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum StarterArg {
+    Claude,
+    Codex,
+    Shell,
 }
 
 #[derive(Subcommand)]
@@ -714,6 +761,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             ok(json, format!("stopped {n} process(es)"));
         }
         Cmd::Console(c) => return console_cmd(&home, json, c),
+        Cmd::Task(c) => return task_cmd(&home, json, c),
         Cmd::Status => {
             let cfg = home.load()?;
             let live = live::Live::new()?.scan();
@@ -1245,6 +1293,146 @@ fn console_cmd(home: &Home, json: bool, c: ConsoleCmd) -> Result<ExitCode> {
                 },
             );
             return Ok(code);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Close the consoles of a space (their programs hold its folder open).
+fn close_space_consoles(home: &Home, cfg: &Config, id: &str) {
+    if let Some(s) = cfg.space(id) {
+        for p in &s.panes {
+            let _ = agentdeck_core::console::close(&home.dir, &format!("{id}/{}", p.id));
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_millis(400));
+}
+
+fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
+    use agentdeck_core::task;
+    match c {
+        TaskCmd::List { space } => {
+            let cfg = home.load()?;
+            let rows: Vec<serde_json::Value> = cfg
+                .spaces
+                .iter()
+                .filter(|s| s.task.is_some())
+                .filter(|s| space.as_deref().is_none_or(|p| s.parent() == Some(p)))
+                .map(|s| {
+                    let t = s.task.as_ref().unwrap();
+                    let ch = task::changes(s).unwrap_or_default();
+                    json!({ "id": s.id, "parent": t.parent, "branch": t.branch, "base": t.base,
+                        "folder": s.folder, "files": ch.files, "added": ch.added, "removed": ch.removed })
+                })
+                .collect();
+            out(json, json!(rows), || {
+                if rows.is_empty() {
+                    return "no tasks".into();
+                }
+                rows.iter()
+                    .map(|r| {
+                        format!(
+                            "{:<28} {:<24} +{} -{}  ({} files)",
+                            r["id"].as_str().unwrap_or(""),
+                            r["branch"].as_str().unwrap_or(""),
+                            r["added"],
+                            r["removed"],
+                            r["files"]
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+        }
+        TaskCmd::New {
+            space,
+            name,
+            from,
+            agent,
+            shell,
+            prompt,
+            no_start,
+        } => {
+            let mut cfg = home.load()?;
+            let starter = match agent {
+                StarterArg::Claude => task::Starter::Claude,
+                StarterArg::Codex => task::Starter::Codex,
+                StarterArg::Shell => task::Starter::Shell,
+            };
+            let id = task::create(
+                &mut cfg,
+                &task::NewTask {
+                    parent: &space,
+                    name: &name,
+                    from: from.as_deref().unwrap_or(""),
+                    starter,
+                    shell,
+                },
+            )?;
+            home.save(&cfg)?;
+            let s = cfg.space(&id).cloned().context("the task vanished")?;
+            if !no_start {
+                let exe = std::env::current_exe()?;
+                for p in &s.panes {
+                    agentdeck_core::console::start_pane(
+                        home,
+                        &cfg,
+                        &format!("{id}/{}", p.id),
+                        &exe,
+                    )?;
+                }
+                if let (Some(p), Some(first)) = (prompt, s.panes.iter().find(|p| p.agent.is_some()))
+                {
+                    let t = format!("{id}/{}", first.id);
+                    let w = agentdeck_core::console::wait(
+                        &home.dir,
+                        &t,
+                        std::time::Duration::from_secs(3),
+                        std::time::Duration::from_secs(90),
+                    )?;
+                    if let agentdeck_core::console::Waited::Exited(code) = w {
+                        bail!("{t} ended ({code}) before it was ready");
+                    }
+                    agentdeck_core::console::send(&home.dir, &t, &p, true)?;
+                }
+            }
+            let t = s.task.as_ref().unwrap();
+            out(
+                json,
+                json!({ "ok": true, "id": id, "branch": t.branch, "folder": s.folder }),
+                || {
+                    format!(
+                        "task {id}: branch {} in {}",
+                        t.branch,
+                        s.folder.clone().unwrap_or_default()
+                    )
+                },
+            );
+        }
+        TaskCmd::Merge { task: id } => {
+            let mut cfg = home.load()?;
+            close_space_consoles(home, &cfg, &id);
+            let msg = task::merge(&mut cfg, &id)?;
+            home.save(&cfg)?;
+            ok(json, msg);
+        }
+        TaskCmd::Pr { task: id } => {
+            let cfg = home.load()?;
+            let msg = task::push_and_pr(&cfg, &id)?;
+            ok(json, msg);
+        }
+        TaskCmd::Discard { task: id, yes } => {
+            let mut cfg = home.load()?;
+            if !yes {
+                let (dirty, commits) = task::discard_loses(&cfg, &id)?;
+                bail!(
+                    "this throws away {dirty} changed file(s) and {commits} commit(s) not merged: add --yes"
+                );
+            }
+            close_space_consoles(home, &cfg, &id);
+            let msg = task::discard(&mut cfg, &id)?;
+            home.save(&cfg)?;
+            ok(json, msg);
         }
     }
     Ok(ExitCode::SUCCESS)

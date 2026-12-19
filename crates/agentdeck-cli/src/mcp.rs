@@ -153,6 +153,23 @@ pub struct OutputArg {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct TaskArg {
+    /// The space whose repo to branch from.
+    pub space: String,
+    /// Task name; the branch becomes task/<name>.
+    pub name: String,
+    /// Branch to start from (default: the repo's current branch).
+    pub from: Option<String>,
+    /// "claude" (default), "codex" or "shell".
+    pub agent: Option<String>,
+    /// First message for the agent, typed once it settles.
+    pub prompt: Option<String>,
+    /// Also open a shell in it.
+    #[serde(default)]
+    pub shell: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct SendArg {
     /// "space/pane" of a console inside AgentDeck.
     pub target: String,
@@ -581,6 +598,88 @@ impl AgentDeckMcp {
     )]
     async fn status(&self) -> Out {
         ok(serde_json::to_value(self.status_map()).unwrap_or_default())
+    }
+
+    #[tool(
+        description = "Create a task: a git worktree of a space's repo on its own branch (task/<name>), shown nested under that space, with an agent (claude/codex) or a shell started in it and an optional first prompt. Use it to give a helper agent its own branch so it never edits the same files. Returns the task's space id; its consoles are <id>/claude, <id>/codex or <id>/shell."
+    )]
+    async fn create_task(&self, Parameters(a): Parameters<TaskArg>) -> Out {
+        let home = self.home.clone();
+        let r = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+            use agentdeck_core::task;
+            let mut cfg = home.load()?;
+            let starter = match a.agent.as_deref().unwrap_or("claude") {
+                "codex" => task::Starter::Codex,
+                "shell" => task::Starter::Shell,
+                _ => task::Starter::Claude,
+            };
+            let id = task::create(
+                &mut cfg,
+                &task::NewTask {
+                    parent: &a.space,
+                    name: &a.name,
+                    from: a.from.as_deref().unwrap_or(""),
+                    starter,
+                    shell: a.shell,
+                },
+            )?;
+            home.save(&cfg)?;
+            let s = cfg
+                .space(&id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("the task vanished"))?;
+            let exe = std::env::current_exe()?;
+            for p in &s.panes {
+                console::start_pane(&home, &cfg, &format!("{id}/{}", p.id), &exe)?;
+            }
+            if let (Some(p), Some(first)) = (a.prompt, s.panes.iter().find(|p| p.agent.is_some())) {
+                let t = format!("{id}/{}", first.id);
+                let w = console::wait(
+                    &home.dir,
+                    &t,
+                    std::time::Duration::from_secs(3),
+                    std::time::Duration::from_secs(90),
+                )?;
+                if let console::Waited::Exited(c) = w {
+                    anyhow::bail!("{t} ended ({c}) before it was ready");
+                }
+                console::send(&home.dir, &t, &p, true)?;
+            }
+            let t = s.task.clone().unwrap_or_default();
+            Ok(
+                json!({ "id": id, "branch": t.branch, "base": t.base, "folder": s.folder,
+                "consoles": s.panes.iter().map(|p| format!("{id}/{}", p.id)).collect::<Vec<_>>() }),
+            )
+        })
+        .await;
+        match r {
+            Ok(Ok(v)) => ok(v),
+            Ok(Err(e)) => fail(e),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Tasks (git worktrees on their own branches) of every space: id, parent space, branch, base, folder, and lines added/removed so far."
+    )]
+    async fn list_tasks(&self) -> Out {
+        let cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        let rows: Vec<Value> = cfg
+            .spaces
+            .iter()
+            .filter_map(|s| {
+                let t = s.task.as_ref()?;
+                let c = agentdeck_core::task::changes(s).unwrap_or_default();
+                Some(
+                    json!({ "id": s.id, "parent": t.parent, "branch": t.branch, "base": t.base,
+                    "folder": s.folder, "files": c.files, "added": c.added, "removed": c.removed }),
+                )
+            })
+            .collect();
+        ok(json!(rows))
     }
 
     #[tool(

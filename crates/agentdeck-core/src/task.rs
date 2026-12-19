@@ -1,0 +1,524 @@
+//! Tasks: a space that is a git worktree of another space's repo, on a branch of its own, so
+//! agents working on different things never edit the same files. Created next to the repo
+//! (`<repo>-tasks/<name>`), shown nested under its space, merged back or discarded when done.
+
+use crate::{Agent, AgentKind, Config, Pane, PaneKind, Space, TaskInfo};
+use anyhow::{bail, Context, Result};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Run git in `dir`; its output (trimmed) or its error message.
+pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    let mut c = Command::new("git");
+    c.arg("-C").arg(dir).args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // no console window
+    }
+    let out = c.output().context("running git (is Git installed?)")?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let err = if err.is_empty() {
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        } else {
+            err
+        };
+        bail!("git {}: {}", args.first().unwrap_or(&""), err);
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// The folder of a space, expanded.
+pub fn folder_of(s: &Space) -> Option<PathBuf> {
+    s.folder
+        .as_deref()
+        .filter(|f| !f.is_empty())
+        .map(|f| PathBuf::from(crate::util::expand(f)))
+}
+
+/// The top of the git repo the space's folder is in, if it is in one.
+pub fn repo_root(s: &Space) -> Option<PathBuf> {
+    let f = folder_of(s)?;
+    git(&f, &["rev-parse", "--show-toplevel"])
+        .ok()
+        // git answers with forward slashes; Windows paths read better with its own
+        .map(|p| {
+            PathBuf::from(if cfg!(windows) {
+                p.replace('/', "\\")
+            } else {
+                p
+            })
+        })
+}
+
+/// The branch checked out in `dir`.
+pub fn current_branch(dir: &Path) -> Result<String> {
+    git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])
+}
+
+/// Local branches of the repo at `dir`, the current one first.
+pub fn branches(dir: &Path) -> Vec<String> {
+    let cur = current_branch(dir).unwrap_or_default();
+    let mut v: Vec<String> = git(dir, &["branch", "--format=%(refname:short)"])
+        .map(|o| o.lines().map(|l| l.trim().to_string()).collect())
+        .unwrap_or_default();
+    v.retain(|b| !b.is_empty() && *b != cur);
+    if !cur.is_empty() && cur != "HEAD" {
+        v.insert(0, cur);
+    }
+    v
+}
+
+/// A task name made safe for a branch, a folder and a space id: "Fix login!" → "fix-login".
+pub fn slug(name: &str) -> String {
+    crate::util::slugify(name)
+}
+
+/// What to start in a new task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Starter {
+    Claude,
+    Codex,
+    Shell,
+}
+
+pub struct NewTask<'a> {
+    pub parent: &'a str,
+    pub name: &'a str,
+    /// Branch to start from; empty = the repo's current branch.
+    pub from: &'a str,
+    pub starter: Starter,
+    /// Also add a shell pane (always for Starter::Shell).
+    pub shell: bool,
+}
+
+/// Where a task's worktree goes: beside the repo, `<repo>-tasks/<name>`.
+pub fn worktree_dir(repo: &Path, name: &str) -> PathBuf {
+    let base = repo
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "repo".into());
+    repo.parent()
+        .unwrap_or(repo)
+        .join(format!("{base}-tasks"))
+        .join(name)
+}
+
+/// Create the worktree and branch and add the task space to `cfg` (right after its parent
+/// and its other tasks). Returns the new space's id. `cfg` still needs saving.
+pub fn create(cfg: &mut Config, t: &NewTask) -> Result<String> {
+    let name = slug(t.name);
+    if name.is_empty() {
+        bail!("give the task a name");
+    }
+    let parent = cfg
+        .space(t.parent)
+        .with_context(|| format!("no space '{}'", t.parent))?
+        .clone();
+    if parent.task.is_some() {
+        bail!(
+            "{} is a task itself: make the new task from its repo's space",
+            parent.id
+        );
+    }
+    let repo = repo_root(&parent)
+        .with_context(|| format!("{}'s folder is not in a git repo", parent.display_name()))?;
+    let base = if t.from.trim().is_empty() {
+        current_branch(&repo)?
+    } else {
+        t.from.trim().to_string()
+    };
+    let branch = format!("task/{name}");
+    let id = slug(&format!("{}-{name}", parent.id));
+    if cfg.space(&id).is_some() {
+        bail!(
+            "there is a task '{name}' in {} already",
+            parent.display_name()
+        );
+    }
+    let dir = worktree_dir(&repo, &name);
+    if dir.exists() {
+        bail!("{} exists already", dir.display());
+    }
+    if let Some(d) = dir.parent() {
+        std::fs::create_dir_all(d).with_context(|| format!("creating {}", d.display()))?;
+    }
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            &branch,
+            &dir.display().to_string(),
+            &base,
+        ],
+    )?;
+
+    // the agent as the repo's space runs it (same account, flags), new session
+    let agent_pane = |kind: AgentKind, id: &str| -> Pane {
+        let like = parent
+            .panes
+            .iter()
+            .find(|p| p.agent.as_ref().is_some_and(|a| a.kind == kind));
+        let mut p = Pane {
+            id: id.into(),
+            kind: PaneKind::Agent,
+            agent: Some(Agent {
+                kind,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        if let Some(l) = like {
+            p.agent = l.agent.clone().map(|a| Agent { resume: None, ..a });
+            p.profile = l.profile.clone();
+            p.env = l.env.clone();
+            p.env_from = l.env_from.clone();
+            p.color = l.color.clone();
+        }
+        p
+    };
+    let mut panes = Vec::new();
+    match t.starter {
+        Starter::Claude => panes.push(agent_pane(AgentKind::Claude, "claude")),
+        Starter::Codex => panes.push(agent_pane(AgentKind::Codex, "codex")),
+        Starter::Shell => {}
+    }
+    if t.shell || t.starter == Starter::Shell {
+        panes.push(Pane {
+            id: "shell".into(),
+            ..Default::default()
+        });
+    }
+    let space = Space {
+        id: id.clone(),
+        name: Some(name.clone()),
+        color: parent.color.clone(),
+        folder: Some(dir.display().to_string()),
+        panes,
+        task: Some(TaskInfo {
+            parent: parent.id.clone(),
+            branch,
+            base,
+        }),
+        ..Default::default()
+    };
+    // after the parent and its tasks
+    let at = cfg
+        .spaces
+        .iter()
+        .rposition(|s| s.id == parent.id || s.parent() == Some(parent.id.as_str()))
+        .map(|i| i + 1)
+        .unwrap_or(cfg.spaces.len());
+    cfg.spaces.insert(at, space);
+    Ok(id)
+}
+
+/// Lines added and removed on a task compared with where it started (commits and work not
+/// committed yet).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Changes {
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
+}
+
+pub fn changes(task: &Space) -> Option<Changes> {
+    let info = task.task.as_ref()?;
+    let dir = folder_of(task)?;
+    // from where the branch left its base, to the files as they are now
+    let from = git(&dir, &["merge-base", &info.base, "HEAD"]).ok()?;
+    let out = git(&dir, &["diff", "--shortstat", &from]).ok()?;
+    let mut c = parse_shortstat(&out);
+    // new files nobody added yet count too
+    if let Ok(o) = git(&dir, &["ls-files", "--others", "--exclude-standard"]) {
+        let n = o.lines().filter(|l| !l.trim().is_empty()).count() as u32;
+        c.files += n;
+    }
+    Some(c)
+}
+
+/// " 3 files changed, 10 insertions(+), 2 deletions(-)" → Changes.
+pub fn parse_shortstat(s: &str) -> Changes {
+    let mut c = Changes::default();
+    for part in s.split(',') {
+        let mut it = part.split_whitespace();
+        let Some(n) = it.next().and_then(|n| n.parse::<u32>().ok()) else {
+            continue;
+        };
+        match it.next() {
+            Some(w) if w.starts_with("file") => c.files = n,
+            Some(w) if w.starts_with("insertion") => c.added = n,
+            Some(w) if w.starts_with("deletion") => c.removed = n,
+            _ => {}
+        }
+    }
+    c
+}
+
+/// Remove a worktree folder, waiting for programs that just closed to let go of it.
+fn remove_worktree(repo: &Path, dir: &Path, force: bool) -> Result<()> {
+    let d = dir.display().to_string();
+    let args: Vec<&str> = if force {
+        vec!["worktree", "remove", "--force", &d]
+    } else {
+        vec!["worktree", "remove", &d]
+    };
+    let mut last = None;
+    for i in 0..8 {
+        match git(repo, &args) {
+            Ok(_) => return Ok(()),
+            Err(e) => {
+                let busy = format!("{e:#}");
+                if !(busy.contains("Permission denied")
+                    || busy.contains("failed to delete")
+                    || busy.contains("being used"))
+                {
+                    return Err(e);
+                }
+                last = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(300 + 200 * i));
+            }
+        }
+    }
+    Err(last
+        .map(|e| e.context("a program still has the task's folder open"))
+        .unwrap_or_else(|| anyhow::anyhow!("could not remove {d}")))
+}
+
+/// Remove a task's space from `cfg` (after its worktree is gone).
+fn forget(cfg: &mut Config, id: &str) {
+    cfg.spaces.retain(|s| s.id != id);
+}
+
+fn task_parts(cfg: &Config, id: &str) -> Result<(Space, TaskInfo, PathBuf, PathBuf)> {
+    let task = cfg
+        .space(id)
+        .with_context(|| format!("no space '{id}'"))?
+        .clone();
+    let info = task
+        .task
+        .clone()
+        .with_context(|| format!("{id} is not a task"))?;
+    let dir = folder_of(&task).context("the task has no folder")?;
+    let parent = cfg
+        .space(&info.parent)
+        .with_context(|| format!("its space '{}' is gone", info.parent))?;
+    let repo = repo_root(parent).context("its space's folder is no longer a git repo")?;
+    Ok((task, info, dir, repo))
+}
+
+/// Merge a task back into its base branch (in the repo's own checkout), then remove its
+/// worktree, branch and space. Refuses when there's work not committed, when the repo's
+/// checkout is on another branch, or when the merge conflicts (nothing is left half-done).
+pub fn merge(cfg: &mut Config, id: &str) -> Result<String> {
+    let (_, info, dir, repo) = task_parts(cfg, id)?;
+    let intact = git(&dir, &["rev-parse", "--git-dir"]).is_ok();
+    if intact && !git(&dir, &["status", "--porcelain"])?.is_empty() {
+        bail!("the task has changes not committed yet: commit them (or discard the task)");
+    }
+    // everything on the branch is in its base already (merged before, or nothing done)
+    let merged = git(
+        &repo,
+        &["merge-base", "--is-ancestor", &info.branch, &info.base],
+    )
+    .is_ok();
+    if !merged {
+        if !intact {
+            bail!("the task's folder lost its link to the repo: discard it instead");
+        }
+        let on = current_branch(&repo)?;
+        if on != info.base {
+            bail!(
+                "the repo's folder is on {on}, not {}: switch it to {} first",
+                info.base,
+                info.base
+            );
+        }
+        if !git(&repo, &["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
+            bail!("the repo's folder has changes not committed: commit or stash them first");
+        }
+        let msg = format!("Merge {}", info.branch);
+        if let Err(e) = git(&repo, &["merge", "--no-ff", "-m", &msg, &info.branch]) {
+            let _ = git(&repo, &["merge", "--abort"]);
+            bail!("the merge has conflicts, nothing was changed ({e})");
+        }
+    }
+    let gone = if intact {
+        remove_worktree(&repo, &dir, false)
+    } else if dir.exists() {
+        std::fs::remove_dir_all(&dir).map_err(anyhow::Error::from)
+    } else {
+        Ok(())
+    };
+    gone.context(format!(
+        "merged {} into {}, but its folder is still there",
+        info.branch, info.base
+    ))?;
+    let _ = git(&repo, &["worktree", "prune"]);
+    let _ = git(&repo, &["branch", "-d", &info.branch]);
+    forget(cfg, id);
+    Ok(format!("merged {} into {}", info.branch, info.base))
+}
+
+/// Throw a task away: its worktree (with any changes in it), its branch and its space.
+pub fn discard(cfg: &mut Config, id: &str) -> Result<String> {
+    let (_, info, dir, repo) = task_parts(cfg, id)?;
+    if dir.exists() {
+        if let Err(e) = remove_worktree(&repo, &dir, true) {
+            // half removed already (git lost track of it): delete what's left by hand
+            if !format!("{e:#}").contains("is not a working tree") {
+                return Err(e);
+            }
+            std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
+        }
+    }
+    let _ = git(&repo, &["worktree", "prune"]);
+    let _ = git(&repo, &["branch", "-D", &info.branch]);
+    forget(cfg, id);
+    Ok(format!("discarded {}", info.branch))
+}
+
+/// What discarding would throw away: changed files not committed, and commits not merged.
+pub fn discard_loses(cfg: &Config, id: &str) -> Result<(usize, usize)> {
+    let (_, info, dir, _) = task_parts(cfg, id)?;
+    let dirty = git(&dir, &["status", "--porcelain"])
+        .map(|o| o.lines().filter(|l| !l.is_empty()).count())
+        .unwrap_or(0);
+    let commits = git(
+        &dir,
+        &["rev-list", "--count", &format!("{}..HEAD", info.base)],
+    )
+    .ok()
+    .and_then(|n| n.parse().ok())
+    .unwrap_or(0);
+    Ok((dirty, commits))
+}
+
+/// Push the task's branch and open a pull request for it with the GitHub CLI.
+pub fn push_and_pr(cfg: &Config, id: &str) -> Result<String> {
+    let (_, info, dir, _) = task_parts(cfg, id)?;
+    git(&dir, &["push", "-u", "origin", &info.branch])?;
+    let mut c = Command::new("gh");
+    c.current_dir(&dir).args([
+        "pr",
+        "create",
+        "--fill",
+        "--base",
+        &info.base,
+        "--head",
+        &info.branch,
+    ]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    let out = c
+        .output()
+        .context("running gh (the GitHub CLI) to open the pull request")?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() {
+        bail!(
+            "pushed {}, but the pull request failed: {}",
+            info.branch,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortstat() {
+        let c = parse_shortstat(" 3 files changed, 10 insertions(+), 2 deletions(-)");
+        assert_eq!((c.files, c.added, c.removed), (3, 10, 2));
+        let c = parse_shortstat(" 1 file changed, 1 deletion(-)");
+        assert_eq!((c.files, c.added, c.removed), (1, 0, 1));
+        assert_eq!(parse_shortstat(""), Changes::default());
+    }
+
+    #[test]
+    fn worktree_beside_repo() {
+        let d = worktree_dir(Path::new("C:/code/myapp"), "fix-login");
+        assert_eq!(d, Path::new("C:/code/myapp-tasks/fix-login"));
+    }
+
+    #[test]
+    fn create_merge_discard() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // no git here
+        }
+        let root = std::env::temp_dir().join(format!("adtask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("app");
+        std::fs::create_dir_all(&repo).unwrap();
+        let g = |a: &[&str]| git(&repo, a).unwrap();
+        g(&["init", "-q", "-b", "main"]);
+        g(&["config", "user.email", "t@example.com"]);
+        g(&["config", "user.name", "t"]);
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        g(&["add", "."]);
+        g(&["commit", "-q", "-m", "first"]);
+
+        let mut cfg = Config::default();
+        cfg.spaces.push(Space {
+            id: "app".into(),
+            folder: Some(repo.display().to_string()),
+            ..Default::default()
+        });
+        let id = create(
+            &mut cfg,
+            &NewTask {
+                parent: "app",
+                name: "Fix it",
+                from: "",
+                starter: Starter::Shell,
+                shell: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(id, "app-fix-it");
+        let t = cfg.space(&id).unwrap().clone();
+        assert_eq!(t.task.as_ref().unwrap().branch, "task/fix-it");
+        assert_eq!(t.task.as_ref().unwrap().base, "main");
+        let dir = folder_of(&t).unwrap();
+        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+        assert_eq!(changes(&t).unwrap().added, 1);
+        // not committed: no merge
+        assert!(merge(&mut cfg, &id).is_err());
+        git(&dir, &["commit", "-q", "-am", "two"]).unwrap();
+        merge(&mut cfg, &id).unwrap();
+        assert!(cfg.space(&id).is_none());
+        // (git may turn line ends into CRLF on Windows)
+        assert_eq!(
+            std::fs::read_to_string(repo.join("a.txt"))
+                .unwrap()
+                .replace('\r', ""),
+            "one\ntwo\n"
+        );
+
+        let id = create(
+            &mut cfg,
+            &NewTask {
+                parent: "app",
+                name: "throwaway",
+                from: "main",
+                starter: Starter::Shell,
+                shell: true,
+            },
+        )
+        .unwrap();
+        discard(&mut cfg, &id).unwrap();
+        assert!(cfg.space(&id).is_none());
+        assert!(git(&repo, &["branch", "--list", "task/throwaway"])
+            .unwrap()
+            .is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

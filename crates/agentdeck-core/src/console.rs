@@ -250,6 +250,21 @@ pub fn input(home: &Path, target: &str, data: &str) -> Result<()> {
     )
 }
 
+/// End a console's program and forget it (no-op when there's no such console).
+pub fn close(home: &Path, target: &str) -> Result<()> {
+    let Some(info) = running(home) else {
+        return Ok(());
+    };
+    answer(
+        &info,
+        Hello {
+            op: "close".into(),
+            target: target.into(),
+            ..Default::default()
+        },
+    )
+}
+
 /// Type `text` into a console (several lines go in as one paste), then press Enter a moment
 /// later when `enter` (an agent's prompt takes Enter right after the text as part of it).
 pub fn send(home: &Path, target: &str, text: &str, enter: bool) -> Result<()> {
