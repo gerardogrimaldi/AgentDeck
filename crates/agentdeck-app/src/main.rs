@@ -5316,6 +5316,11 @@ fn write_state(home: &std::path::Path, name: &str, v: &serde_json::Value) {
     }
 }
 
+/// Room under the bottom bar (the window's edge), as much as the panels above keep.
+fn bar_bottom() -> i8 {
+    theme::m(12.0).max(6)
+}
+
 /// The exit code in a supervised console's last "exited with N. Press Enter to close this
 /// tab." line, if its screen ends on one.
 fn crash_code(sess: &terminal::Session) -> Option<String> {
@@ -5934,7 +5939,7 @@ impl eframe::App for App {
                             top: theme::m(10.0),
                             // with the bottom bar, its footer row sits on the bar's line
                             bottom: if self.cfg.settings.bottom_bar {
-                                2
+                                bar_bottom() - 2
                             } else {
                                 theme::m(16.0)
                             },
@@ -6093,8 +6098,9 @@ impl eframe::App for App {
         }
         ui.set_style(normal_style);
         if self.cfg.settings.bottom_bar {
+            // off the window's bottom edge by the same margin the panels keep
             egui::Panel::bottom("bottombar")
-                .exact_size(34.0)
+                .exact_size(30.0 + f32::from(bar_bottom()))
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
@@ -6103,7 +6109,7 @@ impl eframe::App for App {
                             left: 4,
                             right: theme::m(14.0),
                             top: 2,
-                            bottom: 4,
+                            bottom: bar_bottom(),
                         }),
                 )
                 .show(ui, |ui| self.bottom_bar(ui));
