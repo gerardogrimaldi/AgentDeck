@@ -96,8 +96,6 @@ pub struct BarParts {
     pub plan: bool,
     /// The space's branch and changed files.
     pub git: bool,
-    /// How many consoles need you.
-    pub waiting: bool,
     /// What the agents used today.
     pub today: bool,
     /// CPU and memory: the console in front, and this PC.
@@ -112,7 +110,6 @@ impl Default for BarParts {
             dollars: true,
             plan: true,
             git: true,
-            waiting: true,
             today: true,
             load: true,
         }

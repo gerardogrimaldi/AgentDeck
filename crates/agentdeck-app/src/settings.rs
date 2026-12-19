@@ -157,7 +157,6 @@ impl SettingsWindow {
                         ui.checkbox(&mut b.plan, "plan use")
                             .on_hover_text("The plan limits the agent reports (Codex: 5 hours and week)");
                         ui.checkbox(&mut b.git, "git");
-                        ui.checkbox(&mut b.waiting, "needs you");
                         ui.checkbox(&mut b.today, "today");
                         ui.checkbox(&mut b.load, "CPU / memory");
                     });

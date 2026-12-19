@@ -1292,23 +1292,6 @@ impl App {
                     )))
                     .on_hover_text("Tokens the agents used today");
                 }
-                // how many run is in the sidebar's footer; here, the ones waiting for you
-                let waiting = if parts.waiting {
-                    self.attention.len()
-                } else {
-                    0
-                };
-                if waiting > 0 {
-                    ui.label(
-                        RichText::new(if waiting == 1 {
-                            "1 needs you".to_string()
-                        } else {
-                            format!("{waiting} need you")
-                        })
-                        .size(theme::fs(12.5))
-                        .color(theme::waiting()),
-                    );
-                }
                 if let Some((branch, c)) = sid
                     .as_ref()
                     .filter(|_| parts.git)

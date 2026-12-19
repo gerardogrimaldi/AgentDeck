@@ -49,7 +49,6 @@ tokens = true                     # tokens used, share read from the cache
 dollars = true                    # false = tokens only (subscriptions)
 plan = true                       # plan use the agent reports (Codex: 5 hours, week)
 git = true                        # branch and changed files
-waiting = true                    # how many consoles need you
 today = true                      # what the agents used today
 load = true                       # CPU and memory (console in front, this PC)
 

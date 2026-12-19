@@ -89,11 +89,11 @@ The bar under the consoles tells you about the tab in front and about this PC:
 - **Codex** shows its **plan use** instead of dollars: how much of the 5-hour and weekly
   limits is used (amber past 80 %).
 - **Other consoles:** the CPU and memory their programs use. Hover for the last two minutes.
-- **On the right:** the space's branch and uncommitted changes, how many consoles need you,
+- **On the right:** the space's branch and uncommitted changes,
   what the agents used today, and this PC's CPU and memory (hover for the last two minutes).
 - When the window is narrow the less important parts are left out (the token count first).
 - **Settings → Consoles** turns the bar off, or each part of it: context, tokens, dollars,
-  plan use, git, needs you, today, CPU / memory. With **dollars** off the bar counts tokens
+  plan use, git, today, CPU / memory. With **dollars** off the bar counts tokens
   instead (handy on a subscription, where there is nothing to pay per token).
 
 ## Inbox and notifications

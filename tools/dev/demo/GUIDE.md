@@ -9,7 +9,7 @@ answer and write token lines the way the real ones do. Nothing is sent anywhere.
 1. **Codex in the bottom bar**: model, context meter, tokens, and **plan use** (how much of
    the 5-hour and weekly limits is used; amber past 80 %). Codex shows plan use, not dollars.
 2. **Each part of the bar on or off**: Settings → Consoles (context, tokens, dollars, plan
-   use, git, needs you, today, CPU / memory).
+   use, git, today, CPU / memory).
 3. **Tokens-only mode**: turn **dollars** off and the bar and the Spending card count tokens
    instead (for subscriptions).
 4. **CPU / memory history**: hover over the CPU numbers (a console's, or the PC's on the
