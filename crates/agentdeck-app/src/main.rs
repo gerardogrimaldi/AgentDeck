@@ -2168,8 +2168,15 @@ impl App {
                             }
                         }
                     }
-                    // rows slide to their new place
-                    let y = ui.ctx().animate_value_with_time(rid.with("y"), rect.top(), 0.14);
+                    // rows slide to their new place (measured from the list's top, so
+                    // scrolling moves them all at once, without a ripple)
+                    let origin = ui.min_rect().top();
+                    let y = origin
+                        + ui.ctx().animate_value_with_time(
+                            rid.with("y"),
+                            rect.top() - origin,
+                            0.14,
+                        );
                     let draw = rect.translate(Vec2::new(0.0, y - rect.top()));
                     let live = s
                         .panes
@@ -4770,11 +4777,15 @@ impl App {
                     let key = format!("{sid}/{}", pane.id);
                     let h = h_of(pane);
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
-                    let y = ui.ctx().animate_value_with_time(
-                        egui::Id::unique(("pane-y", &key)),
-                        rect.top(),
-                        0.14,
-                    );
+                    // cards slide to a new place when they move (measured from the list's
+                    // top: scrolling moves them all at once, no wave)
+                    let origin = ui.min_rect().top();
+                    let y = origin
+                        + ui.ctx().animate_value_with_time(
+                            egui::Id::unique(("pane-y", &key)),
+                            rect.top() - origin,
+                            0.14,
+                        );
                     // drag from the card, but not from its buttons on the right
                     let grip = egui::Rect::from_min_size(
                         egui::pos2(rect.left(), y),
