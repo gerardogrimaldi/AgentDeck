@@ -585,12 +585,14 @@ pub fn paint_gear(p: &egui::Painter, r: Rect, hot: bool) {
 
 /// Height of a top-bar tab.
 pub const TAB_H: f32 = 36.0;
+/// How far a tab's label sits above its middle.
+const TAB_LIFT: f32 = 3.0;
 
 /// Width of a top-bar tab with this label.
 pub fn tab_width(ui: &egui::Ui, label: &str, dot: bool, stripe: bool, closable: bool) -> f32 {
     let g = ui.painter().layout_no_wrap(
         label.to_string(),
-        egui::FontId::proportional(13.5),
+        egui::FontId::proportional(14.0),
         theme::text(),
     );
     14.0 + if dot { 14.0 } else { 0.0 }
@@ -609,15 +611,18 @@ fn paint_tab_face(
     stripe: Option<Color32>,
     text: Color32,
 ) {
-    let g = p.layout_no_wrap(label.to_string(), egui::FontId::proportional(13.5), text);
+    // a little above the middle: the tab runs into the panel below, and its label lines up
+    // with the bar's other buttons
+    let mid = rect.center().y - TAB_LIFT;
+    let g = p.layout_no_wrap(label.to_string(), egui::FontId::proportional(14.0), text);
     let mut x = rect.left() + 14.0;
     if let Some(d) = dot {
-        p.circle_filled(Pos2::new(x + 3.5, rect.center().y), 3.5, d);
+        p.circle_filled(Pos2::new(x + 3.5, mid), 3.5, d);
         x += 14.0;
     }
     // the pane's color, like the stripe on its card
     if let Some(c) = stripe {
-        let bar = Rect::from_min_size(Pos2::new(x, rect.center().y - 7.0), Vec2::new(3.0, 14.0));
+        let bar = Rect::from_min_size(Pos2::new(x, mid - 7.0), Vec2::new(3.0, 14.0));
         p.rect_filled(bar, 1.5, c);
         x += 10.0;
     }
@@ -627,7 +632,7 @@ fn paint_tab_face(
     )
     .intersect(p.clip_rect());
     p.with_clip_rect(clip)
-        .galley(Pos2::new(x, rect.center().y - g.size().y / 2.0), g, text);
+        .galley(Pos2::new(x, mid - g.size().y / 2.0), g, text);
 }
 
 /// A tab being dragged: it floats above everything at `rect`, lifted off the bar.
@@ -802,7 +807,7 @@ pub fn tab(
     let mut close = false;
     if closable {
         let cr = Rect::from_center_size(
-            Pos2::new(rect.right() - 16.0, rect.center().y),
+            Pos2::new(rect.right() - 16.0, rect.center().y - TAB_LIFT),
             Vec2::splat(18.0),
         );
         let hover_x = ui.rect_contains_pointer(cr);
