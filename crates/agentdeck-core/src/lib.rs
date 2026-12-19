@@ -7,6 +7,7 @@ pub mod console;
 pub mod discover;
 pub mod doctor;
 pub mod edit;
+pub mod identity;
 pub mod import;
 pub mod launch;
 pub mod live;

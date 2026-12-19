@@ -312,9 +312,170 @@ pub fn install(new_files: &[PathBuf], install_dir: &Path, old_version: &str) -> 
     Ok(())
 }
 
+/// Tell Windows' shell that icons changed, so shortcuts, the taskbar and Explorer show the
+/// app's new icon now instead of the one cached for its path (no Explorer restart).
+pub fn refresh_shell_icons() {
+    #[cfg(windows)]
+    {
+        #[link(name = "shell32")]
+        extern "system" {
+            fn SHChangeNotify(event: i32, flags: u32, item1: *const u8, item2: *const u8);
+        }
+        const SHCNE_ASSOCCHANGED: i32 = 0x0800_0000;
+        const SHCNF_FLUSH: u32 = 0x1000;
+        // SAFETY: SHCNE_ASSOCCHANGED takes no items, so both pointers are null.
+        unsafe {
+            SHChangeNotify(
+                SHCNE_ASSOCCHANGED,
+                SHCNF_FLUSH,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+    }
+}
+
+/// The app icon, written beside the program under a name with the version in it.
+#[cfg(windows)]
+const ICON: &[u8] = include_bytes!("../../../assets/agentdeck.ico");
+
+/// The folders with shortcuts a person (or the installer) made: desktop, Start menu, taskbar.
+#[cfg(windows)]
+fn shortcut_dirs() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Some(d) = dirs::desktop_dir() {
+        v.push(d);
+    }
+    if let Some(d) = dirs::data_dir() {
+        v.push(d.join(r"Microsoft\Windows\Start Menu\Programs"));
+        v.push(d.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"));
+    }
+    v
+}
+
+/// Windows remembers the icon of a shortcut by the path it comes from, and keeps showing
+/// the old picture after the file at that path changed. So the shortcuts that run
+/// `install_dir`'s program are pointed at a copy of the icon whose name has this version in
+/// it: a path Windows has never seen, so it must read the icon fresh. Whatever icon such a
+/// shortcut had before is replaced. Returns how many were changed.
+#[cfg(windows)]
+fn retarget_shortcut_icons(install_dir: &Path, folders: &[PathBuf]) -> Option<usize> {
+    use std::os::windows::process::CommandExt;
+    const SCRIPT: &str = r#"
+$app = $env:AD_APP; $ico = $env:AD_ICO; $aumid = $env:AD_AUMID
+$sh = New-Object -ComObject WScript.Shell
+$n = 0; $failed = 0
+foreach ($d in ($env:AD_DIRS -split '\|')) {
+  if (-not $d -or -not (Test-Path -LiteralPath $d)) { continue }
+  Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+    try {
+      $s = $sh.CreateShortcut($_.FullName)
+      if ($s.TargetPath -ine $app) { return }
+      $changed = $false
+      if ($s.IconLocation -ne "$ico,0") { $s.IconLocation = "$ico,0"; $s.Save(); $changed = $true }
+      if ([AdAumid]::Get($_.FullName) -ne $aumid) {
+        if ([AdAumid]::Set($_.FullName, $aumid)) { $changed = $true } else { $failed++ }
+      }
+      if ($changed) { $n++ }
+    } catch { $failed++ }
+  }
+}
+Write-Output "$n $failed"
+"#;
+    let ico = install_dir.join(format!("agentdeck-{CURRENT}.ico"));
+    if std::fs::read(&ico).ok().as_deref() != Some(ICON) && std::fs::write(&ico, ICON).is_err() {
+        return None;
+    }
+    let joined = folders
+        .iter()
+        .map(|f| f.display().to_string())
+        .collect::<Vec<_>>()
+        .join("|");
+    let script = format!(
+        "Add-Type -TypeDefinition @'\n{}\n'@\n{SCRIPT}",
+        crate::identity::STAMP_CS
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .env("AD_APP", install_dir.join("agentdeck-app.exe"))
+        .env("AD_ICO", &ico)
+        .env("AD_AUMID", crate::identity::AUMID)
+        .env("AD_DIRS", joined)
+        .creation_flags(0x0800_0000) // no console window
+        .output();
+    // "<changed> <failed>": fine when nothing failed
+    let result = out.ok().filter(|o| o.status.success()).and_then(|o| {
+        let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        let mut it = text.split_whitespace().map(|n| n.parse::<usize>().ok());
+        match (it.next().flatten(), it.next().flatten()) {
+            (Some(changed), Some(0)) => Some(changed),
+            _ => None,
+        }
+    });
+    // the copies of the icon from earlier versions are no use any more (deleted only once
+    // the shortcuts are known to have moved on)
+    if let (true, Ok(rd)) = (result.is_some(), std::fs::read_dir(install_dir)) {
+        for e in rd.filter_map(|e| e.ok()) {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if name.starts_with("agentdeck-") && name.ends_with(".ico") && e.path() != ico {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    result
+}
+
+/// Make the shortcuts to the program in `install_dir` show this version's icon and carry
+/// AgentDeck's Windows identity (see `retarget_shortcut_icons` and the `identity` module),
+/// register the identity's name and icon, and tell Windows' shell icons changed. `home` is
+/// the config folder, where it is noted that the identity may be used.
+pub fn refresh_shortcut_icons(install_dir: &Path, home: &Path) {
+    #[cfg(windows)]
+    {
+        let stamped = retarget_shortcut_icons(install_dir, &shortcut_dirs()).is_some();
+        let ico = install_dir.join(format!("agentdeck-{CURRENT}.ico"));
+        if stamped && crate::identity::register(&ico) {
+            crate::identity::mark_ready(home);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (install_dir, home);
+    refresh_shell_icons();
+}
+
+/// Whether `install_dir` is the folder the setup registered in Windows' "Installed apps", as
+/// opposed to a build run from a folder of its own (a test copy, `cargo run`).
+pub fn is_installed(install_dir: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\AgentDeck";
+        let Ok(out) = std::process::Command::new("reg")
+            .args(["query", KEY, "/v", "InstallLocation"])
+            .creation_flags(0x0800_0000)
+            .output()
+        else {
+            return false;
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let registered = text
+            .lines()
+            .find(|l| l.contains("InstallLocation"))
+            .and_then(|l| l.split("REG_SZ").nth(1))
+            .map(|v| v.trim().to_lowercase());
+        registered.as_deref() == Some(install_dir.display().to_string().to_lowercase().as_str())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = install_dir;
+        false
+    }
+}
+
 /// If AgentDeck was installed with the setup into `install_dir`, show the new version in
-/// Windows' "Installed apps" (best effort).
+/// Windows' "Installed apps" and refresh the icons Windows shows for it (best effort).
 pub fn refresh_registration(install_dir: &Path, version: &str) {
+    refresh_shell_icons();
     #[cfg(windows)]
     {
         const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\AgentDeck";
@@ -393,6 +554,25 @@ pub fn update_now(progress: &dyn Fn(u64, u64)) -> Result<Option<String>> {
     Ok(Some(av.version))
 }
 
+/// The first time this version runs, tell Windows to refresh its icons (see
+/// [`refresh_shell_icons`]). An update done by an older version can't do it itself: that
+/// version doesn't know how, so the new one does it when it starts. Remembered in
+/// `state/icons.json`. Returns whether it refreshed.
+pub fn refresh_icons_once(home: &Path) -> bool {
+    let f = home.join("state").join("icons.json");
+    let done = std::fs::read_to_string(&f)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v["version"].as_str().map(String::from));
+    if done.as_deref() == Some(CURRENT) {
+        return false;
+    }
+    refresh_shell_icons();
+    let _ = std::fs::create_dir_all(home.join("state"));
+    let _ = std::fs::write(&f, serde_json::json!({ "version": CURRENT }).to_string());
+    true
+}
+
 /// Whether to check automatically now (at most once a day). Remembered in `state/update.json`.
 pub fn due(home: &Path) -> bool {
     let f = home.join("state").join("update.json");
@@ -424,6 +604,91 @@ pub fn mark_checked(home: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn shortcuts_get_a_new_icon_path() {
+        let base = std::env::temp_dir().join(format!("agentdeck-lnk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (inst, shortcuts) = (base.join("inst"), base.join("lnk"));
+        std::fs::create_dir_all(&inst).unwrap();
+        std::fs::create_dir_all(&shortcuts).unwrap();
+        let app = inst.join("agentdeck-app.exe");
+        std::fs::write(&app, "x").unwrap();
+        let other = base.join("other.exe");
+        std::fs::write(&other, "x").unwrap();
+        let ps = |script: &str| {
+            let o = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", script])
+                .output()
+                .unwrap();
+            assert!(o.status.success());
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        // two shortcuts to our program (the program's icon, and some other icon), one to some
+        // other program
+        let make = |name: &str, target: &Path, icon: &str| {
+            ps(&format!(
+                "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}'); $s.TargetPath='{}'; $s.IconLocation='{}'; $s.Save()",
+                shortcuts.join(name).display(),
+                target.display(),
+                icon
+            ));
+        };
+        make("ours.lnk", &app, &format!("{},0", app.display()));
+        make("custom.lnk", &app, r"C:\Windows\System32\shell32.dll,3");
+        make("other.lnk", &other, &format!("{},0", other.display()));
+        let changed = retarget_shortcut_icons(&inst, std::slice::from_ref(&shortcuts));
+        assert_eq!(changed, Some(2));
+        let icon_of = |name: &str| {
+            ps(&format!(
+                "(New-Object -ComObject WScript.Shell).CreateShortcut('{}').IconLocation",
+                shortcuts.join(name).display()
+            ))
+        };
+        let ico = inst.join(format!("agentdeck-{CURRENT}.ico"));
+        assert_eq!(
+            icon_of("ours.lnk").to_lowercase(),
+            format!("{},0", ico.display()).to_lowercase()
+        );
+        assert_eq!(
+            icon_of("custom.lnk").to_lowercase(),
+            format!("{},0", ico.display()).to_lowercase(),
+            "another icon is replaced too"
+        );
+        assert!(icon_of("other.lnk").contains("other.exe"));
+        assert!(ico.is_file());
+        // the shortcuts to our program carry the identity, the other one does not
+        let aumid_of = |name: &str| {
+            ps(&format!(
+                "Add-Type -TypeDefinition @'\n{}\n'@; [AdAumid]::Get('{}')",
+                crate::identity::STAMP_CS,
+                shortcuts.join(name).display()
+            ))
+        };
+        assert_eq!(aumid_of("ours.lnk"), crate::identity::AUMID);
+        assert_eq!(aumid_of("custom.lnk"), crate::identity::AUMID);
+        assert_eq!(aumid_of("other.lnk"), "");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn icons_refresh_once_per_version() {
+        let home = std::env::temp_dir().join(format!("agentdeck-icons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(
+            refresh_icons_once(&home),
+            "first run of this version refreshes"
+        );
+        assert!(!refresh_icons_once(&home), "and only once");
+        std::fs::write(
+            home.join("state").join("icons.json"),
+            r#"{"version":"0.0.1"}"#,
+        )
+        .unwrap();
+        assert!(refresh_icons_once(&home), "a new version refreshes again");
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn versions() {

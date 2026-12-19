@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon-128.png" width="96" height="96" alt="AgentDeck icon"></p>
+
 # AgentDeck
 
 AgentDeck is a Windows desktop application for organizing terminals, coding agents and

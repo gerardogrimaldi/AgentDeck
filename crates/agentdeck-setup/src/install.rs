@@ -184,6 +184,12 @@ pub fn install(o: &Options, step: &dyn Fn(&str, f32)) -> Result<()> {
     reg_add("NoModify", "REG_DWORD", "1")?;
     reg_add("NoRepair", "REG_DWORD", "1")?;
 
+    // shortcuts keep the icon Windows cached for the exe's path: make it look again
+    // (and carry AgentDeck's Windows identity, so the taskbar and notifications follow)
+    if let Ok(home) = agentdeck_core::Home::locate() {
+        agentdeck_core::update::refresh_shortcut_icons(&o.dir, &home.dir);
+    }
+
     step("Applying options…", 0.9);
     // the app owns "launch with Windows" (it keeps the Run key in sync with its setting)
     let cli_exe = o.dir.join("agentdeck.exe");
@@ -236,9 +242,19 @@ pub fn uninstall(dir: &Path, delete_settings: bool, step: &dyn Fn(&str, f32)) ->
         ])
         .output();
     let _ = hidden("reg").args(["delete", UNINSTALL_KEY, "/f"]).output();
+    agentdeck_core::identity::unregister();
     step("Removing files…", 0.75);
     for f in ["agentdeck-app.exe", "agentdeck.exe"] {
         let _ = std::fs::remove_file(dir.join(f));
+    }
+    // the copy of the icon the shortcuts used
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.filter_map(|e| e.ok()) {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if name.starts_with("agentdeck-") && name.ends_with(".ico") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
     }
     agentdeck_core::update::cleanup_old(dir);
     if delete_settings {

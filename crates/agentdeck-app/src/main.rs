@@ -107,6 +107,22 @@ fn main() -> eframe::Result {
         }
         Err(_) => None,
     };
+    // AgentDeck's Windows identity, so the taskbar and the top of a notification show its
+    // current icon (see `agentdeck_core::identity`). Only for the installed copy, never a
+    // build run from its own folder. The first run of a new version stamps the shortcuts
+    // first (a second or two); the window takes the identity only once they carry it.
+    if !agentdeck_core::packaged::is_packaged() {
+        if let (Ok(home), Ok(dir)) = (Home::locate(), agentdeck_core::update::install_dir()) {
+            if agentdeck_core::update::is_installed(&dir) {
+                if agentdeck_core::update::refresh_icons_once(&home.dir) {
+                    agentdeck_core::update::refresh_shortcut_icons(&dir, &home.dir);
+                }
+                if agentdeck_core::identity::is_ready(&home.dir) {
+                    agentdeck_core::identity::set_process_identity();
+                }
+            }
+        }
+    }
     // A see-through window has to be requested before it opens.
     let see_through = Home::locate()
         .ok()

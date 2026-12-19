@@ -64,7 +64,10 @@ come next and what is done). The user manual is `docs/MANUAL.md`; keep it true.
    text and the in-app "What's new".
 3. Commit "Release vX.Y.Z", fast-forward `main`, push, then tag `vX.Y.Z` and push the tag.
    `.github/workflows/release.yml` builds the installer, zip and SHA-256 files.
-4. Watch the run (`gh run watch`), check `gh release view vX.Y.Z` has six assets.
+4. The build takes several minutes: don't wait on it. Hand the watch to a background agent (or
+   `gh run watch` with `run_in_background`) that reports when the run ends and whether
+   `gh release view vX.Y.Z` has six assets, and keep working on the next task meanwhile
+   (the site manual, README, notes). Don't start `cargo clean` until it is done.
 5. `cargo clean`.
 6. The manual is also on the maintainer's site; when `docs/MANUAL.md` changes, it needs a
    copy there (the maintainer's site repo, `tools/agentdeck-manual.md` + its generator).
