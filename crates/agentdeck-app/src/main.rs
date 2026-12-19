@@ -1629,6 +1629,11 @@ impl App {
                         .count();
                     let hidden = self.tasks_hidden.contains(&s.id);
                     resp.context_menu(|ui| {
+                        // items as wide as the menu, their highlights lined up
+                        ui.set_min_width(210.0);
+                        ui.with_layout(
+                            egui::Layout::top_down_justified(egui::Align::LEFT),
+                            |ui| {
                         if is_task {
                             if let Some(a) = task_menu(ui) {
                                 task_act = Some((sid_menu.clone(), a));
@@ -1648,6 +1653,8 @@ impl App {
                                 }
                             }
                         }
+                            },
+                        );
                     });
                     // start only after a real move (a click must stay a click)
                     if resp.dragged() && self.drag_space.is_none() && drag_start.is_none() {
@@ -2641,36 +2648,43 @@ impl App {
                             let in_bc = members.is_some_and(|m| m.contains(t));
                             let any_bc = members.is_some_and(|m| !m.is_empty());
                             resp.context_menu(|ui| {
-                                let mut pick = |ui: &mut egui::Ui, label: &str, m: TabMenu| {
-                                    if ui.button(label).clicked() {
-                                        tab_menu = Some((t.clone(), m));
-                                        ui.close();
-                                    }
-                                };
-                                pick(ui, "Find…   Ctrl+Shift+F", TabMenu::Find);
-                                pick(ui, "Save output…", TabMenu::Save);
-                                ui.separator();
-                                pick(
-                                    ui,
-                                    "Type into all consoles of this space",
-                                    TabMenu::BroadcastAll,
-                                );
-                                pick(
-                                    ui,
-                                    if in_bc {
-                                        "Stop typing into this console with the others"
-                                    } else {
-                                        "Type into this console with the others"
+                                // items as wide as the menu, their highlights lined up
+                                ui.with_layout(
+                                    egui::Layout::top_down_justified(egui::Align::LEFT),
+                                    |ui| {
+                                        let mut pick =
+                                            |ui: &mut egui::Ui, label: &str, m: TabMenu| {
+                                                if ui.button(label).clicked() {
+                                                    tab_menu = Some((t.clone(), m));
+                                                    ui.close();
+                                                }
+                                            };
+                                        pick(ui, "Find…   Ctrl+Shift+F", TabMenu::Find);
+                                        pick(ui, "Save output…", TabMenu::Save);
+                                        ui.separator();
+                                        pick(
+                                            ui,
+                                            "Type into all consoles of this space",
+                                            TabMenu::BroadcastAll,
+                                        );
+                                        pick(
+                                            ui,
+                                            if in_bc {
+                                                "Stop typing into this console with the others"
+                                            } else {
+                                                "Type into this console with the others"
+                                            },
+                                            TabMenu::BroadcastToggle,
+                                        );
+                                        if any_bc {
+                                            pick(
+                                                ui,
+                                                "Stop typing into several consoles",
+                                                TabMenu::BroadcastStop,
+                                            );
+                                        }
                                     },
-                                    TabMenu::BroadcastToggle,
                                 );
-                                if any_bc {
-                                    pick(
-                                        ui,
-                                        "Stop typing into several consoles",
-                                        TabMenu::BroadcastStop,
-                                    );
-                                }
                             });
                             if self.drag_tab.is_none() {
                                 let title = sess.title().unwrap_or_else(|| t.clone());
