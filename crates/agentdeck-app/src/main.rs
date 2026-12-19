@@ -1729,9 +1729,21 @@ impl App {
                     if resp.clicked() {
                         clicked = Some(s.id.clone());
                     }
+                    // double-click: show or hide its tasks
+                    if resp.double_clicked() && n_tasks > 0 {
+                        toggle_tasks = Some(s.id.clone());
+                    }
                     if hot {
+                        let tip = if n_tasks > 0 {
+                            format!(
+                                "\nDouble-click to {} its {n_tasks} task(s)",
+                                if self.tasks_hidden.contains(&s.id) { "show" } else { "hide" }
+                            )
+                        } else {
+                            String::new()
+                        };
                         resp.on_hover_text(format!(
-                            "{}\n{}",
+                            "{}\n{}{tip}",
                             s.display_name(),
                             s.folder.clone().unwrap_or_default()
                         ));
