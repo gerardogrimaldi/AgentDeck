@@ -2600,9 +2600,9 @@ impl App {
                 }
                 let tabs_out = strip_area.show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        // tabs start inside the panel's rounded corner, a gap between them
-                        ui.add_space(10.0);
-                        ui.spacing_mut().item_spacing.x = 8.0;
+                        // tabs start past the panel's rounded corner, a gap between them
+                        ui.add_space(chrome::tab_inset());
+                        ui.spacing_mut().item_spacing.x = chrome::tab_spacing();
                         let (over, _, over_resp) = chrome::tab(
                             ui,
                             egui::Id::unique(("tab", &sid)),
@@ -2673,7 +2673,7 @@ impl App {
                                             at = i;
                                             break;
                                         }
-                                        x += w + 8.0;
+                                        x += w + chrome::tab_spacing();
                                     }
                                     at
                                 }
@@ -5323,6 +5323,16 @@ impl eframe::App for App {
         if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::B)) {
             self.toggle_sidebar();
         }
+        // the resizable panels' edges: no highlight line (they still resize, the cursor
+        // says so). egui draws it with the parent's hovered/active stroke, so those are
+        // blank while the panels are laid out, and the panels' own contents get the
+        // normal style back.
+        let normal_style = ui.style().clone();
+        {
+            let v = &mut ui.style_mut().visuals.widgets;
+            v.hovered.fg_stroke = egui::Stroke::NONE;
+            v.active.fg_stroke = egui::Stroke::NONE;
+        }
         if self.sidebar_slim {
             egui::Panel::left("spaces-slim")
                 .resizable(false)
@@ -5333,7 +5343,10 @@ impl eframe::App for App {
                         .fill(theme::chrome())
                         .inner_margin(egui::Margin::symmetric(4, 4)),
                 )
-                .show(ui, |ui| self.sidebar_rail(ui));
+                .show(ui, |ui| {
+                    ui.set_style(normal_style.clone());
+                    self.sidebar_rail(ui)
+                });
         } else {
             egui::Panel::left("spaces")
                 .resizable(true)
@@ -5350,7 +5363,10 @@ impl eframe::App for App {
                             bottom: theme::m(16.0),
                         }),
                 )
-                .show(ui, |ui| self.sidebar(ui));
+                .show(ui, |ui| {
+                    ui.set_style(normal_style.clone());
+                    self.sidebar(ui)
+                });
         }
         if self.editor.is_some() {
             let mut outcome = editor::Outcome::Keep;
@@ -5371,6 +5387,7 @@ impl eframe::App for App {
                         }),
                 )
                 .show(ui, |ui| {
+                    ui.set_style(normal_style.clone());
                     egui::Frame::new()
                         .fill(theme::panel())
                         .corner_radius(theme::panel_radius())
@@ -5497,6 +5514,7 @@ impl eframe::App for App {
                 }
             }
         }
+        ui.set_style(normal_style);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::chrome()).inner_margin(egui::Margin { left: 0, right: theme::m(14.0), top: 0, bottom: theme::m(14.0) }))
             .show(ui, |ui| {

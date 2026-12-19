@@ -836,6 +836,24 @@ pub fn tab_fade(ui: &mut egui::Ui, strip: Rect, row_mid: f32, left: bool, hidden
     resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
+/// The radius of a tab's corners: rounded on top, and the inward curves at the bottom of
+/// the selected one, where it flows into the panel.
+pub fn tab_radius() -> f32 {
+    theme::panel_radius().min(10.0).round()
+}
+
+/// Space between tabs: room for the selected tab's bottom curves, so they never reach the
+/// tab beside it.
+pub fn tab_spacing() -> f32 {
+    (tab_radius() + 4.0).max(8.0)
+}
+
+/// Where the first tab starts, from the panel's edge: past the panel's own rounded corner,
+/// so the selected tab's curve lands on the panel's straight top edge.
+pub fn tab_inset() -> f32 {
+    theme::panel_radius() + tab_radius() + 2.0
+}
+
 pub fn tab(
     ui: &mut egui::Ui,
     id: egui::Id,
@@ -864,7 +882,7 @@ pub fn tab(
         rect.max.y = floor;
     }
     let p = ui.painter();
-    let r = theme::panel_radius().min(10.0) as u8;
+    let r = tab_radius() as u8;
     // the active tab is the panel; the others have no background (like the "+")
     // until the mouse is over them
     let fill = if active {
@@ -885,9 +903,9 @@ pub fn tab(
         fill,
     );
     if active {
-        // it flows into the panel below: small inward curves at its bottom corners
-        // no wider than the gap between tabs, so they never cut into the next tab
-        let f = (r as f32).clamp(3.0, 6.0);
+        // it flows into the panel below: inward curves at its bottom corners, as round
+        // as its top ones (the gap between tabs leaves them room)
+        let f = (r as f32).max(3.0);
         for (corner, sign) in [(rect.left_bottom(), -1.0), (rect.right_bottom(), 1.0)] {
             let sq = Rect::from_two_pos(corner, corner + Vec2::new(sign * f, -f));
             let fp = p.with_clip_rect(sq.intersect(p.clip_rect()));
