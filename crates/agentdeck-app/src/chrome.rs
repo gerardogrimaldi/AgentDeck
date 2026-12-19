@@ -584,7 +584,11 @@ pub fn paint_gear(p: &egui::Painter, r: Rect, hot: bool) {
 }
 
 /// Height of a top-bar tab.
-pub const TAB_H: f32 = 36.0;
+pub const TAB_H: f32 = 40.0;
+const TAB_FONT: f32 = 15.0;
+const TAB_PAD: f32 = 16.0;
+const TAB_MIN_W: f32 = 140.0;
+const TAB_LABEL_MAX: f32 = 200.0;
 /// How far a tab's label sits above its middle.
 const TAB_LIFT: f32 = 3.0;
 
@@ -592,14 +596,17 @@ const TAB_LIFT: f32 = 3.0;
 pub fn tab_width(ui: &egui::Ui, label: &str, dot: bool, stripe: bool, closable: bool) -> f32 {
     let g = ui.painter().layout_no_wrap(
         label.to_string(),
-        egui::FontId::proportional(14.0),
+        egui::FontId::proportional(TAB_FONT),
         theme::text(),
     );
-    14.0 + if dot { 14.0 } else { 0.0 }
-        + if stripe { 10.0 } else { 0.0 }
-        + g.size().x.min(180.0)
+    let w = TAB_PAD
+        + if dot { 15.0 } else { 0.0 }
+        + if stripe { 11.0 } else { 0.0 }
+        + g.size().x.min(TAB_LABEL_MAX)
         // same padding on the right as on the left (the × sits in its own room)
-        + if closable { 30.0 } else { 14.0 }
+        + if closable { 34.0 } else { TAB_PAD };
+    // roomy tabs: short names still get a decent block
+    w.max(if closable { TAB_MIN_W } else { 0.0 })
 }
 
 /// Dot, color stripe and name of a tab, inside `rect`.
@@ -614,21 +621,25 @@ fn paint_tab_face(
     // a little above the middle: the tab runs into the panel below, and its label lines up
     // with the bar's other buttons
     let mid = rect.center().y - TAB_LIFT;
-    let g = p.layout_no_wrap(label.to_string(), egui::FontId::proportional(14.0), text);
-    let mut x = rect.left() + 14.0;
+    let g = p.layout_no_wrap(
+        label.to_string(),
+        egui::FontId::proportional(TAB_FONT),
+        text,
+    );
+    let mut x = rect.left() + TAB_PAD;
     if let Some(d) = dot {
         p.circle_filled(Pos2::new(x + 3.5, mid), 3.5, d);
-        x += 14.0;
+        x += 15.0;
     }
     // the pane's color, like the stripe on its card
     if let Some(c) = stripe {
         let bar = Rect::from_min_size(Pos2::new(x, mid - 7.0), Vec2::new(3.0, 14.0));
         p.rect_filled(bar, 1.5, c);
-        x += 10.0;
+        x += 11.0;
     }
     let clip = Rect::from_min_max(
         Pos2::new(x, rect.top()),
-        Pos2::new(x + 180.0, rect.bottom()),
+        Pos2::new(x + TAB_LABEL_MAX, rect.bottom()),
     )
     .intersect(p.clip_rect());
     p.with_clip_rect(clip)
