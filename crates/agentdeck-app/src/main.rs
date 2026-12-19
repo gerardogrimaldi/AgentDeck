@@ -3988,10 +3988,20 @@ impl App {
             }
             if let Some(n) = st.pending.clone() {
                 let act = &sess.activity;
+                // Claude asking something (trust this folder?, a permission): an Enter
+                // now would answer it, so wait
+                let asking = || {
+                    let tail = sess.recent_text(30).to_ascii_lowercase();
+                    tail.contains("enter to confirm")
+                        || tail.contains("esc to cancel")
+                        || tail.contains("trust this folder")
+                };
                 match st.typed_at {
                     None if act.age() > Duration::from_secs(4)
                         && act.idle_for() > Duration::from_millis(1500)
-                        && !sess.line_dirty =>
+                        && !sess.line_dirty
+                        && !sess.exited()
+                        && !asking() =>
                     {
                         sess.write(format!("/color {n}"));
                         st.typed_at = Some(Instant::now());
@@ -5820,12 +5830,20 @@ impl eframe::App for App {
         ui.ctx().request_repaint_after(Duration::from_millis(1000));
         self.handle_close(ui.ctx());
         self.tick_sessions();
-        let done: Vec<String> = self
+        let mut done: Vec<String> = self
             .close_when_done
             .iter()
             .filter(|t| self.sessions.get(*t).is_none_or(|s| s.exited()))
             .cloned()
             .collect();
+        // "exited with N. Press Enter to close this tab": Enter was pressed, the console
+        // ended, so the tab goes as it said
+        done.extend(
+            self.sessions
+                .iter()
+                .filter(|(t, s)| s.exited() && self.crash_seen.contains(*t))
+                .map(|(t, _)| t.clone()),
+        );
         for t in done {
             self.close_tab(&t);
         }
