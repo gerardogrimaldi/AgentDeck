@@ -73,6 +73,28 @@ pub fn wsl_distros() -> Vec<String> {
         .collect()
 }
 
+/// Running Docker containers (`docker ps`). Empty when Docker isn't installed or running.
+pub fn docker_containers() -> Vec<String> {
+    let mut c = std::process::Command::new("docker");
+    c.args(["ps", "--format", "{{.Names}}"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let Ok(out) = c.output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
 /// wsl.exe prints UTF-16; newer versions can print UTF-8 (WSL_UTF8=1).
 fn decode(b: &[u8]) -> String {
     let utf16 =

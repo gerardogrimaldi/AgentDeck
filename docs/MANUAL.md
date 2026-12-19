@@ -33,6 +33,10 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 - **Startup options** (per pane): start automatically, wait for another pane first, wait
   until it is ready (a port answers, a line appears in its output, or a delay passes), run a
   command before it, and restart it when it crashes (with a growing wait between tries).
+- **Where a pane runs.** *Edit pane → Where → Runs on*: this PC, another machine over
+  **SSH**, a **WSL** Linux, or a running **Docker** container (its programs run inside it
+  with `docker exec`; start the container first). *Discover → SSH / WSL / Docker* lists
+  them, ready to add.
 - **Finding sessions.** *Discover* (in Ctrl+K) lists the Claude Code and Codex sessions and
   Ollama models on this PC, newest first; add one as a pane in one click and it resumes in
   its folder.
@@ -78,14 +82,19 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 The bar under the consoles tells you about the tab in front and about this PC:
 
 - **The tab:** its icon, name and what it is doing (working, done, quiet, needs you). For a
-  Claude console also its model, a **Context** meter (how full the model's memory is), the
-  tokens used and what the session would cost, estimated from list prices. Click the cost
-  for **Spending**: every Claude console with its model, tokens and cost, and today's total.
+  Claude or Codex console also its model, what the session cost (or its tokens), a
+  **Context** meter (how full the model's memory is) and the tokens used. Click the cost for
+  **Spending**: every agent console with its model, tokens and cost, and today's total.
   Local models (Ollama) cost nothing.
-- **Other consoles:** the CPU and memory their programs use.
+- **Codex** shows its **plan use** instead of dollars: how much of the 5-hour and weekly
+  limits is used (amber past 80 %).
+- **Other consoles:** the CPU and memory their programs use. Hover for the last two minutes.
 - **On the right:** the space's branch and uncommitted changes, how many consoles need you,
-  today's spending, and this PC's CPU and memory.
-- Turn it off in Settings → Consoles.
+  what the agents used today, and this PC's CPU and memory (hover for the last two minutes).
+- When the window is narrow the less important parts are left out (the token count first).
+- **Settings → Consoles** turns the bar off, or each part of it: context, tokens, dollars,
+  plan use, git, needs you, today, CPU / memory. With **dollars** off the bar counts tokens
+  instead (handy on a subscription, where there is nothing to pay per token).
 
 ## Inbox and notifications
 

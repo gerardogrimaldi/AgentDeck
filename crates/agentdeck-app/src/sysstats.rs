@@ -14,6 +14,19 @@ pub struct Stats {
     pub mem_total: u64,
     /// Per console ("space/pane"): CPU 0..100 % of the PC and memory, its whole process tree.
     pub per: HashMap<String, (f32, u64)>,
+    /// The last two minutes (oldest first), for the PC and for each console.
+    pub history: Vec<(f32, u64)>,
+    pub per_history: HashMap<String, Vec<(f32, u64)>>,
+}
+
+/// Samples kept: 60 rounds of 2 s.
+pub const HISTORY: usize = 60;
+
+fn push(h: &mut Vec<(f32, u64)>, x: (f32, u64)) {
+    h.push(x);
+    if h.len() > HISTORY {
+        h.remove(0);
+    }
 }
 
 #[derive(Default, Clone)]
@@ -46,6 +59,8 @@ impl SysStats {
             .name("sysstats".into())
             .spawn(move || {
                 let Ok(mut sys) = System::new() else { return };
+                let mut history: Vec<(f32, u64)> = Vec::new();
+                let mut per_history: HashMap<String, Vec<(f32, u64)>> = HashMap::new();
                 loop {
                     sys.refresh_cpu_usage();
                     sys.refresh_memory();
@@ -82,18 +97,90 @@ impl SysStats {
                         }
                         per.insert(t, (cpu / cores, mem));
                     }
+                    let cpu = sys.global_cpu_usage();
+                    push(&mut history, (cpu, sys.used_memory()));
+                    per_history.retain(|t, _| per.contains_key(t));
+                    for (t, x) in &per {
+                        push(per_history.entry(t.clone()).or_default(), *x);
+                    }
                     if let Ok(mut o) = out.lock() {
                         *o = Stats {
-                            cpu: sys.global_cpu_usage(),
+                            cpu,
                             mem_used: sys.used_memory(),
                             mem_total: sys.total_memory(),
                             per,
+                            history: history.clone(),
+                            per_history: per_history.clone(),
                         };
                     }
                     std::thread::sleep(Duration::from_secs(2));
                 }
             });
     }
+}
+
+/// A small chart of CPU (line) and memory (filled), for a tooltip. `mem_max`: memory scale.
+pub fn sparkline(ui: &mut eframe::egui::Ui, h: &[(f32, u64)], mem_max: u64, title: &str) {
+    use eframe::egui::{pos2, vec2, Pos2, Sense, Shape, Stroke};
+    ui.label(
+        eframe::egui::RichText::new(title)
+            .small()
+            .color(crate::theme::muted()),
+    );
+    let (rect, _) = ui.allocate_exact_size(vec2(220.0, 56.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 4.0, crate::theme::card());
+    if h.len() >= 2 {
+        // newest at the right edge; a short history starts part way in
+        let off = HISTORY - h.len();
+        let x = |i: usize| rect.left() + rect.width() * (off + i) as f32 / (HISTORY - 1) as f32;
+        let y = |f: f32| rect.bottom() - 2.0 - (rect.height() - 4.0) * f.clamp(0.0, 1.0);
+        let mem_max = mem_max.max(h.iter().map(|s| s.1).max().unwrap_or(1)).max(1) as f32;
+        let mem: Vec<Pos2> = h
+            .iter()
+            .enumerate()
+            .map(|(i, s)| pos2(x(i), y(s.1 as f32 / mem_max)))
+            .collect();
+        let fill = crate::theme::accent().gamma_multiply(0.35);
+        for w in mem.windows(2) {
+            p.add(Shape::convex_polygon(
+                vec![
+                    pos2(w[0].x, rect.bottom()),
+                    w[0],
+                    w[1],
+                    pos2(w[1].x, rect.bottom()),
+                ],
+                fill,
+                Stroke::NONE,
+            ));
+        }
+        // CPU scaled to its peak (at least 10 %), so one busy core still shows
+        let peak = h.iter().map(|s| s.0).fold(10.0f32, f32::max).min(100.0);
+        let cpu: Vec<Pos2> = h
+            .iter()
+            .enumerate()
+            .map(|(i, s)| pos2(x(i), y(s.0 / peak)))
+            .collect();
+        p.add(Shape::line(cpu, Stroke::new(1.5, crate::theme::running())));
+    }
+    ui.horizontal(|ui| {
+        let peak = h.iter().map(|s| s.0).fold(0.0f32, f32::max);
+        ui.label(
+            eframe::egui::RichText::new(format!("— CPU (peak {peak:.0}%)"))
+                .small()
+                .color(crate::theme::running()),
+        );
+        ui.label(
+            eframe::egui::RichText::new("▮ memory")
+                .small()
+                .color(crate::theme::accent()),
+        );
+        ui.label(
+            eframe::egui::RichText::new("last 2 min")
+                .small()
+                .color(crate::theme::muted()),
+        );
+    });
 }
 
 /// "312 MB", "1.4 GB".

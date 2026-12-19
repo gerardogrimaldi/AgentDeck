@@ -46,6 +46,7 @@ come next and what is done). The user manual is `docs/MANUAL.md`; keep it true.
   - `host.rs`: the background console host (`agentdeck-app --host`); consoles outlive the
     window; it answers ConPTY's cursor query when no window is attached.
   - `chrome.rs`: window chrome, tabs (slide, fade, flares), icons (`Glyph`).
+  - `codex_usage.rs`: tokens/context/plan use from Codex session files.
   - `usage.rs`: tokens/context/cost from Claude session files (list prices in the code;
     update them from Anthropic's pricing page when models change).
   - `sysstats.rs`: PC and per-console CPU/memory (sysinfo, background thread).
@@ -70,6 +71,7 @@ come next and what is done). The user manual is `docs/MANUAL.md`; keep it true.
 
 ## Testing the window without touching the maintainer's app
 
+- A ready demo with fake Claude/Codex panes: `tools/dev/demo/` (GUIDE.md).
 - Helper scripts are in `tools/dev/` (see its README): `start-test.ps1`, `stop-test.ps1`,
   `shot.ps1`, `click.ps1`, `close.ps1`.
 - Run the debug build with its own config folder: set `AGENTDECK_HOME` to a scratch folder
@@ -93,9 +95,9 @@ others; branch and changes on each space; agent icons on tabs; the bottom bar.
 
 The bottom bar (test version) shows the tab in front (icon, model, state; for Claude its
 context, tokens, cost and a Spending card), the space's git, consoles needing you, today's
-spend and the PC's CPU/RAM. The design mock is a canvas the maintainer has. Still to do:
-Codex tokens (its session files have `token_count` events), per-block on/off settings,
-a "tokens and plan use" mode for subscription users.
+spend and the PC's CPU/RAM. The design mock is a canvas the maintainer has. Codex panes are
+read by `codex_usage.rs` (tokens, context, plan use from `token_count` events); each part
+of the bar can be turned off (`settings.bar`), and with dollars off it counts tokens.
 
 Open items in `docs/IDEAS.md`; the big ones: answering agents from the phone (a page served
 on the LAN/Tailscale), config sync across PCs (a synced config folder, per-PC paths via
@@ -103,7 +105,5 @@ variables and a local overrides file, secrets kept local), remote agents that ou
 connection, tabs in their own windows.
 
 Known rough edges:
-- Restarting from the CLI a console the window already shows (`console start` on an open
-  tab) leaves the window on the old, ended console; reopen the tab.
 - Prices in `usage.rs` are list prices; on a subscription the dollars are "what it would
   cost on the API".

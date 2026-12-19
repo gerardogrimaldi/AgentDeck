@@ -77,6 +77,46 @@ pub struct Settings {
     /// The bar under the consoles: the tab in front (agent, tokens, cost), git, this PC.
     #[serde(skip_serializing_if = "is_true")]
     pub bottom_bar: bool,
+    /// What the bottom bar shows (each part on or off).
+    #[serde(skip_serializing_if = "is_default")]
+    pub bar: BarParts,
+}
+
+/// The parts of the bottom bar. All on by default.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct BarParts {
+    /// How full the agent's context is.
+    pub context: bool,
+    /// Tokens used and the share read from the cache.
+    pub tokens: bool,
+    /// Dollars (estimated from list prices). Off = tokens only, for subscriptions.
+    pub dollars: bool,
+    /// Plan use the agent reports (Codex: the 5-hour and weekly limits).
+    pub plan: bool,
+    /// The space's branch and changed files.
+    pub git: bool,
+    /// How many consoles need you.
+    pub waiting: bool,
+    /// What the agents used today.
+    pub today: bool,
+    /// CPU and memory: the console in front, and this PC.
+    pub load: bool,
+}
+
+impl Default for BarParts {
+    fn default() -> Self {
+        BarParts {
+            context: true,
+            tokens: true,
+            dollars: true,
+            plan: true,
+            git: true,
+            waiting: true,
+            today: true,
+            load: true,
+        }
+    }
 }
 
 pub const DEFAULT_HOTKEY: &str = "ctrl+alt+space";
@@ -120,6 +160,7 @@ impl Default for Settings {
             ctrl_wheel_zoom: true,
             open_files_in_vscode: true,
             bottom_bar: true,
+            bar: BarParts::default(),
             hotkey: DEFAULT_HOTKEY.into(),
         }
     }
@@ -352,7 +393,7 @@ pub struct Pane {
     pub startup: PaneStartup,
 }
 
-/// Where a pane runs when it isn't a local Windows process. Set `ssh` or `wsl`, not both.
+/// Where a pane runs when it isn't a local Windows process. Set one of `ssh`, `wsl`, `docker`.
 /// The pane's command (or agent) runs there; a console pane opens a login shell there.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -369,14 +410,20 @@ pub struct Remote {
     /// WSL distribution, e.g. "Ubuntu". Empty = the default distribution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wsl: Option<String>,
+    /// Docker container (name or id) to run in, with `docker exec`. It must be running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker: Option<String>,
     /// Folder on the remote side to start in. For WSL, empty = the space folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
 }
 
 impl Remote {
-    /// Short label: "ssh host" or "WSL Ubuntu".
+    /// Short label: "ssh host", "docker web" or "WSL Ubuntu".
     pub fn label(&self) -> String {
+        if let Some(c) = &self.docker {
+            return format!("docker {c}");
+        }
         match (&self.ssh, &self.wsl) {
             (Some(h), _) => format!("ssh {h}"),
             (None, Some(d)) if !d.is_empty() => format!("WSL {d}"),

@@ -11,3 +11,6 @@ For testing the debug build without touching an installed AgentDeck.
 | `close.ps1 -ProcId N` | Asks the window to close (WM_CLOSE), like the X button |
 
 Run with `powershell -NoProfile -File tools\dev\<script>.ps1 ...`.
+
+`demo/` is a ready sandbox with fake Claude and Codex panes for trying the bottom bar and
+more: run `demo/demo.ps1`, follow `demo/GUIDE.md`.

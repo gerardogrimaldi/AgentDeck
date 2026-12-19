@@ -41,6 +41,17 @@ background_consoles = true        # consoles live in a background process: they 
                                   # update, a close that keeps them, and reopen after a reboot
 ctrl_wheel_zoom = true            # Ctrl + mouse wheel sizes a console's text (Ctrl+= / - / 0 too)
 open_files_in_vscode = true       # Ctrl+click on a file: VS Code at its line (if installed)
+bottom_bar = true                 # the bar under the consoles
+
+[settings.bar]                    # each part of the bottom bar (all on by default)
+context = true                    # how full the agent's context is
+tokens = true                     # tokens used, share read from the cache
+dollars = true                    # false = tokens only (subscriptions)
+plan = true                       # plan use the agent reports (Codex: 5 hours, week)
+git = true                        # branch and changed files
+waiting = true                    # how many consoles need you
+today = true                      # what the agents used today
+load = true                       # CPU and memory (console in front, this PC)
 
 [settings.startup]                # full reference: STARTUP.md
 launch_with_windows = false
@@ -115,7 +126,7 @@ startup = { autostart = true, on_open = "autostart-panes", order = 10 }
 | `font_size` | number | space's, then theme's | terminal font size in points (spaces have it too) |
 | `font` | string | theme's console font | console font of this pane (an installed font name) |
 | `open_in` | enum | settings | `embedded`: a terminal tab inside the AgentDeck window — it ends when the window closes. `windows-terminal`: a colored Windows Terminal tab that keeps running on its own |
-| `remote` | table | — | run the pane over SSH or in WSL instead of on Windows (below) |
+| `remote` | table | — | run the pane over SSH, in WSL or in a Docker container instead of on Windows (below) |
 | `startup` | table | all off | autostart, delay, `depends_on`, `ready` check, restart policy and backoff, stop behavior, pre-start command, notifications — see [STARTUP.md](STARTUP.md) |
 
 Spaces also have a `startup` table (autostart on app start, behavior on open/close,
@@ -134,10 +145,10 @@ order, delay, day/hour window, skip-if-folder-missing). App-wide defaults are in
 (e.g. `program = '%LOCALAPPDATA%\Programs\Ollama\ollama.exe'`).
 | `custom` | `command` as given, marked as an agent for status/attention |
 
-## Remote panes (SSH, WSL)
+## Remote panes (SSH, WSL, Docker)
 
 A pane with a `remote` table runs somewhere else; its command or agent runs there, and a
-console pane opens a login shell there. Set `ssh` or `wsl`, not both.
+console pane opens a login shell there. Set one of `ssh`, `wsl` or `docker`.
 
 ```toml
 [[spaces.panes]]
@@ -155,11 +166,17 @@ command = ["npm", "run", "dev"]
 [spaces.panes.remote]
 wsl = "Ubuntu"             # "" = the default distribution
 # dir = "~/app"            # optional; empty = the space folder as seen from WSL
+
+[[spaces.panes]]
+id = "in-container"
+[spaces.panes.remote]
+docker = "my-container"    # a running container (docker exec -it); bash, else sh
+dir = "/app"               # optional: folder inside it (docker exec -w)
 ```
 
 SSH uses Windows' own `ssh.exe`, so keys, the SSH agent and `~/.ssh/config` work as they do in
-a terminal. Hosts from `~/.ssh/config` and installed WSL distributions are listed in
-**Discover → SSH / WSL**, ready to add as a pane. To reconnect when a connection drops, set
+a terminal. Hosts from `~/.ssh/config`, installed WSL distributions and running Docker containers are
+listed in **Discover → SSH / WSL / Docker**, ready to add as a pane. To reconnect when a connection drops, set
 the pane's `startup.restart = "on-failure"` (ssh exits with 255 when it loses the server).
 
 ## Importing old launchers

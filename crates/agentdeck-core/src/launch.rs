@@ -37,8 +37,13 @@ pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec
         .or_else(|| space.folder.clone())
         .unwrap_or_else(|| "~".to_string());
     let mut cwd = PathBuf::from(expand(&cwd_raw));
-    // over SSH the folder lives on the other machine: start ssh.exe in the home folder
-    if pane.remote.as_ref().is_some_and(|r| r.ssh.is_some()) && !cwd.is_dir() {
+    // over SSH or in a container the folder lives elsewhere: start in the home folder
+    if pane
+        .remote
+        .as_ref()
+        .is_some_and(|r| r.ssh.is_some() || r.docker.is_some())
+        && !cwd.is_dir()
+    {
         cwd = PathBuf::from(expand("~"));
     }
 
@@ -89,8 +94,27 @@ pub fn build_argv(cfg: &Config, pane: &Pane) -> Result<Vec<String>> {
     }
 }
 
-/// Wrap a command so it runs over SSH or in WSL. Empty `inner` = an interactive shell.
+/// Wrap a command so it runs over SSH, in WSL or in a Docker container. Empty `inner` = an
+/// interactive shell.
 pub fn remote_argv(r: &Remote, inner: &[String]) -> Vec<String> {
+    if let Some(c) = &r.docker {
+        let mut v: Vec<String> = vec!["docker".into(), "exec".into(), "-it".into()];
+        if let Some(d) = r.dir.as_deref().filter(|d| !d.is_empty()) {
+            v.extend(["-w".into(), d.to_string()]);
+        }
+        v.push(c.clone());
+        if inner.is_empty() {
+            // many images have no bash
+            v.extend([
+                "sh".into(),
+                "-c".into(),
+                "if command -v bash >/dev/null; then exec bash -l; else exec sh -l; fi".into(),
+            ]);
+        } else {
+            v.extend(inner.iter().cloned());
+        }
+        return v;
+    }
     if let Some(host) = &r.ssh {
         let mut v: Vec<String> = vec!["ssh".into(), "-t".into()];
         if let Some(p) = r.port {
@@ -493,6 +517,20 @@ mod tests {
             remote_argv(&wsl, &["npm".into(), "run".into(), "dev".into()]),
             ["wsl.exe", "-d", "Ubuntu", "--", "npm", "run", "dev"]
         );
+        let box_ = Remote {
+            docker: Some("web".into()),
+            dir: Some("/app".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            remote_argv(&box_, &["npm".into(), "test".into()]),
+            ["docker", "exec", "-it", "-w", "/app", "web", "npm", "test"]
+        );
+        assert_eq!(
+            remote_argv(&box_, &[])[..6],
+            ["docker", "exec", "-it", "-w", "/app", "web"]
+        );
+        assert_eq!(box_.label(), "docker web");
         assert_eq!(
             remote_argv(
                 &Remote {

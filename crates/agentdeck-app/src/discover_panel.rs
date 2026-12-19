@@ -15,7 +15,8 @@ pub struct DiscoverDraft {
     hide_used: bool,
     space: String,
     problems: Vec<String>,
-    /// Places a console can open in: SSH hosts from ~/.ssh/config, WSL distributions.
+    /// Places a console can open in: SSH hosts from ~/.ssh/config, WSL distributions,
+    /// running Docker containers.
     remotes: Vec<Remote>,
     /// Show only the SSH hosts and WSL distributions.
     remote_only: bool,
@@ -37,7 +38,26 @@ fn remotes() -> Vec<Remote> {
                 ..Default::default()
             }),
     );
+    v.extend(
+        agentdeck_core::remote::docker_containers()
+            .into_iter()
+            .map(|c| Remote {
+                docker: Some(c),
+                ..Default::default()
+            }),
+    );
     v
+}
+
+/// "SSH", "WSL" or "Docker", and the host, distribution or container.
+fn badge_name(r: &Remote) -> (&'static str, String) {
+    if let Some(c) = &r.docker {
+        ("Docker", c.clone())
+    } else if let Some(h) = &r.ssh {
+        ("SSH", h.clone())
+    } else {
+        ("WSL", r.wsl.clone().unwrap_or_default())
+    }
 }
 
 impl DiscoverDraft {
@@ -143,9 +163,9 @@ impl DiscoverDraft {
                         s.panes
                             .iter()
                             .filter(|p| {
-                                p.remote
-                                    .as_ref()
-                                    .is_some_and(|x| x.ssh == r.ssh && x.wsl == r.wsl)
+                                p.remote.as_ref().is_some_and(|x| {
+                                    x.ssh == r.ssh && x.wsl == r.wsl && x.docker == r.docker
+                                })
                             })
                             .map(move |p| format!("{}/{}", s.id, p.id))
                     })
@@ -160,9 +180,8 @@ impl DiscoverDraft {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            let badge = if r.ssh.is_some() { "SSH" } else { "WSL" };
+                            let (badge, name) = badge_name(r);
                             ui.label(RichText::new(badge).small().color(theme::accent()));
-                            let name = r.ssh.clone().or_else(|| r.wsl.clone()).unwrap_or_default();
                             ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -271,7 +290,7 @@ impl DiscoverDraft {
         }
         if let Some(r) = add_remote {
             let mut c = cfg.clone();
-            let name = r.ssh.clone().or_else(|| r.wsl.clone()).unwrap_or_default();
+            let (_, name) = badge_name(&r);
             match c.space_mut(&self.space) {
                 Some(sp) => {
                     let base = slugify(&name);

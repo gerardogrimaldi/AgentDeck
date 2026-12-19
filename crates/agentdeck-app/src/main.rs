@@ -5,6 +5,7 @@
 
 mod chrome;
 mod claude_color;
+mod codex_usage;
 mod console_text;
 mod discover_panel;
 mod drop_import;
@@ -174,6 +175,8 @@ pub struct App {
     drag_tab: Option<String>,
     /// Claude Code panes: their session file, followed for `/color`; and the sync state.
     claude_watch: std::collections::HashMap<String, claude_color::Watch>,
+    /// Codex panes: their session file, followed for tokens and plan use.
+    codex_watch: std::collections::HashMap<String, codex_usage::Watch>,
     color_sync: std::collections::HashMap<String, ColorSync>,
     /// Per space: consoles that get what's typed into any of them (broadcast).
     broadcast: std::collections::HashMap<String, HashSet<String>>,
@@ -315,6 +318,7 @@ impl App {
             drag_tab: None,
             broadcast: Default::default(),
             claude_watch: Default::default(),
+            codex_watch: Default::default(),
             color_sync: Default::default(),
             split_drop: None,
             splits: Default::default(),
@@ -1240,8 +1244,16 @@ impl App {
             .claude_watch
             .iter()
             .filter_map(|(t, w)| w.usage(&today).map(|u| (t.clone(), u)))
+            .chain(
+                self.codex_watch
+                    .iter()
+                    .filter_map(|(t, w)| w.usage().map(|u| (t.clone(), u))),
+            )
             .collect();
         let today_total: f64 = spend.iter().map(|(_, u)| u.today).sum();
+        let today_tokens: u64 = spend.iter().map(|(_, u)| u.today_tokens).sum();
+        let parts = self.cfg.settings.bar.clone();
+        let dollars = parts.dollars;
         let sid = self.selected.clone();
         let tab = sid
             .as_ref()
@@ -1256,151 +1268,36 @@ impl App {
         let mut spend_open = false;
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            ui.add_space(f32::from(theme::m(14.0)));
-            match &tab {
-                Some(t) => {
-                    let pane = pane_of(t);
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                    chrome::paint_glyph(
-                        ui.painter(),
-                        r.center(),
-                        15.0,
-                        pane.as_ref()
-                            .map(chrome::Glyph::of)
-                            .unwrap_or(chrome::Glyph::Shell),
-                    );
-                    let name = pane
-                        .as_ref()
-                        .map(|p| p.display_name().to_string())
-                        .unwrap_or_else(|| t.clone());
-                    ui.label(strong(name));
-                    let u = spend.iter().find(|(k, _)| k == t).map(|(_, u)| u.clone());
-                    if let Some(u) = &u {
-                        ui.label(small(u.model.clone()));
-                    }
-                    let sess = self.sessions.get(t);
-                    let (word, col) = if let Some(w) = self.attention.get(t) {
-                        (w.trim_start_matches("· ").to_string(), theme::waiting())
-                    } else if sess.is_some_and(|s| s.exited()) {
-                        ("ended".to_string(), theme::muted())
-                    } else {
-                        match self.work.get(t) {
-                            Some(Work::Busy) => ("working".to_string(), theme::waiting()),
-                            Some(Work::Done(_)) => ("done".to_string(), theme::running()),
-                            None => match sess.map(|s| s.activity.idle_for()) {
-                                Some(q) if q >= Duration::from_secs(2) => {
-                                    (format!("quiet {}", short_age(q)), theme::muted())
-                                }
-                                Some(_) => ("printing".to_string(), theme::running()),
-                                None => (String::new(), theme::muted()),
-                            },
-                        }
-                    };
-                    if !word.is_empty() {
-                        ui.label(RichText::new(word).size(theme::fs(12.5)).color(col));
-                    }
-                    if let Some(u) = &u {
-                        ui.label(RichText::new("|").color(theme::hover()));
-                        // context: how full the model's memory is
-                        let share = if u.window > 0 {
-                            (u.context as f32 / u.window as f32).clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        };
-                        let r = ui
-                            .horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                ui.label(small("Context".into()));
-                                let (bar, _) =
-                                    ui.allocate_exact_size(Vec2::new(64.0, 6.0), Sense::hover());
-                                let p = ui.painter();
-                                p.rect_filled(bar, 3.0, theme::hover());
-                                let mut fill = bar;
-                                fill.set_width(bar.width() * share);
-                                let c = if share > 0.85 {
-                                    theme::failed()
-                                } else if share > 0.6 {
-                                    theme::waiting()
-                                } else {
-                                    theme::accent()
-                                };
-                                p.rect_filled(fill, 3.0, c);
-                                ui.label(strong(format!("{:.0}%", share * 100.0)));
-                            })
-                            .response;
-                        r.on_hover_text(format!(
-                            "The model has {} of {} tokens in mind now",
-                            usage::tokens(u.context),
-                            usage::tokens(u.window)
-                        ));
-                        ui.label(small(format!(
-                            "{} tokens · {:.0}% cached",
-                            usage::tokens(u.tokens),
-                            u.cached * 100.0
-                        )));
-                        let cost = match u.cost {
-                            Some(c) => format!("{} this session", usage::dollars(c)),
-                            None => "local model · free".to_string(),
-                        };
-                        spend_open = ui
-                            .add(
-                                egui::Button::new(strong(cost))
-                                    .fill(theme::card())
-                                    .corner_radius(6),
-                            )
-                            .on_hover_text("Spending of every agent (estimated from list prices)")
-                            .clicked();
-                    } else if let Some((cpu, mem)) = stats.per.get(t) {
-                        ui.label(RichText::new("|").color(theme::hover()));
-                        ui.label(small(format!(
-                            "CPU {:.0}% · {}",
-                            cpu,
-                            sysstats::bytes(*mem)
-                        )));
-                    }
-                }
-                None => {
-                    if let Some(s) = sid.as_ref().and_then(|s| self.cfg.space(s)) {
-                        ui.label(strong(s.display_name().to_string()));
-                        let prefix = format!("{}/", s.id);
-                        let live = self
-                            .running
-                            .keys()
-                            .filter(|k| k.starts_with(&prefix))
-                            .count();
-                        ui.label(small(format!("{} panes · {live} running", s.panes.len())));
-                        let space_today: f64 = spend
-                            .iter()
-                            .filter(|(k, _)| k.starts_with(&prefix))
-                            .map(|(_, u)| u.today)
-                            .sum();
-                        if space_today > 0.0 {
-                            ui.label(small(format!(
-                                "agents today {}",
-                                usage::dollars(space_today)
-                            )));
-                        }
-                    }
-                }
-            }
-            // right side, from the right edge
+            // the right side first: the left side gets the room that is left, never more
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                if stats.mem_total > 0 {
+                if stats.mem_total > 0 && parts.load {
                     ui.label(small(format!(
-                        "PC  CPU {:.0}% · RAM {} / {}",
+                        "CPU {:.0}% · RAM {:.1}/{:.1} GB",
                         stats.cpu,
-                        sysstats::bytes(stats.mem_used),
-                        sysstats::bytes(stats.mem_total)
+                        stats.mem_used as f64 / GIB,
+                        stats.mem_total as f64 / GIB
                     )))
-                    .on_hover_text("This PC's load right now");
+                    .on_hover_ui(|ui| {
+                        sysstats::sparkline(ui, &stats.history, stats.mem_total, "This PC");
+                    });
                 }
-                if today_total > 0.0 {
+                if parts.today && dollars && today_total > 0.0 {
                     ui.label(strong(format!("Today {}", usage::dollars(today_total))))
                         .on_hover_text("What the agents cost today (estimated from list prices)");
+                } else if parts.today && today_tokens > 0 {
+                    ui.label(strong(format!(
+                        "Today {} tokens",
+                        usage::tokens(today_tokens)
+                    )))
+                    .on_hover_text("Tokens the agents used today");
                 }
                 // how many run is in the sidebar's footer; here, the ones waiting for you
-                let waiting = self.attention.len();
+                let waiting = if parts.waiting {
+                    self.attention.len()
+                } else {
+                    0
+                };
                 if waiting > 0 {
                     ui.label(
                         RichText::new(if waiting == 1 {
@@ -1412,7 +1309,11 @@ impl App {
                         .color(theme::waiting()),
                     );
                 }
-                if let Some((branch, c)) = sid.as_ref().and_then(|s| self.tasks.working(s)) {
+                if let Some((branch, c)) = sid
+                    .as_ref()
+                    .filter(|_| parts.git)
+                    .and_then(|s| self.tasks.working(s))
+                {
                     if c.files > 0 {
                         // right to left: the removed count first
                         if c.removed > 0 {
@@ -1437,6 +1338,156 @@ impl App {
                             .color(theme::accent()),
                     );
                 }
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let room = ui.max_rect().intersect(ui.clip_rect());
+                    ui.set_clip_rect(room);
+                    ui.add_space(f32::from(theme::m(14.0)));
+                    match &tab {
+                        Some(t) => {
+                            let pane = pane_of(t);
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                            chrome::paint_glyph(
+                                ui.painter(),
+                                r.center(),
+                                15.0,
+                                pane.as_ref()
+                                    .map(chrome::Glyph::of)
+                                    .unwrap_or(chrome::Glyph::Shell),
+                            );
+                            let name = pane
+                                .as_ref()
+                                .map(|p| p.display_name().to_string())
+                                .unwrap_or_else(|| t.clone());
+                            ui.label(strong(name));
+                            let u = spend.iter().find(|(k, _)| k == t).map(|(_, u)| u.clone());
+                            if let Some(u) = &u {
+                                ui.label(small(u.model.clone()));
+                            }
+                            let sess = self.sessions.get(t);
+                            let (word, col) = if self.attention.contains_key(t) {
+                                ("needs you".to_string(), theme::waiting())
+                            } else if sess.is_some_and(|s| s.exited()) {
+                                ("ended".to_string(), theme::muted())
+                            } else {
+                                match self.work.get(t) {
+                                    Some(Work::Busy) => ("working".to_string(), theme::waiting()),
+                                    Some(Work::Done(_)) => ("done".to_string(), theme::running()),
+                                    None => match sess.map(|s| s.activity.idle_for()) {
+                                        Some(q) if q >= Duration::from_secs(2) => {
+                                            (format!("quiet {}", short_age(q)), theme::muted())
+                                        }
+                                        Some(_) => ("printing".to_string(), theme::running()),
+                                        None => (String::new(), theme::muted()),
+                                    },
+                                }
+                            };
+                            if !word.is_empty() {
+                                ui.label(RichText::new(word).size(theme::fs(12.5)).color(col));
+                            }
+                            if let Some(u) = &u {
+                                ui.label(RichText::new("|").color(theme::hover()));
+                                // most useful first: what doesn't fit is left out from the end
+                                let cost = match (u.local, u.cost) {
+                                    (true, _) => "local model · free".to_string(),
+                                    (false, Some(c)) if dollars => {
+                                        format!("{} this session", usage::dollars(c))
+                                    }
+                                    _ => format!("{} tokens today", usage::tokens(u.today_tokens)),
+                                };
+                                spend_open = ui
+                                    .add(
+                                        egui::Button::new(strong(cost))
+                                            .fill(theme::card())
+                                            .corner_radius(6),
+                                    )
+                                    .on_hover_text(
+                                        "What every agent used (dollars estimated from list prices)",
+                                    )
+                                    .clicked();
+                                if parts.plan && !u.plan.is_empty() {
+                                    plan_label(ui, &u.plan);
+                                }
+                                // context: how full the model's memory is
+                                if parts.context && ui.available_width() > 150.0 {
+                                    let share = if u.window > 0 {
+                                        (u.context as f32 / u.window as f32).clamp(0.0, 1.0)
+                                    } else {
+                                        0.0
+                                    };
+                                    let r = ui
+                                        .horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            ui.label(small("Context".into()));
+                                            let (bar, _) = ui
+                                                .allocate_exact_size(Vec2::new(64.0, 6.0), Sense::hover());
+                                            let p = ui.painter();
+                                            p.rect_filled(bar, 3.0, theme::hover());
+                                            let mut fill = bar;
+                                            fill.set_width(bar.width() * share);
+                                            let c = if share > 0.85 {
+                                                theme::failed()
+                                            } else if share > 0.6 {
+                                                theme::waiting()
+                                            } else {
+                                                theme::accent()
+                                            };
+                                            p.rect_filled(fill, 3.0, c);
+                                            ui.label(strong(format!("{:.0}%", share * 100.0)));
+                                        })
+                                        .response;
+                                    r.on_hover_text(format!(
+                                        "The model has {} of {} tokens in mind now",
+                                        usage::tokens(u.context),
+                                        usage::tokens(u.window)
+                                    ));
+                                }
+                                if parts.tokens && ui.available_width() > 190.0 {
+                                    ui.label(small(format!(
+                                        "{} tokens · {:.0}% cached",
+                                        usage::tokens(u.tokens),
+                                        u.cached * 100.0
+                                    )));
+                                }
+                            } else if let Some((cpu, mem)) = stats.per.get(t).filter(|_| parts.load) {
+                                ui.label(RichText::new("|").color(theme::hover()));
+                                let h = stats.per_history.get(t).cloned().unwrap_or_default();
+                                ui.label(small(format!(
+                                    "CPU {:.0}% · {}",
+                                    cpu,
+                                    sysstats::bytes(*mem)
+                                )))
+                                .on_hover_ui(|ui| {
+                                    sysstats::sparkline(ui, &h, 0, "This console's programs");
+                                });
+                            }
+                        }
+                        None => {
+                            if let Some(s) = sid.as_ref().and_then(|s| self.cfg.space(s)) {
+                                ui.label(strong(s.display_name().to_string()));
+                                let prefix = format!("{}/", s.id);
+                                let live = self
+                                    .running
+                                    .keys()
+                                    .filter(|k| k.starts_with(&prefix))
+                                    .count();
+                                ui.label(small(format!("{} panes · {live} running", s.panes.len())));
+                                let mine = spend.iter().filter(|(k, _)| k.starts_with(&prefix));
+                                let (cost, toks): (f64, u64) =
+                                    mine.fold((0.0, 0), |(c, n), (_, u)| (c + u.today, n + u.today_tokens));
+                                if parts.today && dollars && cost > 0.0 {
+                                    ui.label(small(format!("agents today {}", usage::dollars(cost))));
+                                } else if parts.today && toks > 0 {
+                                    ui.label(small(format!(
+                                        "agents today {} tokens",
+                                        usage::tokens(toks)
+                                    )));
+                                }
+                            }
+                        }
+                    }
+                });
             });
         });
         if spend_open {
@@ -1474,7 +1525,7 @@ impl App {
                             ui.label(small("Console".into()));
                             ui.label(small("Model".into()));
                             ui.label(small("Tokens".into()));
-                            ui.label(small("Cost".into()));
+                            ui.label(small(if dollars { "Cost" } else { "Today" }.into()));
                             ui.end_row();
                             let mut rows = spend.clone();
                             rows.sort_by(|a, b| {
@@ -1506,11 +1557,13 @@ impl App {
                                 ui.label(strong(format!("{space} › {name}")));
                                 ui.label(small(u.model.clone()));
                                 ui.label(small(usage::tokens(u.tokens)));
-                                ui.label(match u.cost {
-                                    Some(c) => strong(usage::dollars(c)),
-                                    None => RichText::new("free")
+                                ui.label(match (u.local, u.cost) {
+                                    (true, _) => RichText::new("free")
                                         .size(theme::fs(12.5))
                                         .color(theme::running()),
+                                    (false, Some(c)) if dollars => strong(usage::dollars(c)),
+                                    _ if !u.plan.is_empty() => small(plan_text(&u.plan)),
+                                    _ => small(format!("{} tokens", usage::tokens(u.today_tokens))),
                                 });
                                 ui.end_row();
                             }
@@ -1522,14 +1575,19 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(small("Today, these sessions".into()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(strong(usage::dollars(today_total)));
+                            ui.label(strong(if dollars {
+                                usage::dollars(today_total)
+                            } else {
+                                format!("{} tokens", usage::tokens(today_tokens))
+                            }));
                         });
                     });
                     ui.add_space(4.0);
                     ui.label(small(
                         "Local models (Ollama) count tokens but cost nothing. On a Claude \
-                         subscription there is nothing to pay per token: this shows what the \
-                         same work would cost on the API."
+                         subscription there is nothing to pay per token: dollars show what the \
+                         same work would cost on the API (turn them off in Settings → Consoles). \
+                         Codex shows its plan use instead of dollars."
                             .into(),
                     ));
                 });
@@ -3857,7 +3915,8 @@ impl App {
     }
 
     /// Consoles the host runs that have no tab here (started with `agentdeck console start`,
-    /// or by an agent): open a tab for each, every couple of seconds.
+    /// or by an agent): open a tab for each, every couple of seconds. A tab whose console
+    /// ended and was started again from outside switches to the new one.
     fn adopt_consoles(&mut self) {
         if self.adopt_at.elapsed() < Duration::from_secs(2) {
             return;
@@ -3866,7 +3925,9 @@ impl App {
         self.save_open();
         let Some(h) = self.home.clone() else { return };
         for c in host::list(&h.dir) {
-            if c.shown || self.sessions.contains_key(&c.target) {
+            let restarted =
+                c.exit.is_none() && self.sessions.get(&c.target).is_some_and(|s| s.exited());
+            if c.shown || (self.sessions.contains_key(&c.target) && !restarted) {
                 continue;
             }
             match terminal::Session::hosted(&self.ctx, &h.dir, &c.target, None) {
@@ -3877,8 +3938,13 @@ impl App {
                     self.crash_seen.remove(&c.target);
                     self.attention.remove(&c.target);
                     self.agent_notified.remove(&c.target);
+                    self.work.remove(&c.target);
                     self.note(
-                        format!("{}: started from the command line", c.target),
+                        format!(
+                            "{}: {} from the command line",
+                            c.target,
+                            if restarted { "restarted" } else { "started" }
+                        ),
                         false,
                     );
                 }
@@ -3900,6 +3966,30 @@ impl App {
             let Some(pane) = space.pane(pid) else {
                 continue;
             };
+            let codex = pane
+                .agent
+                .as_ref()
+                .filter(|a| a.kind == AgentKind::Codex && pane.remote.is_none());
+            if let (Some(agent), Some(sess)) = (codex, self.sessions.get(t)) {
+                if sess.exited() {
+                    self.codex_watch.remove(t);
+                } else if !self.codex_watch.contains_key(t) {
+                    let cwd = match &sess.cwd {
+                        Some(c) if !c.as_os_str().is_empty() => Some(c.clone()),
+                        _ => launch::resolve(&self.cfg, sid, pid).ok().map(|s| s.cwd),
+                    };
+                    if let Some(cwd) = cwd {
+                        let since = SystemTime::now()
+                            .checked_sub(sess.activity.age())
+                            .unwrap_or_else(SystemTime::now);
+                        self.codex_watch.insert(
+                            t.clone(),
+                            codex_usage::Watch::start(cwd, agent.resume.clone(), since),
+                        );
+                    }
+                }
+                continue;
+            }
             let claude = pane
                 .agent
                 .as_ref()
@@ -4025,6 +4115,8 @@ impl App {
             }
         }
         self.claude_watch
+            .retain(|t, _| self.sessions.contains_key(t));
+        self.codex_watch
             .retain(|t, _| self.sessions.contains_key(t));
         self.color_sync.retain(|t, _| self.sessions.contains_key(t));
         if !repaint.is_empty() {
@@ -5335,6 +5427,36 @@ fn crash_code(sess: &terminal::Session) -> Option<String> {
 }
 
 /// "12s", "4m", "2h".
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+/// "5h 35% · week 79%".
+fn plan_text(plan: &[(String, f32)]) -> String {
+    plan.iter()
+        .map(|(k, v)| format!("{k} {v:.0}%"))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// Plan use in the bottom bar; amber past 80 %.
+fn plan_label(ui: &mut egui::Ui, plan: &[(String, f32)]) {
+    let high = plan.iter().any(|(_, v)| *v >= 80.0);
+    // all of it, or the first limit only, or nothing: never half a label
+    let room = ui.available_width();
+    let text = if room > 200.0 {
+        format!("Plan {}", plan_text(plan))
+    } else if room > 90.0 {
+        format!("Plan {}", plan_text(&plan[..1]))
+    } else {
+        return;
+    };
+    ui.label(RichText::new(text).size(theme::fs(12.5)).color(if high {
+        theme::waiting()
+    } else {
+        theme::muted()
+    }))
+    .on_hover_text("How much of the plan's limits is used (as the agent reports it)");
+}
+
 fn short_age(d: Duration) -> String {
     let s = d.as_secs();
     match s {

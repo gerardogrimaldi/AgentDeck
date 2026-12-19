@@ -175,14 +175,26 @@ fn validate_pane(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str) {
         }
     }
     if let Some(r) = &p.remote {
-        match (&r.ssh, &r.wsl) {
+        if let Some(c) = &r.docker {
+            if r.ssh.is_some() || r.wsl.is_some() {
+                v.err(
+                    format!("{pp}.remote"),
+                    "set one of `ssh`, `wsl` or `docker`, not several",
+                );
+            } else if c.trim().is_empty() || c.contains(char::is_whitespace) {
+                v.err(format!("{pp}.remote.docker"), "a container name or id");
+            } else if r.port.is_some() || r.identity.is_some() {
+                v.err(format!("{pp}.remote"), "`port` and `identity` are for ssh");
+            }
+        } else {
+            match (&r.ssh, &r.wsl) {
             (Some(_), Some(_)) => v.err(
                 format!("{pp}.remote"),
                 "set either `ssh` or `wsl`, not both",
             ),
             (None, None) => v.err(
                 format!("{pp}.remote"),
-                "set `ssh` (a host) or `wsl` (a distribution, \"\" = default)",
+                "set `ssh` (a host), `wsl` (a distribution, \"\" = default) or `docker` (a container)",
             ),
             (Some(h), None) if h.trim().is_empty() || h.contains(char::is_whitespace) => v.err(
                 format!("{pp}.remote.ssh"),
@@ -192,6 +204,7 @@ fn validate_pane(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str) {
                 v.err(format!("{pp}.remote"), "`port` and `identity` are for ssh")
             }
             _ => {}
+        }
         }
     }
     if let Some(pr) = &p.profile {

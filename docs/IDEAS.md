@@ -22,8 +22,9 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Git worktrees per agent**: done (tasks: New task… on a space).
 - **Current branch and changed-file count** on each space: done (space header and sidebar tooltip).
 - **One prompt to several agents**, to compare the answers.
-- **Token usage and cost** per pane, from the session files: started (the bottom bar, Claude panes).
-- **Bottom bar, next**: Codex tokens (its `token_count` events), each block on/off in Settings, a "tokens and plan use" mode for subscriptions, CPU/memory history on hover.
+- **Token usage and cost** per pane, from the session files: done (the bottom bar; Claude and Codex panes).
+- **Bottom bar extras**: done (Codex tokens and plan use, each part on/off in Settings, tokens-only mode, CPU/memory history on hover).
+- **Claude plan use** in the bar, if Claude Code ever writes it to its session files.
 - **Working / done on the tab**: done (spinner while working, check when finished).
 - **Notification history**: done ("Recent" at the bottom of the inbox).
 - **Restore consoles after a reboot**: done (see "Come back after a reboot").
@@ -45,7 +46,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 
 - **Auto-reconnect** when an SSH connection drops.
 - **Port forwarding per space** (the VPS dev server as localhost here).
-- **Panes inside Docker containers** (`docker exec`).
+- **Panes inside Docker containers**: done (Runs on → Docker; Discover lists running containers).
 
 ## Windows and tabs
 

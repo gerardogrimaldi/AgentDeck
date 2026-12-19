@@ -147,6 +147,28 @@ fn op(info: &Info, name: &str) -> Result<Vec<u8>> {
     )
 }
 
+/// Stop this process's own input and output from passing to programs it starts. The host
+/// lives long: holding the caller's pipe open would make `agentdeck console start … | more`
+/// wait until the host ends.
+#[cfg(windows)]
+fn keep_std_handles() {
+    use std::ffi::c_void;
+    unsafe extern "system" {
+        fn GetStdHandle(n: u32) -> *mut c_void;
+        fn SetHandleInformation(h: *mut c_void, mask: u32, flags: u32) -> i32;
+    }
+    // STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE; HANDLE_FLAG_INHERIT = 1
+    for n in [-10i32, -11, -12] {
+        // SAFETY: plain Win32 calls on this process's own standard handles
+        unsafe {
+            let h = GetStdHandle(n as u32);
+            if !h.is_null() && h as isize != -1 {
+                SetHandleInformation(h, 1, 0);
+            }
+        }
+    }
+}
+
 /// The running host, if there is one (never starts it).
 pub fn running(home: &Path) -> Option<Info> {
     let info = read_info(home)?;
@@ -169,6 +191,8 @@ pub fn ensure(home: &Path, app_exe: &Path) -> Result<Info> {
     c.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    keep_std_handles();
     let child = c.spawn().context("starting the console host")?;
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {

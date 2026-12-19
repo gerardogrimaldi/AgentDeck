@@ -9,24 +9,23 @@ Short handover for continuing work.
 
 - Released: v0.1.32 (bottom bar, tab icons, VS Code at the line, Rename, Recent, git on spaces).
 - Branch: `main`, clean. New work goes on a branch; release only when the owner says so.
-- Known rough edge: restarting an open tab from the CLI leaves the window on the old console.
 
 ## The list, in order
 
 | # | Item | Size |
 |---|------|------|
-| 1 | Codex tokens and cost in the bottom bar | S |
-| 2 | Each bottom-bar block on/off in Settings | S |
-| 3 | "Tokens and plan use" mode for subscriptions | S |
-| 4 | CPU/memory history on hover | S |
-| 5 | Fix: CLI restart of an open tab | S |
+| 1 | ~~Codex tokens and cost in the bottom bar~~ done | S |
+| 2 | ~~Each bottom-bar block on/off in Settings~~ done | S |
+| 3 | ~~"Tokens and plan use" mode for subscriptions~~ done | S |
+| 4 | ~~CPU/memory history on hover~~ done | S |
+| 5 | ~~Fix: CLI restart of an open tab~~ done | S |
 | 6 | One prompt to several agents, compare answers | M |
 | 7 | Board view (needs you / working / done columns) | M |
 | 8 | `agentdeck console attach <pane>` | M |
 | 9 | Answer agents from the phone (web page on LAN/Tailscale) | L |
 | 10 | Auto-reconnect SSH; remote agents that outlive the connection | M |
 | 11 | Port forwarding per space | M |
-| 12 | Docker panes (`docker exec`) | S |
+| 12 | ~~Docker panes (`docker exec`)~~ done | S |
 | 13 | Space templates; share a space as a file (no secrets) | M |
 | 14 | Custom keyboard shortcuts | M |
 | 15 | Drag a tab out; several windows | L |
@@ -73,7 +72,7 @@ Short handover for continuing work.
 ## Working in parallel
 
 - One agent per group; items in a group touch the same code, so don't split them:
-  A = 1–5 (bottom bar, `usage.rs`, `sysstats.rs`, `bottom_bar()`), B = 6–7 (Overview/inbox),
+  A = 1–5 (done), B = 6–7 (Overview/inbox),
   C = 8–9 (host and CLI), D = 10–12 (`runs_on`, SSH), E = 13–14 (config), F = 15–17.
 - Claim a group: write `(taken: <branch>)` after its items in the table, in your branch.
 - Own branch per agent, ideally its own worktree: `git worktree add ../agentdeck-<group> -b <branch>`.

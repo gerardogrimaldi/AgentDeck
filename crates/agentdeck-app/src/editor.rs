@@ -534,6 +534,7 @@ enum RunsOn {
     Local,
     Ssh,
     Wsl,
+    Docker,
 }
 
 /// WSL distributions, read once (wsl.exe takes a moment).
@@ -576,6 +577,9 @@ pub struct PaneDraft {
     ssh_port: String,
     ssh_identity: String,
     wsl_distro: String,
+    /// Docker container to run in, and the running ones (read when Docker is picked).
+    container: String,
+    containers: Option<Vec<String>>,
     remote_dir: String,
     env: Vec<(String, String)>,
     secrets: Vec<(String, String)>,
@@ -618,6 +622,8 @@ impl PaneDraft {
             ssh_port: String::new(),
             ssh_identity: String::new(),
             wsl_distro: String::new(),
+            container: String::new(),
+            containers: None,
             remote_dir: String::new(),
             env: vec![],
             secrets: vec![],
@@ -669,7 +675,9 @@ impl PaneDraft {
         d.font_size = p.font_size;
         d.font = p.font.clone();
         if let Some(r) = &p.remote {
-            d.runs_on = if r.ssh.is_some() {
+            d.runs_on = if r.docker.is_some() {
+                RunsOn::Docker
+            } else if r.ssh.is_some() {
                 RunsOn::Ssh
             } else {
                 RunsOn::Wsl
@@ -678,6 +686,7 @@ impl PaneDraft {
             d.ssh_port = r.port.map(|x| x.to_string()).unwrap_or_default();
             d.ssh_identity = r.identity.clone().unwrap_or_default();
             d.wsl_distro = r.wsl.clone().unwrap_or_default();
+            d.container = r.docker.clone().unwrap_or_default();
             d.remote_dir = r.dir.clone().unwrap_or_default();
         }
         d.env = p.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -780,8 +789,19 @@ impl PaneDraft {
                     ssh: opt(&self.ssh_host),
                     port,
                     identity: opt(&self.ssh_identity),
-                    wsl: None,
                     dir: opt(&self.remote_dir),
+                    ..Default::default()
+                })
+            }
+            RunsOn::Docker => {
+                let c = self.container.trim();
+                if c.is_empty() || c.contains(char::is_whitespace) {
+                    errs.push("Docker needs a container name".into());
+                }
+                Some(Remote {
+                    docker: opt(c),
+                    dir: opt(&self.remote_dir),
+                    ..Default::default()
                 })
             }
             RunsOn::Wsl => Some(Remote {
@@ -936,6 +956,9 @@ impl PaneDraft {
                             "Opens a login shell on the SSH host (Where → Runs on)".into()
                         }
                         RunsOn::Wsl => "Opens a shell in WSL (Where → Runs on)".into(),
+                        RunsOn::Docker => {
+                            "Opens a shell in the Docker container (Where → Runs on)".into()
+                        }
                     })
                     .color(theme::muted()),
                 );
@@ -1032,12 +1055,13 @@ impl PaneDraft {
                     row(
                         ui,
                         "Runs on",
-                        "This PC, another machine over SSH, or a WSL Linux",
+                        "This PC, another machine over SSH, a WSL Linux, or a running Docker container",
                         |ui| {
                             ui.horizontal(|ui| {
                                 ui.selectable_value(&mut self.runs_on, RunsOn::Local, "this PC");
                                 ui.selectable_value(&mut self.runs_on, RunsOn::Ssh, "SSH");
                                 ui.selectable_value(&mut self.runs_on, RunsOn::Wsl, "WSL");
+                                ui.selectable_value(&mut self.runs_on, RunsOn::Docker, "Docker");
                             });
                         },
                     );
@@ -1096,15 +1120,49 @@ impl PaneDraft {
                                     });
                             });
                         }
+                        RunsOn::Docker => {
+                            let running = self
+                                .containers
+                                .get_or_insert_with(agentdeck_core::remote::docker_containers)
+                                .clone();
+                            row(
+                                ui,
+                                "Container",
+                                "Name or id of a running container (docker exec). Start it first.",
+                                |ui| {
+                                    ui.horizontal(|ui| {
+                                        let w = ui.available_width()
+                                            - if running.is_empty() { 0.0 } else { 30.0 };
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.container)
+                                                .hint_text("my-container")
+                                                .desired_width(w.max(100.0)),
+                                        );
+                                        if !running.is_empty() {
+                                            egui::ComboBox::from_id_salt("docker-containers")
+                                                .selected_text("")
+                                                .width(18.0)
+                                                .show_ui(ui, |ui| {
+                                                    for c in running {
+                                                        if ui.selectable_label(self.container == c, &c).clicked() {
+                                                            self.container = c;
+                                                        }
+                                                    }
+                                                });
+                                        }
+                                    });
+                                },
+                            );
+                        }
                     }
                     if self.runs_on != RunsOn::Local {
                         row(
                             ui,
                             "Remote folder",
-                            if self.runs_on == RunsOn::Ssh {
-                                "Folder on the other machine, like ~/app. Empty = home."
-                            } else {
-                                "Linux folder, like ~/app. Empty = the space folder as seen from WSL."
+                            match self.runs_on {
+                                RunsOn::Ssh => "Folder on the other machine, like ~/app. Empty = home.",
+                                RunsOn::Docker => "Folder in the container, like /app. Empty = the image's own.",
+                                _ => "Linux folder, like ~/app. Empty = the space folder as seen from WSL.",
                             },
                             |ui| {
                                 text(ui, &mut self.remote_dir, "~/project");

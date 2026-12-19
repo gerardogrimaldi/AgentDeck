@@ -146,6 +146,23 @@ impl SettingsWindow {
                 &mut d.bottom_bar,
                 "Bottom bar: the tab in front (model, context, tokens, cost), git and this PC",
             );
+            if d.bottom_bar {
+                ui.indent("bar-parts", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let b = &mut d.bar;
+                        ui.checkbox(&mut b.context, "context");
+                        ui.checkbox(&mut b.tokens, "tokens");
+                        ui.checkbox(&mut b.dollars, "dollars")
+                            .on_hover_text("Off = tokens only (on a subscription there is nothing to pay per token)");
+                        ui.checkbox(&mut b.plan, "plan use")
+                            .on_hover_text("The plan limits the agent reports (Codex: 5 hours and week)");
+                        ui.checkbox(&mut b.git, "git");
+                        ui.checkbox(&mut b.waiting, "needs you");
+                        ui.checkbox(&mut b.today, "today");
+                        ui.checkbox(&mut b.load, "CPU / memory");
+                    });
+                });
+            }
             ui.checkbox(
                 &mut d.open_files_in_vscode,
                 if crate::terminal::vscode().is_some() {

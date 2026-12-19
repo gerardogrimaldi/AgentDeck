@@ -57,9 +57,15 @@ pub struct Summary {
     /// Tokens the latest reply was given (what the model has in mind now), and the window.
     pub context: u64,
     pub window: u64,
-    /// None: a model without a list price (a local one).
+    /// None: a model without a list price here (a local one, or Codex).
     pub cost: Option<f64>,
+    /// Cost and tokens of replies made today.
     pub today: f64,
+    pub today_tokens: u64,
+    /// A local model: tokens are free.
+    pub local: bool,
+    /// Plan use the agent reports, like ("5h", 35.0) and ("week", 79.0) (Codex does).
+    pub plan: Vec<(String, f32)>,
 }
 
 impl Tally {
@@ -128,6 +134,7 @@ impl Tally {
             }
             if r.at.starts_with(today) {
                 s.today += r.cost().unwrap_or(0.0);
+                s.today_tokens += r.prompt() + r.output;
             }
         }
         s.cached = if prompt > 0 {
@@ -136,6 +143,7 @@ impl Tally {
             0.0
         };
         s.cost = cost;
+        s.local = cost.is_none();
         if let Some(l) = self.last.as_ref().and_then(|id| self.replies.get(id)) {
             s.model = short_model(&l.model);
             s.context = l.prompt() + l.output;
@@ -318,6 +326,8 @@ mod tests {
         let c = s.cost.unwrap();
         assert!((c - 0.05).abs() < 1e-9, "{c}");
         assert!((s.today - 0.05).abs() < 1e-9);
+        assert_eq!(s.today_tokens, 103_500);
+        assert!(!s.local);
         assert_eq!(t.summary("2026-12-20").today, 0.0);
     }
 
@@ -326,6 +336,7 @@ mod tests {
         let mut t = Tally::default();
         t.feed(LINE.replace("claude-opus-5-5", "qwen3:8b").as_bytes());
         assert_eq!(t.summary("x").cost, None);
+        assert!(t.summary("x").local);
         assert_eq!(t.summary("x").model, "qwen3:8b");
     }
 
