@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/icon-128.png" width="96" height="96" alt="AgentDeck icon"></p>
 
-# AgentDeck
+<h1 align="center">AgentDeck</h1>
 
 AgentDeck is a Windows desktop application for organizing terminals, coding agents and
 development servers into project workspaces. It replaces collections of ad-hoc launcher scripts
