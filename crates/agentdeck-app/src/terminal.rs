@@ -949,17 +949,24 @@ impl Session {
                     Vec::new()
                 };
                 let mut out: Vec<u8> = Vec::new();
+                // the modifiers of the key that typed the text (not the ones held at the end
+                // of the frame: a quick Alt+V lets go of Alt before the frame is drawn)
+                let mut key_mods: Option<egui::Modifiers> = None;
+                // Alt+letter pressed and its text not seen yet: Windows sometimes sends no
+                // text for Alt combinations, the letter is sent from the key then
+                let mut alt_letter: Option<u8> = None;
                 for ev in events {
                     match ev {
                         egui::Event::Text(t) => {
                             // Alt+key → ESC + key (Meta), as terminals do: Claude Code's Alt+V
                             // pastes an image, readline's Alt+B/F move by word. Ctrl+Alt is
                             // AltGr on many layouts (@, #, [ …), so that stays plain text.
-                            let m = ui.input(|i| i.modifiers);
+                            let m = key_mods.unwrap_or_else(|| ui.input(|i| i.modifiers));
                             if m.alt && !m.ctrl {
                                 out.push(0x1b);
                             }
                             out.extend(t.as_bytes());
+                            alt_letter = None;
                         }
                         egui::Event::Paste(t) => {
                             let t = t.replace("\r\n", "\r").replace('\n', "\r");
@@ -987,6 +994,13 @@ impl Session {
                             modifiers,
                             ..
                         } => {
+                            key_mods = Some(modifiers);
+                            if let Some(c) = alt_letter.take() {
+                                out.extend([0x1b, c]);
+                            }
+                            if modifiers.alt && !modifiers.ctrl {
+                                alt_letter = alt_letter_of(key, modifiers.shift);
+                            }
                             if let Some(b) =
                                 key_bytes(key, modifiers, mode.contains(TermMode::APP_CURSOR))
                             {
@@ -995,6 +1009,9 @@ impl Session {
                         }
                         _ => {}
                     }
+                }
+                if let Some(c) = alt_letter {
+                    out.extend([0x1b, c]);
                 }
                 if !out.is_empty() {
                     term.scroll_display(Scroll::Bottom);
@@ -1526,6 +1543,20 @@ impl Palette {
 
 // ---------------------------------------------------------------- mouse
 
+/// The letter of an Alt+letter key (ESC + it is what programs expect).
+fn alt_letter_of(key: egui::Key, shift: bool) -> Option<u8> {
+    let n = key.name();
+    let c = n
+        .chars()
+        .next()
+        .filter(|c| n.len() == 1 && c.is_ascii_alphabetic())?;
+    Some(if shift {
+        c.to_ascii_uppercase()
+    } else {
+        c.to_ascii_lowercase()
+    } as u8)
+}
+
 /// Modifier bits of a mouse report: shift 4, alt 8, ctrl 16.
 fn mods(m: egui::Modifiers) -> u8 {
     (if m.shift { 4 } else { 0 }) + (if m.alt { 8 } else { 0 }) + (if m.ctrl { 16 } else { 0 })
@@ -1687,6 +1718,14 @@ pub fn render_text(bytes: &[u8], cols: usize, rows: usize) -> String {
 mod tests {
     use super::*;
     use egui::{Key, Modifiers};
+
+    #[test]
+    fn alt_letters() {
+        assert_eq!(alt_letter_of(Key::V, false), Some(b'v'));
+        assert_eq!(alt_letter_of(Key::B, true), Some(b'B'));
+        assert_eq!(alt_letter_of(Key::Enter, false), None);
+        assert_eq!(alt_letter_of(Key::Num1, false), None);
+    }
 
     #[test]
     fn alt_letter_only_from_text() {
