@@ -143,6 +143,10 @@ impl SettingsWindow {
                 "Ctrl + mouse wheel makes a console's text bigger or smaller",
             );
             ui.checkbox(
+                &mut d.bottom_bar,
+                "Bottom bar: the tab in front (model, context, tokens, cost), git and this PC",
+            );
+            ui.checkbox(
                 &mut d.open_files_in_vscode,
                 if crate::terminal::vscode().is_some() {
                     "Ctrl+click on a file opens it in VS Code, at its line"

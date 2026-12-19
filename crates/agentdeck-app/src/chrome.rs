@@ -625,12 +625,117 @@ pub fn tab_width(ui: &egui::Ui, label: &str, dot: bool, stripe: bool, closable: 
     );
     let w = TAB_PAD
         + if dot { 15.0 } else { 0.0 }
-        + if stripe { 11.0 } else { 0.0 }
+        // a pane's tab: its color stripe and its kind's icon
+        + if stripe { 11.0 + 20.0 } else { 0.0 }
         + g.size().x.min(TAB_LABEL_MAX)
         // same padding on the right as on the left (the × sits in its own room)
         + if closable { 34.0 } else { TAB_PAD };
     // roomy tabs: short names still get a decent block
     w.max(if closable { TAB_MIN_W } else { 0.0 })
+}
+
+/// What kind of program a pane runs, as a small icon (tabs, the bottom bar, Spending).
+/// Simple marks of our own in each tool's color, not the companies' logos.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Glyph {
+    Claude,
+    Codex,
+    Ollama,
+    Agent,
+    Server,
+    Shell,
+}
+
+impl Glyph {
+    pub fn of(p: &agentdeck_core::Pane) -> Glyph {
+        use agentdeck_core::{AgentKind, PaneKind};
+        match (&p.agent, p.kind) {
+            (Some(a), _) => match a.kind {
+                AgentKind::Claude => Glyph::Claude,
+                AgentKind::Codex => Glyph::Codex,
+                AgentKind::OllamaClaude => Glyph::Ollama,
+                AgentKind::Custom => Glyph::Agent,
+            },
+            (None, PaneKind::Agent) => Glyph::Agent,
+            (None, PaneKind::Server) => Glyph::Server,
+            (None, PaneKind::Console) => Glyph::Shell,
+        }
+    }
+}
+
+/// Draw `g` centered at `c`, `size` px across.
+pub fn paint_glyph(p: &egui::Painter, c: Pos2, size: f32, g: Glyph) {
+    let k = size / 24.0;
+    let at = |x: f32, y: f32| c + Vec2::new((x - 12.0) * k, (y - 12.0) * k);
+    let line = |w: f32, col: Color32| Stroke::new((w * k).max(1.0), col);
+    match g {
+        Glyph::Claude => {
+            // a spark of eight rays
+            let col = Color32::from_rgb(0xD9, 0x77, 0x57);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let (s, e) = (3.5, 9.0);
+                p.line_segment(
+                    [
+                        c + Vec2::new(a.cos(), a.sin()) * s * k,
+                        c + Vec2::new(a.cos(), a.sin()) * e * k,
+                    ],
+                    line(2.6, col),
+                );
+            }
+        }
+        Glyph::Codex => {
+            let r = Rect::from_min_max(at(2.5, 2.5), at(21.5, 21.5));
+            p.rect_filled(r, 5.0 * k, Color32::from_rgb(0xE6, 0xE8, 0xF0));
+            let ink = Color32::from_rgb(0x0F, 0x11, 0x17);
+            p.add(egui::Shape::line(
+                vec![at(7.0, 9.0), at(10.0, 12.0), at(7.0, 15.0)],
+                line(2.2, ink),
+            ));
+            p.line_segment([at(12.5, 15.0), at(17.0, 15.0)], line(2.2, ink));
+        }
+        Glyph::Ollama => {
+            let col = Color32::from_rgb(0xE6, 0xE8, 0xF0);
+            let r = Rect::from_min_max(at(5.0, 9.0), at(19.0, 21.0));
+            p.rect_stroke(r, 6.0 * k, line(1.8, col), egui::StrokeKind::Middle);
+            p.line_segment([at(9.0, 9.0), at(9.0, 4.5)], line(1.8, col));
+            p.line_segment([at(15.0, 9.0), at(15.0, 4.5)], line(1.8, col));
+            p.circle_filled(at(9.5, 14.0), 1.1 * k, col);
+            p.circle_filled(at(14.5, 14.0), 1.1 * k, col);
+        }
+        Glyph::Agent => {
+            let col = Color32::from_rgb(0x34, 0xD3, 0x99);
+            let pts = [
+                at(12.0, 3.0),
+                at(20.0, 7.5),
+                at(20.0, 16.5),
+                at(12.0, 21.0),
+                at(4.0, 16.5),
+                at(4.0, 7.5),
+                at(12.0, 3.0),
+            ];
+            p.add(egui::Shape::line(pts.to_vec(), line(1.8, col)));
+            p.circle_filled(c, 2.2 * k, col);
+        }
+        Glyph::Server => {
+            let col = Color32::from_rgb(0x22, 0xC5, 0x5E);
+            for y in [4.0, 13.0] {
+                let r = Rect::from_min_max(at(3.0, y), at(21.0, y + 7.0));
+                p.rect_stroke(r, 2.0 * k, line(1.8, col), egui::StrokeKind::Middle);
+                p.circle_filled(at(7.0, y + 3.5), 1.1 * k, col);
+            }
+        }
+        Glyph::Shell => {
+            let col = Color32::from_rgb(0x3B, 0x82, 0xF6);
+            let r = Rect::from_min_max(at(2.5, 4.0), at(21.5, 20.0));
+            p.rect_stroke(r, 3.0 * k, line(1.8, col), egui::StrokeKind::Middle);
+            p.add(egui::Shape::line(
+                vec![at(7.0, 10.0), at(9.5, 12.5), at(7.0, 15.0)],
+                line(1.8, col),
+            ));
+            p.line_segment([at(12.0, 15.0), at(17.0, 15.0)], line(1.8, col));
+        }
+    }
 }
 
 /// What a tab shows before its name.
@@ -677,6 +782,7 @@ fn paint_tab_face(
     label: &str,
     dot: Option<Mark>,
     stripe: Option<Color32>,
+    glyph: Option<Glyph>,
     text: Color32,
 ) {
     // a little above the middle: the tab runs into the panel below, and its label lines up
@@ -697,6 +803,11 @@ fn paint_tab_face(
         let bar = Rect::from_min_size(Pos2::new(x, mid - 7.0), Vec2::new(3.0, 14.0));
         p.rect_filled(bar, 1.5, c);
         x += 11.0;
+        // and what kind of program it is (room for it is in tab_width with the stripe)
+        if let Some(g) = glyph {
+            paint_glyph(p, Pos2::new(x + 7.0, mid), 15.0, g);
+        }
+        x += 20.0;
     }
     let clip = Rect::from_min_max(
         Pos2::new(x, rect.top()),
@@ -714,6 +825,7 @@ pub fn tab_float(
     label: &str,
     dot: Option<Mark>,
     stripe: Option<Color32>,
+    glyph: Option<Glyph>,
 ) {
     let p = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Tooltip,
@@ -736,7 +848,7 @@ pub fn tab_float(
         Stroke::new(1.0, theme::accent()),
         egui::StrokeKind::Inside,
     );
-    paint_tab_face(&p, rect, label, dot, stripe, theme::text());
+    paint_tab_face(&p, rect, label, dot, stripe, glyph, theme::text());
 }
 
 /// An empty tab-sized slot (where a dragged tab will land); `id` keeps the drag alive.
@@ -854,12 +966,14 @@ pub fn tab_inset() -> f32 {
     theme::panel_radius() + tab_radius() + 2.0
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn tab(
     ui: &mut egui::Ui,
     id: egui::Id,
     label: &str,
     dot: Option<Mark>,
     stripe: Option<Color32>,
+    glyph: Option<Glyph>,
     active: bool,
     closable: bool,
 ) -> (bool, bool, egui::Response) {
@@ -919,6 +1033,7 @@ pub fn tab(
         label,
         dot,
         stripe,
+        glyph,
         if active {
             theme::text()
         } else {

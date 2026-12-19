@@ -99,6 +99,8 @@ struct Shared {
     ready: AtomicBool,
     /// The session file followed now.
     file: Mutex<Option<PathBuf>>,
+    /// Tokens and cost of the session so far (for the bottom bar).
+    usage: Mutex<crate::usage::Tally>,
     stop: AtomicBool,
 }
 
@@ -124,6 +126,11 @@ impl Watch {
     }
     pub fn ready(&self) -> bool {
         self.0.ready.load(Ordering::Relaxed)
+    }
+    /// Tokens, context and cost of the session so far (None before its first reply).
+    pub fn usage(&self, today: &str) -> Option<crate::usage::Summary> {
+        let t = self.0.usage.lock().ok()?;
+        (!t.is_empty()).then(|| t.summary(today))
     }
     /// The id of the session followed now (its file's name), to resume it later.
     pub fn session(&self) -> Option<String> {
@@ -216,6 +223,10 @@ fn follow(s: &Shared, cwd: &Path, resume: Option<&str>, since: SystemTime) {
                 if let Ok(mut f) = s.file.lock() {
                     *f = Some(n.clone());
                 }
+                // another file is another session (after /clear): its own totals
+                if let Ok(mut u) = s.usage.lock() {
+                    *u = Default::default();
+                }
                 file = Some(n);
                 offset = 0;
                 partial.clear();
@@ -258,11 +269,16 @@ fn read_more(s: &Shared, file: Option<&Path>, offset: &mut u64, partial: &mut Ve
         partial.extend_from_slice(&buf[..n]);
         // whole lines only; the rest waits for the next read
         if let Some(end) = partial.iter().rposition(|b| *b == b'\n') {
+            let mut usage = s.usage.lock().ok();
             for line in partial[..end].split(|b| *b == b'\n') {
                 if let Some(c) = color_in_line(line) {
                     found = Some(c);
                 }
+                if let Some(u) = usage.as_mut() {
+                    u.feed(line);
+                }
             }
+            drop(usage);
             partial.drain(..=end);
         }
         // a huge line (pasted image…) can't be a color line: don't keep it around

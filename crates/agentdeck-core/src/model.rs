@@ -74,6 +74,9 @@ pub struct Settings {
     /// false = the Windows default app.
     #[serde(skip_serializing_if = "is_true")]
     pub open_files_in_vscode: bool,
+    /// The bar under the consoles: the tab in front (agent, tokens, cost), git, this PC.
+    #[serde(skip_serializing_if = "is_true")]
+    pub bottom_bar: bool,
 }
 
 pub const DEFAULT_HOTKEY: &str = "ctrl+alt+space";
@@ -116,6 +119,7 @@ impl Default for Settings {
             background_consoles: true,
             ctrl_wheel_zoom: true,
             open_files_in_vscode: true,
+            bottom_bar: true,
             hotkey: DEFAULT_HOTKEY.into(),
         }
     }

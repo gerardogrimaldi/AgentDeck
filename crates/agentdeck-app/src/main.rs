@@ -18,11 +18,13 @@ mod settings;
 mod single;
 mod split;
 mod switcher;
+mod sysstats;
 mod tasks_ui;
 mod terminal;
 mod theme;
 mod theme_editor;
 mod updater;
+mod usage;
 mod whats_new;
 
 use agentdeck_core::launch;
@@ -207,6 +209,10 @@ pub struct App {
     /// Agents at work (a spinner on their tab) or done with what they were asked (a check),
     /// and since when each one has been printing.
     work: std::collections::HashMap<String, Work>,
+    /// This PC's load and each console's, for the bottom bar.
+    sysstats: sysstats::SysStats,
+    /// The Spending card (from the bottom bar's cost) is open.
+    spend_open: bool,
     work_since: std::collections::HashMap<String, Instant>,
     /// Spaces whose tasks are folded away in the sidebar (state/ui.json).
     tasks_hidden: HashSet<String>,
@@ -327,6 +333,8 @@ impl App {
             tasks: Default::default(),
             tasks_hidden: HashSet::new(),
             work: Default::default(),
+            sysstats: Default::default(),
+            spend_open: false,
             work_since: Default::default(),
             reopen: Vec::new(),
             open_saved: Vec::new(),
@@ -1215,6 +1223,322 @@ impl App {
 
     /// Move `step` tabs along the selected space's tab bar (Overview, then its open consoles
     /// in pane order), wrapping around.
+    /// The bar under the consoles. Left: the tab in front (what it is, its model and state;
+    /// for an agent its context, tokens and cost). Right: the space's git, how many consoles
+    /// run or need you, today's spending, this PC's CPU and memory.
+    fn bottom_bar(&mut self, ui: &mut egui::Ui) {
+        // what to measure: each console's supervisor (its programs are under it)
+        self.sysstats.watch(
+            self.running
+                .iter()
+                .map(|(t, l)| (t.clone(), l.supervisor_pid))
+                .collect(),
+        );
+        let stats = self.sysstats.get();
+        let today = usage::today_utc();
+        let spend: Vec<(String, usage::Summary)> = self
+            .claude_watch
+            .iter()
+            .filter_map(|(t, w)| w.usage(&today).map(|u| (t.clone(), u)))
+            .collect();
+        let today_total: f64 = spend.iter().map(|(_, u)| u.today).sum();
+        let sid = self.selected.clone();
+        let tab = sid
+            .as_ref()
+            .and_then(|s| self.tabs.get(s).cloned().flatten());
+        let small = |t: String| RichText::new(t).size(theme::fs(12.5)).color(theme::muted());
+        let strong = |t: String| RichText::new(t).size(theme::fs(12.5)).color(theme::text());
+        let pane_of = |t: &str| {
+            t.split_once('/')
+                .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
+                .cloned()
+        };
+        let mut spend_open = false;
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.add_space(f32::from(theme::m(14.0)));
+            match &tab {
+                Some(t) => {
+                    let pane = pane_of(t);
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                    chrome::paint_glyph(
+                        ui.painter(),
+                        r.center(),
+                        15.0,
+                        pane.as_ref()
+                            .map(chrome::Glyph::of)
+                            .unwrap_or(chrome::Glyph::Shell),
+                    );
+                    let name = pane
+                        .as_ref()
+                        .map(|p| p.display_name().to_string())
+                        .unwrap_or_else(|| t.clone());
+                    ui.label(strong(name));
+                    let u = spend.iter().find(|(k, _)| k == t).map(|(_, u)| u.clone());
+                    if let Some(u) = &u {
+                        ui.label(small(u.model.clone()));
+                    }
+                    let sess = self.sessions.get(t);
+                    let (word, col) = if let Some(w) = self.attention.get(t) {
+                        (w.trim_start_matches("· ").to_string(), theme::waiting())
+                    } else if sess.is_some_and(|s| s.exited()) {
+                        ("ended".to_string(), theme::muted())
+                    } else {
+                        match self.work.get(t) {
+                            Some(Work::Busy) => ("working".to_string(), theme::waiting()),
+                            Some(Work::Done(_)) => ("done".to_string(), theme::running()),
+                            None => match sess.map(|s| s.activity.idle_for()) {
+                                Some(q) if q >= Duration::from_secs(2) => {
+                                    (format!("quiet {}", short_age(q)), theme::muted())
+                                }
+                                Some(_) => ("printing".to_string(), theme::running()),
+                                None => (String::new(), theme::muted()),
+                            },
+                        }
+                    };
+                    if !word.is_empty() {
+                        ui.label(RichText::new(word).size(theme::fs(12.5)).color(col));
+                    }
+                    if let Some(u) = &u {
+                        ui.label(RichText::new("|").color(theme::hover()));
+                        // context: how full the model's memory is
+                        let share = if u.window > 0 {
+                            (u.context as f32 / u.window as f32).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let r = ui
+                            .horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.label(small("Context".into()));
+                                let (bar, _) =
+                                    ui.allocate_exact_size(Vec2::new(64.0, 6.0), Sense::hover());
+                                let p = ui.painter();
+                                p.rect_filled(bar, 3.0, theme::hover());
+                                let mut fill = bar;
+                                fill.set_width(bar.width() * share);
+                                let c = if share > 0.85 {
+                                    theme::failed()
+                                } else if share > 0.6 {
+                                    theme::waiting()
+                                } else {
+                                    theme::accent()
+                                };
+                                p.rect_filled(fill, 3.0, c);
+                                ui.label(strong(format!("{:.0}%", share * 100.0)));
+                            })
+                            .response;
+                        r.on_hover_text(format!(
+                            "The model has {} of {} tokens in mind now",
+                            usage::tokens(u.context),
+                            usage::tokens(u.window)
+                        ));
+                        ui.label(small(format!(
+                            "{} tokens · {:.0}% cached",
+                            usage::tokens(u.tokens),
+                            u.cached * 100.0
+                        )));
+                        let cost = match u.cost {
+                            Some(c) => format!("{} this session", usage::dollars(c)),
+                            None => "local model · free".to_string(),
+                        };
+                        spend_open = ui
+                            .add(
+                                egui::Button::new(strong(cost))
+                                    .fill(theme::card())
+                                    .corner_radius(6),
+                            )
+                            .on_hover_text("Spending of every agent (estimated from list prices)")
+                            .clicked();
+                    } else if let Some((cpu, mem)) = stats.per.get(t) {
+                        ui.label(RichText::new("|").color(theme::hover()));
+                        ui.label(small(format!(
+                            "CPU {:.0}% · {}",
+                            cpu,
+                            sysstats::bytes(*mem)
+                        )));
+                    }
+                }
+                None => {
+                    if let Some(s) = sid.as_ref().and_then(|s| self.cfg.space(s)) {
+                        ui.label(strong(s.display_name().to_string()));
+                        let prefix = format!("{}/", s.id);
+                        let live = self
+                            .running
+                            .keys()
+                            .filter(|k| k.starts_with(&prefix))
+                            .count();
+                        ui.label(small(format!("{} panes · {live} running", s.panes.len())));
+                        let space_today: f64 = spend
+                            .iter()
+                            .filter(|(k, _)| k.starts_with(&prefix))
+                            .map(|(_, u)| u.today)
+                            .sum();
+                        if space_today > 0.0 {
+                            ui.label(small(format!(
+                                "agents today {}",
+                                usage::dollars(space_today)
+                            )));
+                        }
+                    }
+                }
+            }
+            // right side, from the right edge
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                if stats.mem_total > 0 {
+                    ui.label(small(format!(
+                        "PC  CPU {:.0}% · RAM {} / {}",
+                        stats.cpu,
+                        sysstats::bytes(stats.mem_used),
+                        sysstats::bytes(stats.mem_total)
+                    )))
+                    .on_hover_text("This PC's load right now");
+                }
+                if today_total > 0.0 {
+                    ui.label(strong(format!("Today {}", usage::dollars(today_total))))
+                        .on_hover_text("What the agents cost today (estimated from list prices)");
+                }
+                // how many run is in the sidebar's footer; here, the ones waiting for you
+                let waiting = self.attention.len();
+                if waiting > 0 {
+                    ui.label(
+                        RichText::new(if waiting == 1 {
+                            "1 needs you".to_string()
+                        } else {
+                            format!("{waiting} need you")
+                        })
+                        .size(theme::fs(12.5))
+                        .color(theme::waiting()),
+                    );
+                }
+                if let Some((branch, c)) = sid.as_ref().and_then(|s| self.tasks.working(s)) {
+                    if c.files > 0 {
+                        // right to left: the removed count first
+                        if c.removed > 0 {
+                            ui.label(
+                                RichText::new(format!("−{}", c.removed))
+                                    .size(theme::fs(12.5))
+                                    .color(theme::failed()),
+                            );
+                        }
+                        if c.added > 0 {
+                            ui.label(
+                                RichText::new(format!("+{}", c.added))
+                                    .size(theme::fs(12.5))
+                                    .color(theme::running()),
+                            );
+                        }
+                        ui.label(small(format!("{} changed", c.files)));
+                    }
+                    ui.label(
+                        RichText::new(branch)
+                            .size(theme::fs(12.5))
+                            .color(theme::accent()),
+                    );
+                }
+            });
+        });
+        if spend_open {
+            self.spend_open = !self.spend_open;
+        }
+        if self.spend_open {
+            let mut close = false;
+            let resp = egui::Window::new("Spending")
+                .id(egui::Id::unique("agentdeck-spending"))
+                .collapsible(false)
+                .resizable(false)
+                .title_bar(false)
+                .frame(theme::modal_frame())
+                .anchor(
+                    egui::Align2::LEFT_BOTTOM,
+                    Vec2::new(self.sidebar_w + 40.0, -44.0),
+                )
+                .show(ui.ctx(), |ui| {
+                    ui.set_width(440.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Spending").size(theme::fs(16.0)).strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if chrome::close_x(ui).clicked() {
+                                close = true;
+                            }
+                            ui.label(small("estimated from list prices".into()));
+                        });
+                    });
+                    ui.add_space(8.0);
+                    egui::Grid::new("spending")
+                        .num_columns(5)
+                        .spacing([12.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("");
+                            ui.label(small("Console".into()));
+                            ui.label(small("Model".into()));
+                            ui.label(small("Tokens".into()));
+                            ui.label(small("Cost".into()));
+                            ui.end_row();
+                            let mut rows = spend.clone();
+                            rows.sort_by(|a, b| {
+                                b.1.cost
+                                    .unwrap_or(0.0)
+                                    .partial_cmp(&a.1.cost.unwrap_or(0.0))
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                            });
+                            for (t, u) in &rows {
+                                let pane = pane_of(t);
+                                let (r, _) =
+                                    ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                                chrome::paint_glyph(
+                                    ui.painter(),
+                                    r.center(),
+                                    15.0,
+                                    pane.as_ref()
+                                        .map(chrome::Glyph::of)
+                                        .unwrap_or(chrome::Glyph::Claude),
+                                );
+                                let space = t
+                                    .split_once('/')
+                                    .and_then(|(s, _)| self.cfg.space(s))
+                                    .map(|s| s.display_name().to_string())
+                                    .unwrap_or_default();
+                                let name = pane
+                                    .map(|p| p.display_name().to_string())
+                                    .unwrap_or_else(|| t.clone());
+                                ui.label(strong(format!("{space} › {name}")));
+                                ui.label(small(u.model.clone()));
+                                ui.label(small(usage::tokens(u.tokens)));
+                                ui.label(match u.cost {
+                                    Some(c) => strong(usage::dollars(c)),
+                                    None => RichText::new("free")
+                                        .size(theme::fs(12.5))
+                                        .color(theme::running()),
+                                });
+                                ui.end_row();
+                            }
+                        });
+                    if spend.is_empty() {
+                        ui.label(small("No agent sessions yet.".into()));
+                    }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(small("Today, these sessions".into()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(strong(usage::dollars(today_total)));
+                        });
+                    });
+                    ui.add_space(4.0);
+                    ui.label(small(
+                        "Local models (Ollama) count tokens but cost nothing. On a Claude \
+                         subscription there is nothing to pay per token: this shows what the \
+                         same work would cost on the API."
+                            .into(),
+                    ));
+                });
+            if close || resp.is_some_and(|r| r.response.clicked_elsewhere()) {
+                self.spend_open = false;
+            }
+        }
+    }
+
     /// The small "Rename" box of a tab: the pane's name (empty = its id).
     fn rename_dialog(&mut self, ctx: &egui::Context) {
         let Some((t, mut name, focus)) = self.renaming.take() else {
@@ -2699,6 +3023,7 @@ impl App {
                             "Overview",
                             None,
                             None,
+                            None,
                             current.is_none(),
                             false,
                         );
@@ -2826,6 +3151,7 @@ impl App {
                                 &name,
                                 Some(dot),
                                 Some(pipe),
+                                Some(pane.map(chrome::Glyph::of).unwrap_or(chrome::Glyph::Shell)),
                                 current.as_deref() == Some(t.as_str()) || shown_split.contains(t),
                                 true,
                             );
@@ -2954,7 +3280,14 @@ impl App {
                         egui::pos2(p.x - self.drag_off, top),
                         Vec2::new(w, chrome::TAB_H),
                     );
-                    chrome::tab_float(ui.ctx(), r, &name, dot.map(chrome::Mark::Dot), Some(pipe));
+                    chrome::tab_float(
+                        ui.ctx(),
+                        r,
+                        &name,
+                        dot.map(chrome::Mark::Dot),
+                        Some(pipe),
+                        Some(pane.map(chrome::Glyph::of).unwrap_or(chrome::Glyph::Shell)),
+                    );
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 }
                 if tab_drop || (self.drag_tab.is_some() && !ui.input(|i| i.pointer.any_down())) {
@@ -5560,7 +5893,12 @@ impl eframe::App for App {
                             left: theme::m(18.0),
                             right: theme::m(12.0),
                             top: theme::m(10.0),
-                            bottom: theme::m(16.0),
+                            // with the bottom bar, its footer row sits on the bar's line
+                            bottom: if self.cfg.settings.bottom_bar {
+                                2
+                            } else {
+                                theme::m(16.0)
+                            },
                         }),
                 )
                 .show(ui, |ui| {
@@ -5715,6 +6053,22 @@ impl eframe::App for App {
             }
         }
         ui.set_style(normal_style);
+        if self.cfg.settings.bottom_bar {
+            egui::Panel::bottom("bottombar")
+                .exact_size(34.0)
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::chrome())
+                        .inner_margin(egui::Margin {
+                            left: 4,
+                            right: theme::m(14.0),
+                            top: 2,
+                            bottom: 4,
+                        }),
+                )
+                .show(ui, |ui| self.bottom_bar(ui));
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::chrome()).inner_margin(egui::Margin { left: 0, right: theme::m(14.0), top: 0, bottom: theme::m(14.0) }))
             .show(ui, |ui| {
