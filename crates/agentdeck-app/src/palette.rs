@@ -15,6 +15,7 @@ pub enum Action {
     NewSpace,
     Discover,
     Doctor,
+    Manual(String),
 }
 
 impl Action {
@@ -27,6 +28,7 @@ impl Action {
             Action::NewSpace => app.new_space(),
             Action::Discover => app.open_discover(),
             Action::Doctor => app.run_doctor(),
+            Action::Manual(slug) => app.help.open_at(slug),
         }
     }
 }
@@ -100,6 +102,14 @@ pub fn actions(cfg: &Config, running: &BTreeMap<String, PaneLive>) -> Vec<Item> 
         hint: "Documents\\AgentDeck".into(),
         action: Action::OpenFolder,
     });
+    // the manual, by section
+    for s in agentdeck_core::manual::sections().1 {
+        v.push(Item {
+            label: format!("Manual: {}", s.title),
+            hint: "help".into(),
+            action: Action::Manual(s.slug()),
+        });
+    }
     v
 }
 

@@ -11,6 +11,7 @@ pub mod import;
 pub mod launch;
 pub mod live;
 pub mod log;
+pub mod manual;
 pub mod model;
 pub mod packaged;
 pub mod remote;

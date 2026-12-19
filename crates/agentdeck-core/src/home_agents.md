@@ -75,7 +75,7 @@ Editing `agentdeck.toml` by hand is fine too; run `agentdeck validate` afterward
 AI agents can also use the MCP server: `claude mcp add agentdeck -- agentdeck mcp`.
 Tools: get_config, list_spaces, upsert_space, upsert_pane, set, set_startup, set_profile,
 delete (confirm: true), start, stop, status, read_pane_output, show_editor, themes, validate,
-discover_sessions, add_discovered, list_consoles, start_in_background, send_to_pane,
+discover_sessions, add_discovered, get_manual, list_consoles, start_in_background, send_to_pane,
 wait_for_pane, create_task, list_tasks.
 
 ## Rules

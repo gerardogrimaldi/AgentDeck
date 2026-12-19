@@ -6,6 +6,7 @@ with a single, visually configurable window, a scriptable command-line interface
 server that allows AI agents to manage the configuration.
 
 [Download](https://github.com/gerardogrimaldi/AgentDeck/releases/latest) ·
+[Manual](docs/MANUAL.md) ([on the web](https://gerardogrimaldi.com/agentdeck/manual/)) ·
 [Documentation](#documentation) ·
 [Building from source](docs/BUILDING.md)
 
@@ -138,6 +139,7 @@ a Claude agent". Agents that do not support MCP can use the CLI with `--json`. S
 
 | Document | Contents |
 | --- | --- |
+| [Manual](docs/MANUAL.md) | How to use AgentDeck: tabs, consoles, inbox, tasks, shortcuts, settings (F1 in the app) |
 | [Configuration](docs/CONFIG.md) | File format, spaces, panes, profiles and settings |
 | [Startup and supervision](docs/STARTUP.md) | Autostart, ordering, readiness and restart policies |
 | [Theming](docs/THEMING.md) | Theme tokens, built-in themes and custom themes |

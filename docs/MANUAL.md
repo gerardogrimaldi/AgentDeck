@@ -1,0 +1,187 @@
+# AgentDeck manual
+
+AgentDeck keeps your terminals, coding agents and dev servers together, one **space** per
+project. This manual covers everything you can do in the window; the command line and the
+MCP server for agents are at the end. Inside AgentDeck press **F1** (or the **?** in the top
+bar) to read it, and **Ctrl+K** finds any section by name.
+
+## Getting started
+
+1. **Make a space.** Click **+** next to *Spaces* in the sidebar. Give it a name, the
+   project's folder and a color.
+2. **Add panes.** A pane is one program: a shell, an agent (Claude Code, Codex, Claude with
+   an Ollama model) or a server such as `npm run dev`. In the space, click **+ Add pane**.
+3. **Start it.** **Start** at the top of the space starts every pane in order; **▶** on a
+   pane's card starts just that one. Each running pane gets a tab with its console.
+4. **Come back to it.** Spaces and panes are saved in `Documents\AgentDeck\agentdeck.toml`,
+   so they survive reinstalling. Already have `.bat` launchers? Drop them on the window to
+   import them.
+
+## Spaces and panes
+
+- **The sidebar** lists your spaces. Click one to open it; drag to reorder; right-click for
+  *Edit space*, *Duplicate*, *New task…* and more. A number beside a space is how many of
+  its panes are running; an orange dot means one of them needs you.
+- **The Overview tab** shows a card per pane: what it runs, its state (running, ready, idle,
+  ended, failed), and ▶ / ■ to start or stop it. **⋯** on a card edits, duplicates or
+  removes the pane.
+- **Editing.** *Edit space* and *Edit pane* open a form with every option: folder, color,
+  icon, environment variables, secrets, the agent and its account (profile), and the
+  startup options below.
+- **Startup options** (per pane): start automatically, wait for another pane first, wait
+  until it is ready (a port answers, a line appears in its output, or a delay passes), run a
+  command before it, and restart it when it crashes (with a growing wait between tries).
+- **Finding sessions.** *Discover* (in Ctrl+K) lists the Claude Code and Codex sessions and
+  Ollama models on this PC, newest first; add one as a pane in one click and it resumes in
+  its folder.
+
+## Tabs
+
+- Every running pane has a **tab**. Click to show it, **×** to close it (a running program
+  gets Ctrl+C first). **Drag** a tab to reorder it, or drop it on the console to show two
+  side by side.
+- **Ctrl+Tab / Ctrl+Shift+Tab** go to the next / previous tab; **Ctrl+Shift+PageUp /
+  PageDown** move the tab you are on.
+- **Too many tabs?** The ones that don't fit fade out at the edge with a count (*‹ 3*,
+  *5 ›*). Scroll the tabs with the **mouse wheel**, or click the count.
+- **On an agent's tab** a small spinner means it is working; a check means it finished
+  (orange until you look). An orange dot means it needs you.
+- **Right-click a tab** for: *Find…*, *Save output…*, *Restart*, *Close other tabs*, and
+  typing into several consoles at once.
+
+## Consoles
+
+- **Copy and paste.** Select with the mouse; **Ctrl+C** copies the selection (with nothing
+  selected it stops the program, as usual). **Ctrl+V** pastes; right-click pastes too.
+  While a full-screen program uses the mouse, hold **Shift** to select.
+- **Pictures for Claude Code.** Copy a screenshot (Win+Shift+S) and press **Ctrl+V** or
+  **Alt+V** in a Claude console.
+- **Links and files.** **Ctrl+click** a web link to open it, or a file path
+  (`src/main.rs:42`) to open the file.
+- **Find.** **Ctrl+Shift+F** searches everything the console printed. **Enter** goes to
+  older matches, **Shift+Enter** to newer ones, **Esc** closes it.
+- **Text size.** **Ctrl+=** bigger, **Ctrl+−** smaller, **Ctrl+0** back to normal, or
+  **Ctrl + mouse wheel** (can be turned off in Settings → Consoles). The size of each space
+  or pane can also be set for good in its editor.
+- **Drop a file** on a console to type its path.
+- **Save the output** of a console to a file: right-click its tab → *Save output…*.
+- **Type into several consoles at once:** right-click a tab → *Type into all consoles of
+  this space* (or pick consoles one by one). A banner says so while it is on.
+- **Claude Code colors.** A Claude pane's color and the session's `/color` follow each
+  other: change one and the other changes too.
+
+## Inbox and notifications
+
+- **The inbox** (the tray icon in the top bar) lists every console: first the ones that
+  **need you**, then those **working**, then **quiet** and **ended** ones. The orange number
+  on it counts the ones waiting for you. Click a row to jump to that console.
+- **When does a console need you?** When an agent finished and waits for your next
+  message, rang the bell, sent a notification (Claude Code does), reported it is blocked
+  (see *Program status* below), or when a pane ended or crashed.
+- **Notifications.** With AgentDeck in the background, a Windows notification shows up and
+  the taskbar button flashes; click the notification to go straight to that console. A tab
+  that already has its orange dot doesn't notify again until you look. Pause them all from
+  the tray menu.
+- **Program status (for tool makers).** A program can say how it is with OSC 7501:
+  `ESC ] 7501 ; state=working|blocked|done|idle ESC \`. `blocked` = needs you; the others
+  drive the spinner and the check on its tab.
+
+## Tasks (worktrees)
+
+A **task** gives an agent its own copy of the repo on its own branch, so two agents never
+edit the same files.
+
+1. Right-click a space whose folder is a git repo (or use its **⋯**) → **New task…**.
+2. Give it a name, the branch to start from, and Claude, Codex or a shell, with an optional
+   first message. AgentDeck makes a folder beside the repo on the branch `task/<name>` and
+   starts the agent there.
+3. The task sits **under its space** in the sidebar with its branch, the lines changed
+   (`+4 −1`) and what its agent is doing. Double-click the space to hide or show its tasks.
+4. **Right-click the task** to *Open in VS Code*, *Merge into its branch…*, *Push and open
+   a PR…*, open a *New console in this task*, or discard it. Merging and discarding ask
+   first; a merge with uncommitted work or conflicts changes nothing.
+
+## Keeping consoles running
+
+- Consoles run in a small background process, so they **outlive the window**. Closing
+  AgentDeck asks what to do; **Keep them running** leaves them working, and they come back
+  in their tabs, with their history, when you open AgentDeck again.
+- **Updates** restart AgentDeck the same way: keep the consoles and they carry on.
+- **After a restart of the PC** the consoles that were open open again; Claude Code panes
+  resume the conversation they had.
+- To choose for good, Settings → Startup → *When AgentDeck closes*: keep running, stop all,
+  or ask.
+
+## Moving around
+
+| Keys | What |
+|---|---|
+| Ctrl+K | search and run anything (spaces, panes, actions, this manual) |
+| Ctrl+Alt+Space | show or hide AgentDeck from anywhere in Windows (changeable in Settings) |
+| Ctrl+↓ / Ctrl+↑ | next / previous space |
+| Ctrl+1 … 9 | go to space 1 … 9 |
+| Ctrl+Backtick | back to the previous space |
+| Ctrl+Tab / Ctrl+Shift+Tab | next / previous tab |
+| Ctrl+Shift+PageUp / PageDown | move the tab left / right |
+| Ctrl+Shift+F | find in the console |
+| Ctrl+= / Ctrl+− / Ctrl+0 | console text bigger / smaller / normal |
+| F1 | this manual |
+
+The keyboard button in the top bar shows these too. **The space switcher** (Ctrl+Alt+Space)
+lists your spaces by recent use: Enter opens one, → shows its tabs.
+
+## Settings and looks
+
+- **Settings** (the gear at the bottom of the sidebar): launch with Windows, start
+  minimized, close to the tray, what happens when AgentDeck opens (nothing, autostart,
+  restore what was running) and closes, the show/hide key, background consoles, Ctrl+wheel
+  text size, updates, and the default shell.
+- **Themes.** Built in: midnight (default), daylight, ember, forest, neon and
+  high-contrast. The theme editor changes any color, font, corner and spacing live; themes
+  are files in `Documents\AgentDeck\themes` and reload when changed. **Density** (compact,
+  comfortable, spacious) sizes the whole window.
+- **The tray icon** shows or hides the window, starts and stops spaces, pauses
+  notifications and quits.
+- **Updates** are offered once a day from the status bar (or `agentdeck update`); every
+  download is checked against its published SHA-256.
+- **When something is wrong:** *Doctor* (in Ctrl+K) checks the programs your panes need,
+  their folders and recent errors; *Open logs* shows what ran and how it ended.
+
+## Command line
+
+Everything the window does is also a command, and every command takes `--json`:
+
+```
+agentdeck space add web --name "Web" --folder ~\code\web --color "#1565C0"
+agentdeck pane add web api --command "npm run dev" --autostart --restart on-failure
+agentdeck pane add web ai --agent claude
+agentdeck start web            agentdeck stop web            agentdeck status
+agentdeck set web/api startup.ready.port=3000
+agentdeck import launcher.bat --write
+agentdeck discover             agentdeck doctor              agentdeck update
+agentdeck manual [topic]       this manual in the terminal
+```
+
+Full reference: [AI-INTERFACE.md](AI-INTERFACE.md), [CONFIG.md](CONFIG.md),
+[STARTUP.md](STARTUP.md), [THEMING.md](THEMING.md).
+
+## Agents driving agents
+
+An agent in one console can hand work to another and read the answer, with or without the
+window open:
+
+```
+agentdeck console start web/review --prompt "review src/api.rs; say DONE when finished"
+agentdeck console wait web/review --quiet 8s --lines 80
+agentdeck console send web/review "also check the tests"
+agentdeck console read web/review --lines 40
+agentdeck console list
+```
+
+`wait` returns when the console has printed nothing for the quiet time (done, or waiting
+for input) or ended. Every console knows its own name in `AGENTDECK_CONSOLE`.
+
+**MCP server.** Register it once (`claude mcp add agentdeck -- agentdeck mcp`) and agents
+can read and change spaces, panes and themes, start and stop panes, create tasks, read
+output, and drive other consoles (`start_in_background`, `send_to_pane`, `wait_for_pane`),
+plus `get_manual` to read this manual.

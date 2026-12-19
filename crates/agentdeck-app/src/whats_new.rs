@@ -285,7 +285,7 @@ fn markdown(ui: &mut egui::Ui, text: &str) {
 }
 
 /// One line with **bold**, `code` and [text](url) (links show their text).
-fn inline(s: &str, strong: Color32) -> LayoutJob {
+pub(crate) fn inline(s: &str, strong: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
     let normal = TextFormat {
         font_id: FontId::proportional(crate::theme::fs(14.0)),

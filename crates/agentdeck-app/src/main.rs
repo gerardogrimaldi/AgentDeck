@@ -9,6 +9,7 @@ mod console_text;
 mod discover_panel;
 mod drop_import;
 mod editor;
+mod help;
 mod host;
 mod notify;
 mod osc_notify;
@@ -233,6 +234,8 @@ pub struct App {
     restart_dialog: bool,
     /// The "Software update" panel (what's new).
     whats_new: whats_new::WhatsNew,
+    /// The manual (F1).
+    pub help: help::Help,
     /// Where the pointer grabbed the dragged item, from its top.
     drag_off: f32,
     /// Last measured height of each pane card, for the drag layout.
@@ -335,6 +338,7 @@ impl App {
             told_tray: false,
             restart_dialog: false,
             whats_new: Default::default(),
+            help: Default::default(),
             drag_off: 0.0,
             card_h: Default::default(),
             updater: updater::Updater::new(),
@@ -478,6 +482,13 @@ impl App {
             .and_then(|i| args.get(i + 1))
         {
             app.start_arg = Some((t.clone(), args.iter().any(|a| a == "--autostart-only")));
+        }
+        // `--manual [topic]`: open the manual (at that section)
+        if let Some(i) = args.iter().position(|a| a == "--manual") {
+            let topic = args.get(i + 1).filter(|t| !t.starts_with("--"));
+            app.help.open_at(topic.map(String::as_str).unwrap_or(""));
+            // asked for the manual: just that (what's new waits for the next start)
+            app.whats_new.open = false;
         }
         let from_login = std::env::args().any(|a| a == "--startup");
         if from_login && st.start_minimized {
@@ -2554,8 +2565,8 @@ impl App {
                     _ => Vec::new(),
                 };
                 // tabs scroll sideways instead of running into the window buttons
-                // room for: +, inbox, keyboard and the window buttons
-                let tabs_w = (ui.available_width() - 250.0).max(80.0);
+                // room for: +, inbox, keyboard, manual and the window buttons
+                let tabs_w = (ui.available_width() - 294.0).max(80.0);
                 let mut tab_list: Vec<(String, String, bool)> = Vec::new();
                 let mut tab_drag: Option<Option<String>> = None;
                 let mut tab_drop = false;
@@ -2944,6 +2955,9 @@ impl App {
                 // close together, as one group
                 ui.spacing_mut().item_spacing.x = 2.0;
                 chrome::window_buttons(ui);
+                if chrome::help_button(ui).clicked() {
+                    self.help.open_at("");
+                }
                 let keys = chrome::keys_button(ui);
                 egui::Popup::from_toggle_button_response(&keys)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -4936,6 +4950,7 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
                 ("Ctrl+1 … 9".into(), "go to space 1 … 9"),
                 ("Ctrl+`".into(), "back to the previous space"),
                 ("Ctrl+K".into(), "search and run anything"),
+                ("F1".into(), "the manual"),
             ],
         ),
         (
@@ -5151,6 +5166,14 @@ impl eframe::App for App {
         });
         if next || prev {
             self.cycle_tab(if next { 1 } else { -1 });
+        }
+        // F1: the manual
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F1)) {
+            if self.help.open {
+                self.help.open = false;
+            } else {
+                self.help.open_at("");
+            }
         }
         // Ctrl+Shift+PageUp/PageDown: move this tab left / right
         let (left, right) = ui.input_mut(|i| {
@@ -5549,6 +5572,7 @@ impl eframe::App for App {
         if self.switcher.open {
             self.switcher_window(ui.ctx());
         }
+        self.help.show(ui.ctx());
         let was_open = self.whats_new.open;
         match self.whats_new.show(ui.ctx(), &self.updater.state()) {
             Some(whats_new::Action::Check) => self.updater.check(ui.ctx(), false),

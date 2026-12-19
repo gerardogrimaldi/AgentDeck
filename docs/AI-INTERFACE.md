@@ -46,6 +46,7 @@ agentdeck console start <space>/<pane> [--prompt "…"]
 agentdeck console send <space>/<pane> "text" [--no-enter] [--key esc|enter|tab|ctrl+c|up…]
 agentdeck console wait <space>/<pane> [--quiet 5s] [--timeout 30m] [--lines N]
 agentdeck console read [<space>/<pane>] [--lines N]
+agentdeck manual [topic]                     the user manual (or one section)
 agentdeck mcp                                 run the MCP server on stdio
 ```
 
@@ -127,6 +128,7 @@ args = ["mcp"]
 | `read_pane_output` | last N lines of a console (also with the window closed) |
 | `create_task` | a task (worktree on its own branch) with an agent or shell started in it and an optional first prompt |
 | `list_tasks` | tasks with branch, base, folder and lines added/removed |
+| `get_manual` | the user manual, or one section (`topic`), to explain AgentDeck to the person |
 | `list_consoles` | consoles running inside AgentDeck: quiet for how long, ended or not |
 | `start_in_background` | start an embedded pane without the window, optionally typing a first prompt once it settles |
 | `send_to_pane` | type text (+ Enter, or keys like esc) into a console |

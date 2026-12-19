@@ -467,6 +467,30 @@ pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
     resp.on_hover_text("Inbox: every console, the ones waiting for you first")
 }
 
+/// The manual's button of the top bar: a ? in a circle.
+pub fn help_button(ui: &mut egui::Ui) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(44.0, 30.0), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, theme::radius().min(8.0), theme::hover());
+    }
+    let ink = if resp.hovered() {
+        theme::text()
+    } else {
+        theme::muted()
+    };
+    let p = ui.painter();
+    p.circle_stroke(r.center(), 8.0, Stroke::new(1.2, ink));
+    p.text(
+        r.center() + Vec2::new(0.0, 0.5),
+        egui::Align2::CENTER_CENTER,
+        "?",
+        egui::FontId::proportional(11.5),
+        ink,
+    );
+    resp.on_hover_text("Manual (F1)")
+}
+
 pub fn keys_button(ui: &mut egui::Ui) -> egui::Response {
     let (r, resp) = bar_slot(ui, Vec2::new(36.0, 30.0));
     if resp.hovered() {

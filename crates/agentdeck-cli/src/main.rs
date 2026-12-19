@@ -118,6 +118,8 @@ enum Cmd {
     /// Tasks: a git worktree of a space's repo on its own branch, shown under that space.
     #[command(subcommand)]
     Task(TaskCmd),
+    /// The user manual, or one section of it: `agentdeck manual tabs`. No topic lists them.
+    Manual { topic: Option<String> },
     /// Consoles inside AgentDeck, for agents driving other agents: start one in the
     /// background, type into it, wait until it goes quiet, read what it shows.
     #[command(subcommand)]
@@ -761,6 +763,31 @@ fn run(cli: Cli) -> Result<ExitCode> {
             ok(json, format!("stopped {n} process(es)"));
         }
         Cmd::Console(c) => return console_cmd(&home, json, c),
+        Cmd::Manual { topic } => {
+            let (intro, all) = manual::sections();
+            match topic {
+                None => out(
+                    json,
+                    json!({ "intro": intro, "sections": all.iter().map(|s| json!({ "topic": s.slug(), "title": s.title })).collect::<Vec<_>>() }),
+                    || {
+                        let mut t = format!("{intro}\n\nSections (agentdeck manual <topic>):\n");
+                        for s in &all {
+                            t.push_str(&format!("  {:<26} {}\n", s.slug(), s.title));
+                        }
+                        t.trim_end().to_string()
+                    },
+                ),
+                Some(q) => {
+                    let s = manual::find(&q)
+                        .with_context(|| format!("nothing in the manual about {q:?}"))?;
+                    out(
+                        json,
+                        json!({ "topic": s.slug(), "title": s.title, "text": s.body }),
+                        || format!("{}\n\n{}", s.title, s.body),
+                    );
+                }
+            }
+        }
         Cmd::Task(c) => return task_cmd(&home, json, c),
         Cmd::Status => {
             let cfg = home.load()?;

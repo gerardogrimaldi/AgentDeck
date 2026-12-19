@@ -170,6 +170,12 @@ pub struct TaskArg {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct ManualArg {
+    /// A section ("tabs", "tasks", "inbox"…) or any word; omit for the list of sections.
+    pub topic: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct SendArg {
     /// "space/pane" of a console inside AgentDeck.
     pub target: String,
@@ -680,6 +686,23 @@ impl AgentDeckMcp {
             })
             .collect();
         ok(json!(rows))
+    }
+
+    #[tool(
+        description = "AgentDeck's user manual: how to do things in the window (tabs, consoles, inbox, tasks, shortcuts, settings). With topic, that section; without, the list of sections. Use it to explain AgentDeck to the person."
+    )]
+    async fn get_manual(&self, Parameters(a): Parameters<ManualArg>) -> Out {
+        let (intro, all) = manual::sections();
+        match a.topic.filter(|t| !t.trim().is_empty()) {
+            None => ok(json!({
+                "intro": intro,
+                "sections": all.iter().map(|s| json!({ "topic": s.slug(), "title": s.title })).collect::<Vec<_>>(),
+            })),
+            Some(q) => match manual::find(&q) {
+                Some(s) => ok(json!({ "topic": s.slug(), "title": s.title, "text": s.body })),
+                None => fail(format!("nothing in the manual about {q:?}")),
+            },
+        }
     }
 
     #[tool(
