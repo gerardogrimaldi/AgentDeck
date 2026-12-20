@@ -7,7 +7,7 @@ Short handover for continuing work.
 
 ## Where things stand
 
-- Released: v0.1.32 (bottom bar, tab icons, VS Code at the line, Rename, Recent, git on spaces).
+- Released: v0.1.38 (phone page on in one step, "Can't reach your PC" screen).
 - Branch: `main`, clean. New work goes on a branch; release only when the owner says so.
 
 ## The list, in order
@@ -22,7 +22,7 @@ Short handover for continuing work.
 | 6 | One prompt to several agents, compare answers | M |
 | 7 | Board view (needs you / working / done columns) | M |
 | 8 | `agentdeck console attach <pane>` | M |
-| 9 | Answer agents from the phone (web page on LAN/Tailscale) | L |
+| 9 | ~~Answer agents from the phone (web page on LAN/Tailscale)~~ done (left: paste a screenshot, push notifications, live stream) | L |
 | 10 | Auto-reconnect SSH; remote agents that outlive the connection | M |
 | 11 | Port forwarding per space | M |
 | 12 | ~~Docker panes (`docker exec`)~~ done | S |
@@ -31,8 +31,8 @@ Short handover for continuing work.
 | 15 | Drag a tab out; several windows | L |
 | 16 | Images in the console (Sixel/Kitty) | L |
 | 17 | Linux/macOS builds | L |
-| 18 | Git identity per space, any number of accounts, warn + fix | M |
-| 19 | Agent account per space and per task (Claude / Codex login) | M |
+| 18 | ~~Git identity per space~~ done (left: Settings list of accounts, "as …" on the space header, warn + Fix on a wrong-account repo) | M |
+| 19 | ~~Agent account per space~~ done, tasks use it too (left: "Add account…" login, per-task choice, account in the bottom bar) | M |
 | — | Code signing: skip (paid) | — |
 
 ## Plan
