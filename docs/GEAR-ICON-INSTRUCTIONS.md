@@ -1,6 +1,6 @@
 # Settings cog design instructions
 
-Update only the main settings cog, drawn by `gear_button` in `crates/agentdeck-app/src/chrome.rs`. Leave the space-row gear and all button behavior unchanged.
+The cog is drawn once, by `paint_cog` in `crates/agentdeck-app/src/chrome.rs`. The main settings cog (`gear_button`) and the gear on a space row (`paint_gear`) both use it, so they always look the same. Change the design there; leave all button behavior unchanged.
 
 - Use a solid, filled cog, not a thin outline.
 - Give it one larger central hole. Do not add a second ring or a double hole.

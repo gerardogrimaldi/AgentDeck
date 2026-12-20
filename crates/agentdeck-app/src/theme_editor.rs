@@ -341,9 +341,7 @@ impl ThemeDraft {
 }
 
 fn section(ui: &mut egui::Ui, title: &str, open: bool, add: impl FnOnce(&mut egui::Ui)) {
-    egui::CollapsingHeader::new(RichText::new(title).strong())
-        .default_open(open)
-        .show(ui, add);
+    crate::kit::collapsing(ui, title, open, add);
 }
 
 fn slider(ui: &mut egui::Ui, label: &str, v: &mut f32, r: std::ops::RangeInclusive<f32>) {

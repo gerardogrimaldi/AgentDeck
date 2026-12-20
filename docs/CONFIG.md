@@ -57,6 +57,12 @@ launch_with_windows = false
 on_app_start = "autostart"        # nothing | autostart | restore
 on_app_close = "ask"              # keep-running | stop-all | ask
 
+[settings.phone]                  # a page for your phone (see MANUAL.md, "Phone")
+enabled = false                   # serve it (from the background console process)
+network = "tailscale"             # tailscale | lan | both: which address it listens on
+port = 7878
+bind = []                         # exact addresses instead of `network` (testing), like ["127.0.0.1"]
+
 [settings.updates]                # from GitHub Releases, SHA-256 verified
 check_on_start = true             # look for a new version when the window opens (once a day)
 auto_install = false              # install it without asking (used after the next restart)

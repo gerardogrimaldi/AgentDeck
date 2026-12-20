@@ -58,6 +58,7 @@ agentdeck console wait <space>/<pane> --quiet 8s --lines 80  until it goes quiet
 agentdeck console send <space>/<pane> "more text"            type + Enter (--key esc, --no-enter)
 agentdeck console read <space>/<pane> --lines 60             what it shows now
 agentdeck console list                                       consoles running, quiet for how long
+agentdeck phone pair | list | revoke <id>             pair a phone with the phone page (QR code), list or revoke phones
 ```
 
 A console knows its own name in `AGENTDECK_CONSOLE`.

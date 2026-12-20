@@ -105,6 +105,33 @@ fn custom_title(path: &Path) -> Option<String> {
         .next_back()
 }
 
+/// The session in `project` (a folder of session files) that was named `name` (`/rename`):
+/// the one used most recently if several have it.
+pub fn claude_session_by_name(project: &Path, name: &str) -> Option<PathBuf> {
+    let mut files: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(project)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("jsonl"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    files
+        .into_iter()
+        .find(|(_, p)| custom_title(p).as_deref() == Some(name))
+        .map(|(_, p)| p)
+}
+
+/// The file of a Claude session (by its id), if it still exists.
+pub fn claude_session_file(id: &str) -> Option<PathBuf> {
+    let file = format!("{id}.jsonl");
+    claude_dirs()
+        .into_iter()
+        .filter_map(|d| std::fs::read_dir(d.join("projects")).ok())
+        .flat_map(|rd| rd.filter_map(|e| e.ok()))
+        .map(|p| p.path().join(&file))
+        .find(|p| p.is_file())
+}
+
 /// What to give `claude --resume` for a session: its name when it has one that no other
 /// session in the same project folder has (so it can't be mixed up), else its id.
 pub fn claude_resume_arg(id: &str) -> String {
@@ -485,6 +512,32 @@ pub fn add_to_space(cfg: &mut Config, f: &Found, space: &str) -> anyhow::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_is_found_by_its_name() {
+        let d = std::env::temp_dir().join(format!("agentdeck-named-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let title =
+            |name: &str| format!("{{\"type\":\"custom-title\",\"customTitle\":\"{name}\"}}\n");
+        std::fs::write(d.join("old-id.jsonl"), title("Proyects-N")).unwrap();
+        std::fs::write(d.join("other-id.jsonl"), title("something else")).unwrap();
+        // the same name on a newer session: that one wins
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::write(d.join("new-id.jsonl"), title("Proyects-N")).unwrap();
+        let found = claude_session_by_name(&d, "Proyects-N").unwrap();
+        assert_eq!(found.file_stem().unwrap(), "new-id");
+        assert_eq!(
+            claude_session_by_name(&d, "something else")
+                .unwrap()
+                .file_stem()
+                .unwrap(),
+            "other-id"
+        );
+        assert!(claude_session_by_name(&d, "nope").is_none());
+        assert!(claude_session_by_name(&d.join("missing"), "Proyects-N").is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn claude_file_parsing() {

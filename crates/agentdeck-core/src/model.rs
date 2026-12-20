@@ -74,6 +74,9 @@ pub struct Settings {
     /// false = the Windows default app.
     #[serde(skip_serializing_if = "is_true")]
     pub open_files_in_vscode: bool,
+    /// The phone page: a web page AgentDeck serves so a phone can watch and answer the consoles.
+    #[serde(skip_serializing_if = "is_default")]
+    pub phone: Phone,
     /// The bar under the consoles: the tab in front (agent, tokens, cost), git, this PC.
     #[serde(skip_serializing_if = "is_true")]
     pub bottom_bar: bool,
@@ -158,9 +161,48 @@ impl Default for Settings {
             open_files_in_vscode: true,
             bottom_bar: true,
             bar: BarParts::default(),
+            phone: Phone::default(),
             hotkey: DEFAULT_HOTKEY.into(),
         }
     }
+}
+
+/// The phone page. Off until you turn it on; a phone pairs once with a QR code.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Phone {
+    /// Serve the phone page (from the background process that keeps the consoles).
+    pub enabled: bool,
+    /// Which network it listens on.
+    pub network: PhoneNetwork,
+    /// The port.
+    pub port: u16,
+    /// Listen on exactly these addresses instead of `network` (for testing; like "127.0.0.1").
+    pub bind: Vec<String>,
+}
+
+impl Default for Phone {
+    fn default() -> Self {
+        Phone {
+            enabled: false,
+            network: PhoneNetwork::default(),
+            port: 7878,
+            bind: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PhoneNetwork {
+    /// Only this PC's Tailscale address: your own devices, from anywhere, encrypted.
+    #[default]
+    Tailscale,
+    /// Only this PC's address on the local network (plain HTTP: anyone on that Wi-Fi can see
+    /// the traffic).
+    Lan,
+    /// Both of them.
+    Both,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

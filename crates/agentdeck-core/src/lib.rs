@@ -15,6 +15,7 @@ pub mod log;
 pub mod manual;
 pub mod model;
 pub mod packaged;
+pub mod phone;
 pub mod remote;
 pub mod schema;
 pub mod secrets;

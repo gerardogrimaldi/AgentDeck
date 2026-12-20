@@ -178,9 +178,7 @@ fn header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
 }
 
 fn section(ui: &mut egui::Ui, title: &str, open: bool, add: impl FnOnce(&mut egui::Ui)) {
-    egui::CollapsingHeader::new(RichText::new(title).strong())
-        .default_open(open)
-        .show(ui, add);
+    crate::kit::collapsing(ui, title, open, add);
 }
 
 /// Save / Cancel / Delete footer. Delete needs a second click.
@@ -595,6 +593,15 @@ pub struct PaneDraft {
     id_touched: bool,
 }
 
+/// The usual kinds of pane, one click from an empty space.
+#[derive(Clone, Copy, PartialEq)]
+pub enum PanePreset {
+    Claude,
+    Codex,
+    Shell,
+    Server,
+}
+
 impl PaneDraft {
     pub fn new_pane(space: &Space) -> PaneDraft {
         PaneDraft {
@@ -638,6 +645,47 @@ impl PaneDraft {
             confirm_delete: false,
             id_touched: false,
         }
+    }
+
+    /// A new pane that starts from one of the usual kinds, so the form opens already filled
+    /// in (an id that is free in the space, a name, the right kind).
+    pub fn preset(space: &Space, p: PanePreset) -> PaneDraft {
+        let mut d = PaneDraft::new_pane(space);
+        let (id, name) = match p {
+            PanePreset::Claude => ("claude", "Claude Code"),
+            PanePreset::Codex => ("codex", "Codex"),
+            PanePreset::Shell => ("shell", "Shell"),
+            PanePreset::Server => ("server", "Dev server"),
+        };
+        match p {
+            PanePreset::Claude | PanePreset::Codex => {
+                d.kind = PaneKind::Agent;
+                d.mode = Mode::Agent;
+                d.agent = if p == PanePreset::Claude {
+                    AgentKind::Claude
+                } else {
+                    AgentKind::Codex
+                };
+            }
+            PanePreset::Shell => {
+                d.kind = PaneKind::Console;
+                d.mode = Mode::Shell;
+            }
+            PanePreset::Server => {
+                d.kind = PaneKind::Server;
+                d.mode = Mode::Command;
+            }
+        }
+        let mut pid = id.to_string();
+        let mut n = 1;
+        while space.panes.iter().any(|x| x.id == pid) {
+            n += 1;
+            pid = format!("{id}-{n}");
+        }
+        d.id = pid;
+        d.name = name.to_string();
+        d.id_touched = true;
+        d
     }
 
     pub fn edit(space: &Space, p: &Pane) -> PaneDraft {

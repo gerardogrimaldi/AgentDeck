@@ -1,0 +1,716 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0f1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AgentDeck">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<meta name="robots" content="noindex">
+<title>AgentDeck</title>
+<style>
+  :root { --bg:#0f1117; --panel:#181b25; --line:#2a2f3f; --text:#e8eaf2; --muted:#8b91a7;
+          --accent:#8b7cff; --green:#34d399; --amber:#fbbf24; --grey:#6b7280; --red:#f87171; --key:#2b2f3d; --key2:#3a3f52; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; background:var(--bg); color:var(--text);
+               font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; overscroll-behavior:none; }
+  html { height:100%; }
+  body { display:flex; flex-direction:column; height:100dvh; overflow:hidden; }
+  header { display:flex; align-items:center; gap:10px; padding:12px 14px; padding-top:max(12px, env(safe-area-inset-top));
+           background:var(--panel); border-bottom:1px solid var(--line); flex:none; }
+  header h1 { font-size:17px; margin:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  button { font:inherit; color:var(--text); background:#232838; border:1px solid var(--line); border-radius:10px;
+           padding:10px 14px; min-height:44px; touch-action:manipulation; }
+  button:active { background:#2e3550; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#0f1117; font-weight:600; }
+  button.ghost { background:transparent; }
+  main { flex:1; display:flex; flex-direction:column; min-height:0; overflow:auto; }
+  main.console { overflow:hidden; }
+  .center { margin:auto; padding:24px; max-width:420px; text-align:center; }
+  .center p { color:var(--muted); }
+  .list { padding:10px; display:flex; flex-direction:column; gap:8px; }
+  .card { display:flex; align-items:center; gap:12px; padding:14px; background:var(--panel);
+          border:1px solid var(--line); border-radius:12px; text-align:left; width:100%; min-height:60px; }
+  .card .name { flex:1; min-width:0; }
+  .card .name b { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .card .name small { color:var(--muted); }
+  .dot { width:12px; height:12px; border-radius:50%; flex:none; background:var(--grey); }
+  .dot.working { background:var(--green); animation:pulse 1.2s infinite; }
+  .dot.quiet { background:var(--amber); }
+  .dot.ended { background:var(--grey); }
+  @keyframes pulse { 50% { opacity:.35; } }
+  pre#out { flex:1; margin:0; padding:10px 12px; overflow:auto; font:12.5px/1.35 ui-monospace,Consolas,Menlo,monospace;
+            white-space:pre-wrap; word-break:break-word; background:#0a0c12; min-height:0; }
+  pre#out.focus { box-shadow:inset 0 0 0 1px var(--accent); }
+  #cap { position:fixed; left:0; top:0; width:1px; height:1px; opacity:0; border:0; padding:0; overflow:hidden;
+         outline:none; caret-color:transparent; -webkit-user-select:text; user-select:text; white-space:pre; }
+  .kb { flex:none; background:#14171f; border-top:1px solid var(--line); padding:6px 4px;
+        padding-bottom:max(6px, env(safe-area-inset-bottom)); user-select:none; -webkit-user-select:none; }
+  .row { display:flex; gap:4px; margin-bottom:4px; }
+  .row:last-child { margin-bottom:0; }
+  .k { flex:1 1 0; min-width:0; height:40px; min-height:40px; padding:0; border-radius:7px; border:0;
+       background:var(--key); color:var(--text); font-size:15px; text-align:center; }
+  .k:active { background:var(--key2); }
+  .k.on { background:var(--accent); color:#0f1117; font-weight:700; }
+  .k.dim { background:#202431; color:var(--muted); }
+  .k.wide { flex:1.6 1 0; }
+  .k.space { flex:5 1 0; background:#343a4d; }
+  .k.on.lock { box-shadow:inset 0 -3px 0 #0f1117; }
+  /* the page's own keyboard, in the iPhone's colours (light or dark as the phone is set) */
+  :root { --kbbg:#d1d4da; --kl:#ffffff; --ks:#acb1bb; --kt:#000000; --kshadow:#898a8d; }
+  @media (prefers-color-scheme: dark) { :root { --kbbg:#1c1c1e; --kl:#6b6b6e; --ks:#454548; --kt:#ffffff; --kshadow:#000000; } }
+  .own { margin:6px -4px 0; padding:9px 3px calc(4px + env(safe-area-inset-bottom)); background:var(--kbbg); }
+  .own .row { gap:6px; margin-bottom:11px; }
+  .own .row.inset { padding:0 5%; }
+  .own .row.last { margin-bottom:4px; }
+  .own .k { height:46px; min-height:46px; border-radius:5px; background:var(--kl); color:var(--kt); font-size:23px; font-weight:400;
+            box-shadow:0 1px 0 var(--kshadow); display:flex; align-items:center; justify-content:center; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+  .own .k.side { background:var(--ks); flex:1.5 1 0; }
+  .own .k.side.on { background:var(--kl); }
+  .own .k.txt { font-size:16px; }
+  .own .k.space { flex:5 1 0; background:var(--kl); color:var(--kt); }
+  .own .k.ret { flex:2 1 0; }
+  .own .k.gap { background:transparent; box-shadow:none; flex:1.5 1 0; }
+  .own .k:active { background:var(--ks); }
+  .own .k.space:active, .own .k.ret:active { background:var(--kl); }
+  .own .k.ch:active { background:var(--kl); }
+  #pop { position:fixed; z-index:9; display:none; height:62px; border-radius:9px; background:var(--kl); color:var(--kt); font-size:34px;
+         align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,.45); pointer-events:none; }
+  #pop.show { display:flex; }
+  .own { display:block; }
+  .more { display:none; }
+  .more.open { display:block; }
+  .err { color:var(--red); min-height:1.4em; }
+  .tag { font-size:12px; color:var(--muted); }
+  .pair input { flex:1; font:inherit; color:var(--text); background:#0a0c12; border:1px solid var(--line);
+                border-radius:10px; padding:11px 12px; min-width:0; }
+  :root { --pull:0px; }
+  /* what moves with the finger when the page is pulled down */
+  header, main > .list, main > .center, main > #out { transform:translateY(var(--pull)); will-change:transform; }
+  body.snap header, body.snap main > .list, body.snap main > .center, body.snap main > #out { transition:transform .3s cubic-bezier(.2,.9,.25,1); }
+  #ptr { position:fixed; left:0; right:0; top:0; height:var(--pull); z-index:0; display:flex; align-items:center; justify-content:center;
+         overflow:hidden; pointer-events:none; color:var(--muted); }
+  body.snap #ptr { transition:height .3s cubic-bezier(.2,.9,.25,1); }
+  #ptrIcon { display:flex; transition:transform .12s linear; opacity:0; }
+  #ptr.ready #ptrIcon { color:var(--text); }
+  .spin { animation:spin .8s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .install { margin:10px 10px 0; padding:14px; background:var(--panel); border:1px solid var(--line); border-radius:12px; display:flex; flex-direction:column; gap:10px; }
+  .install .top { display:flex; gap:12px; align-items:center; }
+  .install img { width:44px; height:44px; border-radius:10px; flex:none; }
+  .install b { display:block; }
+  .install small { color:var(--muted); display:block; }
+  .install .steps { color:var(--text); background:#0a0c12; border-radius:8px; padding:10px 12px; font-size:14px; }
+  .install .acts { display:flex; gap:8px; }
+  .install .acts button { flex:1; min-height:40px; }
+  .scrim { position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:20; }
+  .sheet { position:fixed; left:0; right:0; bottom:0; z-index:21; background:var(--panel); border-top:1px solid var(--line); border-radius:16px 16px 0 0;
+           padding:16px 14px calc(14px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:8px; max-height:80vh; overflow:auto; }
+  .sheet h3 { margin:0 0 2px; font-size:17px; }
+  .sheet .cur { margin:0 0 4px; color:var(--muted); font-size:14px; }
+  .sheet button { text-align:left; }
+  .sheet .opt b { display:block; }
+  .sheet .opt small { color:var(--muted); }
+  .sheet .opt.on { border-color:var(--accent); background:#23264a; }
+  .sheet .danger { color:var(--red); }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <button id="back" class="ghost hidden" aria-label="Back">‹</button>
+  <h1 id="title">AgentDeck</h1>
+  <span id="state" class="tag"></span>
+  <button id="reload" class="ghost hidden" aria-label="Reload">⟳</button>
+  <button id="redo" class="ghost hidden" aria-label="Restart this console">↻</button>
+  <button id="menu" class="ghost hidden" aria-label="Phone options">⋯</button>
+</header>
+<main id="main"></main>
+<!-- an editable block, not a form field: Safari shows its AutoFill bar (passwords, cards) only for fields -->
+<div id="cap" contenteditable="true" role="textbox" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter" aria-label="Type to the console"></div>
+<script>
+(function () {
+  "use strict";
+  var KEY = "agentdeck.token", KEYC = "agentdeck.console";
+  var $ = function (id) { return document.getElementById(id); };
+  var main = $("main"), title = $("title"), back = $("back"), menu = $("menu"), reloadBtn = $("reload"), redo = $("redo"), stateEl = $("state"), cap = $("cap");
+  var token = localStorage.getItem(KEY) || "";
+  // A copy on the Home Screen has its own storage and starts with no login. So the page that is being
+  // added carries its login in the address it saves (#t=…, and in the manifest's start address); the
+  // copy takes it in on its first start and removes it from the address.
+  (function () {
+    var m = /^#t=([0-9a-f]{16,})$/.exec(location.hash);
+    if (!m) return;
+    if (!token) { token = m[1]; try { localStorage.setItem(KEY, token); } catch (e) {} }
+    try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  })();
+  var timer = null, current = null, lastText = null, stick = true;
+  var ctrl = false, ctrlBtn = null, moreOpen = false, moreEl = null, outEl = null, mode = "own"; // mode: "own" keyboard of the page, or "os" (the phone's)
+  var queue = Promise.resolve();
+
+  function el(tag, props, kids) {
+    var e = document.createElement(tag);
+    Object.keys(props || {}).forEach(function (k) {
+      if (k === "text") e.textContent = props[k]; else if (k === "class") e.className = props[k];
+      else if (k.indexOf("on") === 0) e.addEventListener(k.slice(2), props[k]); else e.setAttribute(k, props[k]);
+    });
+    (kids || []).forEach(function (c) { e.appendChild(c); });
+    return e;
+  }
+  function clear() { while (main.firstChild) main.removeChild(main.firstChild); main.className = ""; }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } cap.blur(); }
+
+  // the page fits what is visible: above the phone's own keyboard when it is up
+  function fit() {
+    var h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    document.body.style.height = h + "px";
+    window.scrollTo(0, 0);
+  }
+  if (window.visualViewport) { window.visualViewport.addEventListener("resize", fit); window.visualViewport.addEventListener("scroll", fit); }
+  window.addEventListener("resize", fit); fit();
+
+  // ---------------------------------------------------------------- which address to use
+  // The PC says which addresses it has (Tailscale, Wi-Fi) and who it is. The phone keeps both, and
+  // uses an address only if it answers "are you there?" with that same PC id: an address that went
+  // to another device since is not this PC, and nothing (not the login either) is sent to it.
+  var KEYA = "agentdeck.addrs", KEYP = "agentdeck.pc", KEYM = "agentdeck.conn";
+  var base = "", via = "";                                  // "" = the address the page came from
+  var NAMES = { lan: "Wi-Fi", tailscale: "Tailscale" };
+  function addrs() { try { return JSON.parse(localStorage.getItem(KEYA) || "[]"); } catch (e) { return []; } }
+  function pcId() { try { return localStorage.getItem(KEYP) || ""; } catch (e) { return ""; } }
+  function connMode() { try { return localStorage.getItem(KEYM) || "auto"; } catch (e) { return "auto"; } }
+  function ping(url, ms) {
+    var ctl = window.AbortController ? new AbortController() : null;
+    var t = setTimeout(function () { if (ctl) ctl.abort(); }, ms);
+    return fetch(url + "/api/ping", { cache: "no-store", signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { clearTimeout(t); if (!r.ok) throw new Error("no"); return r.json(); })
+      .then(function (j) { return j.id || ""; });
+  }
+  function useAddr(a) { base = a.url === location.origin ? "" : a.url; via = a.kind; }
+  function originKind() { var a = addrs().filter(function (x) { return x.url === location.origin; })[0]; return a ? a.kind : ""; }
+  // pick the address: Wi-Fi first when it answers (faster), then Tailscale; all tried at once
+  function chooseBase() {
+    var list = addrs(), want = pcId(), m = connMode();
+    if (!list.length) { base = ""; via = ""; return Promise.resolve(); }
+    var cand = list.slice().sort(function (a, b) { return (a.kind === "lan" ? 0 : 1) - (b.kind === "lan" ? 0 : 1); });
+    if (m !== "auto") { var only = cand.filter(function (a) { return a.kind === m; }); if (only.length) cand = only; }
+    return Promise.all(cand.map(function (a) {
+      return ping(a.url, 1500).then(function (id) { return !want || id === want; }, function () { return false; });
+    })).then(function (ok) {
+      var i = ok.indexOf(true);
+      if (i >= 0) useAddr(cand[i]);
+      else { base = ""; via = originKind(); }              // none answered (they changed): the page's own address worked
+    });
+  }
+  // ask the PC for its addresses as they are now, and keep those instead of what was stored
+  function learn() {
+    return api("/api/connection").then(function (j) {
+      try {
+        var changed = JSON.stringify(j.addresses) !== JSON.stringify(addrs()) || j.id !== pcId();
+        localStorage.setItem(KEYA, JSON.stringify(j.addresses)); localStorage.setItem(KEYP, j.id || "");
+        // they changed: choose again (a new Wi-Fi address is preferred, an old one is dropped)
+        if (changed) return chooseBase();
+      } catch (e) {}
+    }).catch(function () {});
+  }
+
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = "Bearer " + token;
+    return fetch(base + path, { method: opts.method || "GET", headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (r.status === 401 && path.indexOf("/api/pair") !== 0) { unpair("This phone is not paired any more."); throw new Error("unpaired"); }
+          if (!r.ok) throw new Error(j.error || ("error " + r.status));
+          return j;
+        });
+      }, function (e) {
+        // the network failed: the PC may have moved (left home, an address changed). Choose again
+        // among its addresses once, and try again.
+        if (!opts.retried && addrs().length > 0) {
+          opts.retried = true;
+          return chooseBase().then(function () { return api(path, opts); });
+        }
+        throw e;
+      });
+  }
+
+  function unpair(msg) { stop(); token = ""; localStorage.removeItem(KEY); current = null; showPair(msg || ""); }
+
+  // ---------------------------------------------------------------- pairing
+  function showPair(msg) {
+    stop(); clear(); back.classList.add("hidden"); menu.classList.add("hidden"); reloadBtn.classList.add("hidden");
+    title.textContent = "AgentDeck"; stateEl.textContent = "";
+    var hash = location.hash.indexOf("#pair=") === 0 ? location.hash.slice(6) : "";
+    var err = el("div", { class: "err", text: msg || "" });
+    var code = el("input", { placeholder: "6-digit code", autocomplete: "off", autocapitalize: "off", inputmode: "text", value: hash });
+    var name = el("input", { placeholder: "Name of this phone", autocomplete: "off", value: guessName() });
+    var go = el("button", { class: "primary", text: "Pair this phone", onclick: function () { doPair(code.value, name.value, err); } });
+    main.appendChild(el("div", { class: "center" }, [
+      el("h2", { text: "Pair this phone" }),
+      el("p", { text: standalone()
+        ? "On your PC, open AgentDeck → Settings → Phone → Pair a phone, and type the 6-digit code it shows here."
+        : "On your PC, open AgentDeck → Settings → Phone → Pair a phone. Scan the QR code with this phone's camera, or type the 6-digit code here." }),
+      el("div", { class: "pair", style: "display:flex;flex-direction:column;gap:10px;margin:14px 0" }, [code, name, go]),
+      err
+    ]));
+    if (hash) doPair(hash, name.value, err);
+  }
+  function guessName() {
+    var u = navigator.userAgent;
+    if (/iPhone/.test(u)) return "iPhone"; if (/iPad/.test(u)) return "iPad";
+    if (/Android/.test(u)) return "Android phone"; return "Phone";
+  }
+  // One request at a time: a code works once, so asking twice (a page that loads twice, a double
+  // tap) would only turn a success into an error. And the code leaves the address bar at once,
+  // whatever happens, so no later reload or "not paired" screen tries it again.
+  var pairing = false;
+  function doPair(code, name, err) {
+    if (pairing || token) return;
+    pairing = true;
+    err.textContent = "";
+    try { history.replaceState(null, "", location.pathname); } catch (e) {}
+    api("/api/pair", { method: "POST", body: { code: code.trim(), name: name }, retried: true })
+      .then(function (j) {
+        token = j.token; localStorage.setItem(KEY, token);
+        pairing = false;
+        showList();
+      })
+      .catch(function (e) { pairing = false; err.textContent = e.message; });
+  }
+
+  // ---------------------------------------------------------------- put it on the Home Screen
+  // A page can't pop up an install question over plain HTTP, so it offers its own: which button to
+  // press. Where the browser does offer one (a secure page), the Install button asks for it.
+  var KEYI = "agentdeck.install", deferredInstall = null;
+  function standalone() {
+    return window.navigator.standalone === true || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+  }
+  window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); deferredInstall = e; });
+  function platform() {
+    var u = navigator.userAgent;
+    if (/iPhone|iPad|iPod/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1)) return "ios";
+    if (/Android/.test(u)) return "android";
+    return "other";
+  }
+  function installSteps() {
+    var p = platform();
+    if (p === "ios") return "In Safari, tap the Share button (the square with an arrow, at the bottom), then choose “Add to Home Screen”.";
+    if (p === "android") return "In Chrome, tap the ⋮ menu, then “Install app” or “Add to Home screen”.";
+    return "Use your browser’s “Install” or “Add to Home screen” option.";
+  }
+  var carryTimer = null, manifestLink = null;
+  function carryLogin(on) {
+    var link = document.querySelector('link[rel="manifest"]');
+    if (on && token && !standalone()) {
+      // without its manifest the page can only be saved as the address it is at, and that address
+      // holds the login; a manifest would give the copy its own start address, without it
+      if (link) { manifestLink = link; link.parentNode.removeChild(link); }
+      try { history.replaceState(null, "", location.pathname + "#t=" + token); } catch (e) {}
+      clearTimeout(carryTimer); carryTimer = setTimeout(function () { carryLogin(false); }, 180000);   // not left in the address
+    } else {
+      clearTimeout(carryTimer);
+      if (manifestLink && !link) document.head.appendChild(manifestLink);
+      try { history.replaceState(null, "", location.pathname); } catch (e) {}
+    }
+  }
+  function installBanner() {
+    var gone = false; try { gone = localStorage.getItem(KEYI) === "no"; } catch (e) {}
+    if (standalone() || gone) return null;
+    var steps = el("div", { class: "steps hidden", text: installSteps() });
+    var how = el("button", { class: "primary", text: "Show me how", onclick: function () { steps.classList.toggle("hidden"); carryLogin(!steps.classList.contains("hidden")); } });
+    var box = el("div", { class: "install" }, [
+      el("div", { class: "top" }, [
+        el("img", { src: "/apple-touch-icon.png", alt: "" }),
+        el("div", {}, [el("b", { text: "Put AgentDeck on your Home Screen" }), el("small", { text: "It then opens full screen, like an app." })])
+      ]),
+      steps,
+      el("div", { class: "acts" }, [
+        how,
+        el("button", { text: "Not now", onclick: function () { carryLogin(false); try { localStorage.setItem(KEYI, "no"); } catch (e) {} box.parentNode && box.parentNode.removeChild(box); } })
+      ])
+    ]);
+    if (deferredInstall) {
+      how.textContent = "Install";
+      how.onclick = function () { deferredInstall.prompt(); };
+    }
+    return box;
+  }
+
+  // ---------------------------------------------------------------- the list
+  function showList() {
+    stop(); current = null; lastText = null;
+    back.classList.add("hidden"); menu.classList.remove("hidden"); reloadBtn.classList.remove("hidden"); redo.classList.add("hidden");
+    try { sessionStorage.removeItem(KEYC); } catch (e) {}
+    title.textContent = "AgentDeck"; stateEl.textContent = "";
+    clear();
+    var ib = installBanner(); if (ib) main.appendChild(ib);
+    stateEl.textContent = via ? "via " + (NAMES[via] || via) : "";
+    learn().then(function () { if (!current) stateEl.textContent = via ? "via " + (NAMES[via] || via) : ""; });
+    var list = el("div", { class: "list" });
+    main.appendChild(list);
+    function load() {
+      api("/api/consoles").then(function (j) {
+        while (list.firstChild) list.removeChild(list.firstChild);
+        if (!j.consoles.length) {
+          list.appendChild(el("div", { class: "center" }, [el("p", { text: "No consoles are running on the PC." })]));
+          return;
+        }
+        var order = { quiet: 0, working: 1, ended: 2 };   // those that need you first
+        j.consoles.sort(function (a, b) { return order[a.state] - order[b.state]; });
+        j.consoles.forEach(function (c) {
+          var label = c.state === "quiet" ? "waiting" : c.state;
+          list.appendChild(el("button", { class: "card", onclick: function () { showConsole(c); } }, [
+            el("span", { class: "dot " + c.state }),
+            el("span", { class: "name" }, [el("b", { text: c.name }), el("small", { text: label })])
+          ]));
+        });
+      }).catch(function () {});
+    }
+    load(); timer = setInterval(load, 2500);
+    var relearn = setInterval(function () { if (current) { clearInterval(relearn); return; } learn(); }, 60000);
+  }
+
+  // ---------------------------------------------------------------- one console
+  // what a named key sends is decided by the PC; these are the names it knows
+  function send(body) {
+    if (!current) return;
+    body.target = current;
+    // one after another, so what is typed arrives in order
+    queue = queue.then(function () {
+      return api("/api/send", { method: "POST", body: body }).then(function () { stick = true; setTimeout(refresh, 200); })
+        .catch(function (e) { if (e.message !== "unpaired") stateEl.textContent = e.message; });
+    });
+  }
+  function refresh() {
+    var c = current; if (!c) return;
+    api("/api/read?lines=300&target=" + encodeURIComponent(c)).then(function (j) {
+      if (current !== c || !outEl) return;
+      stateEl.textContent = j.state === "quiet" ? "waiting" : j.state;
+      if (j.text !== lastText) {
+        lastText = j.text; outEl.textContent = j.text;
+        if (stick) outEl.scrollTop = outEl.scrollHeight;
+      }
+    }).catch(function (e) { if (e.message !== "unpaired") stateEl.textContent = e.message; });
+  }
+
+  // a character, with Ctrl held if the Ctrl key is on
+  function typeText(s) {
+    if (!s) return;
+    if (ctrl && s.length === 1) {
+      var c = s.toLowerCase().charCodeAt(0);
+      if (c >= 97 && c <= 122) s = String.fromCharCode(c - 96);                    // ctrl+a … ctrl+z
+      else if ("[\\]^_@ ".indexOf(s) >= 0) s = String.fromCharCode(({ "[": 27, "\\": 28, "]": 29, "^": 30, "_": 31, "@": 0, " ": 0 })[s]);
+      setCtrl(false);
+    }
+    send({ text: s });
+  }
+  function setCtrl(on) { ctrl = on; if (ctrlBtn) ctrlBtn.className = "k" + (on ? " on" : "") + " wide"; }
+  function pressKey(name) { if (ctrl) setCtrl(false); send({ key: name }); }
+
+  // keys must not take the focus away (a tap on a key must not open the phone's keyboard)
+  function keep(b) { b.addEventListener("pointerdown", function (e) { e.preventDefault(); }); b.addEventListener("mousedown", function (e) { e.preventDefault(); }); return b; }
+  function afterKey() { if (mode === "os") cap.focus(); }
+  function k(label, action, cls) {
+    var b = el("button", { class: "k" + (cls ? " " + cls : ""), text: label, type: "button" });
+    b.addEventListener("click", function () { action(); afterKey(); });
+    return keep(b);
+  }
+  // a key that repeats while it is held (backspace, the arrows)
+  function kRep(label, action, cls) {
+    var b = el("button", { class: "k" + (cls ? " " + cls : ""), text: label, type: "button" });
+    var first = null, again = null;
+    function end() { clearTimeout(first); clearInterval(again); first = again = null; }
+    b.addEventListener("pointerdown", function (e) {
+      e.preventDefault(); action();
+      first = setTimeout(function () { again = setInterval(action, 70); }, 380);
+    });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (n) { b.addEventListener(n, end); });
+    b.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    return keep(b);
+  }
+  function kText(label, text, cls) { return k(label, function () { typeText(text); }, cls); }
+  function kKey(label, name, cls) { return k(label, function () { pressKey(name); }, cls); }
+  function kRepKey(label, name, cls) { return kRep(label, function () { pressKey(name); }, cls); }
+
+  // the page's own keyboard: letters (with shift), symbols, space and return. No text field is
+  // focused while it is used, so Safari has nothing to attach its AutoFill bar to.
+  var LETTERS = [["q","w","e","r","t","y","u","i","o","p"], ["a","s","d","f","g","h","j","k","l"], ["z","x","c","v","b","n","m"]];
+  var SYMBOLS = [["-","/",":",";","(",")","$","&","@","\""], ["[","]","{","}","#","%","^","*","+","="], [".",",","?","!","'","_","\\"]];
+  var shift = 0, symbols = false, ownEl = null, shiftBtn = null, moreBtn = null, kbBtn = null, pop = null;  // shift: 0 off, 1 once, 2 locked
+  var ICONS = {
+    shift: '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 4 3.5 13H8v6h8v-6h4.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
+    shiftOn: '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 4 3.5 13H8v6h8v-6h4.5z" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 3 3.5 11.5H8v5h8v-5h4.5z" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><rect x="8" y="18.5" width="8" height="2.2" rx="1" fill="currentColor"/></svg>',
+    back: '<svg viewBox="0 0 24 24" width="26" height="22"><path d="M9 5h11a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 20 19H9l-6-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m12.5 9.5 5 5m0-5-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
+  };
+  function icon(b, name) { b.innerHTML = ICONS[name]; return b; }          // fixed pictures, nothing typed in
+  function setShift(v) { shift = v; drawOwn(); }
+  var lastShiftTap = 0;
+  function typeLetter(ch) {
+    typeText(shift > 0 ? ch.toUpperCase() : ch);
+    if (shift === 1) setShift(0);
+  }
+  // the magnified letter that shows above a key while it is pressed, as on the iPhone
+  function showPop(b, label) {
+    if (!pop) { pop = el("div", { id: "pop" }); document.body.appendChild(pop); }
+    var r = b.getBoundingClientRect(), vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    pop.textContent = label;
+    pop.style.width = Math.round(r.width * 1.5) + "px";
+    pop.style.left = Math.round(Math.min(Math.max(r.left + r.width / 2 - r.width * 0.75, 2), window.innerWidth - r.width * 1.5 - 2)) + "px";
+    pop.style.bottom = Math.round(vh - r.top + 6) + "px";
+    pop.className = "show";
+  }
+  function hidePop() { if (pop) pop.className = ""; }
+  // a letter or symbol key: types when let go, with the bubble while held
+  function kCap(label, action) {
+    var b = k(label, action, "ch");
+    b.addEventListener("pointerdown", function () { showPop(b, label); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (n) { b.addEventListener(n, hidePop); });
+    return b;
+  }
+  function drawOwn() {
+    if (!ownEl) return;
+    while (ownEl.firstChild) ownEl.removeChild(ownEl.firstChild);
+    var layer = symbols ? SYMBOLS : LETTERS;
+    layer.forEach(function (row, i) {
+      var keys = row.map(function (ch) {
+        var shown = (!symbols && shift > 0) ? ch.toUpperCase() : ch;
+        return kCap(shown, function () { symbols ? typeText(ch) : typeLetter(ch); });
+      });
+      if (i === 2) {
+        if (!symbols) {
+          shiftBtn = k("", function () {
+            var now = Date.now();
+            if (shift === 2) setShift(0);
+            else if (shift === 1 && now - lastShiftTap < 400) setShift(2);       // twice quickly: caps lock
+            else setShift(shift ? 0 : 1);
+            lastShiftTap = now;
+          }, "side" + (shift ? " on" : ""));
+          icon(shiftBtn, shift === 2 ? "lock" : shift === 1 ? "shiftOn" : "shift");
+          shiftBtn.setAttribute("data-k", "shift"); shiftBtn.setAttribute("aria-label", "shift");
+          keys.unshift(shiftBtn);
+        } else { keys.unshift(el("span", { class: "k gap" })); }
+        var del = kRep("", function () { pressKey("backspace"); }, "side");
+        icon(del, "back"); del.setAttribute("data-k", "back"); del.setAttribute("aria-label", "delete");
+        keys.push(del);
+      }
+      ownEl.appendChild(el("div", { class: "row" + (i === 1 && !symbols ? " inset" : "") }, keys));
+    });
+    var num = k(symbols ? "ABC" : "123", function () { symbols = !symbols; drawOwn(); }, "side txt");
+    var fn = k("Fn", function () { showMore(!moreOpen); }, "side txt" + (moreOpen ? " on" : ""));
+    var space = k("space", function () { typeText(" "); }, "space txt");
+    var ret = k("return", function () { pressKey("enter"); }, "side txt ret");
+    ret.setAttribute("data-k", "return");
+    ownEl.appendChild(el("div", { class: "row last" }, [num, fn, space, ret]));
+  }
+
+  // the extra keys (F1–F10, Ins/Home/PgUp/PgDn/End/Del, more symbols)
+  function showMore(on) {
+    moreOpen = on;
+    if (moreEl) moreEl.className = "more" + (on ? " open" : "");
+    drawOwn(); setTimeout(fit, 50);
+  }
+  // which keyboard takes the typing: the page's own, or the phone's
+  function setMode(m) {
+    mode = m;
+    if (ownEl) ownEl.className = "own" + (m === "own" ? "" : " hidden");
+    if (m === "os") { cap.focus(); } else { cap.blur(); }
+    if (kbBtn) kbBtn.className = "k dim" + (m === "os" ? " on" : "");
+    setTimeout(fit, 80);
+  }
+
+  function showConsole(c) {
+    stop(); current = c.target; lastText = null; stick = true; ctrl = false; moreOpen = false; mode = "own"; shift = 0; symbols = false;
+    back.classList.remove("hidden"); menu.classList.add("hidden"); reloadBtn.classList.add("hidden"); redo.classList.remove("hidden");
+    try { sessionStorage.setItem(KEYC, c.target); } catch (e) {}
+    title.textContent = c.name; stateEl.textContent = "";
+    clear(); main.className = "console";
+    outEl = el("pre", { id: "out" });
+    outEl.addEventListener("scroll", function () { stick = outEl.scrollHeight - outEl.scrollTop - outEl.clientHeight < 40; });
+    outEl.addEventListener("click", function () { if (moreOpen) showMore(false); });
+
+    ctrlBtn = el("button", { class: "k wide", text: "ctrl", type: "button" });
+    ctrlBtn.addEventListener("click", function () { setCtrl(!ctrl); afterKey(); });
+    keep(ctrlBtn);
+    kbBtn = k("⌨", function () { setMode(mode === "own" ? "os" : "own"); }, "dim");
+    var digits = ["1","2","3","4","5","6","7","8","9","0"].map(function (d) { return kText(d, d); });
+    var row1 = el("div", { class: "row" }, [kKey("esc", "esc", "wide"), kKey("⇥", "tab"), kText("~", "~"), kText("|", "|"), kText("/", "/"), kText("-", "-"),
+      kRepKey("←", "left"), kRepKey("↑", "up"), kRepKey("↓", "down"), kRepKey("→", "right"), kbBtn]);
+    var row2 = el("div", { class: "row" }, [ctrlBtn].concat(digits));
+    var fkeys = []; for (var i = 1; i <= 10; i++) fkeys.push(kKey("F" + i, "f" + i, "dim"));
+    var syms1 = ["[", "]", "{", "}", "<", ">", "&"].map(function (s) { return kText(s, s); });
+    syms1.push(kKey("ins", "ins", "dim"), kKey("home", "home", "dim"), kKey("pgup", "pgup", "dim"));
+    var syms2 = ["+", "*", "=", "%", "`", "\\"].map(function (s) { return kText(s, s); });
+    syms2.push(kRepKey("⌫", "backspace", "dim"), kKey("⌦", "del", "dim"), kKey("end", "end", "dim"), kKey("pgdn", "pgdn", "dim"));
+    moreEl = el("div", { class: "more" }, [el("div", { class: "row" }, fkeys), el("div", { class: "row" }, syms1), el("div", { class: "row" }, syms2)]);
+    ownEl = el("div", { class: "own" });
+    var bar = el("div", { class: "kb" }, [row1, row2, moreEl, ownEl]);
+    main.appendChild(outEl); main.appendChild(bar);
+    drawOwn();
+
+    refresh(); timer = setInterval(refresh, 1200);
+    cap.textContent = ""; cap.blur();
+    setTimeout(fit, 50);
+  }
+
+  // what is typed on the phone's own keyboard goes straight to the console
+  var lastKey = 0;                      // when a key event last handled a key (so its input event is not counted twice)
+  cap.addEventListener("focus", function () { if (outEl) outEl.className = "focus"; cap.textContent = ""; });
+  cap.addEventListener("blur", function () { if (outEl) outEl.className = ""; });
+  // text the phone's keyboard wants to put in: it goes to the console instead, and the box stays empty
+  cap.addEventListener("beforeinput", function (e) {
+    if (!current) return;
+    var t = e.inputType;
+    if (t === "insertText" || t === "insertReplacementText" || t === "insertFromPaste") {
+      e.preventDefault();
+      var d = e.data || (e.dataTransfer && e.dataTransfer.getData("text")) || "";
+      typeText(d.replace(/\r?\n/g, "\r"));
+    } else if (t === "deleteContentBackward" || t === "deleteWordBackward") {
+      e.preventDefault();
+      if (Date.now() - lastKey > 80) pressKey("backspace");
+    } else if (t === "insertLineBreak" || t === "insertParagraph") {
+      e.preventDefault();
+      if (Date.now() - lastKey > 80) pressKey("enter");
+    }
+    // composing (accents, suggestions): wait for compositionend
+  });
+  cap.addEventListener("compositionend", function (e) {
+    var d = e.data || cap.textContent || "";
+    cap.textContent = "";
+    if (d && current) typeText(d);
+  });
+  // a keyboard joined to the phone, while the page's own keyboard is the one in use
+  document.addEventListener("keydown", function (e) {
+    if (!current || mode !== "own" || e.metaKey || e.altKey) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    if (SPECIAL[e.key]) { e.preventDefault(); pressKey(SPECIAL[e.key]); }
+    else if (e.key.length === 1) { e.preventDefault(); if (e.ctrlKey) { var was = ctrl; ctrl = true; typeText(e.key); ctrl = was; } else typeText(e.key); }
+  });
+  // a keyboard joined to the phone, and the keys the on-screen one does not give
+  var SPECIAL = { Enter: "enter", Backspace: "backspace", Tab: "tab", Escape: "esc", ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
+                  Home: "home", End: "end", PageUp: "pgup", PageDown: "pgdn", Delete: "del", Insert: "ins" };
+  cap.addEventListener("keydown", function (e) {
+    if (!current) return;
+    if (SPECIAL[e.key]) { e.preventDefault(); lastKey = Date.now(); pressKey(SPECIAL[e.key]); return; }
+    if (e.ctrlKey && e.key.length === 1) { e.preventDefault(); var was = ctrl; ctrl = true; typeText(e.key); ctrl = was; }
+  });
+
+  // pull down to reload, the iOS way: the page follows the finger with some resistance, an arrow
+  // turns over in the space that opens up, and on letting go it springs back (or spins and reloads)
+  var THRESH = 64;                                           // how far it has to be pulled to reload
+  var ptr = el("div", { id: "ptr" }, [el("span", { id: "ptrIcon" })]);
+  document.body.appendChild(ptr);
+  var ARROW = '<svg viewBox="0 0 24 24" width="24" height="24"><path d="M12 4v14m0 0-6-6m6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  var SPIN = '<svg viewBox="0 0 24 24" width="24" height="24" class="spin"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="40 14"/></svg>';
+  var ptrIcon = ptr.firstChild; ptrIcon.innerHTML = ARROW;
+  function setPull(px) { document.documentElement.style.setProperty("--pull", px + "px"); }
+  function rubber(dy) { return THRESH * 1.7 * (1 - Math.exp(-dy / (THRESH * 1.6))); }   // follows at first, then resists
+  var pull = { y: 0, off: 0, on: false, loading: false };
+  function pullTo(off) {
+    pull.off = off; setPull(off);
+    var p = Math.min(off / THRESH, 1);
+    ptrIcon.style.opacity = String(Math.min(off / (THRESH * 0.5), 1));
+    ptrIcon.style.transform = "rotate(" + Math.round(p * 180) + "deg)";
+    ptr.className = p >= 1 ? "ready" : "";
+  }
+  function settle(off, then) {
+    document.body.classList.add("snap"); setPull(off);
+    setTimeout(function () { document.body.classList.remove("snap"); if (then) then(); }, 300);
+  }
+  // reload the page (the newest page and fresh data), and come back to the console that was open
+  function reloadApp() {
+    if (pull.loading) return;
+    pull.loading = true; ptr.className = "loading"; ptrIcon.innerHTML = SPIN; ptrIcon.style.opacity = "1"; ptrIcon.style.transform = "none";
+    settle(Math.round(THRESH * 0.75), function () { location.reload(); });
+  }
+  reloadBtn.addEventListener("click", reloadApp);
+  function pullStartsHere(t) {
+    if (pull.loading) return false;
+    if (t.closest && t.closest(".kb")) return false;                   // not from the keys
+    if (t.closest && t.closest("header")) return true;                 // from the title bar: always
+    var scroller = current ? outEl : main;
+    return !scroller || scroller.scrollTop <= 0;                       // from the top of the list or of the screen
+  }
+  document.addEventListener("touchstart", function (e) {
+    if (e.touches.length !== 1) { pull.on = false; return; }
+    pull.y = e.touches[0].clientY; pull.off = 0; pull.on = pullStartsHere(e.target);
+    if (pull.on) document.body.classList.remove("snap");
+  }, { passive: true });
+  document.addEventListener("touchmove", function (e) {
+    if (!pull.on) return;
+    var dy = e.touches[0].clientY - pull.y;
+    if (dy <= 0) { if (pull.off) pullTo(0); return; }
+    e.preventDefault();
+    pullTo(rubber(dy));
+  }, { passive: false });
+  function pullEnd() {
+    if (!pull.on) return;
+    pull.on = false;
+    if (pull.off >= THRESH) reloadApp(); else if (pull.off > 0) { settle(0); ptr.className = ""; }
+  }
+  document.addEventListener("touchend", pullEnd);
+  document.addEventListener("touchcancel", function () { if (pull.on) { pull.on = false; settle(0); } });
+
+  back.addEventListener("click", showList);
+  redo.addEventListener("click", function () {
+    if (!current) return;
+    var c = current;
+    if (!confirm("Restart " + title.textContent + "? What is running in it stops, and it starts again.")) return;
+    stateEl.textContent = "restarting…";
+    api("/api/restart", { method: "POST", body: { target: c } })
+      .then(function () { lastText = null; stick = true; setTimeout(refresh, 1500); })
+      .catch(function (e) { if (e.message !== "unpaired") stateEl.textContent = e.message; });
+  });
+  // the menu: which connection to use, reload, forget this phone
+  function showMenu() {
+    var list = addrs(), m = connMode(), sheet, scrim;
+    function close() { if (scrim) scrim.remove(); if (sheet) sheet.remove(); }
+    function choose(v) {
+      try { localStorage.setItem(KEYM, v); } catch (e) {}
+      chooseBase().then(function () { close(); if (!current) showList(); });
+    }
+    function opt(value, name, sub) {
+      return el("button", { class: "opt" + (m === value ? " on" : ""), onclick: function () { choose(value); } },
+        [el("b", { text: name }), el("small", { text: sub })]);
+    }
+    var kids = [el("h3", { text: "Connection" })];
+    kids.push(el("p", { class: "cur", text: via ? "Connected via " + (NAMES[via] || via) + (base ? " (" + base.replace("http://", "") + ")" : "") : "Connected" }));
+    kids.push(opt("auto", "Automatic", "Wi-Fi when you are home, Tailscale when you are away"));
+    list.slice().sort(function (a, b) { return (a.kind === "lan" ? 0 : 1) - (b.kind === "lan" ? 0 : 1); }).forEach(function (a) {
+      if (a.kind === "lan" || a.kind === "tailscale") kids.push(opt(a.kind, (NAMES[a.kind] || a.kind) + " only", a.url.replace("http://", "")));
+    });
+    if (!list.length) kids.push(el("p", { class: "cur", text: "This phone has not been told the PC's addresses yet. Open the list once." }));
+    kids.push(el("button", { text: "Reload", onclick: function () { close(); reloadApp(); } }));
+    kids.push(el("button", { class: "danger", text: "Forget this phone", onclick: function () {
+      if (confirm("Forget this phone? You will have to pair it again.")) { close(); unpair(""); }
+    } }));
+    scrim = el("div", { class: "scrim", onclick: close });
+    sheet = el("div", { class: "sheet" }, kids);
+    document.body.appendChild(scrim); document.body.appendChild(sheet);
+  }
+  menu.addEventListener("click", showMenu);
+
+  // start: the list, or the console that was open before a reload
+  function boot() {
+    if (!token) { showPair(""); return; }
+    var saved = null; try { saved = sessionStorage.getItem(KEYC); } catch (e) {}
+    chooseBase().then(function () {
+      if (!saved) { showList(); return; }
+      api("/api/consoles").then(function (j) {
+        var c = j.consoles.filter(function (x) { return x.target === saved; })[0];
+        if (c) showConsole(c); else showList();
+      }).catch(function () { showList(); });
+    });
+  }
+  boot();
+})();
+</script>
+</body>
+</html>

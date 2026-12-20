@@ -193,6 +193,20 @@ pub fn resumed_file(id: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// A session of this folder's project that was named `name` (`/rename`): a pane can resume a
+/// session by its name, and then there is no file called after it.
+fn named_file(cwd: &Path, name: &str) -> Option<PathBuf> {
+    let project = project_dir_name(cwd);
+    agentdeck_core::discover::claude_dirs()
+        .into_iter()
+        .find_map(|d| {
+            agentdeck_core::discover::claude_session_by_name(
+                &d.join("projects").join(&project),
+                name,
+            )
+        })
+}
+
 fn follow(s: &Shared, cwd: &Path, resume: Option<&str>, since: SystemTime) {
     // a little slack: the file can appear just before the window notices the pane started
     let since = since.checked_sub(Duration::from_secs(5)).unwrap_or(since);
@@ -200,12 +214,20 @@ fn follow(s: &Shared, cwd: &Path, resume: Option<&str>, since: SystemTime) {
     let mut offset = 0u64;
     let mut partial: Vec<u8> = Vec::new();
     let mut looked = std::time::Instant::now() - Duration::from_secs(60);
+    // looking a session up by its name reads several files, so that is not done every time
+    let mut named_looked = std::time::Instant::now() - Duration::from_secs(60);
     while !s.stop.load(Ordering::Relaxed) {
         // find the session's file; a newer one (after /clear) takes over
         if looked.elapsed() >= Duration::from_secs(2) {
             looked = std::time::Instant::now();
             let next = match (&file, resume) {
-                (None, Some(id)) => resumed_file(id),
+                (None, Some(id)) => resumed_file(id).or_else(|| {
+                    if named_looked.elapsed() < Duration::from_secs(10) {
+                        return None;
+                    }
+                    named_looked = std::time::Instant::now();
+                    named_file(cwd, id)
+                }),
                 (None, None) => new_sessions(cwd, since).into_iter().next(),
                 (Some(cur), _) => {
                     let after = created(cur).unwrap_or(since);

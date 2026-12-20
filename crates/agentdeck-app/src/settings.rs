@@ -5,11 +5,132 @@ use agentdeck_core::util::parse_duration;
 use agentdeck_core::*;
 use eframe::egui::{self, RichText};
 
+/// A pairing code on show: its links, a QR code for each, and when it was made.
+struct Pairing {
+    /// The 6 digits, "482 913": for the Home Screen copy of the page, which can't scan.
+    short: String,
+    urls: Vec<String>,
+    qrs: Vec<Vec<Vec<bool>>>,
+    made: std::time::Instant,
+}
+
 #[derive(Default)]
 pub struct SettingsWindow {
     pub open: bool,
     draft: Option<Settings>,
     error: Option<String>,
+    /// The phone settings as saved (the page only runs for what is saved).
+    saved_phone: Phone,
+    pairing: Option<Pairing>,
+    phones: Vec<agentdeck_core::phone::Paired>,
+    /// This PC's addresses, looked up when the window opens (and on "Check again").
+    addrs: Addrs,
+}
+
+/// The phones that are paired.
+fn read_phones() -> Vec<agentdeck_core::phone::Paired> {
+    Home::locate()
+        .map(|h| agentdeck_core::phone::list(&h.dir))
+        .unwrap_or_default()
+}
+
+/// A toggle drawn as a small rounded pill: lit when on, dim when off.
+fn pill(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
+    let (fill, stroke, text) = if *on {
+        (
+            theme::accent().gamma_multiply(0.35),
+            theme::accent(),
+            theme::text(),
+        )
+    } else {
+        (
+            egui::Color32::TRANSPARENT,
+            theme::muted().gamma_multiply(0.45),
+            theme::muted(),
+        )
+    };
+    let mut r = ui.add(
+        egui::Button::new(RichText::new(label).color(text))
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0, stroke))
+            .corner_radius(12.0)
+            .min_size(egui::vec2(0.0, 26.0)),
+    );
+    if r.clicked() {
+        *on = !*on;
+        r.mark_changed();
+    }
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// "● Tailscale  100.64.0.1:7899", or what is missing.
+fn address_row(ui: &mut egui::Ui, name: &str, addr: Option<String>, missing: &str) {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+        let color = if addr.is_some() {
+            theme::running()
+        } else {
+            theme::attention()
+        };
+        ui.painter().circle_filled(r.center(), 4.0, color);
+        ui.label(RichText::new(name).strong());
+        match addr {
+            Some(a) => ui.label(RichText::new(a).monospace()),
+            None => ui.label(RichText::new(missing).small().color(theme::attention())),
+        };
+    });
+}
+
+/// This PC's Tailscale and local-network addresses right now.
+fn detect_addrs() -> Addrs {
+    Addrs {
+        tailscale: agentdeck_core::phone::tailscale_ip(),
+        lan: agentdeck_core::phone::lan_ip(),
+    }
+}
+
+/// "seen just now", "seen 5 min ago", "seen yesterday".
+fn seen_ago(unix: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let s = now.saturating_sub(unix);
+    match s {
+        0..=89 => "seen just now".into(),
+        90..=3599 => format!("seen {} min ago", s / 60),
+        3600..=86_399 => format!("seen {} h ago", s / 3600),
+        86_400..=172_799 => "seen yesterday".into(),
+        _ => format!("seen {} days ago", s / 86_400),
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Addrs {
+    tailscale: Option<std::net::Ipv4Addr>,
+    lan: Option<std::net::Ipv4Addr>,
+}
+
+/// A QR code, drawn square.
+fn draw_qr(ui: &mut egui::Ui, m: &[Vec<bool>]) {
+    let size = 190.0;
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 6.0, egui::Color32::WHITE);
+    let n = m.len() as f32;
+    let cell = size / (n + 4.0);
+    for (y, row) in m.iter().enumerate() {
+        for (x, dark) in row.iter().enumerate() {
+            if *dark {
+                let min = rect.min + egui::vec2((x as f32 + 2.0) * cell, (y as f32 + 2.0) * cell);
+                p.rect_filled(
+                    egui::Rect::from_min_size(min, egui::Vec2::splat(cell + 0.5)),
+                    0.0,
+                    egui::Color32::BLACK,
+                );
+            }
+        }
+    }
 }
 
 pub enum Outcome {
@@ -21,7 +142,17 @@ impl SettingsWindow {
     pub fn open(&mut self, current: &Settings) {
         self.open = true;
         self.draft = Some(current.clone());
+        self.saved_phone = current.phone.clone();
+        self.pairing = None;
+        self.addrs = detect_addrs();
+        self.refresh_phones();
         self.error = None;
+    }
+
+    fn refresh_phones(&mut self) {
+        self.phones = Home::locate()
+            .map(|h| agentdeck_core::phone::list(&h.dir))
+            .unwrap_or_default();
     }
 
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome {
@@ -30,6 +161,9 @@ impl SettingsWindow {
         };
         let mut outcome = Outcome::None;
         let mut close = false;
+        // the sections scroll when the window is not tall enough; the title and the Save /
+        // Cancel buttons stay where they are
+        let max_h = (ctx.content_rect().height() - 230.0).clamp(240.0, 1000.0);
         let resp = egui::Modal::new(egui::Id::unique("agentdeck-settings")).frame(crate::theme::modal_frame()).show(ctx, |ui| {
             ui.set_width(520.0);
             ui.horizontal(|ui| {
@@ -42,8 +176,12 @@ impl SettingsWindow {
             });
             ui.add_space(8.0);
 
-            ui.label(RichText::new("STARTUP").small().color(theme::muted()));
-            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .id_salt("settings-scroll")
+                .max_height(max_h)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+            crate::kit::section(ui, "Startup", "How AgentDeck starts and closes.");
             let st = &mut d.startup;
             if agentdeck_core::packaged::is_packaged() {
                 ui.horizontal(|ui| {
@@ -126,9 +264,7 @@ impl SettingsWindow {
                     ui.end_row();
                 });
 
-            ui.add_space(20.0);
-            ui.label(RichText::new("CONSOLES").small().color(theme::muted()));
-            ui.add_space(4.0);
+            crate::kit::section(ui, "Consoles", "How consoles and the bottom bar behave.");
             ui.checkbox(
                 &mut d.background_consoles,
                 "Keep consoles in a background process (they outlive the window)",
@@ -142,25 +278,30 @@ impl SettingsWindow {
                 &mut d.ctrl_wheel_zoom,
                 "Ctrl + mouse wheel makes a console's text bigger or smaller",
             );
-            ui.checkbox(
-                &mut d.bottom_bar,
-                "Bottom bar: the tab in front (model, context, tokens, cost), git and this PC",
+            ui.checkbox(&mut d.bottom_bar, "Bottom bar");
+            ui.label(
+                RichText::new("Under the consoles: the tab in front (model, context, tokens, cost), git and this PC.")
+                    .small()
+                    .color(theme::muted()),
             );
             if d.bottom_bar {
+                ui.add_space(4.0);
                 ui.indent("bar-parts", |ui| {
                     ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                         let b = &mut d.bar;
-                        ui.checkbox(&mut b.context, "context");
-                        ui.checkbox(&mut b.tokens, "tokens");
-                        ui.checkbox(&mut b.dollars, "dollars")
+                        pill(ui, &mut b.context, "context");
+                        pill(ui, &mut b.tokens, "tokens");
+                        pill(ui, &mut b.dollars, "dollars")
                             .on_hover_text("Off = tokens only (on a subscription there is nothing to pay per token)");
-                        ui.checkbox(&mut b.plan, "plan use")
+                        pill(ui, &mut b.plan, "plan use")
                             .on_hover_text("The plan limits the agent reports (Codex: 5 hours and week)");
-                        ui.checkbox(&mut b.git, "git");
-                        ui.checkbox(&mut b.today, "today");
-                        ui.checkbox(&mut b.load, "CPU / memory");
+                        pill(ui, &mut b.git, "git");
+                        pill(ui, &mut b.today, "today");
+                        pill(ui, &mut b.load, "CPU / memory");
                     });
                 });
+                ui.add_space(4.0);
             }
             ui.checkbox(
                 &mut d.open_files_in_vscode,
@@ -189,9 +330,222 @@ impl SettingsWindow {
                         .color(theme::failed()),
                 );
             }
-            ui.add_space(20.0);
-            ui.label(RichText::new("UPDATES").small().color(theme::muted()));
-            ui.add_space(4.0);
+            crate::kit::section(ui, "Phone", "Watch and answer your consoles from your phone.");
+            let saved_on = self.saved_phone.enabled;
+            let saved_addrs = agentdeck_core::phone::addresses(&self.saved_phone);
+            crate::kit::card().show(ui, |ui| {
+                // the switch, and what is happening now
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut d.phone.enabled, RichText::new("Serve a page for my phone").strong())
+                        .on_hover_text(
+                            "A web page your phone opens to watch your consoles and answer them. \
+                             Off until you turn it on; a phone pairs once with a QR code.",
+                        );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (text, color) = if !saved_on {
+                            ("Off", theme::muted())
+                        } else if saved_addrs.is_empty() {
+                            ("Waiting for an address", theme::attention())
+                        } else {
+                            ("On", theme::running())
+                        };
+                        crate::kit::status_pill(ui, text, color);
+                    });
+                });
+                if d.phone.enabled && !saved_on {
+                    ui.label(
+                        RichText::new("Save to start it. It begins listening within half a minute.")
+                            .small()
+                            .color(theme::muted()),
+                    );
+                }
+                if d.phone.enabled {
+                    ui.add_space(10.0);
+                    // how the phone reaches this PC
+                    ui.label(RichText::new("How your phone reaches this PC").small().color(theme::muted()));
+                    crate::kit::segmented(
+                        ui,
+                        &mut d.phone.network,
+                        &[
+                            (PhoneNetwork::Tailscale, "Tailscale"),
+                            (PhoneNetwork::Lan, "Wi-Fi"),
+                            (PhoneNetwork::Both, "Both"),
+                        ],
+                    );
+                    let wifi = !matches!(d.phone.network, PhoneNetwork::Tailscale);
+                    ui.label(
+                        RichText::new(match d.phone.network {
+                            PhoneNetwork::Tailscale => {
+                                "Works from anywhere, even on mobile data. Encrypted. Needs Tailscale on this PC and on the phone."
+                            }
+                            PhoneNetwork::Lan => {
+                                "Only while the phone is on the same Wi-Fi. Plain HTTP: someone on that network could read what the phone sends."
+                            }
+                            PhoneNetwork::Both => {
+                                "Tailscale from anywhere, Wi-Fi at home. The Wi-Fi address is plain HTTP."
+                            }
+                        })
+                        .small()
+                        .color(if wifi { theme::attention() } else { theme::muted() }),
+                    );
+                    ui.add_space(8.0);
+                    // the addresses this PC has right now
+                    let port = d.phone.port;
+                    let tailscale = self.addrs.tailscale;
+                    let lan = self.addrs.lan;
+                    if !matches!(d.phone.network, PhoneNetwork::Lan) {
+                        address_row(
+                            ui,
+                            "Tailscale",
+                            tailscale.map(|a| format!("{a}:{port}")),
+                            "not found: install Tailscale and sign in",
+                        );
+                    }
+                    if wifi {
+                        address_row(
+                            ui,
+                            "Wi-Fi",
+                            lan.map(|a| format!("{a}:{port}")),
+                            "no local network address found",
+                        );
+                    }
+                    if ui.small_button("Check again").on_hover_text("Look for this PC's addresses again").clicked() {
+                        self.addrs = detect_addrs();
+                    }
+
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    // pairing
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Phones").strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_enabled(saved_on, egui::Button::new("Pair a phone").fill(theme::accent().gamma_multiply(0.4)))
+                                .on_disabled_hover_text("Save these settings first; the page starts within half a minute.")
+                                .clicked()
+                            {
+                                self.pairing = None;
+                                self.addrs = detect_addrs();
+                                if let Ok(h) = Home::locate() {
+                                    match agentdeck_core::phone::new_pairing(&h.dir) {
+                                        Ok(np) => {
+                                            let code = np.code;
+                                            let short = format!("{} {}", &np.short[..3], &np.short[3..]);
+                                            let urls = agentdeck_core::phone::pairing_urls(&self.saved_phone, &code);
+                                            let qrs = urls.iter().filter_map(|u| agentdeck_core::phone::qr(u)).collect();
+                                            self.pairing = Some(Pairing { short, urls, qrs, made: std::time::Instant::now() });
+                                        }
+                                        Err(e) => self.error = Some(format!("{e:#}")),
+                                    }
+                                }
+                            }
+                        });
+                    });
+                    if let Some(p) = &self.pairing {
+                        let left = 300u64.saturating_sub(p.made.elapsed().as_secs());
+                        if left == 0 {
+                            self.pairing = None;
+                        } else if p.urls.is_empty() {
+                            ui.label(
+                                RichText::new("No address to listen on. Is Tailscale running on this PC?")
+                                    .color(theme::failed()),
+                            );
+                        } else {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("On the phone: open the camera, point it at the code and tap the link.")
+                                    .small()
+                                    .color(theme::muted()),
+                            );
+                            ui.add_space(6.0);
+                            // for the copy on the Home Screen, which can't scan (a scan opens Safari)
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Or type this code on the phone:")
+                                        .small()
+                                        .color(theme::muted()),
+                                );
+                                ui.label(
+                                    RichText::new(&p.short)
+                                        .monospace()
+                                        .size(theme::fs(22.0))
+                                        .strong()
+                                        .color(theme::text()),
+                                );
+                            });
+                            ui.add_space(6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for (m, url) in p.qrs.iter().zip(&p.urls) {
+                                    let host = url.split('#').next().unwrap_or(url);
+                                    let tail = host.contains("//100.");
+                                    ui.vertical(|ui| {
+                                        draw_qr(ui, m);
+                                        ui.add_space(4.0);
+                                        ui.label(RichText::new(if tail { "Tailscale" } else { "Wi-Fi" }).strong());
+                                        ui.label(
+                                            RichText::new(if tail {
+                                                "works anywhere"
+                                            } else {
+                                                "same Wi-Fi only"
+                                            })
+                                            .small()
+                                            .color(theme::muted()),
+                                        );
+                                    });
+                                    ui.add_space(10.0);
+                                }
+                            });
+                            ui.add_space(4.0);
+                            ui.add(
+                                egui::ProgressBar::new(left as f32 / 300.0)
+                                    .desired_width(190.0)
+                                    .desired_height(4.0)
+                                    .fill(theme::accent()),
+                            );
+                            ui.label(
+                                RichText::new(format!("Works once. {left} s left."))
+                                    .small()
+                                    .color(theme::muted()),
+                            );
+                            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                        }
+                    }
+                    ui.add_space(6.0);
+                    // the phones that are paired
+                    let mut revoke = None;
+                    if self.phones.is_empty() {
+                        ui.label(RichText::new("No phone is paired yet.").small().color(theme::muted()));
+                    }
+                    for ph in &self.phones {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("📱 {}", ph.name));
+                            ui.label(RichText::new(seen_ago(ph.last_seen)).small().color(theme::muted()));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Revoke").on_hover_text("This phone can't get in any more").clicked() {
+                                    revoke = Some(ph.id.clone());
+                                }
+                            });
+                        });
+                    }
+                    if let Some(id) = revoke {
+                        if let Ok(h) = Home::locate() {
+                            agentdeck_core::phone::revoke(&h.dir, &id);
+                        }
+                        self.phones = read_phones();
+                    }
+                    ui.add_space(4.0);
+                    egui::CollapsingHeader::new(RichText::new("Advanced").small().color(theme::muted()))
+                        .id_salt("phone-advanced")
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Port");
+                                ui.add(egui::DragValue::new(&mut d.phone.port).range(1024..=65535));
+                            });
+                        });
+                }
+            });
+            crate::kit::section(ui, "Updates", "");
             if agentdeck_core::packaged::is_packaged() {
                 ui.label(
                     RichText::new(format!(
@@ -214,9 +568,7 @@ impl SettingsWindow {
             );
             }
 
-            ui.add_space(20.0);
-            ui.label(RichText::new("DEFAULTS").small().color(theme::muted()));
-            ui.add_space(4.0);
+            crate::kit::section(ui, "Defaults", "");
             egui::Grid::new("defaults-grid")
                 .num_columns(2)
                 .spacing([20.0, 12.0])
@@ -230,6 +582,7 @@ impl SettingsWindow {
                             }
                         });
                     ui.end_row();
+                });
                 });
 
             if let Some(e) = &self.error {

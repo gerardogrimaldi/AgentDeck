@@ -1,0 +1,1644 @@
+//! The phone page: a small web server, run by the background console host, so a phone can
+//! watch the consoles and answer them. Nothing here is on until `settings.phone.enabled`.
+//!
+//! **Who may use it.** A phone pairs once: the window (or `agentdeck phone pair`) makes a
+//! one-time code, shown as a QR code that holds `http://<address>:<port>/#pair=<code>`. The
+//! page trades the code (valid five minutes, once) for a long random token and keeps it. Every
+//! later request carries the token as `Authorization: Bearer …`. Only a hash of each token is
+//! stored (`state/phones.json`), so a phone can be revoked and a copied file gives nothing.
+//!
+//! **Where it listens.** Only on the addresses chosen in the settings (this PC's Tailscale
+//! address and/or its local-network address), never on every interface. The Tailscale
+//! address is encrypted by Tailscale; the local network address is plain HTTP.
+//!
+//! The request handling ([`handle`]) is a plain function over [`Consoles`], so it is tested
+//! without sockets.
+
+use crate::console::Listed;
+use crate::model::{Phone, PhoneNetwork};
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// The page a phone opens.
+pub const PAGE: &str = include_str!("phone.html");
+
+/// The icon for the phone's Home Screen: AgentDeck's, at 80 % on a dark square (a phone
+/// fills transparent corners with black, and rounds the square itself).
+const ICON_180: &[u8] = include_bytes!("../../../assets/phone-icon-180.png");
+const ICON_192: &[u8] = include_bytes!("../../../assets/phone-icon-192.png");
+const ICON_512: &[u8] = include_bytes!("../../../assets/phone-icon-512.png");
+
+/// What lets a phone add the page to its Home Screen and open it like an app.
+fn manifest() -> serde_json::Value {
+    serde_json::json!({
+        "name": "AgentDeck",
+        "short_name": "AgentDeck",
+        "description": "Watch and answer your AgentDeck consoles.",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#0f1117",
+        "theme_color": "#0f1117",
+        "icons": [
+            { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+            { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+        ]
+    })
+}
+
+/// How long a pairing code works.
+const PAIR_SECS: u64 = 300;
+/// Wrong pairing codes tried before the code is thrown away.
+const PAIR_TRIES: u32 = 5;
+/// Failed requests from one address before it is turned away for a while.
+const FAILS: u32 = 10;
+const FAIL_WINDOW: Duration = Duration::from_secs(600);
+/// Connections served at once; more are dropped (a phone needs one or two).
+const MAX_CONNS: usize = 32;
+
+// ---------------------------------------------------------------- tokens and pairing
+/// Pairing and the paired-phones file are read, changed and written as one step: two phones (or one
+/// page that asks twice) must not both pass the check and then overwrite each other's entry.
+static STORE: Mutex<()> = Mutex::new(());
+
+fn locked() -> std::sync::MutexGuard<'static, ()> {
+    STORE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A paired phone.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Paired {
+    pub id: String,
+    pub name: String,
+    /// SHA-256 of its token (hex).
+    pub hash: String,
+    pub created: u64,
+    pub last_seen: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Pairing {
+    hash: String,
+    /// SHA-256 of the 6-digit code (for typing it where a QR code can't be scanned).
+    #[serde(default)]
+    short_hash: String,
+    expires: u64,
+}
+
+/// A new pairing: the long code (it goes in the QR code) and a 6-digit one to type.
+pub struct NewPairing {
+    pub code: String,
+    /// Digits only, like "482913" (shown as "482 913").
+    pub short: String,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn sha(s: &str) -> String {
+    hex(&Sha256::digest(s.as_bytes()))
+}
+
+/// `n` random bytes from the OS, as hex.
+fn random_hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    getrandom::fill(&mut b).expect("the OS has no random numbers");
+    hex(&b)
+}
+
+/// Equal without stopping at the first difference.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+fn phones_path(home: &Path) -> PathBuf {
+    home.join("state").join("phones.json")
+}
+
+fn pairing_path(home: &Path) -> PathBuf {
+    home.join("state").join("pairing.json")
+}
+
+fn write_atomic(path: &Path, text: &str) -> Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// The phones that are paired.
+pub fn list(home: &Path) -> Vec<Paired> {
+    std::fs::read_to_string(phones_path(home))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save(home: &Path, v: &[Paired]) -> Result<()> {
+    write_atomic(&phones_path(home), &serde_json::to_string_pretty(v)?)
+}
+
+/// Stop a phone from getting in (by its id from [`list`]). Returns whether there was one.
+pub fn revoke(home: &Path, id: &str) -> bool {
+    let _g = locked();
+    let mut v = list(home);
+    let before = v.len();
+    v.retain(|p| p.id != id);
+    let found = v.len() != before;
+    if found {
+        let _ = save(home, &v);
+    }
+    found
+}
+
+/// A one-time code for pairing a phone, good for five minutes. A new code replaces the old.
+pub fn new_pairing_code(home: &Path) -> Result<String> {
+    Ok(new_pairing(home)?.code)
+}
+
+/// A new pairing, with the 6-digit code as well. Either one pairs a phone, once, for five
+/// minutes; the QR code is for a phone's camera, the digits for the Home Screen copy of the page
+/// (which can't scan: a scan opens Safari). Five wrong tries throw the pairing away, so six
+/// digits are enough.
+pub fn new_pairing(home: &Path) -> Result<NewPairing> {
+    let _g = locked();
+    let code = random_hex(10);
+    let mut b = [0u8; 4];
+    getrandom::fill(&mut b).expect("the OS has no random numbers");
+    let short = format!("{:06}", u32::from_le_bytes(b) % 1_000_000);
+    let p = Pairing {
+        hash: sha(&code),
+        short_hash: sha(&short),
+        expires: now() + PAIR_SECS,
+    };
+    write_atomic(&pairing_path(home), &serde_json::to_string(&p)?)?;
+    Ok(NewPairing { code, short })
+}
+
+/// Trade a pairing code for a token (`None`: wrong, used or too old). The code is used up.
+pub fn redeem(home: &Path, code: &str, name: &str) -> Option<String> {
+    redeem_checked(home, code, name).ok()
+}
+
+/// [`redeem`], saying why it did not work.
+pub fn redeem_checked(
+    home: &Path,
+    code: &str,
+    name: &str,
+) -> std::result::Result<String, &'static str> {
+    let _g = locked();
+    let p: Pairing = std::fs::read_to_string(pairing_path(home))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .ok_or("no pairing code is waiting")?;
+    if p.expires < now() {
+        return Err("the pairing code has run out");
+    }
+    // the long code as it is, or the 6 digits typed with spaces or a dash between them
+    let typed = code.trim();
+    let digits: String = typed.chars().filter(|c| c.is_ascii_digit()).collect();
+    let is_short = digits.len() == 6
+        && typed
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == ' ' || c == '-');
+    let ok = same(&p.hash, &sha(typed))
+        || (is_short && !p.short_hash.is_empty() && same(&p.short_hash, &sha(&digits)));
+    if !ok {
+        return Err("wrong pairing code");
+    }
+    let _ = std::fs::remove_file(pairing_path(home));
+    let token = random_hex(32);
+    let mut v = list(home);
+    let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+    v.push(Paired {
+        id: random_hex(4),
+        name: if name.trim().is_empty() {
+            "Phone".into()
+        } else {
+            name.trim().into()
+        },
+        hash: sha(&token),
+        created: now(),
+        last_seen: now(),
+    });
+    save(home, &v).map_err(|_| "could not save the phone")?;
+    Ok(token)
+}
+
+/// Throw the pending pairing code away.
+fn cancel_pairing(home: &Path) {
+    let _g = locked();
+    let _ = std::fs::remove_file(pairing_path(home));
+}
+
+/// Whose token this is (the phone's id), if it is a paired phone's.
+pub fn authorize(home: &Path, token: &str) -> Option<String> {
+    let _g = locked();
+    let h = sha(token);
+    let mut v = list(home);
+    let at = v.iter().position(|p| same(&p.hash, &h))?;
+    // note when it was last seen, at most once a minute
+    if now().saturating_sub(v[at].last_seen) >= 60 {
+        v[at].last_seen = now();
+        let _ = save(home, &v);
+    }
+    Some(v[at].id.clone())
+}
+
+// ---------------------------------------------------------------- the consoles
+
+/// What the page needs from the consoles (the host implements it).
+pub trait Consoles: Send + Sync {
+    fn list(&self) -> Vec<Listed>;
+    /// Its screen and scrollback as text, the last `lines` lines.
+    fn text(&self, target: &str, lines: u32) -> Option<String>;
+    /// Type into it. `paste`: several lines at once.
+    fn input(&self, target: &str, data: &[u8], paste: bool) -> std::result::Result<(), String>;
+    /// Start it again (ending its run first if it is still going); a Claude pane resumes
+    /// its session.
+    fn restart(&self, target: &str) -> std::result::Result<(), String>;
+}
+
+/// "working" (printed just now), "quiet" (waiting, probably for you) or "ended".
+pub fn state_of(l: &Listed) -> &'static str {
+    if l.exit.is_some() {
+        "ended"
+    } else if l.quiet_ms < 2500 {
+        "working"
+    } else {
+        "quiet"
+    }
+}
+
+/// What a key button types.
+pub fn key_bytes(name: &str) -> Option<&'static [u8]> {
+    Some(match name {
+        "enter" => b"\r",
+        "esc" => b"\x1b",
+        "tab" => b"\t",
+        "backspace" => b"\x7f",
+        "ctrl-c" => b"\x03",
+        "ctrl-d" => b"\x04",
+        "ctrl-l" => b"\x0c",
+        "up" => b"\x1b[A",
+        "down" => b"\x1b[B",
+        "right" => b"\x1b[C",
+        "left" => b"\x1b[D",
+        "home" => b"\x1b[H",
+        "end" => b"\x1b[F",
+        "pgup" => b"\x1b[5~",
+        "pgdn" => b"\x1b[6~",
+        "ins" => b"\x1b[2~",
+        "del" => b"\x1b[3~",
+        "f1" => b"\x1bOP",
+        "f2" => b"\x1bOQ",
+        "f3" => b"\x1bOR",
+        "f4" => b"\x1bOS",
+        "f5" => b"\x1b[15~",
+        "f6" => b"\x1b[17~",
+        "f7" => b"\x1b[18~",
+        "f8" => b"\x1b[19~",
+        "f9" => b"\x1b[20~",
+        "f10" => b"\x1b[21~",
+        "f11" => b"\x1b[23~",
+        "f12" => b"\x1b[24~",
+        _ => return None,
+    })
+}
+
+// ---------------------------------------------------------------- requests
+
+/// A request as the handler sees it.
+pub struct Req {
+    pub method: String,
+    pub path: String,
+    pub query: HashMap<String, String>,
+    pub headers: HashMap<String, String>,
+    pub body: Vec<u8>,
+}
+
+/// An answer: status, content type, body.
+pub struct Resp(pub u16, pub &'static str, pub Vec<u8>);
+
+fn json(status: u16, v: serde_json::Value) -> Resp {
+    Resp(status, "application/json", v.to_string().into_bytes())
+}
+
+fn err(status: u16, msg: &str) -> Resp {
+    json(status, serde_json::json!({ "error": msg }))
+}
+
+/// This PC's identity for phones: a random id made once and kept (`state/phone-id`). A phone
+/// keeps it with the addresses it was given, and only trusts an address that answers with it,
+/// so an address that has since gone to another device is not mistaken for this PC.
+fn pc_id(home: &Path) -> String {
+    let p = home.join("state").join("phone-id");
+    if let Some(id) = std::fs::read_to_string(&p)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16)
+    {
+        return id;
+    }
+    let id = random_hex(8);
+    let _ = write_atomic(&p, &id);
+    id
+}
+
+/// Everything a request needs.
+pub struct Ctx {
+    pub home: PathBuf,
+    pub api: Arc<dyn Consoles>,
+    fails: Mutex<HashMap<IpAddr, (u32, Instant)>>,
+    pair_fails: AtomicU32,
+    /// The addresses the page is served on now: what a phone is told, and which origins may
+    /// call this server from a page loaded at another of them.
+    pub addrs: Mutex<Vec<SocketAddr>>,
+    /// This PC's identity for phones (see [`pc_id`]).
+    pub id: String,
+}
+
+impl Ctx {
+    pub fn new(home: PathBuf, api: Arc<dyn Consoles>) -> Ctx {
+        let id = pc_id(&home);
+        Ctx {
+            home,
+            api,
+            fails: Mutex::new(HashMap::new()),
+            pair_fails: AtomicU32::new(0),
+            addrs: Mutex::new(Vec::new()),
+            id,
+        }
+    }
+
+    /// The origins of this PC's own addresses ("http://100.64.0.1:7899").
+    fn origins(&self) -> Vec<String> {
+        self.addrs
+            .lock()
+            .map(|a| a.iter().map(|a| format!("http://{a}")).collect())
+            .unwrap_or_default()
+    }
+
+    /// Whether a page loaded from `origin` may call this server: only one loaded from one of
+    /// this PC's own addresses (a phone that has the page from Tailscale asking the Wi-Fi
+    /// address, and the other way round).
+    pub fn allowed_origin(&self, origin: &str) -> bool {
+        self.origins()
+            .iter()
+            .any(|o| o.eq_ignore_ascii_case(origin))
+    }
+
+    fn blocked(&self, ip: IpAddr) -> bool {
+        let mut m = self.fails.lock().unwrap_or_else(|e| e.into_inner());
+        match m.get(&ip) {
+            Some((n, at)) if at.elapsed() < FAIL_WINDOW => *n >= FAILS,
+            Some(_) => {
+                m.remove(&ip);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn failed(&self, ip: IpAddr) {
+        let mut m = self.fails.lock().unwrap_or_else(|e| e.into_inner());
+        if m.len() > 1000 {
+            // a flood of different addresses: forget the old ones rather than grow
+            m.retain(|_, (_, at)| at.elapsed() < FAIL_WINDOW);
+            if m.len() > 1000 {
+                m.clear();
+            }
+        }
+        let e = m.entry(ip).or_insert((0, Instant::now()));
+        if e.1.elapsed() >= FAIL_WINDOW {
+            *e = (0, Instant::now());
+        }
+        e.0 += 1;
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' if i + 2 < b.len() => {
+                match (
+                    (b[i + 1] as char).to_digit(16),
+                    (b[i + 2] as char).to_digit(16),
+                ) {
+                    (Some(h), Some(l)) => {
+                        out.push((h * 16 + l) as u8);
+                        i += 3;
+                        continue;
+                    }
+                    _ => out.push(b'%'),
+                }
+            }
+            b'+' => out.push(b' '),
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_query(q: &str) -> HashMap<String, String> {
+    q.split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| match p.split_once('=') {
+            Some((k, v)) => (percent_decode(k), percent_decode(v)),
+            None => (percent_decode(p), String::new()),
+        })
+        .collect()
+}
+
+/// Read one request (limits: 16 KB of headers, 64 KB of body).
+fn read_request(s: &mut TcpStream) -> Result<Req, &'static str> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 2048];
+    let end = loop {
+        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break p;
+        }
+        if buf.len() > 16 * 1024 {
+            return Err("headers too large");
+        }
+        let n = s.read(&mut chunk).map_err(|_| "read failed")?;
+        if n == 0 {
+            return Err("closed");
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    };
+    let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let first = lines.next().ok_or("empty")?;
+    let mut parts = first.split_whitespace();
+    let method = parts.next().ok_or("no method")?.to_string();
+    let target = parts.next().ok_or("no path")?;
+    let (path, q) = target.split_once('?').unwrap_or((target, ""));
+    let headers: HashMap<String, String> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+        .collect();
+    let len: usize = headers
+        .get("content-length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    if len > 64 * 1024 {
+        return Err("body too large");
+    }
+    let mut body = buf[end + 4..].to_vec();
+    while body.len() < len {
+        let n = s.read(&mut chunk).map_err(|_| "read failed")?;
+        if n == 0 {
+            return Err("closed");
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    body.truncate(len);
+    Ok(Req {
+        method,
+        path: path.to_string(),
+        query: parse_query(q),
+        headers,
+        body,
+    })
+}
+
+fn write_response(s: &mut TcpStream, r: &Resp, cors: Option<&str>, origins: &[String]) {
+    let reason = match r.0 {
+        200 => "OK",
+        204 => "No Content",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        429 => "Too Many Requests",
+        _ => "Error",
+    };
+    // text says its encoding; a picture does not
+    let content_type = if r.1.starts_with("image/") {
+        r.1.to_string()
+    } else {
+        format!("{}; charset=utf-8", r.1)
+    };
+    // a page may call this PC's other addresses, and no one else's
+    let connect = if origins.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", origins.join(" "))
+    };
+    let cors_headers = match cors {
+        Some(o) => format!(
+            "Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Headers: authorization, content-type\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Max-Age: 600\r\n"
+        ),
+        None => String::new(),
+    };
+    let head = format!(
+        "HTTP/1.1 {} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
+         Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
+         {cors_headers}\
+         Content-Security-Policy: default-src 'self'; connect-src 'self'{connect}; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\n\
+         Connection: close\r\n\r\n",
+        r.0,
+        r.2.len()
+    );
+    let _ = s.write_all(head.as_bytes());
+    let _ = s.write_all(&r.2);
+    let _ = s.flush();
+}
+
+/// "Space › pane" for a console, from the config (else the raw target).
+fn names(home: &Path) -> HashMap<String, String> {
+    let mut m = HashMap::new();
+    if let Ok(cfg) = crate::store::Home::at(home).load() {
+        for s in &cfg.spaces {
+            for p in &s.panes {
+                m.insert(
+                    format!("{}/{}", s.id, p.id),
+                    format!(
+                        "{} › {}",
+                        s.name.as_deref().unwrap_or(&s.id),
+                        p.name.as_deref().unwrap_or(&p.id)
+                    ),
+                );
+            }
+        }
+    }
+    m
+}
+
+/// Answer one request. `ip` is who sent it.
+pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
+    if req.method == "GET" {
+        // the page and what is needed to install it: nothing secret in any of it
+        match req.path.as_str() {
+            "/" => {
+                // so it can be seen which address a phone reached the page through
+                crate::log::write(&ctx.home, "phone", &format!("page opened from {ip}"));
+                return Resp(200, "text/html", PAGE.as_bytes().to_vec());
+            }
+            "/manifest.webmanifest" => {
+                return Resp(
+                    200,
+                    "application/manifest+json",
+                    manifest().to_string().into_bytes(),
+                )
+            }
+            "/apple-touch-icon.png" => return Resp(200, "image/png", ICON_180.to_vec()),
+            "/icon-192.png" => return Resp(200, "image/png", ICON_192.to_vec()),
+            "/icon-512.png" => return Resp(200, "image/png", ICON_512.to_vec()),
+            _ => {}
+        }
+    }
+    if !req.path.starts_with("/api/") {
+        return err(404, "not found");
+    }
+    if ctx.blocked(ip) {
+        return err(429, "too many wrong tries; wait a few minutes");
+    }
+    // "are you there?": a phone tests which of the PC's addresses answers. Nothing in it.
+    if req.method == "GET" && req.path == "/api/ping" {
+        return json(200, serde_json::json!({ "ok": true, "id": ctx.id }));
+    }
+    // pairing: no token yet
+    if req.path == "/api/pair" {
+        if req.method != "POST" {
+            return err(405, "POST only");
+        }
+        let v: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+        let code = v["code"].as_str().unwrap_or("");
+        let name = v["name"].as_str().unwrap_or("");
+        return match redeem_checked(&ctx.home, code, name) {
+            Ok(token) => {
+                crate::log::write(&ctx.home, "phone", &format!("paired a phone from {ip}"));
+                ctx.pair_fails.store(0, Ordering::Relaxed);
+                json(200, serde_json::json!({ "token": token }))
+            }
+            Err(why) => {
+                // what happened, never the code itself
+                crate::log::write(
+                    &ctx.home,
+                    "phone",
+                    &format!("pairing from {ip} failed: {why}"),
+                );
+                // only a wrong code is a wrong guess: a page that asks again after the code was
+                // used, or with one that ran out, must not lock the phone out or throw away a
+                // new code
+                if why == "wrong pairing code" {
+                    ctx.failed(ip);
+                }
+                if why == "wrong pairing code"
+                    && ctx.pair_fails.fetch_add(1, Ordering::Relaxed) + 1 >= PAIR_TRIES
+                {
+                    cancel_pairing(&ctx.home);
+                    ctx.pair_fails.store(0, Ordering::Relaxed);
+                    crate::log::write(
+                        &ctx.home,
+                        "phone",
+                        "too many wrong codes: the pairing code was thrown away",
+                    );
+                }
+                err(
+                    401,
+                    match why {
+                        "no pairing code is waiting" => {
+                            "no code is waiting: make a new one on the PC (it works once)"
+                        }
+                        "the pairing code has run out" => {
+                            "that code has run out: make a new one on the PC"
+                        }
+                        _ => "that code is wrong",
+                    },
+                )
+            }
+        };
+    }
+    // everything else needs a paired phone
+    let token = req
+        .headers
+        .get("authorization")
+        .and_then(|h| h.strip_prefix("Bearer "))
+        .unwrap_or("");
+    if authorize(&ctx.home, token).is_none() {
+        ctx.failed(ip);
+        return err(401, "not paired");
+    }
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/consoles") => {
+            let names = names(&ctx.home);
+            let mut list = ctx.api.list();
+            list.sort_by(|a, b| a.target.cmp(&b.target));
+            let items: Vec<_> = list
+                .iter()
+                .map(|l| {
+                    serde_json::json!({
+                        "target": l.target,
+                        "name": names.get(&l.target).cloned().unwrap_or_else(|| l.target.clone()),
+                        "state": state_of(l),
+                        "quiet_ms": l.quiet_ms,
+                        "exit": l.exit,
+                    })
+                })
+                .collect();
+            json(200, serde_json::json!({ "consoles": items }))
+        }
+        ("GET", "/api/read") => {
+            let target = req.query.get("target").map(String::as_str).unwrap_or("");
+            let lines: u32 = req
+                .query
+                .get("lines")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(120)
+                .clamp(1, 2000);
+            let state = ctx
+                .api
+                .list()
+                .iter()
+                .find(|l| l.target == target)
+                .map(state_of);
+            match (ctx.api.text(target, lines), state) {
+                (Some(text), Some(state)) => {
+                    json(200, serde_json::json!({ "text": text, "state": state }))
+                }
+                _ => err(404, "no such console"),
+            }
+        }
+        ("POST", "/api/send") => {
+            let v: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            let target = v["target"].as_str().unwrap_or("");
+            let mut data: Vec<u8> = Vec::new();
+            if let Some(t) = v["text"].as_str() {
+                data.extend_from_slice(t.as_bytes());
+            }
+            if let Some(k) = v["key"].as_str() {
+                match key_bytes(k) {
+                    Some(b) => data.extend_from_slice(b),
+                    None => return err(400, "unknown key"),
+                }
+            }
+            if v["enter"].as_bool().unwrap_or(false) {
+                data.push(b'\r');
+            }
+            if data.is_empty() {
+                return err(400, "nothing to type");
+            }
+            let paste = v["text"].as_str().is_some_and(|t| t.contains('\n'));
+            match ctx.api.input(target, &data, paste) {
+                Ok(()) => json(200, serde_json::json!({ "ok": true })),
+                Err(e) => err(404, &e),
+            }
+        }
+        ("GET", "/api/connection") => {
+            // the PC's addresses, so the phone can pick the one that works where it is
+            let list: Vec<_> = ctx
+                .addrs
+                .lock()
+                .map(|a| a.clone())
+                .unwrap_or_default()
+                .iter()
+                .map(|a| {
+                    serde_json::json!({
+                        "kind": kind_of(a.ip()),
+                        "url": format!("http://{a}"),
+                    })
+                })
+                .collect();
+            json(200, serde_json::json!({ "id": ctx.id, "addresses": list }))
+        }
+        ("POST", "/api/restart") => {
+            let v: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            let target = v["target"].as_str().unwrap_or("");
+            match ctx.api.restart(target) {
+                Ok(()) => {
+                    crate::log::write(&ctx.home, "phone", &format!("restarted {target} from {ip}"));
+                    json(200, serde_json::json!({ "ok": true }))
+                }
+                Err(e) => err(400, &e),
+            }
+        }
+        _ => err(404, "not found"),
+    }
+}
+
+fn serve_conn(ctx: &Ctx, mut s: TcpStream) {
+    let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(10)));
+    let ip = s
+        .peer_addr()
+        .map(|a| a.ip())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    let mut cors: Option<String> = None;
+    let resp = match read_request(&mut s) {
+        Ok(req) => {
+            cors = req
+                .headers
+                .get("origin")
+                .filter(|o| ctx.allowed_origin(o))
+                .cloned();
+            if req.method == "OPTIONS" && req.path.starts_with("/api/") {
+                // the browser's question before a call from another address
+                if cors.is_some() {
+                    Resp(204, "text/plain", Vec::new())
+                } else {
+                    err(403, "not from here")
+                }
+            } else {
+                handle(ctx, &req, ip)
+            }
+        }
+        Err(_) => err(400, "bad request"),
+    };
+    write_response(&mut s, &resp, cors.as_deref(), &ctx.origins());
+}
+
+// ---------------------------------------------------------------- addresses and serving
+/// "tailscale" for an address in Tailscale's range, "lan" for a local-network one.
+fn kind_of(ip: IpAddr) -> &'static str {
+    match ip {
+        IpAddr::V4(v4) if is_tailscale(v4) => "tailscale",
+        _ => "lan",
+    }
+}
+
+fn is_tailscale(ip: Ipv4Addr) -> bool {
+    // 100.64.0.0/10, the range Tailscale hands out
+    ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])
+}
+
+fn is_private(ip: Ipv4Addr) -> bool {
+    ip.is_private() && !is_tailscale(ip)
+}
+
+#[cfg(windows)]
+fn hidden(program: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    let mut c = std::process::Command::new(program);
+    c.creation_flags(0x0800_0000);
+    c
+}
+
+/// This PC's Tailscale IPv4 address, if Tailscale is running.
+pub fn tailscale_ip() -> Option<Ipv4Addr> {
+    #[cfg(windows)]
+    {
+        // every address `ipconfig` lists, whatever the language; the one in Tailscale's range
+        let out = hidden("ipconfig").output().ok()?;
+        String::from_utf8_lossy(&out.stdout)
+            .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .filter_map(|w| w.parse::<Ipv4Addr>().ok())
+            .find(|ip| is_tailscale(*ip))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// This PC's address on the local network, if it has one.
+pub fn lan_ip() -> Option<Ipv4Addr> {
+    // connecting a UDP socket sends nothing; it only picks the address the PC would use
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;
+    match s.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if is_private(ip) => Some(ip),
+        _ => None,
+    }
+}
+
+/// The addresses the page listens on (and that a phone can reach).
+pub fn addresses(p: &Phone) -> Vec<IpAddr> {
+    if !p.bind.is_empty() {
+        return p.bind.iter().filter_map(|a| a.parse().ok()).collect();
+    }
+    let mut v = Vec::new();
+    if matches!(p.network, PhoneNetwork::Tailscale | PhoneNetwork::Both) {
+        v.extend(tailscale_ip().map(IpAddr::V4));
+    }
+    if matches!(p.network, PhoneNetwork::Lan | PhoneNetwork::Both) {
+        v.extend(lan_ip().map(IpAddr::V4));
+    }
+    v
+}
+
+/// The links a phone opens to pair with `code`, one per address.
+pub fn pairing_urls(p: &Phone, code: &str) -> Vec<String> {
+    addresses(p)
+        .iter()
+        .map(|ip| {
+            format!(
+                "http://{}:{}/#pair={code}",
+                SocketAddr::new(*ip, 0).ip(),
+                p.port
+            )
+        })
+        .collect()
+}
+
+/// A QR code for `text`: rows of dark (true) and light modules.
+pub fn qr(text: &str) -> Option<Vec<Vec<bool>>> {
+    let c = qrcode::QrCode::new(text.as_bytes()).ok()?;
+    let w = c.width();
+    let colors = c.to_colors();
+    Some(
+        (0..w)
+            .map(|y| {
+                (0..w)
+                    .map(|x| colors[y * w + x] == qrcode::Color::Dark)
+                    .collect()
+            })
+            .collect(),
+    )
+}
+
+/// One listening address, served until `stop` is set.
+fn listen(addr: SocketAddr, ctx: Arc<Ctx>, stop: Arc<AtomicBool>) -> Result<()> {
+    let l = TcpListener::bind(addr).with_context(|| format!("listening on {addr}"))?;
+    l.set_nonblocking(true)?;
+    let busy = Arc::new(AtomicUsize::new(0));
+    std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            match l.accept() {
+                Ok((s, _)) => {
+                    if busy.load(Ordering::Relaxed) >= MAX_CONNS {
+                        continue; // dropped: it closes
+                    }
+                    let _ = s.set_nonblocking(false);
+                    let (ctx, busy) = (ctx.clone(), busy.clone());
+                    busy.fetch_add(1, Ordering::Relaxed);
+                    std::thread::spawn(move || {
+                        serve_conn(&ctx, s);
+                        busy.fetch_sub(1, Ordering::Relaxed);
+                    });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(150))
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(500)),
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Keep the phone page matching the settings: listen on the chosen addresses while it is on,
+/// and notice changes (a setting turned on, Tailscale coming up) every half minute.
+/// Runs in threads of its own and returns at once.
+pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
+    std::thread::spawn(move || {
+        let ctx = Arc::new(Ctx::new(home.clone(), api));
+        // what is being served now: its address and the flag that stops it
+        let mut active: HashMap<SocketAddr, Arc<AtomicBool>> = HashMap::new();
+        loop {
+            let phone = crate::store::Home::at(&home)
+                .load()
+                .map(|c| c.settings.phone)
+                .unwrap_or_default();
+            let want: Vec<SocketAddr> = if phone.enabled {
+                addresses(&phone)
+                    .into_iter()
+                    .map(|ip| SocketAddr::new(ip, phone.port))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if let Ok(mut a) = ctx.addrs.lock() {
+                *a = want.clone();
+            }
+            active.retain(|a, stop| {
+                let keep = want.contains(a);
+                if !keep {
+                    stop.store(true, Ordering::Relaxed);
+                    crate::log::write(&home, "phone", &format!("stopped listening on {a}"));
+                }
+                keep
+            });
+            for a in want {
+                if active.contains_key(&a) {
+                    continue;
+                }
+                let stop = Arc::new(AtomicBool::new(false));
+                match listen(a, ctx.clone(), stop.clone()) {
+                    Ok(()) => {
+                        crate::log::write(&home, "phone", &format!("listening on {a}"));
+                        active.insert(a, stop);
+                    }
+                    Err(e) => crate::log::write(&home, "phone", &format!("{e:#}")),
+                }
+            }
+            std::thread::sleep(Duration::from_secs(30));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fake {
+        typed: Mutex<Vec<(String, Vec<u8>, bool)>>,
+    }
+
+    impl Consoles for Fake {
+        fn list(&self) -> Vec<Listed> {
+            vec![
+                Listed {
+                    target: "demo/claude".into(),
+                    exit: None,
+                    quiet_ms: 9000,
+                    age_ms: 1,
+                    shown: false,
+                },
+                Listed {
+                    target: "demo/busy".into(),
+                    exit: None,
+                    quiet_ms: 100,
+                    age_ms: 1,
+                    shown: false,
+                },
+                Listed {
+                    target: "demo/done".into(),
+                    exit: Some(0),
+                    quiet_ms: 99999,
+                    age_ms: 1,
+                    shown: false,
+                },
+            ]
+        }
+        fn text(&self, target: &str, _lines: u32) -> Option<String> {
+            (target == "demo/claude").then(|| "hello\nworld\n".to_string())
+        }
+        fn input(&self, target: &str, data: &[u8], paste: bool) -> std::result::Result<(), String> {
+            if target != "demo/claude" {
+                return Err(format!("no console {target}"));
+            }
+            self.typed
+                .lock()
+                .unwrap()
+                .push((target.into(), data.to_vec(), paste));
+            Ok(())
+        }
+        fn restart(&self, target: &str) -> std::result::Result<(), String> {
+            if target != "demo/done" {
+                return Err(format!("cannot restart {target}"));
+            }
+            self.typed
+                .lock()
+                .unwrap()
+                .push((format!("restart {target}"), Vec::new(), false));
+            Ok(())
+        }
+    }
+
+    fn setup(tag: &str) -> (PathBuf, Arc<Fake>, Ctx) {
+        let home =
+            std::env::temp_dir().join(format!("agentdeck-phone-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let fake = Arc::new(Fake {
+            typed: Mutex::new(Vec::new()),
+        });
+        let ctx = Ctx::new(home.clone(), fake.clone());
+        (home, fake, ctx)
+    }
+
+    fn req(method: &str, path: &str, token: Option<&str>, body: &str) -> Req {
+        let (p, q) = path.split_once('?').unwrap_or((path, ""));
+        let mut headers = HashMap::new();
+        if let Some(t) = token {
+            headers.insert("authorization".to_string(), format!("Bearer {t}"));
+        }
+        Req {
+            method: method.into(),
+            path: p.into(),
+            query: parse_query(q),
+            headers,
+            body: body.as_bytes().to_vec(),
+        }
+    }
+
+    fn body(r: &Resp) -> serde_json::Value {
+        serde_json::from_slice(&r.2).unwrap_or_default()
+    }
+
+    const IP: IpAddr = IpAddr::V4(Ipv4Addr::new(100, 64, 0, 9));
+
+    #[test]
+    fn pairing_gives_a_token_once() {
+        let (home, _f, _c) = setup("pair");
+        let code = new_pairing_code(&home).unwrap();
+        assert_eq!(code.len(), 20);
+        assert!(redeem(&home, "wrong", "x").is_none());
+        let token = redeem(&home, &code, "My phone").expect("the right code works");
+        assert_eq!(token.len(), 64);
+        assert!(redeem(&home, &code, "again").is_none(), "a code works once");
+        assert!(authorize(&home, &token).is_some());
+        assert!(authorize(&home, "nope").is_none());
+        // only a hash is kept
+        let stored = std::fs::read_to_string(phones_path(&home)).unwrap();
+        assert!(!stored.contains(&token));
+        assert!(stored.contains("My phone"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_old_code_does_not_work() {
+        let (home, _f, _c) = setup("old");
+        let code = new_pairing_code(&home).unwrap();
+        let p = Pairing {
+            hash: sha(&code),
+            short_hash: String::new(),
+            expires: now() - 1,
+        };
+        write_atomic(&pairing_path(&home), &serde_json::to_string(&p).unwrap()).unwrap();
+        assert!(redeem(&home, &code, "x").is_none());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn revoking_locks_a_phone_out() {
+        let (home, _f, _c) = setup("revoke");
+        let code = new_pairing_code(&home).unwrap();
+        let token = redeem(&home, &code, "p").unwrap();
+        let id = list(&home)[0].id.clone();
+        assert!(revoke(&home, &id));
+        assert!(authorize(&home, &token).is_none());
+        assert!(!revoke(&home, &id));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_api_needs_a_token() {
+        let (home, _f, ctx) = setup("auth");
+        assert_eq!(handle(&ctx, &req("GET", "/", None, ""), IP).0, 200);
+        assert_eq!(
+            handle(&ctx, &req("GET", "/api/consoles", None, ""), IP).0,
+            401
+        );
+        assert_eq!(
+            handle(&ctx, &req("GET", "/api/consoles", Some("bad"), ""), IP).0,
+            401
+        );
+        assert_eq!(
+            handle(&ctx, &req("POST", "/api/send", None, "{}"), IP).0,
+            401
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn list_read_and_type() {
+        let (home, fake, ctx) = setup("api");
+        let code = new_pairing_code(&home).unwrap();
+        let r = handle(
+            &ctx,
+            &req(
+                "POST",
+                "/api/pair",
+                None,
+                &format!(r#"{{"code":"{code}","name":"P"}}"#),
+            ),
+            IP,
+        );
+        assert_eq!(r.0, 200);
+        let token = body(&r)["token"].as_str().unwrap().to_string();
+        let t = Some(token.as_str());
+
+        let r = handle(&ctx, &req("GET", "/api/consoles", t, ""), IP);
+        assert_eq!(r.0, 200);
+        let v = body(&r);
+        let states: Vec<_> = v["consoles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["target"].as_str().unwrap(), c["state"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            states,
+            vec![
+                ("demo/busy", "working"),
+                ("demo/claude", "quiet"),
+                ("demo/done", "ended")
+            ]
+        );
+
+        let r = handle(
+            &ctx,
+            &req("GET", "/api/read?target=demo%2Fclaude&lines=5", t, ""),
+            IP,
+        );
+        assert_eq!(body(&r)["text"], "hello\nworld\n");
+        assert_eq!(
+            handle(&ctx, &req("GET", "/api/read?target=nope", t, ""), IP).0,
+            404
+        );
+
+        let r = handle(
+            &ctx,
+            &req(
+                "POST",
+                "/api/send",
+                t,
+                r#"{"target":"demo/claude","text":"yes","enter":true}"#,
+            ),
+            IP,
+        );
+        assert_eq!(r.0, 200);
+        let r = handle(
+            &ctx,
+            &req(
+                "POST",
+                "/api/send",
+                t,
+                r#"{"target":"demo/claude","key":"esc"}"#,
+            ),
+            IP,
+        );
+        assert_eq!(r.0, 200);
+        assert_eq!(
+            handle(
+                &ctx,
+                &req(
+                    "POST",
+                    "/api/send",
+                    t,
+                    r#"{"target":"demo/claude","key":"nope"}"#
+                ),
+                IP
+            )
+            .0,
+            400
+        );
+        assert_eq!(
+            handle(
+                &ctx,
+                &req("POST", "/api/send", t, r#"{"target":"x/y","text":"a"}"#),
+                IP
+            )
+            .0,
+            404
+        );
+        let typed = fake.typed.lock().unwrap();
+        assert_eq!(typed[0].1, b"yes\r");
+        assert_eq!(typed[1].1, b"\x1b");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn restarting_a_console() {
+        let (home, fake, ctx) = setup("restart");
+        let code = new_pairing_code(&home).unwrap();
+        let token = redeem(&home, &code, "p").unwrap();
+        let t = Some(token.as_str());
+        assert_eq!(
+            handle(
+                &ctx,
+                &req("POST", "/api/restart", None, r#"{"target":"demo/done"}"#),
+                IP
+            )
+            .0,
+            401,
+            "needs a paired phone"
+        );
+        let r = handle(
+            &ctx,
+            &req("POST", "/api/restart", t, r#"{"target":"demo/done"}"#),
+            IP,
+        );
+        assert_eq!(r.0, 200);
+        let r = handle(
+            &ctx,
+            &req("POST", "/api/restart", t, r#"{"target":"nope/x"}"#),
+            IP,
+        );
+        assert_eq!(r.0, 400);
+        assert!(body(&r)["error"].as_str().unwrap().contains("nope/x"));
+        assert_eq!(fake.typed.lock().unwrap()[0].0, "restart demo/done");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn wrong_tries_lock_an_address_out() {
+        let (home, _f, ctx) = setup("lock");
+        for _ in 0..FAILS {
+            assert_eq!(
+                handle(&ctx, &req("GET", "/api/consoles", Some("bad"), ""), IP).0,
+                401
+            );
+        }
+        assert_eq!(
+            handle(&ctx, &req("GET", "/api/consoles", Some("bad"), ""), IP).0,
+            429
+        );
+        // another address is not affected
+        let other = IpAddr::V4(Ipv4Addr::new(100, 64, 0, 10));
+        assert_eq!(
+            handle(&ctx, &req("GET", "/api/consoles", Some("bad"), ""), other).0,
+            401
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn wrong_pairing_codes_burn_the_code() {
+        let (home, _f, ctx) = setup("burn");
+        let code = new_pairing_code(&home).unwrap();
+        for _ in 0..PAIR_TRIES {
+            let r = handle(
+                &ctx,
+                &req("POST", "/api/pair", None, r#"{"code":"0000","name":"x"}"#),
+                IP,
+            );
+            assert_eq!(r.0, 401);
+        }
+        // the real code no longer works: it was thrown away
+        let r = handle(
+            &ctx,
+            &req(
+                "POST",
+                "/api/pair",
+                None,
+                &format!(r#"{{"code":"{code}","name":"x"}}"#),
+            ),
+            IpAddr::V4(Ipv4Addr::new(100, 64, 0, 11)),
+        );
+        assert_eq!(r.0, 401);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn address_ranges() {
+        assert!(is_tailscale(Ipv4Addr::new(100, 64, 0, 1)));
+        assert!(is_tailscale(Ipv4Addr::new(100, 127, 255, 255)));
+        assert!(!is_tailscale(Ipv4Addr::new(100, 128, 0, 1)));
+        assert!(!is_tailscale(Ipv4Addr::new(192, 168, 1, 5)));
+        assert!(is_private(Ipv4Addr::new(192, 168, 1, 5)));
+        assert!(!is_private(Ipv4Addr::new(8, 8, 8, 8)));
+        let p = Phone {
+            bind: vec!["127.0.0.1".into(), "junk".into()],
+            ..Phone::default()
+        };
+        assert_eq!(addresses(&p), vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+    }
+
+    #[test]
+    fn the_keys_of_the_phone_keyboard() {
+        assert_eq!(key_bytes("esc"), Some(&b"\x1b"[..]));
+        assert_eq!(key_bytes("f1"), Some(&b"\x1bOP"[..]));
+        assert_eq!(key_bytes("f10"), Some(&b"\x1b[21~"[..]));
+        assert_eq!(key_bytes("pgdn"), Some(&b"\x1b[6~"[..]));
+        assert_eq!(key_bytes("del"), Some(&b"\x1b[3~"[..]));
+        for n in 1..=12 {
+            assert!(key_bytes(&format!("f{n}")).is_some(), "f{n}");
+        }
+        assert_eq!(key_bytes("f13"), None);
+    }
+
+    #[test]
+    fn the_page_can_be_installed_on_a_home_screen() {
+        let (home, _f, ctx) = setup("install");
+        // no login needed for any of it
+        let m = handle(&ctx, &req("GET", "/manifest.webmanifest", None, ""), IP);
+        assert_eq!((m.0, m.1), (200, "application/manifest+json"));
+        let v = body(&m);
+        assert_eq!(
+            (v["display"].as_str(), v["start_url"].as_str()),
+            (Some("standalone"), Some("/"))
+        );
+        for path in ["/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"] {
+            let r = handle(&ctx, &req("GET", path, None, ""), IP);
+            assert_eq!((r.0, r.1), (200, "image/png"), "{path}");
+            assert_eq!(&r.2[..8], b"\x89PNG\r\n\x1a\n", "{path} is a PNG");
+        }
+        // the page points at them
+        for want in [
+            "rel=\"manifest\"",
+            "apple-touch-icon",
+            "apple-mobile-web-app-capable",
+        ] {
+            assert!(PAGE.contains(want), "the page has {want}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_code_used_by_two_requests_at_once_pairs_exactly_one_phone() {
+        let (home, _f, _c) = setup("race");
+        let code = new_pairing_code(&home).unwrap();
+        let tokens: Vec<Option<String>> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..8)
+                .map(|i| {
+                    let (h, c) = (home.clone(), code.clone());
+                    s.spawn(move || redeem(&h, &c, &format!("phone {i}")))
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let ok: Vec<&String> = tokens.iter().flatten().collect();
+        assert_eq!(ok.len(), 1, "one request wins the code");
+        // and its login is the one that is kept
+        assert_eq!(list(&home).len(), 1);
+        assert!(authorize(&home, ok[0]).is_some());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn asking_with_a_used_code_does_not_lock_the_phone_out() {
+        let (home, _f, ctx) = setup("used");
+        let code = new_pairing_code(&home).unwrap();
+        let ask = |c: &str| {
+            handle(
+                &ctx,
+                &req(
+                    "POST",
+                    "/api/pair",
+                    None,
+                    &format!(r#"{{"code":"{c}","name":"p"}}"#),
+                ),
+                IP,
+            )
+        };
+        assert_eq!(ask(&code).0, 200, "the right code pairs");
+        // the page asks again, many times, with the used code
+        for _ in 0..(FAILS + 5) {
+            let r = ask(&code);
+            assert_eq!(r.0, 401, "refused, but not locked out");
+        }
+        // a new code from the PC still works from the same address
+        let code2 = new_pairing_code(&home).unwrap();
+        assert_eq!(ask(&code2).0, 200);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn pairing_another_phone_keeps_the_ones_already_paired() {
+        let (home, _f, _c) = setup("several");
+        let mut tokens = Vec::new();
+        for i in 0..4 {
+            let p = new_pairing(&home).unwrap();
+            // alternately by QR code and by the six digits
+            let how = if i % 2 == 0 { p.code } else { p.short };
+            tokens.push(redeem(&home, &how, &format!("phone {i}")).unwrap());
+        }
+        assert_eq!(list(&home).len(), 4, "every phone is still there");
+        for t in &tokens {
+            assert!(authorize(&home, t).is_some(), "and every login still works");
+        }
+        // pairing again from a restart of the process (a new Ctx) does not start a new list either
+        let _ctx = Ctx::new(home.clone(), _f.clone());
+        let p = new_pairing(&home).unwrap();
+        redeem(&home, &p.short, "phone 4").unwrap();
+        assert_eq!(list(&home).len(), 5);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn six_digits_pair_a_phone_that_cannot_scan() {
+        let (home, _f, _c) = setup("short");
+        let p = new_pairing(&home).unwrap();
+        assert_eq!(p.short.len(), 6);
+        assert!(p.short.chars().all(|c| c.is_ascii_digit()));
+        // typed as people type it: with a space or a dash in the middle
+        let spaced = format!("{} {}", &p.short[..3], &p.short[3..]);
+        let token = redeem(&home, &spaced, "Home Screen").expect("the digits pair");
+        assert!(authorize(&home, &token).is_some());
+        // it works once, like the long code
+        assert!(redeem(&home, &p.short, "again").is_none());
+        assert!(redeem(&home, &p.code, "again").is_none());
+
+        // the long code still works, and the digits are not guessable from letters
+        let p = new_pairing(&home).unwrap();
+        assert!(redeem(&home, &p.code, "QR").is_some());
+        let p = new_pairing(&home).unwrap();
+        assert!(redeem(&home, &format!("{}abc", p.short), "x").is_none());
+        assert!(redeem(&home, "12345", "x").is_none(), "too short");
+        assert!(
+            redeem(&home, &format!("{}7", p.short), "x").is_none(),
+            "too long"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn wrong_digits_burn_the_pairing_after_five_tries() {
+        let (home, _f, ctx) = setup("digits");
+        let p = new_pairing(&home).unwrap();
+        let wrong = if p.short == "000000" {
+            "000001"
+        } else {
+            "000000"
+        };
+        for _ in 0..PAIR_TRIES {
+            let r = handle(
+                &ctx,
+                &req(
+                    "POST",
+                    "/api/pair",
+                    None,
+                    &format!(r#"{{"code":"{wrong}","name":"x"}}"#),
+                ),
+                IP,
+            );
+            assert_eq!(r.0, 401);
+        }
+        // the right digits no longer work: the pairing was thrown away
+        let r = handle(
+            &ctx,
+            &req(
+                "POST",
+                "/api/pair",
+                None,
+                &format!(r#"{{"code":"{}","name":"x"}}"#, p.short),
+            ),
+            IpAddr::V4(Ipv4Addr::new(100, 64, 0, 12)),
+        );
+        assert_eq!(r.0, 401);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_phone_is_told_both_addresses() {
+        let (home, _f, ctx) = setup("conn");
+        *ctx.addrs.lock().unwrap() = vec![
+            "100.64.0.1:7878".parse().unwrap(),
+            "192.168.1.10:7878".parse().unwrap(),
+        ];
+        // "are you there?" needs no login
+        let r = handle(&ctx, &req("GET", "/api/ping", None, ""), IP);
+        assert_eq!((r.0, body(&r)["ok"].as_bool()), (200, Some(true)));
+        // it says which PC it is: an address that went to another device answers differently
+        let id = body(&r)["id"].as_str().unwrap().to_string();
+        assert_eq!(id.len(), 16);
+        assert_eq!(id, ctx.id);
+        // the same PC keeps its id (a restart), another PC has another one
+        let again = Ctx::new(home.clone(), ctx.api.clone());
+        assert_eq!(again.id, id);
+        let elsewhere =
+            std::env::temp_dir().join(format!("agentdeck-phone-conn2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&elsewhere);
+        let other = Ctx::new(elsewhere.clone(), ctx.api.clone());
+        assert_ne!(other.id, id);
+        let _ = std::fs::remove_dir_all(&elsewhere);
+        // the list is for paired phones only
+        assert_eq!(
+            handle(&ctx, &req("GET", "/api/connection", None, ""), IP).0,
+            401
+        );
+        let code = new_pairing_code(&home).unwrap();
+        let token = redeem(&home, &code, "p").unwrap();
+        let r = handle(&ctx, &req("GET", "/api/connection", Some(&token), ""), IP);
+        assert_eq!(r.0, 200);
+        let v = body(&r);
+        assert_eq!(
+            v["id"].as_str(),
+            Some(id.as_str()),
+            "the list says which PC it is from"
+        );
+        let got: Vec<(&str, &str)> = v["addresses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| (a["kind"].as_str().unwrap(), a["url"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("tailscale", "http://100.64.0.1:7878"),
+                ("lan", "http://192.168.1.10:7878")
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_page_may_call_only_the_pcs_own_other_address() {
+        let (home, _f, ctx) = setup("cors");
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let other = "100.64.0.9:7878";
+        *ctx.addrs.lock().unwrap() = vec![addr, other.parse().unwrap()];
+        let ok_origin = format!("http://{other}");
+        assert!(ctx.allowed_origin(&ok_origin));
+        assert!(!ctx.allowed_origin("http://evil.example"));
+        assert!(!ctx.allowed_origin("http://100.64.0.9:9999"));
+
+        let ctx = Arc::new(ctx);
+        let ask = |request: String| -> String {
+            let (c2, l2) = (ctx.clone(), l.try_clone().unwrap());
+            let th = std::thread::spawn(move || {
+                let (s, _) = l2.accept().unwrap();
+                serve_conn(&c2, s);
+            });
+            let mut cl = TcpStream::connect(addr).unwrap();
+            cl.write_all(request.as_bytes()).unwrap();
+            let mut out = String::new();
+            cl.read_to_string(&mut out).unwrap();
+            th.join().unwrap();
+            out
+        };
+        // the browser's question before such a call
+        let out = ask(format!(
+            "OPTIONS /api/consoles HTTP/1.1\r\nHost: x\r\nOrigin: {ok_origin}\r\nAccess-Control-Request-Method: GET\r\n\r\n"
+        ));
+        assert!(out.starts_with("HTTP/1.1 204"), "{out}");
+        assert!(out.contains(&format!("Access-Control-Allow-Origin: {ok_origin}")));
+        assert!(out.contains("Access-Control-Allow-Headers: authorization"));
+        let out = ask(
+            "OPTIONS /api/consoles HTTP/1.1\r\nHost: x\r\nOrigin: http://evil.example\r\n\r\n"
+                .to_string(),
+        );
+        assert!(out.starts_with("HTTP/1.1 403"), "{out}");
+        assert!(!out.contains("Access-Control-Allow-Origin"));
+        // the call itself: the header is on the answer, and the page may connect to that address
+        let out = ask(format!(
+            "GET /api/ping HTTP/1.1\r\nHost: x\r\nOrigin: {ok_origin}\r\n\r\n"
+        ));
+        assert!(out.starts_with("HTTP/1.1 200"));
+        assert!(out.contains(&format!("Access-Control-Allow-Origin: {ok_origin}")));
+        assert!(out.contains(&format!("connect-src 'self' http://{addr} http://{other}")));
+        // a stranger gets the answer without the permission
+        let out = ask(
+            "GET /api/ping HTTP/1.1\r\nHost: x\r\nOrigin: http://evil.example\r\n\r\n".to_string(),
+        );
+        assert!(!out.contains("Access-Control-Allow-Origin"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn query_decoding() {
+        let q = parse_query("target=demo%2Fclaude&lines=5&x=a+b");
+        assert_eq!(q["target"], "demo/claude");
+        assert_eq!(q["lines"], "5");
+        assert_eq!(q["x"], "a b");
+        assert_eq!(percent_decode("100%"), "100%");
+    }
+
+    #[test]
+    fn a_qr_code_is_square() {
+        let m = qr("http://100.64.0.1:7878/#pair=abc").unwrap();
+        assert!(m.len() >= 21);
+        assert!(m.iter().all(|r| r.len() == m.len()));
+    }
+}

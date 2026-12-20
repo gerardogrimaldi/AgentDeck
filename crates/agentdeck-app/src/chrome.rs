@@ -531,13 +531,21 @@ pub fn keys_button(ui: &mut egui::Ui) -> egui::Response {
 /// A small gear icon button.
 pub fn gear_button(ui: &mut egui::Ui) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
-    let p = ui.painter();
     let hot = resp.hovered();
     if hot {
-        p.rect_filled(r, 6.0, theme::hover());
+        ui.painter().rect_filled(r, 6.0, theme::hover());
     }
-    let c = r.center();
-    let color = if hot { theme::text() } else { theme::muted() };
+    paint_cog(
+        ui.painter(),
+        r.center(),
+        if hot { theme::text() } else { theme::muted() },
+    );
+    resp
+}
+
+/// The settings cog, centred on `c`: one drawing for the settings button and the gear on a
+/// space row.
+fn paint_cog(p: &egui::Painter, c: egui::Pos2, color: egui::Color32) {
     // a solid cog: eight short, chunky teeth with rounded corners around one round hole.
     // The hole is left out of the shape (not painted over), so it stays see-through.
     const BODY: f32 = 6.3; // outer edge between teeth
@@ -587,24 +595,18 @@ pub fn gear_button(ui: &mut egui::Ui) -> egui::Response {
     let edge = Stroke::new(0.8, color);
     p.add(egui::Shape::closed_line(outline, edge));
     p.add(egui::Shape::closed_line(hole, edge));
-    resp
 }
 
-/// A small gear icon (hover background when `hot`).
+/// A small gear icon (hover background when `hot`), the same cog as the settings button.
 pub fn paint_gear(p: &egui::Painter, r: Rect, hot: bool) {
     if hot {
         p.rect_filled(r, 6.0, theme::hover());
     }
-    let c = r.center();
-    let col = if hot { theme::text() } else { theme::muted() };
-    // solid gear like the system "settings" icon: a wide body, a small round hole and
-    // eight broad teeth
-    p.circle_stroke(c, 4.2, Stroke::new(3.6, col));
-    for i in 0..8 {
-        let a = i as f32 * std::f32::consts::TAU / 8.0;
-        let d = Vec2::new(a.cos(), a.sin());
-        p.line_segment([c + d * 5.0, c + d * 9.2], Stroke::new(3.2, col));
-    }
+    paint_cog(
+        p,
+        r.center(),
+        if hot { theme::text() } else { theme::muted() },
+    );
 }
 
 /// Height of a top-bar tab.

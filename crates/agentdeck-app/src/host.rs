@@ -137,6 +137,8 @@ pub fn serve(home: &Path) -> Result<()> {
     std::fs::write(&tmp, serde_json::to_vec(&info)?)?;
     std::fs::rename(&tmp, &p)?;
     agentdeck_core::log::write(home, "host", &format!("started (pid {})", info.pid));
+    // the phone page (a setting, off by default): the host keeps the consoles, so it serves them
+    agentdeck_core::phone::run(home.to_path_buf(), Arc::new(PhoneApi(host.clone())));
 
     // nobody came back for a long time (the window crashed?): end the consoles and quit
     let h2 = host.clone();
@@ -179,6 +181,77 @@ pub fn serve(home: &Path) -> Result<()> {
         });
     }
     Ok(())
+}
+
+/// The consoles as the phone page sees them.
+struct PhoneApi(Arc<Host>);
+
+impl agentdeck_core::phone::Consoles for PhoneApi {
+    fn list(&self) -> Vec<Listed> {
+        self.0
+            .consoles
+            .lock()
+            .map(|c| c.iter().map(|(t, x)| x.listed(t)).collect())
+            .unwrap_or_default()
+    }
+    fn text(&self, target: &str, lines: u32) -> Option<String> {
+        self.0.get(target).map(|c| c.text(lines))
+    }
+    fn input(&self, target: &str, data: &[u8], paste: bool) -> std::result::Result<(), String> {
+        let Some(c) = self.0.get(target) else {
+            return Err(format!("no console {target}"));
+        };
+        if !c.running() {
+            return Err(format!("{target} has ended"));
+        }
+        if paste && c.bracketed.load(Ordering::Relaxed) {
+            let mut v = b"\x1b[200~".to_vec();
+            v.extend_from_slice(data);
+            v.extend_from_slice(b"\x1b[201~");
+            c.type_in(&v);
+        } else if paste {
+            let s = String::from_utf8_lossy(data)
+                .replace("\r\n", "\r")
+                .replace('\n', "\r");
+            c.type_in(s.as_bytes());
+        } else {
+            c.type_in(data);
+        }
+        Ok(())
+    }
+    fn restart(&self, target: &str) -> std::result::Result<(), String> {
+        let home = agentdeck_core::Home::at(&self.0.home);
+        let cfg = home.load().map_err(|e| format!("{e:#}"))?;
+        let cli = std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name(if cfg!(windows) {
+                "agentdeck.exe"
+            } else {
+                "agentdeck"
+            });
+        let (program, args, cwd) = agentdeck_core::console::pane_command(&home, &cfg, target, &cli)
+            .map_err(|e| format!("{e:#}"))?;
+        // the same size as before, so the program is not redrawn for a new one
+        let (cols, rows) = self
+            .0
+            .get(target)
+            .and_then(|c| c.size.lock().ok().map(|s| *s))
+            .unwrap_or((120, 32));
+        let hello = Hello {
+            target: target.into(),
+            program: program.display().to_string(),
+            args,
+            cwd: cwd.display().to_string(),
+            cols,
+            rows,
+            ..Default::default()
+        };
+        // a new run of the same pane replaces the old console (it ends the old one first)
+        self.0
+            .spawn(&hello)
+            .map(|_| ())
+            .map_err(|e| format!("{e:#}"))
+    }
 }
 
 impl Host {

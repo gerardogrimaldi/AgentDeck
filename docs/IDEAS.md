@@ -34,7 +34,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Agents drive other agents**: done (`agentdeck console start | send | wait | read`, also as MCP tools).
 - **Consoles keep running when AgentDeck closes**: done (they come back in their tabs).
 - **Inbox**: done (top bar: needs you → working → quiet → ended; click to jump).
-- **Answer agents from the phone**: a small web page AgentDeck serves on the local network or Tailscale (inbox, console, Esc/Ctrl keys, paste a screenshot).
+- **Answer agents from the phone**: done (a web page AgentDeck serves on Tailscale or the local network; pair with a QR code; consoles that wait for you first, read the screen, type, Esc/Ctrl keys). Still to come: paste a screenshot, push notifications to the phone, a live stream instead of polling.
 - **Come back after a reboot**: done (Claude panes resume their session; Codex panes start fresh).
 - **Worktree per task**: done (nested under the space; merge, PR or discard from its menu).
 - **Remote agents that outlive the connection**: SSH panes keep running on the server while the laptop sleeps, with their status in the sidebar.

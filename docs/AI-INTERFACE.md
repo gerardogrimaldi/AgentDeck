@@ -41,6 +41,8 @@ agentdeck discover [--json]                  sessions found on this PC
 agentdeck import <file>… [--write]
 agentdeck task new <space> <name> [--from B] [--agent claude|codex|shell] [--shell] [--prompt "…"]
 agentdeck task list | merge <task> | pr <task> | discard <task> --yes
+agentdeck phone pair                       a one-time code and QR code for pairing a phone (5 minutes)
+agentdeck phone list | revoke <id>           paired phones, or stop one from getting in
 agentdeck console list                       consoles running inside AgentDeck
 agentdeck console start <space>/<pane> [--prompt "…"]
 agentdeck console send <space>/<pane> "text" [--no-enter] [--key esc|enter|tab|ctrl+c|up…]

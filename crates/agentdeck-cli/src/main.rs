@@ -118,6 +118,9 @@ enum Cmd {
     /// Tasks: a git worktree of a space's repo on its own branch, shown under that space.
     #[command(subcommand)]
     Task(TaskCmd),
+    /// The phone page: pair a phone with a QR code, list or revoke paired phones.
+    #[command(subcommand)]
+    Phone(PhoneCmd),
     /// The user manual, or one section of it: `agentdeck manual tabs`. No topic lists them.
     Manual { topic: Option<String> },
     /// Consoles inside AgentDeck, for agents driving other agents: start one in the
@@ -140,6 +143,16 @@ enum Cmd {
 enum OnOff {
     On,
     Off,
+}
+
+#[derive(Subcommand)]
+enum PhoneCmd {
+    /// Make a one-time pairing code (good for five minutes) and show it as a QR code.
+    Pair,
+    /// The paired phones.
+    List,
+    /// Stop a paired phone from getting in (its id is in `phone list`).
+    Revoke { id: String },
 }
 
 #[derive(Subcommand)]
@@ -789,6 +802,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
         }
         Cmd::Task(c) => return task_cmd(&home, json, c),
+        Cmd::Phone(c) => return phone_cmd(&home, json, c),
         Cmd::Status => {
             let cfg = home.load()?;
             let live = live::Live::new()?.scan();
@@ -1333,6 +1347,90 @@ fn close_space_consoles(home: &Home, cfg: &Config, id: &str) {
         }
     }
     std::thread::sleep(std::time::Duration::from_millis(400));
+}
+
+/// A QR code as text: two modules per character, so it stays square in a terminal.
+fn qr_text(url: &str) -> String {
+    use agentdeck_core::phone;
+    let Some(m) = phone::qr(url) else {
+        return String::new();
+    };
+    let dark = |x: isize, y: isize| {
+        x >= 0 && y >= 0 && m.get(y as usize).and_then(|r| r.get(x as usize)) == Some(&true)
+    };
+    let n = m.len() as isize;
+    let mut s = String::new();
+    // a light border of two modules around it, drawn with inverted blocks
+    for y in (-2..n + 2).step_by(2) {
+        for x in -2..n + 2 {
+            s.push(match (dark(x, y), dark(x, y + 1)) {
+                (true, true) => ' ',
+                (true, false) => '▄',
+                (false, true) => '▀',
+                (false, false) => '█',
+            });
+        }
+        s.push('\n');
+    }
+    s
+}
+
+fn phone_cmd(home: &Home, json: bool, c: PhoneCmd) -> Result<ExitCode> {
+    use agentdeck_core::phone;
+    match c {
+        PhoneCmd::Pair => {
+            let cfg = home.load()?;
+            let np = phone::new_pairing(&home.dir)?;
+            let code = np.code;
+            // the 6 digits, for the Home Screen copy of the page (it can't scan a QR code)
+            let short = format!("{} {}", &np.short[..3], &np.short[3..]);
+            let urls = phone::pairing_urls(&cfg.settings.phone, &code);
+            let note = if !cfg.settings.phone.enabled {
+                "the phone page is off: turn it on in Settings → Phone, or with \
+                 `agentdeck set settings phone.enabled=true`"
+            } else if urls.is_empty() {
+                "no address to listen on: is Tailscale running, or choose another network \
+                 (`agentdeck set settings phone.network=lan`)"
+            } else {
+                ""
+            };
+            out(
+                json,
+                json!({ "code": code, "short_code": short, "urls": urls, "expires_in_seconds": 300, "note": note }),
+                || {
+                    let mut s = String::new();
+                    for u in &urls {
+                        s += &format!("{u}\n{}\n", qr_text(u));
+                    }
+                    if !note.is_empty() {
+                        s += &format!("Note: {note}\n");
+                    }
+                    s += &format!("Or type this code on the phone: {short}\n");
+                    s += "Scan it with the phone's camera. It works once, for five minutes.";
+                    s
+                },
+            );
+        }
+        PhoneCmd::List => {
+            let v = phone::list(&home.dir);
+            out(json, serde_json::to_value(&v)?, || {
+                if v.is_empty() {
+                    return "No phones are paired.".into();
+                }
+                v.iter()
+                    .map(|p| format!("{}  {}", p.id, p.name))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+        }
+        PhoneCmd::Revoke { id } => {
+            if !phone::revoke(&home.dir, &id) {
+                bail!("no paired phone with the id {id}");
+            }
+            ok(json, format!("revoked {id}"));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {

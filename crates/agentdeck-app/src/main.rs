@@ -12,6 +12,7 @@ mod drop_import;
 mod editor;
 mod help;
 mod host;
+mod kit;
 mod notify;
 mod osc_notify;
 mod palette;
@@ -47,6 +48,8 @@ struct ColorSync {
     pending: Option<String>,
     typed_at: Option<Instant>,
     entered: bool,
+    /// When this run's sync began (to give up on a session that can't be found).
+    started: Option<Instant>,
 }
 
 /// Choices in a tab's right-click menu.
@@ -3441,23 +3444,43 @@ impl App {
                     self.tab_scroll_to = Some((off + step).min(max_off));
                 }
                 // "+": start a pane of this space, or add one
-                let plus = chrome::plus_button(ui, "Open a pane");
-                egui::Popup::menu(&plus).show(|ui| {
-                    if let Some(space) = &space {
-                        for p in &space.panes {
-                            let t = format!("{}/{}", space.id, p.id);
-                            if !self.sessions.get(&t).is_some_and(|s| !s.exited())
-                                && ui.button(p.display_name()).clicked()
-                            {
-                                act = Some((t, 2));
-                            }
-                        }
-                        ui.separator();
-                    }
-                    if ui.button("Add pane…").clicked() {
+                let has_panes = space.as_ref().is_some_and(|s| !s.panes.is_empty());
+                let plus = chrome::plus_button(
+                    ui,
+                    if has_panes {
+                        "Open a pane"
+                    } else {
+                        "Add a pane"
+                    },
+                );
+                if !has_panes {
+                    // nothing to open yet: "+" goes straight to the form
+                    if plus.clicked() {
                         add_pane = true;
                     }
-                });
+                } else {
+                    egui::Popup::menu(&plus).show(|ui| {
+                        if let Some(space) = &space {
+                            let mut listed = false;
+                            for p in &space.panes {
+                                let t = format!("{}/{}", space.id, p.id);
+                                if !self.sessions.get(&t).is_some_and(|s| !s.exited()) {
+                                    listed = true;
+                                    if ui.button(p.display_name()).clicked() {
+                                        act = Some((t, 2));
+                                    }
+                                }
+                            }
+                            // a line only when there is something above it
+                            if listed {
+                                ui.separator();
+                            }
+                        }
+                        if ui.button("Add pane…").clicked() {
+                            add_pane = true;
+                        }
+                    });
+                }
             }
             // the rest: drag area + window buttons
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4048,6 +4071,9 @@ impl App {
                 continue;
             }
             let effective = pane.color.clone().or_else(|| space.color.clone());
+            // a pane that resumes a session: whether that session already has the color can only
+            // be known once its file is found
+            let resuming = agent.resume.is_some() || self.resumed.contains_key(t);
             if !self.claude_watch.contains_key(t) {
                 let cwd = match &sess.cwd {
                     Some(c) if !c.as_os_str().is_empty() => c.clone(),
@@ -4081,6 +4107,7 @@ impl App {
                             .and_then(claude_color::nearest)
                             .map(String::from),
                         pane_seen: effective.clone(),
+                        started: Some(Instant::now()),
                         ..Default::default()
                     },
                 );
@@ -4125,6 +4152,17 @@ impl App {
                 }
             }
             if let Some(n) = st.pending.clone() {
+                // a resumed session whose file can't be found (yet): its color is unknown, so typing
+                // /color could repeat what it already has. Wait for it, and give up after a while.
+                if resuming && !w.ready() {
+                    if st
+                        .started
+                        .is_some_and(|s| s.elapsed() > Duration::from_secs(30))
+                    {
+                        st.pending = None;
+                    }
+                    continue;
+                }
                 let act = &sess.activity;
                 // Claude asking something (trust this folder?, a permission): an Enter
                 // now would answer it, so wait
@@ -5011,12 +5049,13 @@ impl App {
                     self.drag_pane = None;
                 }
                 if space.panes.is_empty() {
-                    ui.label(
-                        RichText::new(format!(
-                            "No panes yet. Add one with + Pane (or: agentdeck pane add {sid} <id> --command \"…\")"
-                        ))
-                        .color(theme::muted()),
-                    );
+                    if let Some(choice) = empty_space(ui, space.display_name()) {
+                        let draft = match choice {
+                            Some(kind) => editor::PaneDraft::preset(&space, kind),
+                            None => editor::PaneDraft::new_pane(&space),
+                        };
+                        self.editor = Some(editor::Editor::Pane(Box::new(draft)));
+                    }
                 }
             });
     }
@@ -5654,6 +5693,90 @@ fn inbox_card(
 }
 
 /// The keyboard shortcuts, for the card behind the keyboard button in the top bar.
+/// What an empty space shows: a friendly start, with the usual kinds of pane one click away.
+/// Returns what was chosen: `Some(Some(kind))` for a tile, `Some(None)` for "something else".
+fn empty_space(ui: &mut egui::Ui, space: &str) -> Option<Option<editor::PanePreset>> {
+    use editor::PanePreset;
+    let mut choice = None;
+    ui.add_space(24.0);
+    ui.vertical_centered(|ui| {
+        ui.label(
+            RichText::new("Let's add your first pane")
+                .size(theme::fs(21.0))
+                .strong()
+                .color(theme::text()),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!(
+                "A pane is one program running in {space}: a coding agent, a dev server or a plain terminal."
+            ))
+            .color(theme::muted()),
+        );
+        ui.add_space(18.0);
+        let tiles: [(PanePreset, chrome::Glyph, &str, &str); 4] = [
+            (PanePreset::Claude, chrome::Glyph::Claude, "Claude Code", "an AI coding agent"),
+            (PanePreset::Codex, chrome::Glyph::Codex, "Codex", "OpenAI's coding agent"),
+            (PanePreset::Shell, chrome::Glyph::Shell, "Shell", "a plain terminal"),
+            (PanePreset::Server, chrome::Glyph::Server, "Dev server", "like npm run dev"),
+        ];
+        let (w, h, gap) = (176.0, 88.0, 10.0);
+        let per_row = if ui.available_width() >= 4.0 * w + 3.0 * gap { 4 } else { 2 };
+        for row in tiles.chunks(per_row) {
+            let row_w = row.len() as f32 * w + (row.len() as f32 - 1.0) * gap;
+            ui.horizontal(|ui| {
+                ui.add_space(((ui.available_width() - row_w) / 2.0).max(0.0));
+                ui.spacing_mut().item_spacing.x = gap;
+                for (preset, glyph, title, hint) in row {
+                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), Sense::click());
+                    let hot = resp.hovered();
+                    let p = ui.painter();
+                    p.rect_filled(rect, 10.0, if hot { theme::hover() } else { theme::card() });
+                    p.rect_stroke(
+                        rect,
+                        10.0,
+                        egui::Stroke::new(
+                            1.0,
+                            if hot { theme::accent() } else { theme::muted().gamma_multiply(0.3) },
+                        ),
+                        egui::StrokeKind::Inside,
+                    );
+                    chrome::paint_glyph(p, rect.left_top() + egui::vec2(24.0, 26.0), 22.0, *glyph);
+                    p.text(
+                        rect.left_top() + egui::vec2(46.0, 26.0),
+                        egui::Align2::LEFT_CENTER,
+                        title,
+                        egui::FontId::proportional(theme::fs(15.0)),
+                        theme::text(),
+                    );
+                    p.text(
+                        rect.left_top() + egui::vec2(14.0, 58.0),
+                        egui::Align2::LEFT_CENTER,
+                        hint,
+                        egui::FontId::proportional(theme::fs(12.0)),
+                        theme::muted(),
+                    );
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        choice = Some(Some(*preset));
+                    }
+                }
+            });
+            ui.add_space(gap);
+        }
+        ui.add_space(6.0);
+        if ui.link("Something else…").clicked() {
+            choice = Some(None);
+        }
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new("You can also add panes from the command line: agentdeck pane add <space> <id> --command \"…\"")
+                .small()
+                .color(theme::muted()),
+        );
+    });
+    choice
+}
+
 fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
     ui.set_width(330.0);
     ui.label(RichText::new("Keyboard shortcuts").strong());

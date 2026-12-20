@@ -315,14 +315,37 @@ pub fn send(home: &Path, target: &str, text: &str, enter: bool) -> Result<()> {
     Ok(())
 }
 
-/// Start an embedded pane of the config in the background host: `cli_exe exec-pane target`
-/// in its folder. The window, when open, shows it as a tab.
-pub fn start_pane(
+/// The session a Claude pane had last (kept in `state/claude_sessions.json`), as what to give
+/// `claude --resume`: its name when it has a unique one, else its id. Only for a Claude pane
+/// with no `resume` of its own, and only while the session's file still exists.
+pub fn last_claude_session(home: &Path, cfg: &crate::Config, target: &str) -> Option<String> {
+    let (space, pane) = target.split_once('/')?;
+    let a = cfg.space(space)?.pane(pane)?.agent.as_ref()?;
+    if a.resume.is_some()
+        || !matches!(
+            a.kind,
+            crate::AgentKind::Claude | crate::AgentKind::OllamaClaude
+        )
+    {
+        return None;
+    }
+    let ids: std::collections::HashMap<String, String> =
+        std::fs::read_to_string(home.join("state").join("claude_sessions.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())?;
+    let id = ids.get(target)?;
+    crate::discover::claude_session_file(id)?;
+    Some(crate::discover::claude_resume_arg(id))
+}
+
+/// What starting an embedded pane runs: `cli_exe exec-pane target` (resuming the Claude
+/// session it had last), and the folder to run it in.
+pub fn pane_command(
     home: &crate::Home,
     cfg: &crate::Config,
     target: &str,
     cli_exe: &Path,
-) -> Result<()> {
+) -> Result<(PathBuf, Vec<String>, PathBuf)> {
     let (space, pane) = target
         .split_once('/')
         .context("give a pane as space/pane")?;
@@ -334,19 +357,28 @@ pub fn start_pane(
         bail!("{target}: folder {} does not exist", spec.cwd.display());
     }
     let _ = std::fs::remove_file(home.ready_marker(target));
+    let mut args = vec!["exec-pane".to_string(), target.to_string()];
+    if let Some(r) = last_claude_session(&home.dir, cfg, target) {
+        args.extend(["--resume".to_string(), r]);
+    }
+    Ok((cli_exe.to_path_buf(), args, spec.cwd))
+}
+
+/// Start an embedded pane of the config in the background host: `cli_exe exec-pane target`
+/// in its folder. The window, when open, shows it as a tab.
+pub fn start_pane(
+    home: &crate::Home,
+    cfg: &crate::Config,
+    target: &str,
+    cli_exe: &Path,
+) -> Result<()> {
+    let (program, args, cwd) = pane_command(home, cfg, target, cli_exe)?;
     let app = cli_exe.with_file_name(if cfg!(windows) {
         "agentdeck-app.exe"
     } else {
         "agentdeck-app"
     });
-    start(
-        &home.dir,
-        &app,
-        target,
-        cli_exe,
-        &["exec-pane".to_string(), target.to_string()],
-        &spec.cwd,
-    )
+    start(&home.dir, &app, target, &program, &args, &cwd)
 }
 
 /// Start `program args` in `cwd` as the console of `target`, with nobody watching it yet

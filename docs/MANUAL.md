@@ -10,7 +10,7 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 1. **Make a space.** Click **+** next to *Spaces* in the sidebar. Give it a name, the
    project's folder and a color.
 2. **Add panes.** A pane is one program: a shell, an agent (Claude Code, Codex, Claude with
-   an Ollama model) or a server such as `npm run dev`. In the space, click **+ Add pane**.
+   an Ollama model) or a server such as `npm run dev`. In the space, click **+** (in an empty space it opens the new pane form straight away, and the page offers one-click starts: Claude Code, Codex, Shell or a dev server).
 3. **Start it.** **Start** at the top of the space starts every pane in order; **▶** on a
    pane's card starts just that one. Each running pane gets a tab with its console.
 4. **Come back to it.** Spaces and panes are saved in `Documents\AgentDeck\agentdeck.toml`,
@@ -143,6 +143,48 @@ edit the same files.
 - To choose for good, Settings → Startup → *When AgentDeck closes*: keep running, stop all,
   or ask.
 
+## Phone
+
+Watch your consoles and answer them from your phone, with nothing to install on it: AgentDeck
+serves a small web page, and the phone opens it in its browser.
+
+- **Turn it on:** Settings → Phone → *Serve a page for my phone*, choose the network, **Save**.
+  It is off until you do. The page is served by the background process that keeps your
+  consoles, so it works while the window is closed.
+- **Network:** *Tailscale* (recommended: only your own devices reach it, from anywhere, encrypted;
+  needs Tailscale on the PC and the phone), *Local Wi-Fi* (plain HTTP: anyone on that network
+  could read what the phone sends) or *Both*.
+- **Pair a phone once:** Settings → Phone → **Pair a phone**, scan the QR code with the phone's
+  camera, or type the **6-digit code** shown under it (the Home Screen copy of the page can't scan: a
+  scan opens Safari). The code works once, for five minutes, and five wrong tries throw it away. The phone keeps a long random token; only a
+  hash of it is stored on the PC. Without a QR code: `agentdeck phone pair` prints it.
+- **On the phone:** the consoles that are waiting for you come first (amber), then the ones
+  working (green) and the ones that ended. Tap one to read its screen and type straight into it.
+  Above the phone's keyboard: Esc, Tab, ~ | / -, the arrows, a sticky Ctrl (tap it, then a letter)
+  and the digits. The keyboard key at the right opens a panel in its place, with F1–F10,
+  brackets and symbols, Home, End, PgUp, PgDn, Ins and Del.
+- **Put it on the Home Screen.** The page offers it at the top of the list: *Show me how* names the
+  buttons (on an iPhone: Share, then *Add to Home Screen*). It then opens full screen, like an app.
+  A phone only shows its own install question for secure (HTTPS) pages, which this is not, so
+  the page asks in its own words. *Not now* hides it for good.
+  A Home Screen copy has its own storage, so the install carries your login: add it from a Safari
+  that is already paired (tap *Show me how* first) and the copy opens logged in. Add it from the
+  **Tailscale** address, so it opens anywhere; the page then uses Wi-Fi by itself when it is home.
+- **Which address the phone uses.** The PC tells a paired phone all its addresses (Tailscale and
+  Wi-Fi) and its own id. On opening, the phone asks each one "are you there?" and uses Wi-Fi when it
+  answers (faster) and Tailscale otherwise; if the connection drops later (you left home) it switches
+  by itself. It only trusts an address that answers with the PC's id, so an address that has since
+  gone to another device is ignored and the phone's login is never sent to it. The phone asks the PC
+  for its addresses again every minute, so a changed one is picked up. If none of the stored ones
+  answers, it uses the address the page was opened from. The **⋯** menu lets you force *Wi-Fi only* or
+  *Tailscale only*. Add the page to the Home Screen from the Tailscale address, so it opens anywhere.
+- **Reload:** pull the page down from the top (or from the title bar in a console), or tap ⟳ in the list. It
+  loads the newest page and fresh data, and comes back to the console that was open.
+- **Restart a console** with the ↻ button at the top of its screen: what runs in it stops and
+  starts again, and a Claude pane picks up its session.
+- **Revoke a phone** in Settings → Phone, or `agentdeck phone revoke <id>` (`phone list` shows
+  the ids). Ten wrong tries from one address lock it out for ten minutes.
+
 ## Moving around
 
 | Keys | What |
@@ -191,6 +233,7 @@ agentdeck set web/api startup.ready.port=3000
 agentdeck import launcher.bat --write
 agentdeck discover             agentdeck doctor              agentdeck update
 agentdeck manual [topic]       this manual in the terminal
+agentdeck phone pair | list | revoke <id>   the phone page: pair a phone with a QR code
 ```
 
 Full reference: [AI-INTERFACE.md](AI-INTERFACE.md), [CONFIG.md](CONFIG.md),

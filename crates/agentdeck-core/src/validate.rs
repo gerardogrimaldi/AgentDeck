@@ -66,6 +66,19 @@ pub fn validate(cfg: &Config) -> Vec<Problem> {
         v.err("settings.startup.max_parallel_starts", "must be at least 1");
     }
 
+    let ph = &cfg.settings.phone;
+    if ph.port < 1024 {
+        v.err("settings.phone.port", "use a port from 1024 up");
+    }
+    for (i, a) in ph.bind.iter().enumerate() {
+        if a.parse::<std::net::IpAddr>().is_err() {
+            v.err(
+                format!("settings.phone.bind[{i}]"),
+                format!("'{a}' is not an IP address"),
+            );
+        }
+    }
+
     for (name, vars) in &cfg.profiles {
         if !is_slug(name) {
             v.err(
