@@ -41,7 +41,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Come back after a reboot**: done (Claude panes resume their session; Codex panes start fresh).
 - **Worktree per task**: done (nested under the space; merge, PR or discard from its menu).
 - **Remote agents that outlive the connection**: done (an ssh pane with *Survive drops* / `remote.persist` runs in tmux on the server and AgentDeck reattaches). Not done: their status in the sidebar.
-- **Board view**: agents as cards in columns (needs you / working / done).
+- **Board view**: done (the three-column icon in the top bar, Ctrl+Shift+B: needs you / working / done).
 - **Status signal from any program**: done (OSC 7501 `state=working|blocked|done|idle`; blocked = needs you).
 - **Attach from another terminal**: done (`agentdeck console attach <space>/<pane>` takes over a console in the terminal you run it in; Ctrl+\ lets go; the window takes it back by itself).
 

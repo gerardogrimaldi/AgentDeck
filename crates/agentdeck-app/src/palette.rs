@@ -16,6 +16,7 @@ pub enum Action {
     Discover,
     Doctor,
     Manual(String),
+    Board,
 }
 
 impl Action {
@@ -29,6 +30,7 @@ impl Action {
             Action::Discover => app.open_discover(),
             Action::Doctor => app.run_doctor(),
             Action::Manual(slug) => app.help.open_at(slug),
+            Action::Board => app.toggle_board(),
         }
     }
 }
@@ -82,6 +84,11 @@ pub fn actions(cfg: &Config, running: &BTreeMap<String, PaneLive>) -> Vec<Item> 
             }
         }
     }
+    v.push(Item {
+        label: "Board".into(),
+        hint: "agents by state: needs you, working, done".into(),
+        action: Action::Board,
+    });
     v.push(Item {
         label: "Diagnostics".into(),
         hint: "check this PC".into(),

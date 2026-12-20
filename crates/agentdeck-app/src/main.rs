@@ -229,6 +229,10 @@ pub struct App {
     keep_consoles: bool,
     /// When the host was last asked for consoles started elsewhere (the command line).
     adopt_at: Instant,
+    /// The board (agents in columns by state) is shown instead of the space, and whether it lists
+    /// only agents or every console.
+    board_open: bool,
+    board_agents_only: bool,
     /// Tasks (git worktrees): the New task dialog, confirmations, changed lines.
     tasks: tasks_ui::TaskUi,
     /// Agents at work (a spinner on their tab) or done with what they were asked (a check),
@@ -357,6 +361,8 @@ impl App {
             drop_offer: None,
             keep_consoles: false,
             adopt_at: Instant::now(),
+            board_open: false,
+            board_agents_only: true,
             tasks: Default::default(),
             tasks_hidden: HashSet::new(),
             work: Default::default(),
@@ -524,6 +530,10 @@ impl App {
             .and_then(|i| args.get(i + 1))
         {
             app.start_arg = Some((t.clone(), args.iter().any(|a| a == "--autostart-only")));
+        }
+        // `--board`: start on the board
+        if args.iter().any(|a| a == "--board") {
+            app.board_open = true;
         }
         // `--manual [topic]`: open the manual (at that section)
         if let Some(i) = args.iter().position(|a| a == "--manual") {
@@ -3497,6 +3507,9 @@ impl App {
                     .show(|ui| shortcuts_card(ui, &self.cfg.settings.hotkey));
                 let items = self.inbox_items();
                 let waiting = items.iter().filter(|i| i.group == Inbox::NeedsYou).count();
+                if chrome::board_button(ui, self.board_open).clicked() {
+                    self.toggle_board();
+                }
                 let inbox = chrome::inbox_button(ui, waiting);
                 egui::Popup::from_toggle_button_response(&inbox)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -3905,6 +3918,55 @@ impl App {
         self.attention.remove(t);
     }
 
+    pub fn toggle_board(&mut self) {
+        self.board_open = !self.board_open;
+    }
+
+    /// The board: every open console (agents, by default) as a card in the column of its state.
+    fn board_view(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Board").size(theme::fs(20.0)).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Back to the spaces").clicked() {
+                    self.board_open = false;
+                }
+                ui.checkbox(&mut self.board_agents_only, "Only agents")
+                    .on_hover_text("Off: every console, servers and shells too");
+            });
+        });
+        ui.label(
+            RichText::new(
+                "Every open console by what it needs from you. Click a card to go to it.",
+            )
+            .small()
+            .color(theme::muted()),
+        );
+        ui.add_space(10.0);
+        let items = self.inbox_items();
+        let shown: Vec<&InboxItem> = items
+            .iter()
+            .filter(|i| !self.board_agents_only || i.agent)
+            .collect();
+        if shown.is_empty() {
+            ui.add_space(30.0);
+            ui.centered_and_justified(|ui| {
+                ui.label(
+                    RichText::new(if self.board_agents_only {
+                        "No agent is open. Start one from a space, or turn off \"Only agents\"."
+                    } else {
+                        "No console is open."
+                    })
+                    .color(theme::muted()),
+                );
+            });
+            return;
+        }
+        if let Some(t) = board_columns(ui, &shown) {
+            self.board_open = false;
+            self.show_console(&t);
+        }
+    }
+
     /// Every open console, for the inbox: the ones waiting for you first, then the ones
     /// printing, then quiet ones (longest quiet last), then the ended ones.
     fn inbox_items(&self) -> Vec<InboxItem> {
@@ -3942,6 +4004,7 @@ impl App {
                     (Inbox::Quiet, format!("quiet {}", short_age(quiet)))
                 };
                 InboxItem {
+                    agent: p.is_some_and(|p| p.agent.is_some()),
                     target: t.clone(),
                     name,
                     space,
@@ -5473,6 +5536,8 @@ enum Inbox {
 }
 
 struct InboxItem {
+    /// The pane runs an agent (Claude, Codex…), not a plain console or a server.
+    agent: bool,
     target: String,
     name: String,
     space: String,
@@ -5560,6 +5625,100 @@ fn short_age(d: Duration) -> String {
 }
 
 /// The inbox card: every console by state. Returns the one clicked.
+/// The board's three columns: needs you, working, done (quiet and ended). Returns the console picked.
+fn board_columns(ui: &mut egui::Ui, items: &[&InboxItem]) -> Option<String> {
+    let mut picked = None;
+    let heads = [
+        ("Needs you", theme::waiting()),
+        ("Working", theme::running()),
+        ("Done", theme::muted()),
+    ];
+    let column = |g: Inbox| match g {
+        Inbox::NeedsYou => 0,
+        Inbox::Working => 1,
+        Inbox::Quiet | Inbox::Ended => 2,
+    };
+    let room = theme::room();
+    let (name_f, what_f) = (theme::fs(14.0), theme::fs(12.0));
+    let pad = 10.0 * room;
+    let card_h = name_f + what_f + 10.0 + 2.0 * pad;
+    ui.columns(3, |cols| {
+        for (i, ui) in cols.iter_mut().enumerate() {
+            let (title, color) = heads[i];
+            let mine: Vec<&&InboxItem> = items.iter().filter(|it| column(it.group) == i).collect();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(title).strong().color(color));
+                crate::kit::status_pill(ui, &mine.len().to_string(), color);
+            });
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .id_salt(("board-column", i))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0 * room;
+                    if mine.is_empty() {
+                        ui.label(RichText::new("Nothing here").small().color(theme::muted()));
+                    }
+                    for it in mine {
+                        let (rect, resp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width() - 8.0, card_h),
+                            Sense::click(),
+                        );
+                        let p = ui.painter();
+                        let fill = if resp.hovered() {
+                            theme::hover()
+                        } else {
+                            theme::card()
+                        };
+                        p.rect_filled(rect, theme::radius().min(10.0), fill);
+                        // the console's color down the left edge
+                        p.rect_filled(
+                            egui::Rect::from_min_size(rect.min, Vec2::new(4.0, rect.height())),
+                            theme::radius().min(10.0),
+                            it.color,
+                        );
+                        let inner = rect.shrink2(Vec2::new(pad + 4.0, pad));
+                        p.text(
+                            egui::pos2(inner.left() + 4.0, inner.top()),
+                            egui::Align2::LEFT_TOP,
+                            &it.name,
+                            egui::FontId::proportional(name_f),
+                            theme::text(),
+                        );
+                        p.text(
+                            egui::pos2(inner.right(), inner.top() + 1.0),
+                            egui::Align2::RIGHT_TOP,
+                            &it.space,
+                            egui::FontId::proportional(what_f),
+                            theme::muted(),
+                        );
+                        let what_color = if it.group == Inbox::NeedsYou {
+                            theme::waiting()
+                        } else if it.what.contains("error") {
+                            theme::failed()
+                        } else {
+                            theme::muted()
+                        };
+                        p.text(
+                            egui::pos2(inner.left() + 4.0, inner.bottom()),
+                            egui::Align2::LEFT_BOTTOM,
+                            &it.what,
+                            egui::FontId::proportional(what_f),
+                            what_color,
+                        );
+                        if resp
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            picked = Some(it.target.clone());
+                        }
+                    }
+                });
+        }
+    });
+    picked
+}
+
 fn inbox_card(
     ui: &mut egui::Ui,
     items: &[InboxItem],
@@ -5836,6 +5995,8 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
                 ),
                 (shortcuts::text("last_space"), "back to the previous space"),
                 (shortcuts::text("palette"), "search and run anything"),
+                (shortcuts::text("board"), "the board: agents by state"),
+                (shortcuts::text("sidebar"), "show or hide the sidebar"),
                 (shortcuts::text("manual"), "the manual"),
             ],
         ),
@@ -6194,7 +6355,11 @@ impl eframe::App for App {
                     }),
             )
             .show(ui, |ui| self.top_bar(ui));
-        if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::B)) {
+        // the board (Ctrl+Shift+B) before the sidebar (Ctrl+B): the one with more keys first
+        if shortcuts::pressed(ui, "board") {
+            self.toggle_board();
+        }
+        if shortcuts::pressed(ui, "sidebar") {
             self.toggle_sidebar();
         }
         // the resizable panels' edges: no highlight line (they still resize, the cursor
@@ -6426,7 +6591,11 @@ impl eframe::App for App {
                         ui.label(RichText::new(e).monospace().small());
                     });
                 }
-                self.space_view(ui);
+                if self.board_open {
+                    self.board_view(ui);
+                } else {
+                    self.space_view(ui);
+                }
                 });
             });
 

@@ -135,6 +135,11 @@ The bar under the consoles tells you about the tab in front and about this PC:
 - **The inbox** (the tray icon in the top bar) lists every console: first the ones that
   **need you**, then those **working**, then **quiet** and **ended** ones. The orange number
   on it counts the ones waiting for you. Click a row to jump to that console.
+- **The board** (the three-column icon next to the inbox, Ctrl+Shift+B, or "Board" in Ctrl+K) shows
+  every open console as a card in the column of what it needs from you: **Needs you**, **Working**
+  and **Done** (quiet or ended; an ended one that failed says so in red). It lists agents only by
+  default; untick *Only agents* to see servers and shells too. Click a card to go to that console;
+  *Back to the spaces* (or the same keys) returns.
 - **Recent**, at the bottom of the inbox, lists the last things consoles wanted (needs you,
   finished, crashed) with how long ago; click one to go there.
 - **When does a console need you?** When an agent finished and waits for your next
@@ -262,6 +267,8 @@ serves a small web page, and the phone opens it in its browser.
 | Keys | What |
 |---|---|
 | Ctrl+K | search and run anything (spaces, panes, actions, this manual) |
+| Ctrl+Shift+B | the board: agents in columns by what they need from you |
+| Ctrl+B | show or hide the sidebar |
 | Ctrl+Alt+Space | show or hide AgentDeck from anywhere in Windows (changeable in Settings) |
 | Ctrl+↓ / Ctrl+↑ | next / previous space |
 | Ctrl+1 … 9 | go to space 1 … 9 |

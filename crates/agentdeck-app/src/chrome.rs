@@ -470,6 +470,37 @@ pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
     resp.on_hover_text("Inbox: every console, the ones waiting for you first")
 }
 
+/// The board button of the top bar: three columns of different heights. Lit while the board is shown.
+pub fn board_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
+    let (r, resp) = bar_slot(ui, Vec2::new(36.0, 30.0));
+    if resp.hovered() || active {
+        ui.painter().rect_filled(
+            r,
+            theme::radius().min(8.0),
+            if active {
+                theme::hover().gamma_multiply(1.4)
+            } else {
+                theme::hover()
+            },
+        );
+    }
+    let ink = if resp.hovered() || active {
+        theme::text()
+    } else {
+        theme::muted()
+    };
+    let c = r.center();
+    let p = ui.painter();
+    for (dx, h) in [(-5.5f32, 11.0f32), (0.0, 7.0), (5.5, 9.0)] {
+        let col = Rect::from_min_size(egui::pos2(c.x + dx - 2.0, c.y - 6.0), Vec2::new(4.0, h));
+        p.rect_stroke(col, 1.0, Stroke::new(1.2, ink), egui::StrokeKind::Middle);
+    }
+    resp.on_hover_text(format!(
+        "Board: agents by state ({})",
+        crate::shortcuts::text("board")
+    ))
+}
+
 /// The manual's button of the top bar: a ? in a circle.
 pub fn help_button(ui: &mut egui::Ui) -> egui::Response {
     // the same slot as the inbox and keyboard buttons, so the three line up

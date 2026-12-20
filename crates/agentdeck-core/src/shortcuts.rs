@@ -84,6 +84,16 @@ pub const ACTIONS: &[ActionInfo] = &[
         label: "Find in the console",
         default: "Ctrl+Shift+F",
     },
+    ActionInfo {
+        id: "sidebar",
+        label: "Show or hide the sidebar",
+        default: "Ctrl+B",
+    },
+    ActionInfo {
+        id: "board",
+        label: "Show or hide the board",
+        default: "Ctrl+Shift+B",
+    },
 ];
 
 /// The keys that can be used, in the words used for them.
