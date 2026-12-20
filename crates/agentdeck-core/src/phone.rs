@@ -206,15 +206,27 @@ pub fn redeem_checked(
     name: &str,
 ) -> std::result::Result<String, &'static str> {
     let _g = locked();
-    let p: Pairing = std::fs::read_to_string(pairing_path(home))
+    let typed = code.trim();
+    // a one-time transfer code (see [`new_transfer`]): a paired phone logging in its Home Screen copy
+    let mut transfers = read_transfers(home);
+    if let Some(i) = transfers.iter().position(|t| same(&t.hash, &sha(typed))) {
+        transfers.remove(i);
+        let _ = write_transfers(home, &transfers);
+        return add_phone(home, name);
+    }
+    let p: Pairing = match std::fs::read_to_string(pairing_path(home))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
-        .ok_or("no pairing code is waiting")?;
+    {
+        Some(p) => p,
+        // nothing is waiting, unless a transfer is: then this was a guess at one
+        None if transfers.is_empty() => return Err("no pairing code is waiting"),
+        None => return Err("wrong pairing code"),
+    };
     if p.expires < now() {
         return Err("the pairing code has run out");
     }
     // the long code as it is, or the 6 digits typed with spaces or a dash between them
-    let typed = code.trim();
     let digits: String = typed.chars().filter(|c| c.is_ascii_digit()).collect();
     let is_short = digits.len() == 6
         && typed
@@ -226,6 +238,11 @@ pub fn redeem_checked(
         return Err("wrong pairing code");
     }
     let _ = std::fs::remove_file(pairing_path(home));
+    add_phone(home, name)
+}
+
+/// A new paired phone: its token (returned) and its entry in the list.
+fn add_phone(home: &Path, name: &str) -> std::result::Result<String, &'static str> {
     let token = random_hex(32);
     let mut v = list(home);
     let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
@@ -242,6 +259,54 @@ pub fn redeem_checked(
     });
     save(home, &v).map_err(|_| "could not save the phone")?;
     Ok(token)
+}
+
+/// How long a transfer code works.
+const TRANSFER_SECS: u64 = 120;
+
+#[derive(Serialize, Deserialize)]
+struct Transfer {
+    hash: String,
+    expires: u64,
+}
+
+fn transfer_path(home: &Path) -> PathBuf {
+    home.join("state").join("transfer.json")
+}
+
+/// The transfer codes still good (the old ones are dropped).
+fn read_transfers(home: &Path) -> Vec<Transfer> {
+    let mut v: Vec<Transfer> = std::fs::read_to_string(transfer_path(home))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    v.retain(|t| t.expires >= now());
+    v
+}
+
+fn write_transfers(home: &Path, v: &[Transfer]) -> Result<()> {
+    write_atomic(&transfer_path(home), &serde_json::to_string(v)?)
+}
+
+/// A code that works once, for two minutes, to log in a *second copy of the page* (the one put on
+/// the Home Screen, which has its own storage) from a phone that is already paired. It goes in
+/// the address that copy saves, in place of the phone's own login: what the icon keeps is a
+/// used-up code, nothing that can be reused. The copy trades it for a login of its own (its own
+/// entry in the list of phones, so it can be revoked on its own). Asking for one needs a login.
+pub fn new_transfer(home: &Path) -> Result<String> {
+    let _g = locked();
+    let mut v = read_transfers(home);
+    // a few at most: someone asking over and over does not grow the file
+    if v.len() >= 8 {
+        v.remove(0);
+    }
+    let code = random_hex(10);
+    v.push(Transfer {
+        hash: sha(&code),
+        expires: now() + TRANSFER_SECS,
+    });
+    write_transfers(home, &v)?;
+    Ok(code)
 }
 
 /// Throw the pending pairing code away.
@@ -768,6 +833,20 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
                 .collect();
             json(200, serde_json::json!({ "id": ctx.id, "addresses": list }))
         }
+        ("POST", "/api/transfer") => match new_transfer(&ctx.home) {
+            Ok(code) => {
+                crate::log::write(
+                    &ctx.home,
+                    "phone",
+                    &format!("transfer code made for a Home Screen copy ({ip})"),
+                );
+                json(
+                    200,
+                    serde_json::json!({ "code": code, "expires_in": TRANSFER_SECS }),
+                )
+            }
+            Err(_) => err(500, "could not make a code"),
+        },
         ("POST", "/api/restart") => {
             let v: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
             let target = v["target"].as_str().unwrap_or("");
@@ -1451,6 +1530,84 @@ mod tests {
         let p = new_pairing(&home).unwrap();
         redeem(&home, &p.short, "phone 4").unwrap();
         assert_eq!(list(&home).len(), 5);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    fn body_of(r: &Resp) -> serde_json::Value {
+        serde_json::from_slice(&r.2).unwrap()
+    }
+
+    #[test]
+    fn a_transfer_code_logs_a_home_screen_copy_in_once() {
+        let (home, _f, ctx) = setup("transfer");
+        let p = new_pairing(&home).unwrap();
+        let token = redeem(&home, &p.short, "phone").unwrap();
+        // the paired phone asks for a code
+        let r = handle(&ctx, &req("POST", "/api/transfer", Some(&token), "{}"), IP);
+        assert_eq!(r.0, 200);
+        let code = body_of(&r)["code"].as_str().unwrap().to_string();
+        assert!(code.len() >= 16 && code.chars().all(|c| c.is_ascii_hexdigit()));
+        // the copy trades it for a login of its own, a new entry in the list
+        let r = handle(
+            &ctx,
+            &req(
+                "POST",
+                "/api/pair",
+                None,
+                &format!(r#"{{"code":"{code}","name":"copy"}}"#),
+            ),
+            IP,
+        );
+        assert_eq!(r.0, 200);
+        let copy = body_of(&r)["token"].as_str().unwrap().to_string();
+        assert_ne!(copy, token, "its own login, not the phone's");
+        assert!(authorize(&home, &copy).is_some());
+        assert_eq!(list(&home).len(), 2);
+        // used up: the same code from the address the icon saved does nothing
+        let r = handle(
+            &ctx,
+            &req(
+                "POST",
+                "/api/pair",
+                None,
+                &format!(r#"{{"code":"{code}","name":"again"}}"#),
+            ),
+            IP,
+        );
+        assert_eq!(r.0, 401);
+        assert_eq!(list(&home).len(), 2);
+        // the phone's login is untouched, and the copy can be revoked on its own
+        assert!(authorize(&home, &token).is_some());
+        let copy_id = authorize(&home, &copy).unwrap();
+        assert!(revoke(&home, &copy_id));
+        assert!(authorize(&home, &copy).is_none());
+        assert!(authorize(&home, &token).is_some());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_transfer_code_needs_a_login_and_runs_out() {
+        let (home, _f, ctx) = setup("transfer2");
+        // no login, or a wrong one: no code
+        assert_eq!(
+            handle(&ctx, &req("POST", "/api/transfer", None, "{}"), IP).0,
+            401
+        );
+        assert_eq!(
+            handle(&ctx, &req("POST", "/api/transfer", Some("nope"), "{}"), IP).0,
+            401
+        );
+        assert!(read_transfers(&home).is_empty());
+        // an expired one does not work
+        let code = new_transfer(&home).unwrap();
+        let mut v = read_transfers(&home);
+        v[0].expires = now() - 1;
+        // (read_transfers drops old ones, so write it back the way it would be left on disk)
+        write_transfers(&home, &v).unwrap();
+        assert!(redeem_checked(&home, &code, "x").is_err());
+        assert!(list(&home).is_empty());
+        // a transfer code is not a way into a PC with no phones: it is only one more code
+        assert!(redeem_checked(&home, "0123456789abcdef0123", "x").is_err());
         let _ = std::fs::remove_dir_all(&home);
     }
 

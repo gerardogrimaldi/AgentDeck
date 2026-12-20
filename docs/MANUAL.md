@@ -153,7 +153,9 @@ serves a small web page, and the phone opens it in its browser.
   consoles, so it works while the window is closed.
 - **Network:** *Tailscale* (recommended: only your own devices reach it, from anywhere, encrypted;
   needs Tailscale on the PC and the phone), *Local Wi-Fi* (plain HTTP: anyone on that network
-  could read what the phone sends) or *Both*.
+  could read what the phone sends, including its login) or *Both*. Settings asks you to confirm
+  before it turns Wi-Fi on. At home Tailscale connects straight over your own network, so it is
+  just as fast: Wi-Fi is only worth it where you cannot use Tailscale.
 - **Pair a phone once:** Settings → Phone → **Pair a phone**, scan the QR code with the phone's
   camera, or type the **6-digit code** shown under it (the Home Screen copy of the page can't scan: a
   scan opens Safari). The code works once, for five minutes, and five wrong tries throw it away. The phone keeps a long random token; only a
@@ -167,12 +169,16 @@ serves a small web page, and the phone opens it in its browser.
   buttons (on an iPhone: Share, then *Add to Home Screen*). It then opens full screen, like an app.
   A phone only shows its own install question for secure (HTTPS) pages, which this is not, so
   the page asks in its own words. *Not now* hides it for good.
-  A Home Screen copy has its own storage, so the install carries your login: add it from a Safari
-  that is already paired (tap *Show me how* first) and the copy opens logged in. Add it from the
-  **Tailscale** address, so it opens anywhere; the page then uses Wi-Fi by itself when it is home.
+  A Home Screen copy has its own storage, so it needs its own login. Add it from a Safari that is
+  already paired (tap *Show me how* first): the page asks the PC for a **one-time code** (good for
+  two minutes, renewed while the steps are open) and keeps it in the address the icon saves. The
+  copy trades the code for a login of its own the first time it opens, so it appears as its own
+  phone in Settings (*Name (Home Screen)*) and can be revoked on its own. Your Safari login is never
+  put in the address, and what the icon keeps is a used-up code. If the copy ever asks to pair, type
+  a fresh 6-digit code in it. Add it from the **Tailscale** address, so it opens anywhere.
 - **Which address the phone uses.** The PC tells a paired phone all its addresses (Tailscale and
-  Wi-Fi) and its own id. On opening, the phone asks each one "are you there?" and uses Wi-Fi when it
-  answers (faster) and Tailscale otherwise; if the connection drops later (you left home) it switches
+  Wi-Fi) and its own id. On opening, the phone asks each one "are you there?" and uses Tailscale when it
+  answers (encrypted) and Wi-Fi otherwise; if the connection drops later (you left home) it switches
   by itself. It only trusts an address that answers with the PC's id, so an address that has since
   gone to another device is ignored and the phone's login is never sent to it. The phone asks the PC
   for its addresses again every minute, so a changed one is picked up. If none of the stored ones

@@ -141,13 +141,13 @@
   var main = $("main"), title = $("title"), back = $("back"), menu = $("menu"), reloadBtn = $("reload"), redo = $("redo"), stateEl = $("state"), cap = $("cap");
   var token = localStorage.getItem(KEY) || "";
   // A copy on the Home Screen has its own storage and starts with no login. So the page that is being
-  // added carries its login in the address it saves (#t=…, and in the manifest's start address); the
-  // copy takes it in on its first start and removes it from the address.
+  // added carries a one-time transfer code in the address it saves (#t=…), never its own login: the
+  // copy trades the code for a login of its own on its first start (it goes through the pairing
+  // code path). What the icon keeps in its address is a used-up code, of no use to anyone.
   (function () {
     var m = /^#t=([0-9a-f]{16,})$/.exec(location.hash);
     if (!m) return;
-    if (!token) { token = m[1]; try { localStorage.setItem(KEY, token); } catch (e) {} }
-    try { history.replaceState(null, "", location.pathname); } catch (e) {}
+    try { history.replaceState(null, "", location.pathname + (token ? "" : "#pair=" + m[1])); } catch (e) {}
   })();
   var timer = null, current = null, lastText = null, stick = true;
   var ctrl = false, ctrlBtn = null, moreOpen = false, moreEl = null, outEl = null, mode = "own"; // mode: "own" keyboard of the page, or "os" (the phone's)
@@ -193,11 +193,12 @@
   }
   function useAddr(a) { base = a.url === location.origin ? "" : a.url; via = a.kind; }
   function originKind() { var a = addrs().filter(function (x) { return x.url === location.origin; })[0]; return a ? a.kind : ""; }
-  // pick the address: Wi-Fi first when it answers (faster), then Tailscale; all tried at once
+  // pick the address: Tailscale first when it answers (it is encrypted, and at home it connects
+  // straight over the Wi-Fi, so it is as fast), Wi-Fi only when Tailscale does not; all tried at once
   function chooseBase() {
     var list = addrs(), want = pcId(), m = connMode();
     if (!list.length) { base = ""; via = ""; return Promise.resolve(); }
-    var cand = list.slice().sort(function (a, b) { return (a.kind === "lan" ? 0 : 1) - (b.kind === "lan" ? 0 : 1); });
+    var cand = list.slice().sort(function (a, b) { return (a.kind === "tailscale" ? 0 : 1) - (b.kind === "tailscale" ? 0 : 1); });
     if (m !== "auto") { var only = cand.filter(function (a) { return a.kind === m; }); if (only.length) cand = only; }
     return Promise.all(cand.map(function (a) {
       return ping(a.url, 1500).then(function (id) { return !want || id === want; }, function () { return false; });
@@ -264,8 +265,8 @@
   }
   function guessName() {
     var u = navigator.userAgent;
-    if (/iPhone/.test(u)) return "iPhone"; if (/iPad/.test(u)) return "iPad";
-    if (/Android/.test(u)) return "Android phone"; return "Phone";
+    var n = /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android phone" : "Phone";
+    return standalone() ? n + " (Home Screen)" : n;
   }
   // One request at a time: a code works once, so asking twice (a page that loads twice, a double
   // tap) would only turn a success into an error. And the code leaves the address bar at once,
@@ -305,17 +306,29 @@
     if (p === "android") return "In Chrome, tap the ⋮ menu, then “Install app” or “Add to Home screen”.";
     return "Use your browser’s “Install” or “Add to Home screen” option.";
   }
-  var carryTimer = null, manifestLink = null;
+  var carryTimer = null, carryStop = null, manifestLink = null, carryOn = false;
+  // While the install steps are shown, the address holds a one-time transfer code (good for two
+  // minutes, renewed every 90 s) that the Home Screen copy trades for a login of its own.
   function carryLogin(on) {
     var link = document.querySelector('link[rel="manifest"]');
     if (on && token && !standalone()) {
       // without its manifest the page can only be saved as the address it is at, and that address
-      // holds the login; a manifest would give the copy its own start address, without it
+      // holds the code; a manifest would give the copy its own start address, without it
       if (link) { manifestLink = link; link.parentNode.removeChild(link); }
-      try { history.replaceState(null, "", location.pathname + "#t=" + token); } catch (e) {}
-      clearTimeout(carryTimer); carryTimer = setTimeout(function () { carryLogin(false); }, 180000);   // not left in the address
+      carryOn = true;
+      var put = function () {
+        if (!carryOn) return;
+        api("/api/transfer", { method: "POST", body: {} }).then(function (j) {
+          if (!carryOn) return;
+          try { history.replaceState(null, "", location.pathname + "#t=" + j.code); } catch (e) {}
+        }, function () {});
+      };
+      put();
+      clearInterval(carryTimer); carryTimer = setInterval(put, 90000);
+      clearTimeout(carryStop); carryStop = setTimeout(function () { carryLogin(false); }, 360000);   // not left in the address
     } else {
-      clearTimeout(carryTimer);
+      carryOn = false;
+      clearInterval(carryTimer); clearTimeout(carryStop);
       if (manifestLink && !link) document.head.appendChild(manifestLink);
       try { history.replaceState(null, "", location.pathname); } catch (e) {}
     }
@@ -683,7 +696,7 @@
     var kids = [el("h3", { text: "Connection" })];
     kids.push(el("p", { class: "cur", text: via ? "Connected via " + (NAMES[via] || via) + (base ? " (" + base.replace("http://", "") + ")" : "") : "Connected" }));
     kids.push(opt("auto", "Automatic", "Wi-Fi when you are home, Tailscale when you are away"));
-    list.slice().sort(function (a, b) { return (a.kind === "lan" ? 0 : 1) - (b.kind === "lan" ? 0 : 1); }).forEach(function (a) {
+    list.slice().sort(function (a, b) { return (a.kind === "tailscale" ? 0 : 1) - (b.kind === "tailscale" ? 0 : 1); }).forEach(function (a) {
       if (a.kind === "lan" || a.kind === "tailscale") kids.push(opt(a.kind, (NAMES[a.kind] || a.kind) + " only", a.url.replace("http://", "")));
     });
     if (!list.length) kids.push(el("p", { class: "cur", text: "This phone has not been told the PC's addresses yet. Open the list once." }));

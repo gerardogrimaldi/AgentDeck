@@ -25,6 +25,8 @@ pub struct SettingsWindow {
     phones: Vec<agentdeck_core::phone::Paired>,
     /// This PC's addresses, looked up when the window opens (and on "Check again").
     addrs: Addrs,
+    /// Wi-Fi was picked while it was off: waits for a yes (it is not encrypted), keeping what was picked.
+    wifi_ask: Option<PhoneNetwork>,
 }
 
 /// The phones that are paired.
@@ -363,6 +365,7 @@ impl SettingsWindow {
                     ui.add_space(10.0);
                     // how the phone reaches this PC
                     ui.label(RichText::new("How your phone reaches this PC").small().color(theme::muted()));
+                    let before = d.phone.network;
                     crate::kit::segmented(
                         ui,
                         &mut d.phone.network,
@@ -372,6 +375,34 @@ impl SettingsWindow {
                             (PhoneNetwork::Both, "Both"),
                         ],
                     );
+                    // Wi-Fi is plain HTTP: turning it on is a choice that asks first
+                    if matches!(before, PhoneNetwork::Tailscale)
+                        && !matches!(d.phone.network, PhoneNetwork::Tailscale)
+                    {
+                        self.wifi_ask = Some(d.phone.network);
+                        d.phone.network = PhoneNetwork::Tailscale;
+                    }
+                    if let Some(want) = self.wifi_ask {
+                        crate::kit::card().show(ui, |ui| {
+                            ui.label(RichText::new("Allow Wi-Fi without encryption?").strong());
+                            ui.label(
+                                RichText::new(
+                                    "The Wi-Fi address is plain HTTP. Anyone on the same Wi-Fi who is watching the network can read what the phone sends, including its login, and then type into your consoles. Tailscale is encrypted and works at home too, so Wi-Fi is only worth it if you cannot use Tailscale.",
+                                )
+                                .small()
+                                .color(theme::attention()),
+                            );
+                            ui.horizontal(|ui| {
+                                if ui.button("Allow Wi-Fi").clicked() {
+                                    d.phone.network = want;
+                                    self.wifi_ask = None;
+                                }
+                                if ui.button("Keep Tailscale only").clicked() {
+                                    self.wifi_ask = None;
+                                }
+                            });
+                        });
+                    }
                     let wifi = !matches!(d.phone.network, PhoneNetwork::Tailscale);
                     ui.label(
                         RichText::new(match d.phone.network {
