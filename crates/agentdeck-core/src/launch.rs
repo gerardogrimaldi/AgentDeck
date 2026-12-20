@@ -81,6 +81,18 @@ pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec
         .map(|(k, v)| (k.clone(), v.trim_start_matches("secret:").to_string()))
         .collect();
 
+    // a session that outlives the connection is named after its place, so two panes never share one
+    let mut named;
+    let pane = match &pane.remote {
+        Some(r) if r.persist => {
+            named = pane.clone();
+            if let Some(r) = &mut named.remote {
+                r.session = session_name(space_id, pane_id);
+            }
+            &named
+        }
+        _ => pane,
+    };
     let argv = build_argv(cfg, pane)?;
     let title = format!("{} · {}", space.display_name(), pane.display_name());
     Ok(LaunchSpec {
@@ -123,6 +135,22 @@ pub fn git_env(i: &GitIdentity) -> BTreeMap<String, String> {
     e
 }
 
+/// The tmux session of a pane that outlives its connection: `agentdeck-<space>-<pane>`.
+pub fn session_name(space: &str, pane: &str) -> String {
+    let clean = |s: &str| -> String {
+        s.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect()
+    };
+    format!("agentdeck-{}-{}", clean(space), clean(pane))
+}
+
 pub fn build_argv(cfg: &Config, pane: &Pane) -> Result<Vec<String>> {
     match &pane.remote {
         Some(r) => {
@@ -160,6 +188,15 @@ pub fn remote_argv(r: &Remote, inner: &[String]) -> Vec<String> {
     }
     if let Some(host) = &r.ssh {
         let mut v: Vec<String> = vec!["ssh".into(), "-t".into()];
+        if r.persist {
+            // a link that went quiet ends ssh within about a minute, so it can reconnect
+            v.extend([
+                "-o".into(),
+                "ServerAliveInterval=15".into(),
+                "-o".into(),
+                "ServerAliveCountMax=3".into(),
+            ]);
+        }
         if let Some(p) = r.port {
             v.extend(["-p".into(), p.to_string()]);
         }
@@ -176,6 +213,29 @@ pub fn remote_argv(r: &Remote, inner: &[String]) -> Vec<String> {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
+        if r.persist {
+            // tmux attaches to the session if it is there, else starts it (running the command, or the
+            // login shell); its status bar is off, the window has its own tabs
+            let name = if r.session.is_empty() {
+                "agentdeck"
+            } else {
+                r.session.as_str()
+            };
+            let start = if inner.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", sh_quote(&run))
+            };
+            let tmux = format!(
+                "tmux new-session -A -s {}{start} \\; set-option status off",
+                sh_quote(name)
+            );
+            v.push(match r.dir.as_deref().filter(|d| !d.is_empty()) {
+                Some(d) => format!("cd {} && {tmux}", sh_dir(d)),
+                None => tmux,
+            });
+            return v;
+        }
         match r.dir.as_deref().filter(|d| !d.is_empty()) {
             Some(d) => v.push(format!("cd {} && {run}", sh_dir(d))),
             None if !inner.is_empty() => v.push(run),
@@ -918,5 +978,87 @@ mod tests {
             p.id = "other".into();
             c.spaces[0].panes.push(p);
         }));
+    }
+
+    #[test]
+    fn an_ssh_pane_that_outlives_the_connection_runs_inside_tmux_and_reattaches() {
+        let r = Remote {
+            ssh: Some("dev@box".into()),
+            persist: true,
+            session: "agentdeck-web-claude".into(),
+            ..Default::default()
+        };
+        // a shell: attach to the session or start it; keep-alives so a dead link ends ssh
+        let a = remote_argv(&r, &[]);
+        assert_eq!(
+            &a[..6],
+            [
+                "ssh",
+                "-t",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=3"
+            ]
+        );
+        assert_eq!(a[a.len() - 2], "dev@box");
+        assert_eq!(
+            a.last().unwrap(),
+            "tmux new-session -A -s agentdeck-web-claude \\; set-option status off"
+        );
+        // a command: tmux starts it only when the session is new; the folder is entered first
+        let r2 = Remote {
+            dir: Some("~/app".into()),
+            ..r.clone()
+        };
+        let a = remote_argv(&r2, &["claude".into(), "--resume".into(), "a b".into()]);
+        let last = a.last().unwrap();
+        assert!(
+            last.starts_with("cd ~/app && tmux new-session -A -s agentdeck-web-claude '"),
+            "{last}"
+        );
+        assert!(
+            last.contains("claude --resume") && last.ends_with("; set-option status off"),
+            "{last}"
+        );
+        // not persistent: as before, no tmux and no keep-alive options
+        let plain = remote_argv(
+            &Remote {
+                ssh: Some("dev@box".into()),
+                ..Default::default()
+            },
+            &[],
+        );
+        assert_eq!(plain, ["ssh", "-t", "dev@box"]);
+    }
+
+    #[test]
+    fn the_session_of_a_pane_is_named_after_its_space_and_pane() {
+        assert_eq!(session_name("web", "claude"), "agentdeck-web-claude");
+        assert_eq!(session_name("my space!", "a/b"), "agentdeck-my-space--a-b");
+        let c = crate::store::parse_and_validate(
+            "[[spaces]]\nid = \"web\"\n[[spaces.panes]]\nid = \"box\"\nremote = { ssh = \"dev@box\", persist = true }\n[[spaces]]\nid = \"api\"\n[[spaces.panes]]\nid = \"box\"\nremote = { ssh = \"dev@box\", persist = true }\n",
+        )
+        .unwrap();
+        let a = resolve(&c, "web", "box").unwrap().argv;
+        let b = resolve(&c, "api", "box").unwrap().argv;
+        assert!(a.last().unwrap().contains("agentdeck-web-box"), "{a:?}");
+        assert!(
+            b.last().unwrap().contains("agentdeck-api-box"),
+            "two panes called box do not share a session"
+        );
+    }
+
+    #[test]
+    fn persist_is_for_ssh_only() {
+        let bad = |remote: &str| {
+            crate::store::parse_and_validate(&format!(
+                "[[spaces]]\nid = \"s\"\n[[spaces.panes]]\nid = \"p\"\nremote = {{ {remote} }}\n"
+            ))
+            .is_ok()
+        };
+        assert!(bad("ssh = \"h\", persist = true"));
+        assert!(!bad("docker = \"web\", persist = true"));
+        assert!(!bad("wsl = \"Ubuntu\", persist = true"));
     }
 }

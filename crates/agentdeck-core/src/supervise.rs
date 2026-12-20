@@ -16,6 +16,26 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// ssh ends with this when the connection fails or is lost.
+const SSH_LINK_LOST: i32 = 255;
+/// A connection that stayed up this long was a real one (not one that failed to start).
+const LINK_UP: Duration = Duration::from_secs(20);
+/// The longest wait between tries to get a lost connection back.
+const LINK_RETRY_MAX: Duration = Duration::from_secs(30);
+
+/// A pane that is a connection (a port forward, or ssh that keeps its program alive with tmux):
+/// after a run of it ended with `code` after `ran`, is that a lost connection to get back?
+/// Only if it had been up (or a try to get it back was already going on); a connection that never
+/// came up (wrong host, key refused) follows the normal restart policy and its limit.
+/// Returns (reconnect, still waiting for the connection to come back).
+pub(crate) fn link_step(code: i32, ran: Duration, waiting: bool) -> (bool, bool) {
+    if code == SSH_LINK_LOST && (waiting || ran >= LINK_UP) {
+        (true, true)
+    } else {
+        (false, false)
+    }
+}
+
 pub struct Supervisor<'a> {
     pub cfg: &'a Config,
     pub space: String,
@@ -53,8 +73,17 @@ impl Supervisor<'_> {
         }
 
         let mut restarts: Vec<Instant> = Vec::new();
-        let mut wait = parse_duration(&st.restart_delay).map_err(anyhow::Error::msg)?;
+        let base_wait = parse_duration(&st.restart_delay).map_err(anyhow::Error::msg)?;
+        let mut wait = base_wait;
         let window = parse_duration(&st.restart_window).map_err(anyhow::Error::msg)?;
+        // a connection pane (a port forward, or ssh keeping its program alive in tmux) gets a lost
+        // connection back, for as long as it takes: a laptop that slept has no network for a while
+        let link = pane.forward.is_some()
+            || pane
+                .remote
+                .as_ref()
+                .is_some_and(|r| r.persist && r.ssh.is_some());
+        let mut waiting_for_link = false;
         loop {
             let started = Instant::now();
             let code = self.spawn_wait(&spec, &spec.argv)?;
@@ -62,7 +91,29 @@ impl Supervisor<'_> {
                 (self.log)("stopped by user");
                 return Ok(code);
             }
+            if link {
+                let ran = started.elapsed();
+                let (again, still) = link_step(code, ran, waiting_for_link);
+                waiting_for_link = still;
+                if again {
+                    // it was up and now is not: not a failure, no limit; the wait grows to 30 s
+                    if ran >= LINK_UP {
+                        wait = base_wait;
+                    }
+                    (self.log)(&format!(
+                        "connection lost; reconnecting in {:.0}s",
+                        wait.as_secs_f64()
+                    ));
+                    self.sleep(wait)?;
+                    wait = wait
+                        .mul_f64(st.restart_backoff.max(1.0))
+                        .min(LINK_RETRY_MAX);
+                    continue;
+                }
+            }
             let should = match st.restart {
+                // a connection that keeps its program alive should come back after an error too
+                Restart::Never if link => code != 0,
                 Restart::Never => false,
                 Restart::OnFailure => code != 0,
                 Restart::Always => true,
@@ -277,5 +328,20 @@ mod tests {
             "{l:?}"
         );
         assert!(l.last().unwrap().contains("giving up"));
+    }
+
+    #[test]
+    fn a_connection_that_was_up_and_dropped_is_got_back_but_one_that_never_came_up_is_not() {
+        let up = Duration::from_secs(60);
+        let quick = Duration::from_secs(2);
+        // it ran for a while, then ssh said the link is lost
+        assert_eq!(link_step(255, up, false), (true, true));
+        // and the tries that follow (no network yet) fail at once, but we are still waiting for it
+        assert_eq!(link_step(255, quick, true), (true, true));
+        // never came up: wrong host, key refused: the normal policy and its limit
+        assert_eq!(link_step(255, quick, false), (false, false));
+        // another end of the program: not a lost link
+        assert_eq!(link_step(1, up, true), (false, false));
+        assert_eq!(link_step(0, up, false), (false, false));
     }
 }

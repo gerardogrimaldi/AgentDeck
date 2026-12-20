@@ -280,6 +280,12 @@ fn validate_pane(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str) {
         }
     }
     if let Some(r) = &p.remote {
+        if r.persist && r.ssh.is_none() {
+            v.err(
+                format!("{pp}.remote.persist"),
+                "only for ssh: it keeps the program alive on the server with tmux",
+            );
+        }
         if let Some(c) = &r.docker {
             if r.ssh.is_some() || r.wsl.is_some() {
                 v.err(

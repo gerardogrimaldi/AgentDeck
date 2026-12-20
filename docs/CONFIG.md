@@ -210,6 +210,7 @@ ssh = "deploy@my-server"   # or a Host from ~/.ssh/config
 port = 2222                # optional
 identity = "~/.ssh/id_ed25519"  # optional (ssh -i)
 dir = "~/app"              # optional: folder on the server
+persist = true             # optional: keep it running on the server (tmux) when the connection drops
 
 [[spaces.panes]]
 id = "linux-dev"
@@ -224,6 +225,16 @@ id = "in-container"
 docker = "my-container"    # a running container (docker exec -it); bash, else sh
 dir = "/app"               # optional: folder inside it (docker exec -w)
 ```
+
+**Surviving a dropped connection.** With `persist = true` (ssh only) the program runs inside `tmux` on
+the server (tmux must be installed there), in a session called `agentdeck-<space>-<pane>`; its
+status bar is off. If the link drops (a laptop that sleeps, the Wi-Fi changes), ssh notices within
+about a minute (keep-alives every 15 s), the program keeps running on the server, and AgentDeck
+reconnects by itself and attaches to the same session. It keeps trying for as long as it takes, up
+to 30 s apart, and it only does so for a connection that had been up: a wrong host or a refused key
+follows the pane's normal restart policy and its limit. Ending the program (or the shell) on
+the server ends the session, and the pane. The console's scrollback is tmux's (Ctrl+B then `[`).
+Port forwards (below) reconnect the same way.
 
 SSH uses Windows' own `ssh.exe`, so keys, the SSH agent and `~/.ssh/config` work as they do in
 a terminal. Hosts from `~/.ssh/config`, installed WSL distributions and running Docker containers are

@@ -45,6 +45,12 @@ bar) to read it, and **Ctrl+K** finds any section by name.
   **SSH**, a **WSL** Linux, or a running **Docker** container (its programs run inside it
   with `docker exec`; start the container first). *Discover → SSH / WSL / Docker* lists
   them, ready to add.
+- **SSH panes that survive a dropped connection.** For an SSH pane, *Survive drops* runs it inside
+  `tmux` on the server (tmux must be installed there). If the connection drops, a laptop sleeps or
+  the Wi-Fi changes, the program keeps running on the server and AgentDeck reconnects by itself and
+  attaches to the same session (it keeps trying for as long as it takes; `⋯` on the card or Stop
+  ends it). Ending the program on the server ends the pane. Scrollback is tmux's (Ctrl+B then `[`).
+  From the command line: `agentdeck set web/box remote.persist=true`.
 - **Port forwards.** *Edit space → Port forwards* keeps a port of this PC pointed at a port on
   another machine over ssh: the dev server of a VPS as `localhost:5173` here. Each row is the ssh
   host (`user@host` or a name from your ssh config), the local port and what it reaches

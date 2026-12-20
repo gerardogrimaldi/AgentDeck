@@ -506,6 +506,14 @@ pub struct Remote {
     /// Folder on the remote side to start in. For WSL, empty = the space folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
+    /// SSH only: keep what runs on the server alive when the connection drops. It runs inside
+    /// `tmux` there (tmux must be installed on the server) and connecting again attaches to the same
+    /// session, so a laptop that sleeps loses the link but not the work. AgentDeck reconnects by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub persist: bool,
+    /// The tmux session name for `persist`: made from the space and the pane when the pane is run.
+    #[serde(skip)]
+    pub session: String,
 }
 
 impl Remote {

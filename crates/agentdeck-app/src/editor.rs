@@ -963,6 +963,8 @@ pub struct PaneDraft {
     ssh_host: String,
     ssh_port: String,
     ssh_identity: String,
+    /// Keep what runs on the SSH host alive when the connection drops (tmux there).
+    ssh_persist: bool,
     wsl_distro: String,
     /// Docker container to run in, and the running ones (read when Docker is picked).
     container: String,
@@ -1017,6 +1019,7 @@ impl PaneDraft {
             ssh_host: String::new(),
             ssh_port: String::new(),
             ssh_identity: String::new(),
+            ssh_persist: false,
             wsl_distro: String::new(),
             container: String::new(),
             containers: None,
@@ -1122,6 +1125,7 @@ impl PaneDraft {
             d.ssh_host = r.ssh.clone().unwrap_or_default();
             d.ssh_port = r.port.map(|x| x.to_string()).unwrap_or_default();
             d.ssh_identity = r.identity.clone().unwrap_or_default();
+            d.ssh_persist = r.persist;
             d.wsl_distro = r.wsl.clone().unwrap_or_default();
             d.container = r.docker.clone().unwrap_or_default();
             d.remote_dir = r.dir.clone().unwrap_or_default();
@@ -1227,6 +1231,7 @@ impl PaneDraft {
                     port,
                     identity: opt(&self.ssh_identity),
                     dir: opt(&self.remote_dir),
+                    persist: self.ssh_persist,
                     ..Default::default()
                 })
             }
@@ -1540,6 +1545,14 @@ impl PaneDraft {
                             row(ui, "Key file", "Private key (ssh -i). Empty = ssh's usual keys", |ui| {
                                 text(ui, &mut self.ssh_identity, "~/.ssh/id_ed25519");
                             });
+                            row(
+                                ui,
+                                "Survive drops",
+                                "Runs it inside tmux on the server (tmux must be installed there). If the connection drops, a laptop sleeps or the Wi-Fi changes, it keeps running there and AgentDeck reconnects to it by itself.",
+                                |ui| {
+                                    ui.checkbox(&mut self.ssh_persist, "Keep it running on the server (tmux)");
+                                },
+                            );
                         }
                         RunsOn::Wsl => {
                             row(ui, "Distribution", "Empty = the default WSL distribution", |ui| {

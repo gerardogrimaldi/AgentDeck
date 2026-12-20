@@ -40,14 +40,14 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Answer agents from the phone**: done, see "Phone page" below.
 - **Come back after a reboot**: done (Claude panes resume their session; Codex panes start fresh).
 - **Worktree per task**: done (nested under the space; merge, PR or discard from its menu).
-- **Remote agents that outlive the connection**: SSH panes keep running on the server while the laptop sleeps, with their status in the sidebar.
+- **Remote agents that outlive the connection**: done (an ssh pane with *Survive drops* / `remote.persist` runs in tmux on the server and AgentDeck reattaches). Not done: their status in the sidebar.
 - **Board view**: agents as cards in columns (needs you / working / done).
 - **Status signal from any program**: done (OSC 7501 `state=working|blocked|done|idle`; blocked = needs you).
 - **Attach from another terminal**: `agentdeck console attach <pane>` takes over a console in any terminal; Ctrl+\ lets go.
 
 ## Remote
 
-- **Auto-reconnect** when an SSH connection drops.
+- **Auto-reconnect** when an SSH connection drops: done (for panes that survive drops and for port forwards, patiently, up to 30 s apart).
 - **Port forwarding per space**: done (Edit space → Port forwards; `agentdeck forward add`; an `ssh -L` pane that starts with the space and reconnects).
 - **Panes inside Docker containers**: done (Runs on → Docker; Discover lists running containers).
 
