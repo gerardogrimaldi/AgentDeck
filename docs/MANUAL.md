@@ -195,7 +195,11 @@ serves a small web page, and the phone opens it in its browser.
   opened by the Wi-Fi address moves itself to the PC's **Tailscale** address (the one that works
   from everywhere) as soon as that answers, carrying the login with a one-time code. Add the icon
   after that; if you have an icon from before, delete it and add it again. This needs Tailscale on
-  the phone; without it the page stays on the Wi-Fi address and the icon only works at home.
+  the phone. On the Wi-Fi address the page does not offer the icon at all: its banner says an icon
+  from there would only open at home, with a **Switch to Tailscale** button (if Tailscale is off on
+  the phone it says to turn it on, then tap again). *Show me how* appears on the Tailscale address.
+  An icon that shows a black screen on mobile data or another Wi-Fi was added from the Wi-Fi
+  address: delete it and add it again from the Tailscale address.
 - **Which address the phone uses.** The PC tells a paired phone all its addresses (Tailscale and
   Wi-Fi) and its own id. On opening, the phone asks each one "are you there?" and uses Tailscale when it
   answers (encrypted) and Wi-Fi otherwise; if the connection drops later (you left home) it switches

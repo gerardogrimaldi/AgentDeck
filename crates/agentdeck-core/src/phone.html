@@ -249,7 +249,11 @@
         var changed = JSON.stringify(j.addresses) !== JSON.stringify(addrs()) || j.id !== pcId();
         localStorage.setItem(KEYA, JSON.stringify(j.addresses)); localStorage.setItem(KEYP, j.id || "");
         // they changed: choose again (a new Wi-Fi address is preferred, an old one is dropped)
-        if (changed) return chooseBase();
+        if (changed) {
+          var old = main.querySelector(".install");
+          if (old && !current) { var nb = installBanner(); if (nb) main.replaceChild(nb, old); }
+          return chooseBase();
+        }
       } catch (e) {}
     }).catch(function () {});
   }
@@ -430,9 +434,38 @@
     // new one is fetched whenever the page comes back to the front
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") put(); });
   }
+  // The icon keeps the address the page is at. On the Wi-Fi address it would only open at home, so
+  // there the banner asks to switch to the Tailscale address first (when the PC has one).
+  function needsTailscale() {
+    var ts = addrs().filter(function (a) { return a.kind === "tailscale"; })[0];
+    return ts && ts.url !== location.origin && platform() !== "other" ? ts : null;
+  }
   function installBanner() {
     var gone = false; try { gone = localStorage.getItem(KEYI) === "no"; } catch (e) {}
     if (standalone() || gone) return null;
+    var ts = needsTailscale();
+    if (ts) {
+      var msg = el("small", { text: "An icon added from this address would only open at home, on this Wi-Fi." });
+      var sw = el("button", { class: "primary", text: "Switch to Tailscale", onclick: function () {
+        msg.textContent = "Looking for the PC over Tailscale…";
+        moved = false;
+        // choosing moves the page by itself when Tailscale answers
+        chooseBase(true).then(function () {
+          if (via !== "tailscale") msg.textContent = "Tailscale did not answer. Turn Tailscale on, on this phone, then tap again.";
+        });
+      } });
+      var warn = el("div", { class: "install", id: "install-ts" }, [
+        el("div", { class: "top" }, [
+          el("img", { src: "/apple-touch-icon.png", alt: "" }),
+          el("div", {}, [el("b", { text: "To put AgentDeck on your Home Screen" }), msg])
+        ]),
+        el("div", { class: "acts" }, [
+          sw,
+          el("button", { text: "Not now", onclick: function () { try { localStorage.setItem(KEYI, "no"); } catch (e) {} warn.parentNode && warn.parentNode.removeChild(warn); } })
+        ])
+      ]);
+      return warn;
+    }
     var steps = el("div", { class: "steps hidden", text: installSteps() });
     var how = el("button", { class: "primary", text: "Show me how", onclick: function () { steps.classList.toggle("hidden"); } });
     var box = el("div", { class: "install" }, [
