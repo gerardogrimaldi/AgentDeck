@@ -174,7 +174,7 @@
     return e;
   }
   function clear() { while (main.firstChild) main.removeChild(main.firstChild); main.className = ""; }
-  function stop() { if (timer) { clearInterval(timer); timer = null; } cap.blur(); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } reading = false; cap.blur(); }
 
   // the page fits what is visible: above the phone's own keyboard when it is up
   function fit() {
@@ -206,18 +206,28 @@
   function originKind() { var a = addrs().filter(function (x) { return x.url === location.origin; })[0]; return a ? a.kind : ""; }
   // pick the address: Tailscale first when it answers (it is encrypted, and at home it connects
   // straight over the Wi-Fi, so it is as fast), Wi-Fi only when Tailscale does not; all tried at once
-  function chooseBase() {
-    var list = addrs(), want = pcId(), m = connMode();
+  // A network change makes every request fail, and each would ask again: they join the check that is
+  // already running. A network event (`fresh`) starts a new one, and only the newest decides.
+  var chooseSeq = 0, choosing = null;
+  function chooseBase(fresh) {
+    if (choosing && !fresh) return choosing;
+    var list = addrs(), want = pcId(), m = connMode(), mine = ++chooseSeq;
     if (!list.length) { base = ""; via = ""; return Promise.resolve(); }
     var cand = list.slice().sort(function (a, b) { return (a.kind === "tailscale" ? 0 : 1) - (b.kind === "tailscale" ? 0 : 1); });
     if (m !== "auto") { var only = cand.filter(function (a) { return a.kind === m; }); if (only.length) cand = only; }
-    return Promise.all(cand.map(function (a) {
+    var p = Promise.all(cand.map(function (a) {
       return ping(a.url, 1500).then(function (id) { return !want || id === want; }, function () { return false; });
     })).then(function (ok) {
+      if (choosing === p) choosing = null;
+      if (mine !== chooseSeq) return;
       var i = ok.indexOf(true);
       if (i >= 0) useAddr(cand[i]);
       else { base = ""; via = originKind(); }              // none answered (they changed): the page's own address worked
+      // the list shows how it is connected (a console shows its own state there)
+      if (!current && stateEl) stateEl.textContent = via ? "via " + (NAMES[via] || via) : "";
     });
+    choosing = p;
+    return p;
   }
   // ask the PC for its addresses as they are now, and keep those instead of what was stored
   function learn() {
@@ -231,12 +241,20 @@
     }).catch(function () {});
   }
 
+  // When the phone changes network (Wi-Fi to mobile data, say) a request to the old address can hang
+  // for ever without failing. So every request has a time limit; past it, it counts as a failure and
+  // the page chooses among the PC's addresses again.
+  var NET_MS = window.AD_NET_MS || 7000;
   function api(path, opts) {
     opts = opts || {};
     var headers = { "Content-Type": "application/json" };
     if (token) headers.Authorization = "Bearer " + token;
-    return fetch(base + path, { method: opts.method || "GET", headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
+    var ctl = window.AbortController ? new AbortController() : null;
+    var limit = ctl ? setTimeout(function () { ctl.abort(); }, NET_MS) : null;
+    return fetch(base + path, { method: opts.method || "GET", headers: headers, signal: ctl ? ctl.signal : undefined,
+                                body: opts.body ? JSON.stringify(opts.body) : undefined })
       .then(function (r) {
+        clearTimeout(limit);
         netUp();   // any answer at all: the PC is there
         return r.json().catch(function () { return {}; }).then(function (j) {
           if (r.status === 401 && path.indexOf("/api/pair") !== 0) { unpair("This phone is not paired any more."); throw new Error("unpaired"); }
@@ -244,9 +262,12 @@
           return j;
         });
       }, function (e) {
+        clearTimeout(limit);
         // the network failed: the PC may have moved (left home, an address changed). Choose again
-        // among its addresses once, and try again.
-        if (!opts.retried && addrs().length > 0) {
+        // among its addresses once, and try again. Not for what was typed if it only timed out: it may
+        // have arrived, and the key would be sent twice.
+        var timedOut = !!e && e.name === "AbortError", typing = (opts.method || "GET") !== "GET";
+        if (!opts.retried && addrs().length > 0 && !(timedOut && typing)) {
           opts.retried = true;
           return chooseBase().then(function () { return api(path, opts); });
         }
@@ -254,6 +275,16 @@
         throw e;
       });
   }
+
+  // The phone changed network, woke up or came back to the page: look for the PC again at once.
+  function rechoose() {
+    if (!token || !addrs().length) return;
+    chooseBase(true).then(function () { if (current) refresh(); else if (reloadList) reloadList(); });
+  }
+  window.addEventListener("online", rechoose);
+  window.addEventListener("pageshow", function (e) { if (e.persisted) rechoose(); });
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") rechoose(); });
+  if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener("change", rechoose);
 
   // ---------------------------------------------------------------- the PC does not answer
   // When no address answers, a screen says so and what to check, instead of a list that just stops
@@ -422,8 +453,12 @@
     learn().then(function () { if (!current) stateEl.textContent = via ? "via " + (NAMES[via] || via) : ""; });
     var list = el("div", { class: "list" });
     main.appendChild(list);
+    var loading = false;
     function load() {
+      if (loading) return;
+      loading = true;
       api("/api/consoles").then(function (j) {
+        loading = false;
         while (list.firstChild) list.removeChild(list.firstChild);
         if (!j.consoles.length) {
           list.appendChild(el("div", { class: "center" }, [el("p", { text: "No consoles are running on the PC." })]));
@@ -438,7 +473,7 @@
             el("span", { class: "name" }, [el("b", { text: c.name }), el("small", { text: label })])
           ]));
         });
-      }).catch(function () {});
+      }).catch(function () { loading = false; });
     }
     reloadList = load;
     load(); timer = setInterval(load, 2500);
@@ -456,16 +491,19 @@
         .catch(function (e) { if (e.message !== "unpaired") stateEl.textContent = e.message; });
     });
   }
+  var reading = false;
   function refresh() {
-    var c = current; if (!c) return;
+    var c = current; if (!c || reading) return;
+    reading = true;
     api("/api/read?lines=300&target=" + encodeURIComponent(c)).then(function (j) {
+      reading = false;
       if (current !== c || !outEl) return;
       stateEl.textContent = j.state === "quiet" ? "waiting" : j.state;
       if (j.text !== lastText) {
         lastText = j.text; outEl.textContent = j.text;
         if (stick) outEl.scrollTop = outEl.scrollHeight;
       }
-    }).catch(function (e) { if (e.message !== "unpaired") stateEl.textContent = e.message; });
+    }).catch(function (e) { reading = false; if (e.message !== "unpaired") stateEl.textContent = e.message; });
   }
 
   // a character, with Ctrl held if the Ctrl key is on

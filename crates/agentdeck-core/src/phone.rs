@@ -657,15 +657,47 @@ fn names(home: &Path) -> HashMap<String, String> {
     m
 }
 
+/// The page for this browser. Apple's phones and tablets read the page's manifest when it loads and
+/// give a Home Screen copy the manifest's start address, which carries no login code; taking the
+/// link out afterwards is too late. So they are sent the page without it (they use the address the
+/// page is at, which does carry the code). Others get it: their installed app shares the login.
+fn page_for(user_agent: &str) -> Vec<u8> {
+    const LINK: &str = "<link rel=\"manifest\" href=\"/manifest.webmanifest\">";
+    // an iPad can say it is a Mac: no Mac needs the manifest either
+    let apple = ["iPhone", "iPad", "iPod", "Macintosh"]
+        .iter()
+        .any(|k| user_agent.contains(k));
+    if apple {
+        PAGE.replace(LINK, "").into_bytes()
+    } else {
+        PAGE.as_bytes().to_vec()
+    }
+}
+
 /// Answer one request. `ip` is who sent it.
 pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
     if req.method == "GET" {
         // the page and what is needed to install it: nothing secret in any of it
         match req.path.as_str() {
             "/" => {
-                // so it can be seen which address a phone reached the page through
-                crate::log::write(&ctx.home, "phone", &format!("page opened from {ip}"));
-                return Resp(200, "text/html", PAGE.as_bytes().to_vec());
+                // so it can be seen which address a phone reached the page through, and whether
+                // a Home Screen copy came with a code to log in with
+                let with_code = if req.query.contains_key("t") {
+                    " with a transfer code"
+                } else {
+                    ""
+                };
+                crate::log::write(
+                    &ctx.home,
+                    "phone",
+                    &format!("page opened from {ip}{with_code}"),
+                );
+                let ua = req
+                    .headers
+                    .get("user-agent")
+                    .map(String::as_str)
+                    .unwrap_or("");
+                return Resp(200, "text/html", page_for(ua));
             }
             "/manifest.webmanifest" => {
                 return Resp(
@@ -1585,6 +1617,32 @@ mod tests {
         assert!(revoke(&home, &copy_id));
         assert!(authorize(&home, &copy).is_none());
         assert!(authorize(&home, &token).is_some());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn apple_phones_get_the_page_without_the_manifest() {
+        let (home, _f, ctx) = setup("nomanifest");
+        let get = |ua: &str| {
+            let mut r = req("GET", "/", None, "");
+            r.headers.insert("user-agent".into(), ua.into());
+            String::from_utf8(handle(&ctx, &r, IP).2).unwrap()
+        };
+        let link = "<link rel=\"manifest\"";
+        assert!(PAGE.contains(link), "the page has it");
+        for ua in [
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
+            "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15",
+        ] {
+            assert!(!get(ua).contains(link), "{ua}");
+            assert!(get(ua).contains("apple-touch-icon"), "the rest of the page is there");
+        }
+        assert!(
+            get("Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/120 Mobile Safari/537.36")
+                .contains(link)
+        );
+        assert!(get("").contains(link));
         let _ = std::fs::remove_dir_all(&home);
     }
 

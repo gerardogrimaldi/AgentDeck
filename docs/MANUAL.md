@@ -194,7 +194,9 @@ serves a small web page, and the phone opens it in its browser.
 - **Which address the phone uses.** The PC tells a paired phone all its addresses (Tailscale and
   Wi-Fi) and its own id. On opening, the phone asks each one "are you there?" and uses Tailscale when it
   answers (encrypted) and Wi-Fi otherwise; if the connection drops later (you left home) it switches
-  by itself. It only trusts an address that answers with the PC's id, so an address that has since
+  by itself. When the phone changes network (Wi-Fi to mobile data, say) or you come back to the page,
+  it looks for the PC again at once, and a request that gets no answer within a few seconds is given
+  up on instead of waiting for ever. It only trusts an address that answers with the PC's id, so an address that has since
   gone to another device is ignored and the phone's login is never sent to it. The phone asks the PC
   for its addresses again every minute, so a changed one is picked up. If none of the stored ones
   answers, it uses the address the page was opened from. The **⋯** menu lets you force *Wi-Fi only* or
