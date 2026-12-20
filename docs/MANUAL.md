@@ -242,6 +242,14 @@ serves a small web page, and the phone opens it in its browser.
 The keyboard button in the top bar shows these too. **The space switcher** (Ctrl+Alt+Space)
 lists your spaces by recent use: Enter opens one, → shows its tabs.
 
+**Changing the keys.** Settings → Keyboard shortcuts lists every action above (except the
+Ctrl+Alt+Space hotkey, which has its own setting): click one, press the new keys, Esc cancels. *Off*
+turns an action off, *Reset* brings the usual keys back. Keys already used by another action are
+refused, and a letter or digit needs Ctrl or Alt (only F1…F12 can be used alone, so typing is never
+taken). "Go to space 1…9" is one setting: its modifiers go with the keys 1 to 9. In the config
+file it is `[settings.shortcuts]` (only the ones you change), or from the command line:
+`agentdeck set settings shortcuts.next_tab=Ctrl+J`.
+
 ## Settings and looks
 
 - **Settings** (the gear at the bottom of the sidebar): launch with Windows, start

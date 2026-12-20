@@ -17,6 +17,7 @@ mod notify;
 mod osc_notify;
 mod palette;
 mod settings;
+mod shortcuts;
 mod single;
 mod split;
 mod switcher;
@@ -5806,14 +5807,32 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
         (
             "Moving around",
             vec![
-                ("Ctrl+Tab".into(), "next tab"),
-                ("Ctrl+Shift+Tab".into(), "previous tab"),
-                ("Ctrl+Shift+PgUp / PgDn".into(), "move the tab left / right"),
-                ("Ctrl+↓ / Ctrl+↑".into(), "next / previous space"),
-                ("Ctrl+1 … 9".into(), "go to space 1 … 9"),
-                ("Ctrl+`".into(), "back to the previous space"),
-                ("Ctrl+K".into(), "search and run anything"),
-                ("F1".into(), "the manual"),
+                (shortcuts::text("next_tab"), "next tab"),
+                (shortcuts::text("prev_tab"), "previous tab"),
+                (
+                    format!(
+                        "{} / {}",
+                        shortcuts::text("move_tab_left"),
+                        shortcuts::text("move_tab_right")
+                    ),
+                    "move the tab left / right",
+                ),
+                (
+                    format!(
+                        "{} / {}",
+                        shortcuts::text("next_space"),
+                        shortcuts::text("prev_space")
+                    ),
+                    "next / previous space",
+                ),
+                (
+                    // "Ctrl+1" stands for the keys 1 to 9
+                    shortcuts::text("jump_space").replace("+1", "+1 … 9"),
+                    "go to space 1 … 9",
+                ),
+                (shortcuts::text("last_space"), "back to the previous space"),
+                (shortcuts::text("palette"), "search and run anything"),
+                (shortcuts::text("manual"), "the manual"),
             ],
         ),
         (
@@ -5825,11 +5844,19 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
             vec![
                 ("Ctrl+C".into(), "copy the selection (else stop)"),
                 ("Ctrl+V".into(), "paste (a picture too, for Claude)"),
-                ("Ctrl+= / − / 0".into(), "bigger, smaller, normal text"),
+                (
+                    format!(
+                        "{} / {} / {}",
+                        shortcuts::text("font_bigger"),
+                        shortcuts::text("font_smaller"),
+                        shortcuts::text("font_reset")
+                    ),
+                    "bigger, smaller, normal text",
+                ),
                 ("Shift+drag".into(), "select while a program has the mouse"),
                 ("Drop a file".into(), "type its path"),
                 (
-                    "Ctrl+Shift+F".into(),
+                    shortcuts::text("find"),
                     "find (Enter older, Shift+Enter newer)",
                 ),
                 ("Ctrl+click".into(), "open a link or file"),
@@ -6018,83 +6045,54 @@ impl eframe::App for App {
             self.tray_ready = true;
             self.corners_done = true;
         }
-        // Ctrl+Tab / Ctrl+Shift+Tab: next / previous tab of this space (taken before the
-        // consoles see the keys)
-        let (next, prev) = ui.input_mut(|i| {
-            let prev = i.consume_key(
-                egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
-                egui::Key::Tab,
-            );
-            let next = i.consume_key(egui::Modifiers::CTRL, egui::Key::Tab);
-            (next, prev)
-        });
+        // the keys of the shortcuts come from the config (Settings → Keyboard shortcuts)
+        shortcuts::set(&self.cfg.settings.shortcuts);
+        // next / previous tab of this space (Ctrl+Tab and Ctrl+Shift+Tab by default; taken before
+        // the consoles see the keys, the one with more keys first)
+        let prev = shortcuts::pressed(ui, "prev_tab");
+        let next = shortcuts::pressed(ui, "next_tab");
         if next || prev {
             self.cycle_tab(if next { 1 } else { -1 });
         }
-        // F1: the manual
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F1)) {
+        // the manual
+        if shortcuts::pressed(ui, "manual") {
             if self.help.open {
                 self.help.open = false;
             } else {
                 self.help.open_at("");
             }
         }
-        // Ctrl+Shift+PageUp/PageDown: move this tab left / right
-        let (left, right) = ui.input_mut(|i| {
-            let m = egui::Modifiers::CTRL | egui::Modifiers::SHIFT;
-            (
-                i.consume_key(m, egui::Key::PageUp),
-                i.consume_key(m, egui::Key::PageDown),
-            )
-        });
+        // move this tab left / right
+        let left = shortcuts::pressed(ui, "move_tab_left");
+        let right = shortcuts::pressed(ui, "move_tab_right");
         if left || right {
             self.move_tab(if right { 1 } else { -1 });
         }
-        // Ctrl+= / Ctrl+- / Ctrl+0: this console's font bigger, smaller, back (Ctrl+wheel too)
+        // this console's font bigger, smaller, back (Ctrl+= / Ctrl+- / Ctrl+0; Ctrl+wheel too)
         if let Some(t) = self
             .selected
             .as_ref()
             .and_then(|s| self.tabs.get(s).cloned().flatten())
         {
-            let step = ui.input_mut(|i| {
-                if i.consume_key(egui::Modifiers::CTRL, egui::Key::Equals)
-                    || i.consume_key(egui::Modifiers::CTRL, egui::Key::Plus)
-                {
-                    Some(1.1)
-                } else if i.consume_key(egui::Modifiers::CTRL, egui::Key::Minus) {
-                    Some(1.0 / 1.1)
-                } else if i.consume_key(egui::Modifiers::CTRL, egui::Key::Num0) {
-                    Some(0.0)
-                } else {
-                    None
-                }
-            });
+            let step = if shortcuts::pressed(ui, "font_bigger") {
+                Some(1.1)
+            } else if shortcuts::pressed(ui, "font_smaller") {
+                Some(1.0 / 1.1)
+            } else if shortcuts::pressed(ui, "font_reset") {
+                Some(0.0)
+            } else {
+                None
+            };
             if let Some(f) = step {
                 self.zoom_console(&t, f);
             }
         }
-        // spaces: Ctrl+↑/↓ previous/next, Ctrl+1…9 jump, Ctrl+` back to the previous one
-        let (up, down, back, jump) = ui.input_mut(|i| {
-            let jump = [
-                egui::Key::Num1,
-                egui::Key::Num2,
-                egui::Key::Num3,
-                egui::Key::Num4,
-                egui::Key::Num5,
-                egui::Key::Num6,
-                egui::Key::Num7,
-                egui::Key::Num8,
-                egui::Key::Num9,
-            ]
-            .iter()
-            .position(|k| i.consume_key(egui::Modifiers::CTRL, *k));
-            (
-                i.consume_key(egui::Modifiers::CTRL, egui::Key::ArrowUp),
-                i.consume_key(egui::Modifiers::CTRL, egui::Key::ArrowDown),
-                i.consume_key(egui::Modifiers::CTRL, egui::Key::Backtick),
-                jump,
-            )
-        });
+        // spaces: previous / next, jump to the 1st…9th, back to the previous one
+        // (Ctrl+↑/↓, Ctrl+1…9, Ctrl+` by default)
+        let jump = shortcuts::jump(ui);
+        let up = shortcuts::pressed(ui, "prev_space");
+        let down = shortcuts::pressed(ui, "next_space");
+        let back = shortcuts::pressed(ui, "last_space");
         if up || down {
             self.cycle_space(if down { 1 } else { -1 });
         }
@@ -6174,7 +6172,7 @@ impl eframe::App for App {
             }
         }
 
-        if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::K)) {
+        if shortcuts::pressed(ui, "palette") {
             self.palette.toggle();
         }
 

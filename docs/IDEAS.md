@@ -55,7 +55,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 
 - **Drag a tab out** into its own window; move tabs between spaces.
 - **Several windows** / a second monitor.
-- **Custom keyboard shortcuts** in Settings.
+- **Custom keyboard shortcuts** in Settings: done (Settings → Keyboard shortcuts; `[settings.shortcuts]`).
 - **Move tabs with the keyboard**: done (Ctrl+Shift+PageUp / PageDown).
 - **More in a tab's right-click menu**: done (Rename, Restart, Close others).
 

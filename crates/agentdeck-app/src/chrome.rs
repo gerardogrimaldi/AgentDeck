@@ -384,7 +384,10 @@ pub fn search_button(ui: &mut egui::Ui, width: f32) -> egui::Response {
             theme::muted().gamma_multiply(0.8),
         );
     }
-    resp.on_hover_text("Search spaces, panes and actions (Ctrl+K)")
+    resp.on_hover_text(format!(
+        "Search spaces, panes and actions ({})",
+        crate::shortcuts::text("palette")
+    ))
 }
 
 /// A small icon button with a hand-drawn "+".
@@ -469,7 +472,8 @@ pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
 
 /// The manual's button of the top bar: a ? in a circle.
 pub fn help_button(ui: &mut egui::Ui) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(44.0, 30.0), Sense::click());
+    // the same slot as the inbox and keyboard buttons, so the three line up
+    let (r, resp) = bar_slot(ui, Vec2::new(44.0, 30.0));
     if resp.hovered() {
         ui.painter()
             .rect_filled(r, theme::radius().min(8.0), theme::hover());
@@ -488,7 +492,7 @@ pub fn help_button(ui: &mut egui::Ui) -> egui::Response {
         egui::FontId::proportional(11.5),
         ink,
     );
-    resp.on_hover_text("Manual (F1)")
+    resp.on_hover_text(format!("Manual ({})", crate::shortcuts::text("manual")))
 }
 
 pub fn keys_button(ui: &mut egui::Ui) -> egui::Response {

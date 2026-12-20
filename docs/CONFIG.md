@@ -57,6 +57,11 @@ launch_with_windows = false
 on_app_start = "autostart"        # nothing | autostart | restore
 on_app_close = "ask"              # keep-running | stop-all | ask
 
+[settings.shortcuts]              # keyboard shortcuts you changed (see MANUAL.md, "Moving around")
+# next_tab = "Ctrl+J"             # actions: palette manual next_tab prev_tab move_tab_left move_tab_right
+# manual = ""                     # next_space prev_space jump_space last_space font_bigger font_smaller
+                                  # font_reset find. An empty text turns one off.
+
 [settings.phone]                  # a page for your phone (see MANUAL.md, "Phone")
 enabled = false                   # serve it (from the background console process)
 network = "tailscale"             # tailscale | lan | both: which address it listens on

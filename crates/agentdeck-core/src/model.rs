@@ -63,6 +63,11 @@ pub struct Settings {
     /// Empty = none.
     #[serde(skip_serializing_if = "is_default_hotkey")]
     pub hotkey: String,
+    /// Keyboard shortcuts of the window by action, like `next_tab = "Ctrl+J"`; only the ones you
+    /// change need listing, and an empty text turns one off. The actions and their defaults are in
+    /// the manual ("Keyboard shortcuts").
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub shortcuts: BTreeMap<String, String>,
     /// Run the window's consoles in a small background process, so they can keep running
     /// while AgentDeck restarts for an update (it asks first).
     #[serde(skip_serializing_if = "is_true")]
@@ -163,6 +168,7 @@ impl Default for Settings {
             bar: BarParts::default(),
             phone: Phone::default(),
             hotkey: DEFAULT_HOTKEY.into(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }

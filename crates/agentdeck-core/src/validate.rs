@@ -66,6 +66,10 @@ pub fn validate(cfg: &Config) -> Vec<Problem> {
         v.err("settings.startup.max_parallel_starts", "must be at least 1");
     }
 
+    for (path, msg) in crate::shortcuts::problems(&cfg.settings.shortcuts) {
+        v.err(path, msg);
+    }
+
     let ph = &cfg.settings.phone;
     if ph.port < 1024 {
         v.err("settings.phone.port", "use a port from 1024 up");

@@ -1,6 +1,7 @@
 //! Settings window: app startup and defaults.
 
 use crate::theme;
+use agentdeck_core::shortcuts as sc;
 use agentdeck_core::util::parse_duration;
 use agentdeck_core::*;
 use eframe::egui::{self, RichText};
@@ -27,6 +28,9 @@ pub struct SettingsWindow {
     addrs: Addrs,
     /// Wi-Fi was picked while it was off: waits for a yes (it is not encrypted), keeping what was picked.
     wifi_ask: Option<PhoneNetwork>,
+    /// The shortcut waiting for its new keys, and what to tell about the last keys that did not work.
+    capturing: Option<&'static str>,
+    shortcut_msg: Option<String>,
 }
 
 /// The phones that are paired.
@@ -611,6 +615,83 @@ impl SettingsWindow {
                 self.saved_phone = d.phone.clone();
                 outcome = Outcome::SavePhone(d.phone.clone());
             }
+            // keyboard shortcuts: click one, press the new keys
+            crate::kit::section(
+                ui,
+                "Keyboard shortcuts",
+                "Click a shortcut, then press the new keys (Esc cancels). Saved with the rest.",
+            );
+            crate::kit::card().show(ui, |ui| {
+                // the keys being typed
+                if let Some(id) = self.capturing {
+                    match crate::shortcuts::typed(ui) {
+                        Some(crate::shortcuts::Typed::Cancel) => {
+                            self.capturing = None;
+                            self.shortcut_msg = None;
+                        }
+                        Some(crate::shortcuts::Typed::No(msg)) => self.shortcut_msg = Some(msg),
+                        Some(crate::shortcuts::Typed::Combo(c)) => {
+                            let mut want = d.shortcuts.clone();
+                            let default = sc::ACTIONS.iter().find(|a| a.id == id).map(|a| a.default);
+                            if default.and_then(sc::parse).as_ref() == Some(&c) {
+                                want.remove(id); // back to the usual keys: nothing to remember
+                            } else {
+                                want.insert(id.to_string(), c.text());
+                            }
+                            match sc::problems(&want).into_iter().find(|(_, m)| m.contains("also used")) {
+                                Some((_, m)) => self.shortcut_msg = Some(format!("{}: {m}.", c.text())),
+                                None => {
+                                    d.shortcuts = want;
+                                    self.capturing = None;
+                                    self.shortcut_msg = None;
+                                }
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                egui::Grid::new("shortcut-grid").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
+                    for (a, combo) in sc::effective(&d.shortcuts) {
+                        ui.label(a.label);
+                        let waiting = self.capturing == Some(a.id);
+                        let text = if waiting {
+                            "Press the keys…".to_string()
+                        } else {
+                            combo.as_ref().map_or_else(|| "off".to_string(), |c| c.text())
+                        };
+                        let b = egui::Button::new(RichText::new(text).monospace())
+                            .min_size(egui::vec2(170.0, 24.0))
+                            .fill(if waiting { theme::accent().gamma_multiply(0.5) } else { theme::card().gamma_multiply(1.6) });
+                        if ui.add(b).clicked() {
+                            self.capturing = if waiting { None } else { Some(a.id) };
+                            self.shortcut_msg = None;
+                        }
+                        ui.horizontal(|ui| {
+                            if d.shortcuts.contains_key(a.id)
+                                && ui.small_button("Reset").on_hover_text("Back to the usual keys").clicked()
+                            {
+                                d.shortcuts.remove(a.id);
+                            }
+                            if combo.is_some()
+                                && ui.small_button("Off").on_hover_text("No keys for this").clicked()
+                            {
+                                d.shortcuts.insert(a.id.to_string(), String::new());
+                                self.capturing = None;
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+                if let Some(m) = &self.shortcut_msg {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(m).small().color(theme::attention()));
+                }
+                if !d.shortcuts.is_empty() && ui.small_button("Reset all to the usual keys").clicked() {
+                    d.shortcuts.clear();
+                    self.capturing = None;
+                }
+            });
+            crate::shortcuts::set_capturing(self.capturing.is_some());
             crate::kit::section(ui, "Updates", "");
             if agentdeck_core::packaged::is_packaged() {
                 ui.label(
@@ -680,6 +761,9 @@ impl SettingsWindow {
         if close || resp.should_close() {
             self.open = false;
             self.draft = None;
+            self.capturing = None;
+            self.shortcut_msg = None;
+            crate::shortcuts::set_capturing(false);
         }
         outcome
     }

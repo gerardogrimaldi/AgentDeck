@@ -792,14 +792,9 @@ impl Session {
             });
         }
 
-        // Ctrl+Shift+F: find in this console
+        // find in this console (Ctrl+Shift+F by default)
         let find_focused = self.find.as_ref().is_some_and(|f| f.has_focus);
-        if (focused || find_focused)
-            && fresh
-            && ui.input_mut(|i| {
-                i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::F)
-            })
-        {
+        if (focused || find_focused) && fresh && crate::shortcuts::pressed(ui, "find") {
             self.open_find();
         }
 
