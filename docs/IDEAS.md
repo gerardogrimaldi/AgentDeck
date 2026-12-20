@@ -91,7 +91,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 
 - **Space templates**: done (New space → Start from; Node, Python, Rust, Two agents and your own in `templates\`; `agentdeck space add --template`).
 - **Share a space** as a file, secrets left out: done (Edit space → Share this space…; `agentdeck space export` / `import`).
-- **Sync the config across PCs** (a git repo or OneDrive).
+- **Sync the config across PCs**: done (`agentdeck sync use <folder>`: the config, themes and templates in a folder OneDrive or git syncs; state, logs and backups stay local).
 
 ## Release
 

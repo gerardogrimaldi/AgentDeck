@@ -132,7 +132,7 @@ fn main() -> eframe::Result {
         .ok()
         .and_then(|h| {
             let cfg = h.load().ok()?;
-            agentdeck_core::theme::load(&h.dir, &cfg.settings.theme).ok()
+            agentdeck_core::theme::load(h.shared_dir(), &cfg.settings.theme).ok()
         })
         .is_some_and(|t| t.window.opacity < 0.999);
     let options = eframe::NativeOptions {
@@ -707,7 +707,7 @@ impl App {
     fn theme_file(&self) -> Option<PathBuf> {
         self.home
             .as_ref()
-            .map(|h| agentdeck_core::theme::file_path(&h.dir, &self.cfg.settings.theme))
+            .map(|h| agentdeck_core::theme::file_path(h.shared_dir(), &self.cfg.settings.theme))
     }
 
     /// Load and apply the theme named in settings (file or built-in).
@@ -717,7 +717,7 @@ impl App {
         self.theme_mtime = self
             .theme_file()
             .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
-        match agentdeck_core::theme::load(&h.dir, &name) {
+        match agentdeck_core::theme::load(h.shared_dir(), &name) {
             Ok(t) => self.theme = t,
             Err(e) => {
                 self.note(format!("{e:#} — using the default theme"), true);
@@ -2742,8 +2742,8 @@ impl App {
             }
             if let Some(h) = self.home.clone() {
                 for (name, path) in &o.themes {
-                    let dest = agentdeck_core::theme::file_path(&h.dir, name);
-                    let _ = std::fs::create_dir_all(agentdeck_core::theme::dir(&h.dir));
+                    let dest = agentdeck_core::theme::file_path(h.shared_dir(), name);
+                    let _ = std::fs::create_dir_all(agentdeck_core::theme::dir(h.shared_dir()));
                     match std::fs::copy(path, &dest) {
                         Ok(_) => {
                             let n = name.clone();
@@ -6516,7 +6516,7 @@ impl eframe::App for App {
                 }
                 editor::Outcome::SaveTheme(t) => {
                     if let Some(h) = self.home.clone() {
-                        match agentdeck_core::theme::save(&h.dir, &t) {
+                        match agentdeck_core::theme::save(h.shared_dir(), &t) {
                             Ok(_) => {
                                 self.editor = None;
                                 let name = t.name.clone();

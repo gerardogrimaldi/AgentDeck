@@ -16,8 +16,24 @@
   *.error                 present only when a file failed to load: why
 ```
 
-The folder can be moved with the `AGENTDECK_HOME` environment variable.
-Nothing personal is stored in the install folder.
+The folder can be moved with the `AGENTDECK_HOME` environment variable (a folder chosen like this is
+never synced). Nothing personal is stored in the install folder.
+
+### The same config on several PCs
+
+`agentdeck sync use <folder>` puts the config file, the themes and the templates in a folder that
+OneDrive, Dropbox or a git repository keeps in sync, and remembers on this PC where it is (in
+`%LOCALAPPDATA%\AgentDeck\sync.txt`, which is never synced, so the folder can be elsewhere on each PC).
+Only those three live there. What belongs to one PC stays in `Documents\AgentDeck`: the state of the
+console process and the phone page (ports, tokens, paired phones), the logs, the backups, the schema.
+On the first PC the folder is filled from its config; on the others, pointing at the folder uses the
+config that is in it and keeps this PC's own in its backups (its custom themes and templates are added
+to the folder). `agentdeck sync status` says where things are, `agentdeck sync off` gives the PC its own
+copy again and leaves the folder to the others. Restart AgentDeck after changing it. Spaces can
+differ in where their project is: write folders with `~` or a variable (`folder = '%PROJECTS%\api'`,
+`PROJECTS` set on each PC) and `agentdeck doctor` lists the ones a PC does not have. If two PCs change
+the file at once, the sync tool makes a conflict copy: keep one (a file that does not load is
+reported, and the last good config keeps running).
 
 ## Rules
 

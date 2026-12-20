@@ -304,6 +304,10 @@ file it is `[settings.shortcuts]` (only the ones you change), or from the comman
   notifications and quits.
 - **Updates** are offered once a day from the status bar (or `agentdeck update`); every
   download is checked against its published SHA-256.
+- **The same config on several PCs.** `agentdeck sync use <folder>` keeps the config file, themes
+  and templates in a folder that OneDrive, Dropbox or git syncs; the state of the console process and
+  the phone page, the logs and the backups stay on each PC. Details in [CONFIG.md](CONFIG.md); write
+  folders as `~\code\api` or `%PROJECTS%\api` so they fit every PC.
 - **When something is wrong:** *Doctor* (in Ctrl+K) checks the programs your panes need,
   their folders and recent errors; *Open logs* shows what ran and how it ended.
 

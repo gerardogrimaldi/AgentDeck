@@ -16,7 +16,28 @@ const AGENTS_MD: &str = include_str!("home_agents.md");
 
 #[derive(Debug, Clone)]
 pub struct Home {
+    /// This PC's AgentDeck folder: state, logs, backups, the schema (never shared between PCs).
     pub dir: PathBuf,
+    /// A folder kept in sync between PCs (OneDrive, a git repository…) that holds the config
+    /// file, the themes and the templates instead of `dir`. See `agentdeck sync`.
+    pub sync: Option<PathBuf>,
+}
+
+/// The file that says which folder is synced: in this PC's local app data, so it is never synced
+/// itself (each PC has its own path to the shared folder).
+pub fn sync_pointer() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|d| d.join("AgentDeck").join("sync.txt"))
+}
+
+/// The synced folder a pointer file names, if there is one and it is a folder.
+pub fn read_sync_pointer(pointer: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(pointer).ok()?;
+    let line = text.lines().next()?.trim();
+    if line.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(crate::util::expand(line));
+    p.is_dir().then_some(p)
 }
 
 impl Home {
@@ -24,8 +45,10 @@ impl Home {
     pub fn locate() -> Result<Home> {
         if let Ok(p) = std::env::var("AGENTDECK_HOME") {
             if !p.trim().is_empty() {
+                // a folder chosen on purpose (a test, a scratch copy): nothing synced
                 return Ok(Home {
                     dir: PathBuf::from(crate::util::expand(&p)),
+                    sync: None,
                 });
             }
         }
@@ -34,18 +57,28 @@ impl Home {
             .context("could not find the Documents folder; set AGENTDECK_HOME")?;
         Ok(Home {
             dir: docs.join("AgentDeck"),
+            sync: sync_pointer().and_then(|p| read_sync_pointer(&p)),
         })
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> Home {
-        Home { dir: dir.into() }
+        Home {
+            dir: dir.into(),
+            sync: None,
+        }
+    }
+
+    /// The folder that holds the config file, the themes and the templates: the synced folder
+    /// when there is one, else `dir`.
+    pub fn shared_dir(&self) -> &Path {
+        self.sync.as_deref().unwrap_or(&self.dir)
     }
 
     pub fn config_path(&self) -> PathBuf {
-        self.dir.join(CONFIG_FILE)
+        self.shared_dir().join(CONFIG_FILE)
     }
     pub fn error_path(&self) -> PathBuf {
-        self.dir.join(format!("{CONFIG_FILE}.error"))
+        self.shared_dir().join(format!("{CONFIG_FILE}.error"))
     }
     pub fn backups_dir(&self) -> PathBuf {
         self.dir.join("backups")
@@ -54,13 +87,15 @@ impl Home {
         self.dir.join("schema")
     }
     pub fn themes_dir(&self) -> PathBuf {
-        self.dir.join("themes")
+        self.shared_dir().join("themes")
     }
 
     /// Create the folder, its AGENTS.md and schemas. Creates an empty config if none exists.
     pub fn ensure(&self) -> Result<()> {
         fs::create_dir_all(&self.dir)
             .with_context(|| format!("creating {}", self.dir.display()))?;
+        fs::create_dir_all(self.shared_dir())
+            .with_context(|| format!("creating {}", self.shared_dir().display()))?;
         fs::create_dir_all(self.themes_dir())?;
         self.write_support_files()?;
         if !self.config_path().exists() {

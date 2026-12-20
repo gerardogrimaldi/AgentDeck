@@ -46,6 +46,9 @@ enum Cmd {
     /// Space templates: list, save a space as one, remove one of yours.
     #[command(subcommand)]
     Template(TemplateCmd),
+    /// Keep the config the same on several PCs through a folder you sync (OneDrive, git…).
+    #[command(subcommand)]
+    Sync(SyncCmd),
     /// Port forwards of a space (ssh -L kept running): add, list, remove.
     #[command(subcommand)]
     Forward(ForwardCmd),
@@ -298,6 +301,18 @@ enum SpaceCmd {
 }
 
 #[derive(Subcommand)]
+enum SyncCmd {
+    /// Where this PC's config is, and whether it is shared.
+    Status,
+    /// Use a synced folder: the config file, themes and templates live there. If it already has
+    /// a config (from another PC) that one is used and this PC's is saved in its backups; if not,
+    /// this PC's is copied into it. Restart AgentDeck afterwards.
+    Use { folder: PathBuf },
+    /// Stop sharing on this PC: it gets its own copy of the config again.
+    Off,
+}
+
+#[derive(Subcommand)]
 enum ForwardCmd {
     /// Forward a port of this PC to a port on another machine over ssh: the dev server of a VPS as
     /// localhost here. It starts with the space and starts again when the connection drops.
@@ -489,7 +504,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::Path => out(
             json,
-            json!({ "home": home.dir, "config": home.config_path() }),
+            json!({ "home": home.dir, "config": home.config_path(), "sync": home.sync }),
             || home.dir.display().to_string(),
         ),
         Cmd::Get => {
@@ -565,7 +580,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
             let mut s = match &template {
                 Some(tn) => {
-                    let all = agentdeck_core::share::all_templates(&home.dir);
+                    let all = agentdeck_core::share::all_templates(home.shared_dir());
                     let Some(t) = all.iter().find(|t| t.id.eq_ignore_ascii_case(tn)) else {
                         bail!(
                             "no template '{tn}' (have: {})",
@@ -657,6 +672,40 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
             ok(json, format!("added {}", r.ids.join(", ")));
         }
+        Cmd::Sync(SyncCmd::Status) => {
+            let pointer = store::sync_pointer();
+            out(
+                json,
+                json!({ "synced": home.sync.is_some(), "folder": home.sync, "config": home.config_path(), "local": home.dir, "pointer": pointer }),
+                || {
+                    match &home.sync {
+                    Some(s) => format!(
+                        "synced: the config, themes and templates are in {}\nthis PC keeps its state, logs and backups in {}",
+                        s.display(),
+                        home.dir.display()
+                    ),
+                    None => format!(
+                        "not synced: everything is in {}\n(agentdeck sync use <folder> to share the config through a folder)",
+                        home.dir.display()
+                    ),
+                }
+                },
+            );
+        }
+        Cmd::Sync(SyncCmd::Use { folder }) => {
+            let pointer =
+                store::sync_pointer().context("could not find this PC's local app data folder")?;
+            for n in agentdeck_core::sync::use_folder(&home, &folder, &pointer)? {
+                println!("{n}");
+            }
+        }
+        Cmd::Sync(SyncCmd::Off) => {
+            let pointer =
+                store::sync_pointer().context("could not find this PC's local app data folder")?;
+            for n in agentdeck_core::sync::stop(&home, &pointer)? {
+                println!("{n}");
+            }
+        }
         Cmd::Forward(ForwardCmd::Add {
             space,
             ssh,
@@ -733,7 +782,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             );
         }
         Cmd::Template(TemplateCmd::List) => {
-            let all = agentdeck_core::share::all_templates(&home.dir);
+            let all = agentdeck_core::share::all_templates(home.shared_dir());
             let v: Vec<_> = all
                 .iter()
                 .map(|t| json!({ "id": t.id, "name": t.name, "description": t.description, "builtin": t.builtin }))
@@ -763,11 +812,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             for n in &shared.notes {
                 eprintln!("note: {n}");
             }
-            let id = agentdeck_core::share::save_template(&home.dir, &name, &shared.text)?;
+            let id = agentdeck_core::share::save_template(home.shared_dir(), &name, &shared.text)?;
             ok(json, format!("saved the template '{id}' (use it with: agentdeck space add <id> --template {id})"));
         }
         Cmd::Template(TemplateCmd::Rm { name }) => {
-            agentdeck_core::share::remove_template(&home.dir, &name)?;
+            agentdeck_core::share::remove_template(home.shared_dir(), &name)?;
             ok(json, format!("removed the template '{name}'"));
         }
         Cmd::Pane(PaneCmd::List { space }) => {

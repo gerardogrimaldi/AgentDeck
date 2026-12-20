@@ -23,6 +23,7 @@ pub mod share;
 pub mod shortcuts;
 pub mod store;
 pub mod supervise;
+pub mod sync;
 pub mod task;
 pub mod theme;
 pub mod update;

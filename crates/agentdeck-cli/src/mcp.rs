@@ -865,7 +865,7 @@ impl AgentDeckMcp {
     #[tool(description = "Themes available (built-in and files) and which one is in use.")]
     async fn list_themes(&self) -> Out {
         let current = self.load().map(|c| c.settings.theme).unwrap_or_default();
-        let v: Vec<Value> = theme::list(&self.home.dir)
+        let v: Vec<Value> = theme::list(self.home.shared_dir())
             .into_iter()
             .map(|(n, b)| json!({ "name": n, "builtin": b, "active": n == current || (current == "default" && n == "midnight") }))
             .collect();
@@ -874,7 +874,7 @@ impl AgentDeckMcp {
 
     #[tool(description = "Switch the window to a theme.")]
     async fn use_theme(&self, Parameters(a): Parameters<ThemeArg>) -> Out {
-        if let Err(e) = theme::load(&self.home.dir, &a.name) {
+        if let Err(e) = theme::load(self.home.shared_dir(), &a.name) {
             return fail(e);
         }
         self.set(Parameters(SetArg {
@@ -896,12 +896,12 @@ impl AgentDeckMcp {
         if name == "default" {
             name = "midnight".into();
         }
-        let base = match theme::load(&self.home.dir, &name) {
+        let base = match theme::load(self.home.shared_dir(), &name) {
             Ok(t) => t,
             Err(e) => return fail(e),
         };
         let mut switched = false;
-        if theme::is_builtin(&name) && !theme::file_path(&self.home.dir, &name).exists() {
+        if theme::is_builtin(&name) && !theme::file_path(self.home.shared_dir(), &name).exists() {
             name = format!("{name}-custom");
             switched = true;
         }
@@ -915,7 +915,7 @@ impl AgentDeckMcp {
             Err(e) => return fail(e),
         };
         t.name = name.clone();
-        if let Err(e) = theme::save(&self.home.dir, &t) {
+        if let Err(e) = theme::save(self.home.shared_dir(), &t) {
             return fail(e);
         }
         if switched || cfg.settings.theme != name {

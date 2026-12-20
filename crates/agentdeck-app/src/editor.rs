@@ -298,7 +298,7 @@ fn save_space_template(cfg: &Config, id: &str) -> String {
         let home = Home::locate()?;
         let shared =
             agentdeck_core::share::export_space(cfg, id, &agentdeck_core::util::expand("~"))?;
-        let tid = agentdeck_core::share::save_template(&home.dir, &name, &shared.text)?;
+        let tid = agentdeck_core::share::save_template(home.shared_dir(), &name, &shared.text)?;
         Ok(format!(
             "Saved the template \"{name}\" ({tid}). It is in the \"Start from\" list of New space."
         ))
@@ -352,7 +352,7 @@ struct FwdRow {
 /// The templates, from the built-in ones and the templates folder.
 fn load_templates() -> Vec<agentdeck_core::share::Template> {
     match Home::locate() {
-        Ok(h) => agentdeck_core::share::all_templates(&h.dir),
+        Ok(h) => agentdeck_core::share::all_templates(h.shared_dir()),
         Err(_) => agentdeck_core::share::builtin_templates(),
     }
 }

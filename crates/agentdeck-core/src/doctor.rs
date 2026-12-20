@@ -64,6 +64,18 @@ pub fn run(home: &crate::store::Home, exe_dir: Option<&Path>) -> Vec<Check> {
         }
     }
     v.push(ok("Config folder", home.dir.display().to_string()));
+    if let Some(s) = &home.sync {
+        v.push(ok(
+            "Synced folder",
+            format!("the config, themes and templates are in {} (shared with other PCs); state, logs and backups stay here", s.display()),
+        ));
+    } else if let Some(p) = crate::store::sync_pointer().filter(|p| p.is_file()) {
+        // a pointer to a folder that is not there (a drive that is not connected, OneDrive not started)
+        v.push(warn(
+            "Synced folder",
+            format!("{} names a folder that does not exist on this PC now; using the local config until it is back", p.display()),
+        ));
+    }
     let cfg = match home.load() {
         Ok(c) => {
             v.push(ok("Config file", "valid"));
