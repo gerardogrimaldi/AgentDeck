@@ -163,9 +163,8 @@ serves a small web page, and the phone opens it in its browser.
   so it works while the window is closed.
 - **Network:** *Tailscale* (recommended: only your own devices reach it, from anywhere, encrypted;
   needs Tailscale on the PC and the phone), *Local Wi-Fi* (plain HTTP: anyone on that network
-  could read what the phone sends, including its login) or *Both*. Settings asks you to confirm
-  before it turns Wi-Fi on. At home Tailscale connects straight over your own network, so it is
-  just as fast: Wi-Fi is only worth it where you cannot use Tailscale.
+  could read what the phone sends, including its login) or *Both* (Wi-Fi at home with no VPN to
+  turn on, Tailscale away from home). Settings asks you to confirm before it turns Wi-Fi on.
 - **Pair a phone once:** Settings → Phone → **Pair a phone**, scan the QR code with the phone's
   camera, or type the **6-digit code** shown under it (the Home Screen copy of the page can't scan: a
   scan opens Safari). The code works once, for five minutes, and five wrong tries throw it away. The phone keeps a long random token; only a
@@ -190,40 +189,28 @@ serves a small web page, and the phone opens it in its browser.
   the icon keeps is a used-up code. If the copy ever asks to pair (the icon was opened after the
   half hour, or the code was already used), type a fresh 6-digit code in it. Android needs none of
   this: its home-screen app shares the browser's login.
-  **The icon opens the address the page was at when it was added**, and an icon added from the
-  Wi-Fi address cannot open at all on mobile data or another Wi-Fi (Safari just waits). So a page
-  opened by the Wi-Fi address moves itself to the PC's **Tailscale** address (the one that works
-  from everywhere) as soon as that answers, carrying the login with a one-time code. Add the icon
-  after that; if you have an icon from before, delete it and add it again. This needs Tailscale on
-  the phone. On the Wi-Fi address the page does not offer the icon at all: its banner says an icon
-  from there would only open at home, with a **Switch to Tailscale** button (if Tailscale is off on
-  the phone it says to turn it on, then tap again). *Show me how* appears on the Tailscale address.
-  An icon that shows a black screen on mobile data or another Wi-Fi was added from the Wi-Fi
-  address: delete it and add it again from the Tailscale address.
-  **The phone keeps the page for a week** (the page and its icon images, nothing else), so an icon
-  that has been opened once with a working connection starts even when the address it was added
-  from does not answer, and then uses whichever of the PC's addresses works (or shows *Can't reach
-  your PC*) instead of a black screen. The page compares its version with the PC's and renews
-  itself when the PC has a newer one. If the phone dropped its kept copy (little storage, a week
-  without opening it) a dead address still gives Safari's own error, and the icon needs one working
-  open to be kept again.
-  **If you turn the VPN off at home** and the kept copy is gone, the Tailscale icon cannot open (the
-  phone has no route to that address and Safari says it is not connected to the internet). Either
-  keep Tailscale connected, or also add a Wi-Fi icon: on the Wi-Fi address the banner has *Add a Wi-Fi icon*,
-  which names it "AgentDeck Wi-Fi" so the two can sit side by side (it opens only at home, while
-  the PC keeps its Wi-Fi address). Pulling the open page down to reload checks that its address
-  still answers; if not, and another one does, it goes there with the login instead of ending on
-  Safari's error page, and if nothing answers it shows the *Can't reach your PC* screen.
+  **Start from the Wi-Fi address.** At home it needs no VPN. The icon opens the address the page was
+  at when it was added, but **the phone keeps the page for a week** (the page and its icon images,
+  nothing else), so an icon that has been opened once with a working connection starts even when
+  that address does not answer (you are away from home, the PC's Wi-Fi address changed, the VPN is
+  off), and then uses whichever of the PC's addresses works, or shows *Can't reach your PC*, instead
+  of a black screen. The page compares its version with the PC's and renews itself when the PC
+  has a newer one. If the phone dropped its kept copy (little storage, a week without opening it) a
+  dead address still gives Safari's own error, and the icon needs one working open to be kept again.
+  Pulling the open page down to reload checks that its address still answers; if not, and another
+  one does, it goes there with the login instead of ending on Safari's error page, and if nothing
+  answers it shows the *Can't reach your PC* screen. Safari labels every `http://` page *Not
+  Secure*: over Tailscale the traffic is encrypted by Tailscale itself anyway, over Wi-Fi it is not.
 - **Which address the phone uses.** The PC tells a paired phone all its addresses (Tailscale and
-  Wi-Fi) and its own id. On opening, the phone asks each one "are you there?" and uses Tailscale when it
-  answers (encrypted) and Wi-Fi otherwise; if the connection drops later (you left home) it switches
+  Wi-Fi) and its own id. On opening, the phone asks each one "are you there?" and uses the Wi-Fi one when it
+  answers (at home, no VPN needed) and Tailscale otherwise; if the connection drops later (you left home) it switches
   by itself. When the phone changes network (Wi-Fi to mobile data, say) or you come back to the page,
   it looks for the PC again at once, and a request that gets no answer within a few seconds is given
   up on instead of waiting for ever. It only trusts an address that answers with the PC's id, so an address that has since
   gone to another device is ignored and the phone's login is never sent to it. The phone asks the PC
   for its addresses again every minute, so a changed one is picked up. If none of the stored ones
   answers, it uses the address the page was opened from. The **⋯** menu lets you force *Wi-Fi only* or
-  *Tailscale only*. Add the page to the Home Screen from the Tailscale address, so it opens anywhere.
+  *Tailscale only*.
 - **When the PC does not answer** (AgentDeck closed or asleep, the Phone switch off, Tailscale off,
   another network), the page shows a *Can't reach your PC* screen with what to check and the
   addresses it tried, retries by itself every few seconds, and goes back to your consoles when

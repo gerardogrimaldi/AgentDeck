@@ -216,22 +216,11 @@
     fetch(START, { cache: "reload" }).then(reloadNow, reloadNow);
   }
   function useAddr(a) { base = a.url === location.origin ? "" : a.url; via = a.kind; }
-  // A Home Screen icon opens the address the page was at when it was added. Added from the Wi-Fi
-  // address it cannot open at all on mobile data or another Wi-Fi (the page never loads, so nothing
-  // in it can help). So a page opened by the Wi-Fi address moves itself to the Tailscale one, which
-  // works from everywhere, once that address answers; a one-time code carries the login there.
-  var moved = false;
+  // Leave the page for another address (the reload, when the page's own address stopped answering).
   function go(url) { if (window.AD_GO) window.AD_GO(url); else location.replace(url); }
-  function moveToTailscale(a) {
-    if (moved || !token || standalone() || platform() === "other" || a.kind !== "tailscale" || a.url === location.origin) return;
-    moved = true;
-    api("/api/transfer", { method: "POST", body: {} }).then(function (j) {
-      go(a.url + "/?t=" + j.code + "#t=" + j.code);
-    }, function () { moved = false; });
-  }
   function originKind() { var a = addrs().filter(function (x) { return x.url === location.origin; })[0]; return a ? a.kind : ""; }
-  // pick the address: Tailscale first when it answers (it is encrypted, and at home it connects
-  // straight over the Wi-Fi, so it is as fast), Wi-Fi only when Tailscale does not; all tried at once
+  // pick the address: the Wi-Fi one first when it answers (at home it needs no VPN), the Tailscale
+  // one when it does not (away from home); all tried at once
   // A network change makes every request fail, and each would ask again: they join the check that is
   // already running. A network event (`fresh`) starts a new one, and only the newest decides.
   var chooseSeq = 0, choosing = null, answered = false;   // answered: did any address answer the last time
@@ -239,7 +228,7 @@
     if (choosing && !fresh) return choosing;
     var list = addrs(), want = pcId(), m = connMode(), mine = ++chooseSeq;
     if (!list.length) { base = ""; via = ""; return Promise.resolve(); }
-    var cand = list.slice().sort(function (a, b) { return (a.kind === "tailscale" ? 0 : 1) - (b.kind === "tailscale" ? 0 : 1); });
+    var cand = list.slice().sort(function (a, b) { return (a.kind === "lan" ? 0 : 1) - (b.kind === "lan" ? 0 : 1); });
     if (m !== "auto") { var only = cand.filter(function (a) { return a.kind === m; }); if (only.length) cand = only; }
     var p = Promise.all(cand.map(function (a) {
       return ping(a.url, 1500).then(function (id) { return !want || id === want; }, function () { return false; });
@@ -248,7 +237,7 @@
       if (mine !== chooseSeq) return;
       var i = ok.indexOf(true);
       answered = i >= 0;
-      if (i >= 0) { useAddr(cand[i]); moveToTailscale(cand[i]); checkVersion(); }
+      if (i >= 0) { useAddr(cand[i]); checkVersion(); }
       else { base = ""; via = originKind(); }              // none answered (they changed): the page's own address worked
       // the list shows how it is connected (a console shows its own state there)
       if (!current && stateEl) stateEl.textContent = via ? "via " + (NAMES[via] || via) : "";
@@ -263,11 +252,7 @@
         var changed = JSON.stringify(j.addresses) !== JSON.stringify(addrs()) || j.id !== pcId();
         localStorage.setItem(KEYA, JSON.stringify(j.addresses)); localStorage.setItem(KEYP, j.id || "");
         // they changed: choose again (a new Wi-Fi address is preferred, an old one is dropped)
-        if (changed) {
-          var old = main.querySelector(".install");
-          if (old && !current) { var nb = installBanner(); if (nb) main.replaceChild(nb, old); }
-          return chooseBase();
-        }
+        if (changed) return chooseBase();
       } catch (e) {}
     }).catch(function () {});
   }
@@ -448,47 +433,9 @@
     // new one is fetched whenever the page comes back to the front
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") put(); });
   }
-  // The icon keeps the address the page is at. On the Wi-Fi address it would only open at home, so
-  // there the banner asks to switch to the Tailscale address first (when the PC has one).
-  function needsTailscale() {
-    var ts = addrs().filter(function (a) { return a.kind === "tailscale"; })[0];
-    return ts && ts.url !== location.origin && platform() !== "other" ? ts : null;
-  }
   function installBanner() {
     var gone = false; try { gone = localStorage.getItem(KEYI) === "no"; } catch (e) {}
     if (standalone() || gone) return null;
-    var ts = needsTailscale();
-    if (ts) {
-      var msg = el("small", { text: "An icon added from this address would only open at home, on this Wi-Fi." });
-      var sw = el("button", { class: "primary", text: "Switch to Tailscale", onclick: function () {
-        msg.textContent = "Looking for the PC over Tailscale…";
-        moved = false;
-        // choosing moves the page by itself when Tailscale answers
-        chooseBase(true).then(function () {
-          if (via !== "tailscale") msg.textContent = "Tailscale did not answer. Turn Tailscale on, on this phone, then tap again.";
-        });
-      } });
-      // for those who turn the VPN off at home: a second icon, with its own name, that opens only there
-      var wsteps = el("div", { class: "steps hidden", text: installSteps() + " It is called “AgentDeck Wi-Fi” and opens only at home, on this Wi-Fi, while the PC keeps this address. Keep the Tailscale icon for everywhere else." });
-      var wifi = el("button", { text: "Add a Wi-Fi icon", onclick: function () {
-        var m = document.querySelector('meta[name="apple-mobile-web-app-title"]');
-        if (m) m.setAttribute("content", "AgentDeck Wi-Fi");
-        document.title = "AgentDeck Wi-Fi";
-        wsteps.classList.toggle("hidden");
-      } });
-      var warn = el("div", { class: "install", id: "install-ts" }, [
-        el("div", { class: "top" }, [
-          el("img", { src: "/apple-touch-icon.png", alt: "" }),
-          el("div", {}, [el("b", { text: "To put AgentDeck on your Home Screen" }), msg])
-        ]),
-        wsteps,
-        el("div", { class: "acts" }, [
-          sw, wifi,
-          el("button", { text: "Not now", onclick: function () { try { localStorage.setItem(KEYI, "no"); } catch (e) {} warn.parentNode && warn.parentNode.removeChild(warn); } })
-        ])
-      ]);
-      return warn;
-    }
     var steps = el("div", { class: "steps hidden", text: installSteps() });
     var how = el("button", { class: "primary", text: "Show me how", onclick: function () { steps.classList.toggle("hidden"); } });
     var box = el("div", { class: "install" }, [
@@ -878,7 +825,7 @@
     var kids = [el("h3", { text: "Connection" })];
     kids.push(el("p", { class: "cur", text: via ? "Connected via " + (NAMES[via] || via) + (base ? " (" + base.replace("http://", "") + ")" : "") : "Connected" }));
     kids.push(opt("auto", "Automatic", "Wi-Fi when you are home, Tailscale when you are away"));
-    list.slice().sort(function (a, b) { return (a.kind === "tailscale" ? 0 : 1) - (b.kind === "tailscale" ? 0 : 1); }).forEach(function (a) {
+    list.slice().sort(function (a, b) { return (a.kind === "lan" ? 0 : 1) - (b.kind === "lan" ? 0 : 1); }).forEach(function (a) {
       if (a.kind === "lan" || a.kind === "tailscale") kids.push(opt(a.kind, (NAMES[a.kind] || a.kind) + " only", a.url.replace("http://", "")));
     });
     if (!list.length) kids.push(el("p", { class: "cur", text: "This phone has not been told the PC's addresses yet. Open the list once." }));
