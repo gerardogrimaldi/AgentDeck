@@ -34,6 +34,16 @@
   .center { margin:auto; padding:24px; max-width:420px; text-align:center; }
   .center p { color:var(--muted); }
   .list { padding:10px; display:flex; flex-direction:column; gap:8px; }
+  #nolink { position:fixed; left:0; right:0; bottom:0; background:var(--bg); z-index:20; display:flex; overflow:auto; }
+  #nolink .center { margin:auto; }
+  #nolink h2 { margin:0 0 6px; }
+  #nolink ul { list-style:none; padding:0; margin:12px 0; text-align:left; }
+  #nolink li { padding:9px 12px; background:var(--panel); border:1px solid var(--line); border-radius:10px;
+               margin-bottom:6px; display:flex; justify-content:space-between; gap:10px; color:var(--text); }
+  #nolink li small { color:var(--muted); text-align:right; }
+  #nolink .why li { display:block; color:var(--muted); font-size:14px; }
+  #nolink .btns { display:flex; gap:8px; margin-top:14px; }
+  #nolink .btns button { flex:1; }
   .card { display:flex; align-items:center; gap:12px; padding:14px; background:var(--panel);
           border:1px solid var(--line); border-radius:12px; text-align:left; width:100%; min-height:60px; }
   .card .name { flex:1; min-width:0; }
@@ -226,6 +236,7 @@
     if (token) headers.Authorization = "Bearer " + token;
     return fetch(base + path, { method: opts.method || "GET", headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
       .then(function (r) {
+        netUp();   // any answer at all: the PC is there
         return r.json().catch(function () { return {}; }).then(function (j) {
           if (r.status === 401 && path.indexOf("/api/pair") !== 0) { unpair("This phone is not paired any more."); throw new Error("unpaired"); }
           if (!r.ok) throw new Error(j.error || ("error " + r.status));
@@ -238,8 +249,54 @@
           opts.retried = true;
           return chooseBase().then(function () { return api(path, opts); });
         }
+        netDown();
         throw e;
       });
+  }
+
+  // ---------------------------------------------------------------- the PC does not answer
+  // When no address answers, a screen says so and what to check, instead of a list that just stops
+  // updating. It goes away by itself when the PC answers again.
+  var nolink = null, nolinkTimer = null, nolinkStatus = null, reloadList = null;
+  function tryNow() {
+    if (nolinkStatus) nolinkStatus.textContent = "Trying…";
+    return chooseBase().then(function () { return api("/api/consoles"); })
+      .then(function () { if (!current && reloadList) reloadList(); },
+        function () { if (nolinkStatus) nolinkStatus.textContent = "Still no answer. Trying again every few seconds."; });
+  }
+  function netUp() {
+    if (!nolink) return;
+    clearInterval(nolinkTimer); nolinkTimer = null;
+    if (nolink.parentNode) nolink.parentNode.removeChild(nolink);
+    nolink = null; nolinkStatus = null;
+  }
+  function netDown() {
+    if (!token || nolink) return;
+    var tried = addrs().map(function (a) {
+      return el("li", {}, [el("b", { text: NAMES[a.kind] || a.kind }), el("small", { text: a.url.replace("http://", "") })]);
+    });
+    nolinkStatus = el("p", { text: "Trying again every few seconds." });
+    var kids = [
+      el("h2", { text: "Can’t reach your PC" }),
+      el("p", { text: "AgentDeck did not answer. Check that:" }),
+      el("ul", { class: "why" }, [
+        el("li", { text: "AgentDeck is open on the PC (not asleep or shut down)." }),
+        el("li", { text: "Settings → Phone is turned on there." }),
+        el("li", { text: "Tailscale is on, on this phone and on the PC." }),
+        el("li", { text: "For Wi-Fi: this phone is on the same network as the PC." })
+      ])
+    ];
+    if (tried.length) { kids.push(el("p", { text: "Addresses tried:" })); kids.push(el("ul", {}, tried)); }
+    kids.push(nolinkStatus);
+    kids.push(el("div", { class: "btns" }, [
+      el("button", { class: "primary", text: "Try again", onclick: function () { tryNow(); } }),
+      el("button", { text: "Connection", onclick: function () { showMenu(); } })
+    ]));
+    nolink = el("div", { id: "nolink" }, [el("div", { class: "center" }, kids)]);
+    var h = document.querySelector("header");
+    nolink.style.top = (h ? h.offsetHeight : 56) + "px";
+    document.body.appendChild(nolink);
+    nolinkTimer = setInterval(tryNow, 4000);
   }
 
   function unpair(msg) { stop(); token = ""; localStorage.removeItem(KEY); current = null; showPair(msg || ""); }
@@ -386,6 +443,7 @@
         });
       }).catch(function () {});
     }
+    reloadList = load;
     load(); timer = setInterval(load, 2500);
     var relearn = setInterval(function () { if (current) { clearInterval(relearn); return; } learn(); }, 60000);
   }

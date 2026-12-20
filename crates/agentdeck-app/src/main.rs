@@ -6435,7 +6435,13 @@ impl eframe::App for App {
             }
         }
         if self.settings.open {
-            if let settings::Outcome::Save(new) = self.settings.show(ui.ctx()) {
+            let out = self.settings.show(ui.ctx());
+            if let settings::Outcome::SavePhone(p) = &out {
+                // the Phone card applies as it is changed (the window stays open for the code)
+                let p = p.clone();
+                self.edit(|c| c.settings.phone = p);
+            }
+            if let settings::Outcome::Save(new) = out {
                 let changed_login = new.startup.launch_with_windows
                     != self.cfg.settings.startup.launch_with_windows;
                 self.edit(|c| c.settings = new);

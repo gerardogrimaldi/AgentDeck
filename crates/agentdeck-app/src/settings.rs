@@ -137,7 +137,27 @@ fn draw_qr(ui: &mut egui::Ui, m: &[Vec<bool>]) {
 
 pub enum Outcome {
     None,
+    /// Save and close the window.
     Save(Settings),
+    /// Only the phone settings, saved at once (the Phone card applies its changes as you make them).
+    SavePhone(Phone),
+}
+
+/// A pairing code and the links and QR codes for it, from the saved phone settings.
+fn make_pairing(saved: &Phone) -> Result<Pairing, String> {
+    let h = Home::locate().map_err(|e| format!("{e:#}"))?;
+    let np = agentdeck_core::phone::new_pairing(&h.dir).map_err(|e| format!("{e:#}"))?;
+    let urls = agentdeck_core::phone::pairing_urls(saved, &np.code);
+    let qrs = urls
+        .iter()
+        .filter_map(|u| agentdeck_core::phone::qr(u))
+        .collect();
+    Ok(Pairing {
+        short: format!("{} {}", &np.short[..3], &np.short[3..]),
+        urls,
+        qrs,
+        made: std::time::Instant::now(),
+    })
 }
 
 impl SettingsWindow {
@@ -354,12 +374,29 @@ impl SettingsWindow {
                         crate::kit::status_pill(ui, text, color);
                     });
                 });
-                if d.phone.enabled && !saved_on {
-                    ui.label(
-                        RichText::new("Save to start it. It begins listening within half a minute.")
-                            .small()
-                            .color(theme::muted()),
-                    );
+                ui.label(
+                    RichText::new("Changes in this card apply at once; no need to press Save.")
+                        .small()
+                        .color(theme::muted()),
+                );
+                if !d.phone.enabled {
+                    ui.add_space(6.0);
+                    // one step: turn it on, save, and show the code to pair with
+                    if ui
+                        .add(egui::Button::new(RichText::new("Turn on and pair a phone").strong()).fill(theme::accent().gamma_multiply(0.5)))
+                        .on_hover_text("Turns the page on for Tailscale, saves, and shows the code to pair a phone with.")
+                        .clicked()
+                    {
+                        d.phone.enabled = true;
+                        d.phone.network = PhoneNetwork::Tailscale;
+                        self.saved_phone = d.phone.clone();
+                        self.addrs = detect_addrs();
+                        match make_pairing(&self.saved_phone) {
+                            Ok(p) => self.pairing = Some(p),
+                            Err(e) => self.error = Some(e),
+                        }
+                        outcome = Outcome::SavePhone(d.phone.clone());
+                    }
                 }
                 if d.phone.enabled {
                     ui.add_space(10.0);
@@ -453,22 +490,14 @@ impl SettingsWindow {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .add_enabled(saved_on, egui::Button::new("Pair a phone").fill(theme::accent().gamma_multiply(0.4)))
-                                .on_disabled_hover_text("Save these settings first; the page starts within half a minute.")
+                                .on_disabled_hover_text("Turn the page on first; it starts within a few seconds.")
                                 .clicked()
                             {
                                 self.pairing = None;
                                 self.addrs = detect_addrs();
-                                if let Ok(h) = Home::locate() {
-                                    match agentdeck_core::phone::new_pairing(&h.dir) {
-                                        Ok(np) => {
-                                            let code = np.code;
-                                            let short = format!("{} {}", &np.short[..3], &np.short[3..]);
-                                            let urls = agentdeck_core::phone::pairing_urls(&self.saved_phone, &code);
-                                            let qrs = urls.iter().filter_map(|u| agentdeck_core::phone::qr(u)).collect();
-                                            self.pairing = Some(Pairing { short, urls, qrs, made: std::time::Instant::now() });
-                                        }
-                                        Err(e) => self.error = Some(format!("{e:#}")),
-                                    }
+                                match make_pairing(&self.saved_phone) {
+                                    Ok(p) => self.pairing = Some(p),
+                                    Err(e) => self.error = Some(e),
                                 }
                             }
                         });
@@ -576,6 +605,12 @@ impl SettingsWindow {
                         });
                 }
             });
+            // the Phone card applies as it is changed: a switch that waits for a Save button
+            // further down (out of sight) looks broken
+            if d.phone != self.saved_phone && matches!(outcome, Outcome::None) {
+                self.saved_phone = d.phone.clone();
+                outcome = Outcome::SavePhone(d.phone.clone());
+            }
             crate::kit::section(ui, "Updates", "");
             if agentdeck_core::packaged::is_packaged() {
                 ui.label(

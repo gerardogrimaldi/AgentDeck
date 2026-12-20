@@ -156,9 +156,11 @@ edit the same files.
 Watch your consoles and answer them from your phone, with nothing to install on it: AgentDeck
 serves a small web page, and the phone opens it in its browser.
 
-- **Turn it on:** Settings → Phone → *Serve a page for my phone*, choose the network, **Save**.
-  It is off until you do. The page is served by the background process that keeps your
-  consoles, so it works while the window is closed.
+- **Turn it on:** Settings → Phone → **Turn on and pair a phone** (or the *Serve a page for my
+  phone* switch). It is off until you do, because it opens a network address on this PC. The
+  Phone card applies its changes at once, with no Save button, and the page starts listening
+  within a couple of seconds. It is served by the background process that keeps your consoles,
+  so it works while the window is closed.
 - **Network:** *Tailscale* (recommended: only your own devices reach it, from anywhere, encrypted;
   needs Tailscale on the PC and the phone), *Local Wi-Fi* (plain HTTP: anyone on that network
   could read what the phone sends, including its login) or *Both*. Settings asks you to confirm
@@ -192,6 +194,12 @@ serves a small web page, and the phone opens it in its browser.
   for its addresses again every minute, so a changed one is picked up. If none of the stored ones
   answers, it uses the address the page was opened from. The **⋯** menu lets you force *Wi-Fi only* or
   *Tailscale only*. Add the page to the Home Screen from the Tailscale address, so it opens anywhere.
+- **When the PC does not answer** (AgentDeck closed or asleep, the Phone switch off, Tailscale off,
+  another network), the page shows a *Can't reach your PC* screen with what to check and the
+  addresses it tried, retries by itself every few seconds, and goes back to your consoles when
+  the PC answers. If the page itself can't open at all (Safari's own error), the phone never
+  got as far as this page: check the same things, and that the address and port are the PC's
+  current ones (an icon added from an old test address keeps pointing there).
 - **Reload:** pull the page down from the top (or from the title bar in a console), or tap ⟳ in the list. It
   loads the newest page and fresh data, and comes back to the console that was open.
 - **Restart a console** with the ↻ button at the top of its screen: what runs in it stops and

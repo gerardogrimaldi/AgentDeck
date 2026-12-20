@@ -1067,7 +1067,8 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
                     Err(e) => crate::log::write(&home, "phone", &format!("{e:#}")),
                 }
             }
-            std::thread::sleep(Duration::from_secs(30));
+            // settings are read again often, so turning the page on (or off) takes effect at once
+            std::thread::sleep(Duration::from_secs(2));
         }
     });
 }
