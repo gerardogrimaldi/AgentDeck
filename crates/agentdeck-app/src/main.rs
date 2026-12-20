@@ -5903,15 +5903,16 @@ fn inbox_card(
         return None;
     }
     let (name_f, what_f) = (theme::fs(14.0), theme::fs(12.0));
-    let pad = 10.0 * room;
-    let row_h = name_f + what_f + 8.0 + 2.0 * pad;
+    let pad = 8.0 * room;
+    let row_h = name_f + what_f + 6.0 + 2.0 * pad;
     let mut last = None;
+    // a thin scrollbar that floats over the rows (no dark track), only when there is more to see
+    ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
     egui::ScrollArea::vertical()
         .max_height(520.0)
+        .auto_shrink([false, true])
         .show(ui, |ui| {
-            // room for the scrollbar, so it never sits on the rows
-            ui.set_width(ui.available_width() - 14.0);
-            ui.spacing_mut().item_spacing.y = 4.0 * room;
+            ui.spacing_mut().item_spacing.y = 2.0 * room;
             for it in items {
                 if last != Some(it.group) {
                     ui.add_space(if last.is_some() { 12.0 * room } else { 2.0 });
@@ -5948,13 +5949,25 @@ fn inbox_card(
                     egui::FontId::proportional(name_f),
                     theme::text(),
                 );
-                p.text(
-                    egui::pos2(inner.right(), inner.top() + 1.0),
-                    egui::Align2::RIGHT_TOP,
-                    &it.space,
-                    egui::FontId::proportional(what_f),
-                    theme::muted(),
-                );
+                // the space, as a small tag at the right of the name's line
+                if !it.space.is_empty() {
+                    let g = p.layout_no_wrap(
+                        it.space.clone(),
+                        egui::FontId::proportional(what_f - 1.0),
+                        theme::muted(),
+                    );
+                    let w = g.size().x.min(inner.width() * 0.4);
+                    let tag = egui::Rect::from_min_size(
+                        egui::pos2(inner.right() - w - 10.0, inner.top() - 1.0),
+                        Vec2::new(w + 10.0, g.size().y + 4.0),
+                    );
+                    p.rect_filled(tag, 8.0, theme::hover());
+                    p.with_clip_rect(tag.shrink2(Vec2::new(5.0, 0.0))).galley(
+                        egui::pos2(tag.left() + 5.0, tag.top() + 2.0),
+                        g,
+                        theme::muted(),
+                    );
+                }
                 let what_color = if it.group == Inbox::NeedsYou {
                     theme::waiting()
                 } else {
