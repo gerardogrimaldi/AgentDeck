@@ -141,3 +141,34 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &
         }
     });
 }
+
+/// A small, quiet version of [`segmented`] for a switch inside a page: small text, short buttons,
+/// the chosen one lightly filled.
+pub fn segmented_small<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &[(T, &str)]) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (v, label) in items {
+            let on = *value == *v;
+            let b = egui::Button::new(RichText::new(*label).small().color(if on {
+                theme::text()
+            } else {
+                theme::muted()
+            }))
+            .fill(if on {
+                theme::accent().gamma_multiply(0.3)
+            } else {
+                egui::Color32::TRANSPARENT
+            })
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(6.0)
+            .min_size(egui::vec2(0.0, 20.0));
+            if ui
+                .add(b)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                *value = *v;
+            }
+        }
+    });
+}

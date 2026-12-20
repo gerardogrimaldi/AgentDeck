@@ -140,6 +140,10 @@ The bar under the consoles tells you about the tab in front and about this PC:
   and **Done** (quiet or ended; an ended one that failed says so in red). It lists agents only by
   default; untick *Only agents* to see servers and shells too. Click a card to go to that console;
   *Back to the spaces* (or the same keys) returns.
+  A single space can be seen the same way: on its Overview, **View: Cards / Board** (small switch
+  above the panes; remembered, also "Show panes as a board or as cards" in Ctrl+K) swaps the pane
+  cards for the board, with a fourth column, **Not running**, for the panes that are stopped (click
+  one to start it). Cards stays the default.
 - **Recent**, at the bottom of the inbox, lists the last things consoles wanted (needs you,
   finished, crashed) with how long ago; click one to go there.
 - **When does a console need you?** When an agent finished and waits for your next

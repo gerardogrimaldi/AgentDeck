@@ -17,6 +17,7 @@ pub enum Action {
     Doctor,
     Manual(String),
     Board,
+    PanesView,
 }
 
 impl Action {
@@ -31,6 +32,7 @@ impl Action {
             Action::Doctor => app.run_doctor(),
             Action::Manual(slug) => app.help.open_at(slug),
             Action::Board => app.toggle_board(),
+            Action::PanesView => app.toggle_panes_view(),
         }
     }
 }
@@ -88,6 +90,11 @@ pub fn actions(cfg: &Config, running: &BTreeMap<String, PaneLive>) -> Vec<Item> 
         label: "Board".into(),
         hint: "agents by state: needs you, working, done".into(),
         action: Action::Board,
+    });
+    v.push(Item {
+        label: "Show panes as a board or as cards".into(),
+        hint: "the Overview of a space".into(),
+        action: Action::PanesView,
     });
     v.push(Item {
         label: "Diagnostics".into(),

@@ -233,6 +233,8 @@ pub struct App {
     /// only agents or every console.
     board_open: bool,
     board_agents_only: bool,
+    /// How a space's panes are shown (cards or a board); remembered.
+    panes_view: PanesView,
     /// Tasks (git worktrees): the New task dialog, confirmations, changed lines.
     tasks: tasks_ui::TaskUi,
     /// Agents at work (a spinner on their tab) or done with what they were asked (a check),
@@ -363,6 +365,7 @@ impl App {
             adopt_at: Instant::now(),
             board_open: false,
             board_agents_only: true,
+            panes_view: PanesView::Cards,
             tasks: Default::default(),
             tasks_hidden: HashSet::new(),
             work: Default::default(),
@@ -460,6 +463,17 @@ impl App {
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .and_then(|v| v["sidebar_slim"].as_bool())
             .unwrap_or(false);
+        app.panes_view = match app
+            .home
+            .as_ref()
+            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v["panes_view"].as_str().map(String::from))
+            .as_deref()
+        {
+            Some("board") => PanesView::Board,
+            _ => PanesView::Cards,
+        };
         app.tasks_hidden = app
             .home
             .as_ref()
@@ -1988,6 +2002,7 @@ impl App {
                 dir.join("ui.json"),
                 serde_json::json!({
                     "sidebar_slim": self.sidebar_slim,
+                    "panes_view": if self.panes_view == PanesView::Board { "board" } else { "cards" },
                     "seen_version": agentdeck_core::update::CURRENT,
                     "notifications_paused": notify::paused(),
                     "tasks_hidden": self.tasks_hidden,
@@ -3918,8 +3933,50 @@ impl App {
         self.attention.remove(t);
     }
 
+    /// The panes of one space as a board: open consoles by state, the ones not running in the last column.
+    fn space_board(&mut self, ui: &mut egui::Ui, space: &Space, space_color: Color32) {
+        let prefix = format!("{}/", space.id);
+        let items = self.inbox_items();
+        let mine: Vec<&InboxItem> = items
+            .iter()
+            .filter(|i| i.target.starts_with(&prefix))
+            .collect();
+        let stopped: Vec<StoppedPane> = space
+            .panes
+            .iter()
+            .filter(|p| !self.sessions.contains_key(&format!("{prefix}{}", p.id)))
+            .map(|p| {
+                let what = match (&p.forward, &p.agent, &p.command) {
+                    (Some(f), _, _) => format!("forward localhost:{}", f.local),
+                    (None, Some(a), _) => format!("{:?} agent", a.kind).to_lowercase(),
+                    (None, None, Some(c)) => c.join(" "),
+                    _ => "shell".into(),
+                };
+                StoppedPane {
+                    target: format!("{prefix}{}", p.id),
+                    name: p.display_name().to_string(),
+                    what,
+                    color: theme::hex(p.color.as_deref()).unwrap_or(space_color),
+                }
+            })
+            .collect();
+        match board_columns(ui, &mine, &stopped) {
+            Some(BoardPick::Open(t)) => self.show_console(&t),
+            Some(BoardPick::Start(t)) => self.start(&t, false),
+            None => {}
+        }
+    }
+
     pub fn toggle_board(&mut self) {
         self.board_open = !self.board_open;
+    }
+
+    pub fn toggle_panes_view(&mut self) {
+        self.panes_view = match self.panes_view {
+            PanesView::Cards => PanesView::Board,
+            PanesView::Board => PanesView::Cards,
+        };
+        self.save_ui_state();
     }
 
     /// The board: every open console (agents, by default) as a card in the column of its state.
@@ -3961,7 +4018,7 @@ impl App {
             });
             return;
         }
-        if let Some(t) = board_columns(ui, &shown) {
+        if let Some(BoardPick::Open(t)) = board_columns(ui, &shown, &[]) {
             self.board_open = false;
             self.show_console(&t);
         }
@@ -4953,6 +5010,26 @@ impl App {
             return;
         }
 
+        // how to see the panes: the cards (as always) or a board by state
+        if !space.panes.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("View").small().color(theme::muted()));
+                let before = self.panes_view;
+                crate::kit::segmented_small(
+                    ui,
+                    &mut self.panes_view,
+                    &[(PanesView::Cards, "Cards"), (PanesView::Board, "Board")],
+                );
+                if before != self.panes_view {
+                    self.save_ui_state();
+                }
+            });
+            ui.add_space(4.0);
+        }
+        if self.panes_view == PanesView::Board && !space.panes.is_empty() {
+            self.space_board(ui, &space, color);
+            return;
+        }
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -5624,31 +5701,122 @@ fn short_age(d: Duration) -> String {
     }
 }
 
-/// The inbox card: every console by state. Returns the one clicked.
-/// The board's three columns: needs you, working, done (quiet and ended). Returns the console picked.
-fn board_columns(ui: &mut egui::Ui, items: &[&InboxItem]) -> Option<String> {
+/// How the panes of a space are shown: as the cards of the Overview, or as a board.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum PanesView {
+    #[default]
+    Cards,
+    Board,
+}
+
+/// A pane that is not running, for the board's last column.
+struct StoppedPane {
+    target: String,
+    name: String,
+    what: String,
+    color: Color32,
+}
+
+/// What was clicked on a board.
+enum BoardPick {
+    /// A console that is open: go to it.
+    Open(String),
+    /// A pane that is not running: start it.
+    Start(String),
+}
+
+/// One card of the board.
+#[allow(clippy::too_many_arguments)]
+fn board_card(
+    ui: &mut egui::Ui,
+    name: &str,
+    space: &str,
+    what: &str,
+    what_color: Color32,
+    color: Color32,
+    dim: bool,
+    hint: &str,
+) -> egui::Response {
+    let room = theme::room();
+    let (name_f, what_f) = (theme::fs(14.0), theme::fs(12.0));
+    let pad = 10.0 * room;
+    let card_h = name_f + what_f + 10.0 + 2.0 * pad;
+    let (rect, resp) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width() - 8.0, card_h),
+        Sense::click(),
+    );
+    // text never runs past the card
+    let p = ui.painter().with_clip_rect(rect);
+    let fill = if resp.hovered() {
+        theme::hover()
+    } else {
+        theme::card()
+    };
+    p.rect_filled(rect, theme::radius().min(10.0), fill);
+    // the pane's color down the left edge
+    p.rect_filled(
+        egui::Rect::from_min_size(rect.min, Vec2::new(4.0, rect.height())),
+        theme::radius().min(10.0),
+        color,
+    );
+    let inner = rect.shrink2(Vec2::new(pad + 4.0, pad));
+    p.text(
+        egui::pos2(inner.left() + 4.0, inner.top()),
+        egui::Align2::LEFT_TOP,
+        name,
+        egui::FontId::proportional(name_f),
+        if dim { theme::muted() } else { theme::text() },
+    );
+    if !space.is_empty() {
+        p.text(
+            egui::pos2(inner.right(), inner.top() + 1.0),
+            egui::Align2::RIGHT_TOP,
+            space,
+            egui::FontId::proportional(what_f),
+            theme::muted(),
+        );
+    }
+    p.text(
+        egui::pos2(inner.left() + 4.0, inner.bottom()),
+        egui::Align2::LEFT_BOTTOM,
+        what,
+        egui::FontId::proportional(what_f),
+        what_color,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(hint)
+}
+
+/// The board's columns: needs you, working, done (quiet and ended), and, when there are any, the
+/// panes that are not running. Returns what was clicked.
+fn board_columns(
+    ui: &mut egui::Ui,
+    items: &[&InboxItem],
+    stopped: &[StoppedPane],
+) -> Option<BoardPick> {
     let mut picked = None;
-    let heads = [
+    let mut heads = vec![
         ("Needs you", theme::waiting()),
         ("Working", theme::running()),
         ("Done", theme::muted()),
     ];
+    if !stopped.is_empty() {
+        heads.push(("Not running", theme::stopped()));
+    }
     let column = |g: Inbox| match g {
         Inbox::NeedsYou => 0,
         Inbox::Working => 1,
         Inbox::Quiet | Inbox::Ended => 2,
     };
     let room = theme::room();
-    let (name_f, what_f) = (theme::fs(14.0), theme::fs(12.0));
-    let pad = 10.0 * room;
-    let card_h = name_f + what_f + 10.0 + 2.0 * pad;
-    ui.columns(3, |cols| {
+    ui.columns(heads.len(), |cols| {
         for (i, ui) in cols.iter_mut().enumerate() {
             let (title, color) = heads[i];
             let mine: Vec<&&InboxItem> = items.iter().filter(|it| column(it.group) == i).collect();
+            let count = if i == 3 { stopped.len() } else { mine.len() };
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).strong().color(color));
-                crate::kit::status_pill(ui, &mine.len().to_string(), color);
+                crate::kit::status_pill(ui, &count.to_string(), color);
             });
             ui.add_space(6.0);
             egui::ScrollArea::vertical()
@@ -5656,42 +5824,28 @@ fn board_columns(ui: &mut egui::Ui, items: &[&InboxItem]) -> Option<String> {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0 * room;
-                    if mine.is_empty() {
+                    if count == 0 {
                         ui.label(RichText::new("Nothing here").small().color(theme::muted()));
                     }
+                    if i == 3 {
+                        for s in stopped {
+                            let r = board_card(
+                                ui,
+                                &s.name,
+                                "",
+                                &s.what,
+                                theme::muted(),
+                                s.color,
+                                true,
+                                "Click to start it",
+                            );
+                            if r.clicked() {
+                                picked = Some(BoardPick::Start(s.target.clone()));
+                            }
+                        }
+                        return;
+                    }
                     for it in mine {
-                        let (rect, resp) = ui.allocate_exact_size(
-                            Vec2::new(ui.available_width() - 8.0, card_h),
-                            Sense::click(),
-                        );
-                        let p = ui.painter();
-                        let fill = if resp.hovered() {
-                            theme::hover()
-                        } else {
-                            theme::card()
-                        };
-                        p.rect_filled(rect, theme::radius().min(10.0), fill);
-                        // the console's color down the left edge
-                        p.rect_filled(
-                            egui::Rect::from_min_size(rect.min, Vec2::new(4.0, rect.height())),
-                            theme::radius().min(10.0),
-                            it.color,
-                        );
-                        let inner = rect.shrink2(Vec2::new(pad + 4.0, pad));
-                        p.text(
-                            egui::pos2(inner.left() + 4.0, inner.top()),
-                            egui::Align2::LEFT_TOP,
-                            &it.name,
-                            egui::FontId::proportional(name_f),
-                            theme::text(),
-                        );
-                        p.text(
-                            egui::pos2(inner.right(), inner.top() + 1.0),
-                            egui::Align2::RIGHT_TOP,
-                            &it.space,
-                            egui::FontId::proportional(what_f),
-                            theme::muted(),
-                        );
                         let what_color = if it.group == Inbox::NeedsYou {
                             theme::waiting()
                         } else if it.what.contains("error") {
@@ -5699,18 +5853,18 @@ fn board_columns(ui: &mut egui::Ui, items: &[&InboxItem]) -> Option<String> {
                         } else {
                             theme::muted()
                         };
-                        p.text(
-                            egui::pos2(inner.left() + 4.0, inner.bottom()),
-                            egui::Align2::LEFT_BOTTOM,
+                        let r = board_card(
+                            ui,
+                            &it.name,
+                            &it.space,
                             &it.what,
-                            egui::FontId::proportional(what_f),
                             what_color,
+                            it.color,
+                            false,
+                            "Click to go to it",
                         );
-                        if resp
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            picked = Some(it.target.clone());
+                        if r.clicked() {
+                            picked = Some(BoardPick::Open(it.target.clone()));
                         }
                     }
                 });
@@ -5719,6 +5873,7 @@ fn board_columns(ui: &mut egui::Ui, items: &[&InboxItem]) -> Option<String> {
     picked
 }
 
+/// The inbox card: every console by state. Returns the one clicked.
 fn inbox_card(
     ui: &mut egui::Ui,
     items: &[InboxItem],
