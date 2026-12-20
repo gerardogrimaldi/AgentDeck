@@ -55,6 +55,7 @@ default_shell = "pwsh"            # pwsh | powershell | cmd | bash | <path>
 open_in = "embedded"              # embedded (tab in the window, default) | windows-terminal
 background_consoles = true        # consoles live in a background process: they survive an
                                   # update, a close that keeps them, and reopen after a reboot
+inbox_as_board = false            # true: the top bar's inbox button opens the board, not the list
 ctrl_wheel_zoom = true            # Ctrl + mouse wheel sizes a console's text (Ctrl+= / - / 0 too)
 open_files_in_vscode = true       # Ctrl+click on a file: VS Code at its line (if installed)
 bottom_bar = true                 # the bar under the consoles

@@ -68,6 +68,10 @@ pub struct Settings {
     /// the manual ("Keyboard shortcuts").
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub shortcuts: BTreeMap<String, String>,
+    /// The inbox button of the top bar opens the board (every console in columns) instead of the
+    /// list. The board is also on Ctrl+Shift+B.
+    #[serde(skip_serializing_if = "is_default")]
+    pub inbox_as_board: bool,
     /// Run the window's consoles in a small background process, so they can keep running
     /// while AgentDeck restarts for an update (it asks first).
     #[serde(skip_serializing_if = "is_true")]
@@ -169,6 +173,7 @@ impl Default for Settings {
             phone: Phone::default(),
             hotkey: DEFAULT_HOTKEY.into(),
             shortcuts: BTreeMap::new(),
+            inbox_as_board: false,
         }
     }
 }

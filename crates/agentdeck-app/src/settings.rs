@@ -304,6 +304,15 @@ impl SettingsWindow {
                 &mut d.ctrl_wheel_zoom,
                 "Ctrl + mouse wheel makes a console's text bigger or smaller",
             );
+            ui.checkbox(
+                &mut d.inbox_as_board,
+                "The inbox button opens the board (consoles in columns) instead of the list",
+            );
+            ui.label(
+                RichText::new("The board is also on Ctrl+Shift+B, and the list stays in the inbox button's menu when this is off.")
+                    .small()
+                    .color(theme::muted()),
+            );
             ui.checkbox(&mut d.bottom_bar, "Bottom bar");
             ui.label(
                 RichText::new("Under the consoles: the tab in front (model, context, tokens, cost), git and this PC.")

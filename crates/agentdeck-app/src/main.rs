@@ -3048,10 +3048,9 @@ impl App {
         let mut act: Option<(String, u8)> = None; // (target, 0 = show, 1 = close, 2 = start)
         let mut add_pane = false;
         let mut jump: Option<String> = None; // picked in the inbox
-        let mut to_board = false; // "Open as board" in the inbox
-                                  // the whole bar moves the window and double-click maximizes/restores; added first,
-                                  // so the tabs and buttons drawn on top of it keep their own clicks
-                                  // from the window's very top edge (the bar's margin included) down to the bar's end
+                                             // the whole bar moves the window and double-click maximizes/restores; added first,
+                                             // so the tabs and buttons drawn on top of it keep their own clicks
+                                             // from the window's very top edge (the bar's margin included) down to the bar's end
         let inner = ui.max_rect();
         chrome::set_tab_floor(inner.bottom());
         let screen = ui.ctx().content_rect();
@@ -3536,41 +3535,34 @@ impl App {
                 let items = self.inbox_items();
                 let waiting = items.iter().filter(|i| i.group == Inbox::NeedsYou).count();
                 let inbox = chrome::inbox_button(ui, waiting);
-                egui::Popup::from_toggle_button_response(&inbox)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show(|ui| {
-                        if ui
-                            .button(format!(
-                                "Open as board  ({})",
-                                crate::shortcuts::text("board")
-                            ))
-                            .clicked()
-                        {
-                            to_board = true;
-                            ui.close();
-                        }
-                        ui.add_space(4.0);
-                        let recent: Vec<(String, String, String)> = self
-                            .history
-                            .iter()
-                            .map(|(t, n, w, at)| {
-                                (
-                                    t.clone(),
-                                    n.clone(),
-                                    format!("{w} · {} ago", short_age(at.elapsed())),
-                                )
-                            })
-                            .collect();
-                        if let Some(t) = inbox_card(ui, &items, &recent) {
-                            jump = Some(t);
-                            ui.close();
-                        }
-                    });
+                if self.cfg.settings.inbox_as_board {
+                    // the button opens the board instead of the list
+                    if inbox.clicked() {
+                        self.toggle_board();
+                    }
+                } else {
+                    egui::Popup::from_toggle_button_response(&inbox)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            let recent: Vec<(String, String, String)> = self
+                                .history
+                                .iter()
+                                .map(|(t, n, w, at)| {
+                                    (
+                                        t.clone(),
+                                        n.clone(),
+                                        format!("{w} · {} ago", short_age(at.elapsed())),
+                                    )
+                                })
+                                .collect();
+                            if let Some(t) = inbox_card(ui, &items, &recent) {
+                                jump = Some(t);
+                                ui.close();
+                            }
+                        });
+                }
             });
         });
-        if to_board {
-            self.board_open = true;
-        }
         if toggle {
             self.toggle_sidebar();
         }
