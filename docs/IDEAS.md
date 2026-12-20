@@ -11,7 +11,10 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Search the scrollback** (Ctrl+Shift+F): done.
 - **Clickable links and file paths** in the console: done (Ctrl+click; files open in their default app).
 - **Type into several consoles at once** (broadcast): done (right-click a tab).
-- **Images in the console** (Sixel / Kitty protocols).
+- **Images in the console** (Sixel / Kitty protocols): built on the branch `console-images`
+  (decoding, placing, painting; tested against a stand-in host), not merged. Windows' own console
+  layer throws the pictures away, so it needs Microsoft's newer ConPTY next to the program
+  (+1.2 MB): the test and what is left are in `tools/dev/images/README.md`.
 - **Font zoom per console**: done (Ctrl+= / Ctrl+− / Ctrl+0, Ctrl+wheel; for this run).
 - **Ctrl+V pastes a picture** into Claude Code (as Alt+V does): done.
 - **Open files in an editor at the line**: done (VS Code at `file:line` when installed; Settings → Consoles).
@@ -34,7 +37,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Agents drive other agents**: done (`agentdeck console start | send | wait | read`, also as MCP tools).
 - **Consoles keep running when AgentDeck closes**: done (they come back in their tabs).
 - **Inbox**: done (top bar: needs you → working → quiet → ended; click to jump).
-- **Answer agents from the phone**: done (a web page AgentDeck serves on Tailscale or the local network; pair with a QR code; consoles that wait for you first, read the screen, type, Esc/Ctrl keys). Still to come: paste a screenshot, push notifications to the phone, a live stream instead of polling.
+- **Answer agents from the phone**: done, see "Phone page" below.
 - **Come back after a reboot**: done (Claude panes resume their session; Codex panes start fresh).
 - **Worktree per task**: done (nested under the space; merge, PR or discard from its menu).
 - **Remote agents that outlive the connection**: SSH panes keep running on the server while the laptop sleeps, with their status in the sidebar.
@@ -56,12 +59,33 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Move tabs with the keyboard**: done (Ctrl+Shift+PageUp / PageDown).
 - **More in a tab's right-click menu**: done (Rename, Restart, Close others).
 
+## Phone page
+
+- **The page itself**: done (served by the console host on Tailscale and/or the local network, off
+  until turned on in Settings → Phone; pair with a QR code or 6 digits; consoles that wait for you
+  first, read the screen, type with an own keyboard, restart a console, pull to reload).
+- **Home Screen icon**: done (an iPhone copy is logged in however it is added, with a one-time
+  code; the phone keeps the page for a week so the icon starts when its address is dead; Wi-Fi
+  first, Tailscale as the fallback; no hanging when the network changes; a "Can't reach your PC"
+  screen).
+- **Paste a screenshot** from the phone into a console.
+- **Push notifications** to the phone, so it tells you when a console needs you.
+- **A live stream** of a console instead of polling every second or so.
+- **HTTPS through Tailscale** (a certificate for the PC's Tailscale name): no "Not Secure" label,
+  a real install prompt, and a page that can start with no connection at all.
+- **One address with no VPN**: an opt-in public tunnel (Tailscale Funnel, Cloudflare). The page can
+  type into consoles, so it would need much stricter protection (long codes only, hard guess limits).
+- **A native iPhone app**, which could try both addresses on launch (needs an Apple developer account).
+
 ## Accounts per space
 
 - **A git identity per space**: done (Edit space → Accounts: name, email, SSH key and GitHub
   login folder for everything run in the space).
 - **An agent account per space**: done (a space's profile is the default of its panes;
   `CLAUDE_CONFIG_DIR` for Claude, `CODEX_HOME` for Codex).
+- **Still to come for accounts**: a Settings list of accounts and an "Add account…" login, the
+  account shown on the space header and in the bottom bar, a warning when a repo belongs to another
+  account, and choosing the account per task.
 
 ## Setup and sharing
 

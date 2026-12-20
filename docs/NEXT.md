@@ -7,7 +7,8 @@ Short handover for continuing work.
 
 ## Where things stand
 
-- Released: v0.1.38 (phone page on in one step, "Can't reach your PC" screen).
+- Released: v0.1.39 (iPhone Home Screen login, the phone keeps the page, Wi-Fi first with a Tailscale fallback, no hanging when the network changes).
+- Open branch: `console-images` (pictures in the console; needs the ConPTY test in `tools/dev/images/README.md`).
 - Branch: `main`, clean. New work goes on a branch; release only when the owner says so.
 
 ## The list, in order
@@ -29,7 +30,7 @@ Short handover for continuing work.
 | 13 | Space templates; share a space as a file (no secrets) | M |
 | 14 | Custom keyboard shortcuts | M |
 | 15 | Drag a tab out; several windows | L |
-| 16 | Images in the console (Sixel/Kitty) | L |
+| 16 | Images in the console (Sixel/Kitty): built on `console-images`, waiting for the ConPTY test | L |
 | 17 | Linux/macOS builds | L |
 | 18 | ~~Git identity per space~~ done (left: Settings list of accounts, "as …" on the space header, warn + Fix on a wrong-account repo) | M |
 | 19 | ~~Agent account per space~~ done, tasks use it too (left: "Add account…" login, per-task choice, account in the bottom bar) | M |
