@@ -72,6 +72,7 @@ CLAUDE_CONFIG_DIR = '~\.claude-personal'
 
 [profiles.claude-work]
 CLAUDE_CONFIG_DIR = '~\.claude-work'
+CODEX_HOME = '~\.codex-work'
 
 # ---------------------------------------------------------------- space
 [[spaces]]
@@ -81,6 +82,8 @@ color  = "#7E57C2"
 icon   = "gamepad"
 folder = '~\Projects\my-game'
 tags   = ["game", "personal"]
+profile = "claude-personal"        # the agent account of every pane here (a pane's own profile wins)
+git_identity = { name = "Ada", email = "ada@home.example", ssh_key = '~\.ssh\id_home' }
 startup = { autostart = true, on_open = "autostart-panes", order = 10 }
 
   [[spaces.panes]]
@@ -113,6 +116,26 @@ startup = { autostart = true, on_open = "autostart-panes", order = 10 }
   kind    = "console"
   open_in = "windows-terminal"
 ```
+
+## Accounts per space
+
+A space can say who its agents log in as and who its commits come from, so a work space and a
+personal space never mix:
+
+| Field | Type | What it does |
+|---|---|---|
+| `profile` | string | the **agent account**: a profile (named set of variables) applied to every pane of the space. Put `CLAUDE_CONFIG_DIR` in it for a Claude login and `CODEX_HOME` for a Codex one. A pane's own `profile` is applied after it and wins where both set the same variable |
+| `git_identity.name` | string | name on commits (`GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`) |
+| `git_identity.email` | string | email on commits (`GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_EMAIL`) |
+| `git_identity.ssh_key` | path | private key git uses over SSH (`GIT_SSH_COMMAND=ssh -i … -o IdentitiesOnly=yes`) |
+| `git_identity.gh_config` | path | folder of this space's GitHub CLI login (`GH_CONFIG_DIR`); run `gh auth login` once in a pane of the space |
+
+Everything is set as environment variables of the programs the space runs, in this order, the
+later one winning: the space's `profile`, its `git_identity`, the pane's `profile`, the pane's `env`.
+Only what is set is applied; no secret is stored (the key file and the GitHub login stay where
+they are). A task (worktree) space copies the account and identity of the space it came from.
+It applies to programs run on this PC: panes over SSH, in WSL or in Docker do not receive it.
+`agentdeck doctor` warns when the key file or the GitHub folder is missing.
 
 ## Pane fields
 

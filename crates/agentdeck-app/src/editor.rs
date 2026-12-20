@@ -93,6 +93,33 @@ fn folder_field(ui: &mut egui::Ui, s: &mut String, hint: &str) {
     );
 }
 
+/// Like [`folder_field`], but the "…" button picks a file (a key file, say).
+fn file_field(ui: &mut egui::Ui, s: &mut String, hint: &str) {
+    let w = ui.available_width();
+    ui.allocate_ui_with_layout(
+        egui::vec2(w, ui.spacing().interact_size.y),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            let browse = ui.button("…").on_hover_text("Browse…");
+            ui.add(
+                egui::TextEdit::singleline(s)
+                    .hint_text(hint)
+                    .desired_width(ui.available_width().max(80.0)),
+            );
+            if browse.clicked() {
+                let mut d = rfd::FileDialog::new();
+                let start = std::path::PathBuf::from(agentdeck_core::util::expand(s));
+                if let Some(dir) = start.parent().filter(|p| p.is_dir()) {
+                    d = d.set_directory(dir);
+                }
+                if let Some(p) = d.pick_file() {
+                    *s = p.display().to_string();
+                }
+            }
+        },
+    );
+}
+
 fn kv_table(
     ui: &mut egui::Ui,
     id: &str,
@@ -241,6 +268,12 @@ pub struct SpaceDraft {
     folder: String,
     tags: String,
     font_size: Option<f32>,
+    /// The space's agent account (a profile) and git identity.
+    profile: String,
+    git_name: String,
+    git_email: String,
+    git_ssh_key: String,
+    git_gh_config: String,
     startup: SpaceStartup,
     use_when: bool,
     days: [bool; 7],
@@ -267,6 +300,11 @@ impl SpaceDraft {
             folder: String::new(),
             tags: String::new(),
             font_size: None,
+            profile: String::new(),
+            git_name: String::new(),
+            git_email: String::new(),
+            git_ssh_key: String::new(),
+            git_gh_config: String::new(),
             startup: SpaceStartup::default(),
             use_when: false,
             days: [true, true, true, true, true, false, false],
@@ -289,6 +327,27 @@ impl SpaceDraft {
             folder: s.folder.clone().unwrap_or_default(),
             tags: s.tags.join(", "),
             font_size: s.font_size,
+            profile: s.profile.clone().unwrap_or_default(),
+            git_name: s
+                .git_identity
+                .as_ref()
+                .and_then(|g| g.name.clone())
+                .unwrap_or_default(),
+            git_email: s
+                .git_identity
+                .as_ref()
+                .and_then(|g| g.email.clone())
+                .unwrap_or_default(),
+            git_ssh_key: s
+                .git_identity
+                .as_ref()
+                .and_then(|g| g.ssh_key.clone())
+                .unwrap_or_default(),
+            git_gh_config: s
+                .git_identity
+                .as_ref()
+                .and_then(|g| g.gh_config.clone())
+                .unwrap_or_default(),
             startup: s.startup.clone(),
             use_when: when.is_some(),
             days: match &when {
@@ -319,6 +378,15 @@ impl SpaceDraft {
             .filter(|t| !t.is_empty())
             .collect();
         s.font_size = self.font_size;
+        s.profile = Some(self.profile.clone()).filter(|x| !x.is_empty());
+        let one = |x: &str| Some(x.trim().to_string()).filter(|x| !x.is_empty());
+        s.git_identity = Some(GitIdentity {
+            name: one(&self.git_name),
+            email: one(&self.git_email),
+            ssh_key: one(&self.git_ssh_key),
+            gh_config: one(&self.git_gh_config),
+        })
+        .filter(|g| !g.is_empty());
         s.startup = self.startup.clone();
         s.startup.when = self.use_when.then(|| When {
             days: if self.days.iter().all(|d| *d) {
@@ -393,6 +461,73 @@ impl SpaceDraft {
                 );
             });
 
+        ui.add_space(6.0);
+        let has_accounts = !self.profile.is_empty()
+            || !(self.git_name.is_empty()
+                && self.git_email.is_empty()
+                && self.git_ssh_key.is_empty()
+                && self.git_gh_config.is_empty());
+        section(ui, "Accounts", has_accounts, |ui| {
+            ui.label(
+                RichText::new(
+                    "Who this space's agents log in as, and who its commits and pushes come from. Every pane in the space gets it; a pane can still pick its own account.",
+                )
+                .small()
+                .color(theme::muted()),
+            );
+            ui.add_space(4.0);
+            egui::Grid::new("space-accounts")
+                .num_columns(2)
+                .spacing([10.0, 8.0])
+                .show(ui, |ui| {
+                    row(
+                        ui,
+                        "Agent account",
+                        "A profile: a named set of variables, e.g. CLAUDE_CONFIG_DIR (a Claude login) and CODEX_HOME (a Codex login). Make profiles in the Profiles editor.",
+                        |ui| {
+                            egui::ComboBox::from_id_salt("space-profile")
+                                .selected_text(if self.profile.is_empty() {
+                                    "(none)".to_string()
+                                } else {
+                                    self.profile.clone()
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.profile, String::new(), "(none)");
+                                    for name in cfg.profiles.keys() {
+                                        ui.selectable_value(&mut self.profile, name.clone(), name);
+                                    }
+                                });
+                        },
+                    );
+                    row(ui, "Git name", "Name on commits made here", |ui| {
+                        text(ui, &mut self.git_name, "e.g. Ada Lovelace");
+                    });
+                    row(ui, "Git email", "Email on commits made here", |ui| {
+                        text(ui, &mut self.git_email, "e.g. ada@work.example");
+                    });
+                    row(
+                        ui,
+                        "SSH key",
+                        "Private key file git uses over SSH in this space (ssh -i … -o IdentitiesOnly=yes)",
+                        |ui| file_field(ui, &mut self.git_ssh_key, "~\\.ssh\\id_work"),
+                    );
+                    row(
+                        ui,
+                        "GitHub login folder",
+                        "A folder for this space's GitHub CLI login (GH_CONFIG_DIR). Run `gh auth login` once in a pane of this space.",
+                        |ui| folder_field(ui, &mut self.git_gh_config, "~\\.config\\gh-work"),
+                    );
+                });
+            if cfg.profiles.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "No profiles yet: add one in Profiles to choose an agent account.",
+                    )
+                    .small()
+                    .color(theme::muted()),
+                );
+            }
+        });
         ui.add_space(6.0);
         section(ui, "Startup", true, |ui| {
             let st = &mut self.startup;

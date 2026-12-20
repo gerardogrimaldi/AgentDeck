@@ -145,13 +145,20 @@ pub struct Watch(Arc<Shared>);
 
 impl Watch {
     /// `resume`: the session id the pane resumes; otherwise the first new session started in
-    /// `cwd` after `since` is taken, and later ones in that folder (/new) followed.
-    pub fn start(cwd: PathBuf, resume: Option<String>, since: SystemTime) -> Watch {
+    /// `cwd` after `since` is taken, and later ones in that folder (/new) followed. `home`: the
+    /// pane's own Codex folder (`CODEX_HOME` of its account), else the usual one.
+    pub fn start(
+        cwd: PathBuf,
+        resume: Option<String>,
+        since: SystemTime,
+        home: Option<PathBuf>,
+    ) -> Watch {
         let shared = Arc::new(Shared::default());
         let s = shared.clone();
+        let root = sessions_root(home);
         let _ = std::thread::Builder::new()
             .name("codex-usage".into())
-            .spawn(move || follow(&s, &cwd, resume.as_deref(), since));
+            .spawn(move || follow(&s, root, &cwd, resume.as_deref(), since));
         Watch(shared)
     }
 
@@ -167,9 +174,9 @@ impl Drop for Watch {
     }
 }
 
-fn sessions_root() -> Option<PathBuf> {
-    let home = std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
+fn sessions_root(home: Option<PathBuf>) -> Option<PathBuf> {
+    let home = home
+        .or_else(|| std::env::var_os("CODEX_HOME").map(PathBuf::from))
         .or_else(|| {
             std::env::var_os("USERPROFILE")
                 .or_else(|| std::env::var_os("HOME"))
@@ -231,12 +238,12 @@ fn same_dir(a: &str, b: &Path) -> bool {
 }
 
 /// Session files started in `cwd` after `after`, not followed by another pane: oldest first.
-fn new_sessions(cwd: &Path, after: SystemTime) -> Vec<PathBuf> {
-    let Some(root) = sessions_root() else {
+fn new_sessions(root: &Option<PathBuf>, cwd: &Path, after: SystemTime) -> Vec<PathBuf> {
+    let Some(root) = root else {
         return vec![];
     };
     let mut v: Vec<(SystemTime, PathBuf)> = Vec::new();
-    for d in day_dirs(&root, 2) {
+    for d in day_dirs(root, 2) {
         let Ok(rd) = std::fs::read_dir(&d) else {
             continue;
         };
@@ -260,8 +267,8 @@ fn new_sessions(cwd: &Path, after: SystemTime) -> Vec<PathBuf> {
 }
 
 /// A resumed session's file: its name ends with the session id.
-fn resumed_file(id: &str) -> Option<PathBuf> {
-    let root = sessions_root()?;
+fn resumed_file(root: &Option<PathBuf>, id: &str) -> Option<PathBuf> {
+    let root = root.clone()?;
     let end = format!("{id}.jsonl");
     let mut stack = vec![root];
     while let Some(d) = stack.pop() {
@@ -281,7 +288,7 @@ fn resumed_file(id: &str) -> Option<PathBuf> {
     None
 }
 
-fn follow(s: &Shared, cwd: &Path, resume: Option<&str>, since: SystemTime) {
+fn follow(s: &Shared, root: Option<PathBuf>, cwd: &Path, resume: Option<&str>, since: SystemTime) {
     let since = since.checked_sub(Duration::from_secs(5)).unwrap_or(since);
     let mut file: Option<PathBuf> = None;
     let mut offset = 0u64;
@@ -291,11 +298,11 @@ fn follow(s: &Shared, cwd: &Path, resume: Option<&str>, since: SystemTime) {
         if looked.elapsed() >= Duration::from_secs(3) {
             looked = std::time::Instant::now();
             let next = match (&file, resume) {
-                (None, Some(id)) => resumed_file(id),
-                (None, None) => new_sessions(cwd, since).into_iter().next(),
+                (None, Some(id)) => resumed_file(&root, id),
+                (None, None) => new_sessions(&root, cwd, since).into_iter().next(),
                 (Some(cur), _) => {
                     let after = created(cur).unwrap_or(since);
-                    new_sessions(cwd, after + Duration::from_millis(1))
+                    new_sessions(&root, cwd, after + Duration::from_millis(1))
                         .into_iter()
                         .find(|p| p != cur)
                 }

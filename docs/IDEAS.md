@@ -58,13 +58,10 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 
 ## Accounts per space
 
-- **A git identity per space**: name, email, SSH key and GitHub account (`gh`) for everything
-  run in the space, so a work space commits and pushes as one account and a personal space
-  as another.
-- **An agent account per space**: the Claude / Codex login (subscription) used by the
-  space's agents, so one space uses one Claude or Codex account and another space another.
-  Today a pane can do this with a profile (`CLAUDE_CONFIG_DIR`); this makes it the space's
-  default and adds Codex (`CODEX_HOME`).
+- **A git identity per space**: done (Edit space → Accounts: name, email, SSH key and GitHub
+  login folder for everything run in the space).
+- **An agent account per space**: done (a space's profile is the default of its panes;
+  `CLAUDE_CONFIG_DIR` for Claude, `CODEX_HOME` for Codex).
 
 ## Setup and sharing
 

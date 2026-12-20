@@ -58,6 +58,7 @@ Examples:
 agentdeck space add my-api --name "My API" --folder ~\code\api --color "#1565C0"
 agentdeck pane add my-api dev --kind server --command "npm start" --autostart --ready-port 3000 --restart on-failure
 agentdeck pane add my-api claude --agent claude --profile claude-work
+agentdeck set my-api profile=claude-work git_identity.name="Ada" git_identity.email=ada@work.example
 agentdeck theme set accent=#FF7A1A radius.window=12 font.ui.size=14
 ```
 
@@ -65,8 +66,8 @@ agentdeck theme set accent=#FF7A1A radius.window=12 font.ui.size=14
 
 A task is a space whose folder is a `git worktree` of another space's repo, on the branch
 `task/<name>`, in `<repo>-tasks/<name>` beside the repo. It shows nested under its space.
-`task new` copies the agent settings (profile, flags) of the space's own Claude/Codex pane and
-starts it; `--prompt` types a first message once it settles. `merge` refuses while work isn't
+`task new` copies the agent settings (profile, flags) of the space's own Claude/Codex pane, and the
+space's `profile` and `git_identity`, and starts it; `--prompt` types a first message once it settles. `merge` refuses while work isn't
 committed, when the repo's folder is on another branch, or on conflicts (nothing changes
 then). Give each helper agent its own task so they never edit the same files:
 

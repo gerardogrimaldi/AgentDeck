@@ -47,8 +47,10 @@ pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec
         cwd = PathBuf::from(expand("~"));
     }
 
+    // from the widest to the narrowest, the later one winning: the space's account, the space's
+    // git identity, the pane's own profile, the pane's own variables
     let mut env = BTreeMap::new();
-    if let Some(pr) = &pane.profile {
+    let apply_profile = |env: &mut BTreeMap<String, String>, pr: &str| -> Result<()> {
         let vars = cfg
             .profiles
             .get(pr)
@@ -56,9 +58,22 @@ pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec
         for (k, v) in vars {
             env.insert(k.clone(), expand(v));
         }
+        Ok(())
+    };
+    if let Some(pr) = &space.profile {
+        apply_profile(&mut env, pr)?;
+    }
+    if let Some(i) = &space.git_identity {
+        env.extend(git_env(i));
+    }
+    if let Some(pr) = &pane.profile {
+        apply_profile(&mut env, pr)?;
     }
     for (k, v) in &pane.env {
         env.insert(k.clone(), expand(v));
+    }
+    if let Some(d) = env.get("CLAUDE_CONFIG_DIR") {
+        crate::discover::register_claude_dir(Path::new(d));
     }
     let secret_env = pane
         .env_from
@@ -78,6 +93,34 @@ pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec
         argv,
         open_in: pane.open_in.unwrap_or(cfg.settings.open_in),
     })
+}
+
+/// The environment that makes git and the GitHub CLI act as this identity.
+pub fn git_env(i: &GitIdentity) -> BTreeMap<String, String> {
+    let mut e = BTreeMap::new();
+    fn set(o: &Option<String>) -> Option<&str> {
+        o.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+    if let Some(n) = set(&i.name) {
+        e.insert("GIT_AUTHOR_NAME".into(), n.into());
+        e.insert("GIT_COMMITTER_NAME".into(), n.into());
+    }
+    if let Some(m) = set(&i.email) {
+        e.insert("GIT_AUTHOR_EMAIL".into(), m.into());
+        e.insert("GIT_COMMITTER_EMAIL".into(), m.into());
+    }
+    if let Some(k) = set(&i.ssh_key) {
+        // git runs this through sh: forward slashes and quotes keep a Windows path whole
+        let key = expand(k).replace('\\', "/");
+        e.insert(
+            "GIT_SSH_COMMAND".into(),
+            format!("ssh -i \"{key}\" -o IdentitiesOnly=yes"),
+        );
+    }
+    if let Some(d) = set(&i.gh_config) {
+        e.insert("GH_CONFIG_DIR".into(), expand(d));
+    }
+    e
 }
 
 pub fn build_argv(cfg: &Config, pane: &Pane) -> Result<Vec<String>> {
@@ -583,5 +626,134 @@ mod tests {
         assert!(a.contains(&";".to_string()));
         assert!(a.contains(&"g/api".to_string()));
         assert!(a.contains(&"#112233".to_string()));
+    }
+    fn accounts() -> Config {
+        crate::store::parse_and_validate(
+            r##"
+            [profiles.work]
+            CLAUDE_CONFIG_DIR = "C:\\acct\\work-claude"
+            CODEX_HOME = "C:\\acct\\work-codex"
+
+            [profiles.side]
+            CLAUDE_CONFIG_DIR = "C:\\acct\\side-claude"
+
+            [[spaces]]
+            id = "w"
+            folder = "C:\\proj"
+            profile = "work"
+            git_identity = { name = "Work Me", email = "me@work.example", ssh_key = "C:\\keys\\work key", gh_config = "C:\\gh\\work" }
+
+            [[spaces.panes]]
+            id = "claude"
+            kind = "agent"
+            agent = { kind = "claude" }
+
+            [[spaces.panes]]
+            id = "codex"
+            kind = "agent"
+            agent = { kind = "codex" }
+
+            [[spaces.panes]]
+            id = "other"
+            kind = "agent"
+            profile = "side"
+            agent = { kind = "claude" }
+
+            [[spaces.panes]]
+            id = "mine"
+            kind = "server"
+            command = ["x"]
+            env = { GIT_AUTHOR_NAME = "Someone Else" }
+
+            [[spaces]]
+            id = "p"
+            folder = "C:\\proj2"
+
+            [[spaces.panes]]
+            id = "claude"
+            kind = "agent"
+            agent = { kind = "claude" }
+        "##,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_space_account_is_the_default_of_all_its_panes() {
+        let c = accounts();
+        for pane in ["claude", "codex"] {
+            let s = resolve(&c, "w", pane).unwrap();
+            assert_eq!(
+                s.env["CLAUDE_CONFIG_DIR"], "C:\\acct\\work-claude",
+                "{pane}"
+            );
+            assert_eq!(s.env["CODEX_HOME"], "C:\\acct\\work-codex", "{pane}");
+        }
+        // a pane's own profile wins where it sets the same variable, the rest still comes from the space
+        let s = resolve(&c, "w", "other").unwrap();
+        assert_eq!(s.env["CLAUDE_CONFIG_DIR"], "C:\\acct\\side-claude");
+        assert_eq!(s.env["CODEX_HOME"], "C:\\acct\\work-codex");
+        // a space with nothing set has none of it
+        let s = resolve(&c, "p", "claude").unwrap();
+        assert!(!s.env.contains_key("CLAUDE_CONFIG_DIR") && !s.env.contains_key("GIT_AUTHOR_NAME"));
+    }
+
+    #[test]
+    fn a_space_git_identity_is_set_for_its_panes() {
+        let c = accounts();
+        let e = resolve(&c, "w", "claude").unwrap().env;
+        assert_eq!(e["GIT_AUTHOR_NAME"], "Work Me");
+        assert_eq!(e["GIT_COMMITTER_NAME"], "Work Me");
+        assert_eq!(e["GIT_AUTHOR_EMAIL"], "me@work.example");
+        assert_eq!(e["GIT_COMMITTER_EMAIL"], "me@work.example");
+        // the key path survives spaces and Windows separators inside the sh command git runs
+        assert_eq!(
+            e["GIT_SSH_COMMAND"],
+            "ssh -i \"C:/keys/work key\" -o IdentitiesOnly=yes"
+        );
+        assert_eq!(e["GH_CONFIG_DIR"], "C:\\gh\\work");
+        // a pane may still say otherwise
+        let e = resolve(&c, "w", "mine").unwrap().env;
+        assert_eq!(e["GIT_AUTHOR_NAME"], "Someone Else");
+        assert_eq!(e["GIT_COMMITTER_NAME"], "Work Me");
+    }
+
+    #[test]
+    fn only_what_is_set_in_a_git_identity_is_applied() {
+        let e = git_env(&GitIdentity {
+            email: Some(" a@b.co ".into()),
+            name: Some("  ".into()),
+            ..Default::default()
+        });
+        assert_eq!(e.len(), 2);
+        assert_eq!(e["GIT_AUTHOR_EMAIL"], "a@b.co");
+        assert!(git_env(&GitIdentity::default()).is_empty());
+        assert!(GitIdentity::default().is_empty());
+    }
+
+    #[test]
+    fn a_profile_dir_outside_the_usual_names_is_remembered_for_session_lookups() {
+        let dir = std::env::temp_dir().join(format!("agentdeck-acct-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("projects")).unwrap();
+        let c = crate::store::parse_and_validate(&format!(
+            "[profiles.x]\nCLAUDE_CONFIG_DIR = '{}'\n[[spaces]]\nid = \"s\"\nprofile = \"x\"\n[[spaces.panes]]\nid = \"c\"\nkind = \"agent\"\nagent = {{ kind = \"claude\" }}\n",
+            dir.display()
+        ))
+        .unwrap();
+        resolve(&c, "s", "c").unwrap();
+        assert!(crate::discover::claude_dirs().contains(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bad_accounts_are_refused() {
+        let bad = |extra: &str| {
+            crate::store::parse_and_validate(&format!("[[spaces]]\nid = \"s\"\n{extra}\n"))
+        };
+        assert!(bad("profile = \"nope\"").is_err());
+        assert!(bad("git_identity = { email = \"not an email\" }").is_err());
+        assert!(bad("git_identity = { email = \"a@b\" }").is_err());
+        assert!(bad("git_identity = { name = \"a\\nb\" }").is_err());
+        assert!(bad("git_identity = { name = \"A\", email = \"a@b.co\" }").is_ok());
     }
 }

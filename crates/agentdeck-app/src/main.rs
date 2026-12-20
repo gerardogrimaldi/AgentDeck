@@ -4047,9 +4047,14 @@ impl App {
                                 .checked_sub(sess.activity.age())
                                 .unwrap_or_else(SystemTime::now)
                         });
+                        // the Codex login of the pane's account keeps its sessions in its own folder
+                        let home = launch::resolve(&self.cfg, sid, pid)
+                            .ok()
+                            .and_then(|s| s.env.get("CODEX_HOME").cloned())
+                            .map(PathBuf::from);
                         self.codex_watch.insert(
                             t.clone(),
-                            codex_usage::Watch::start(cwd, agent.resume.clone(), since),
+                            codex_usage::Watch::start(cwd, agent.resume.clone(), since, home),
                         );
                     }
                 }

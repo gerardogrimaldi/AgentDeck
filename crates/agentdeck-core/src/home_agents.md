@@ -35,6 +35,7 @@ agentdeck pane add <space> <id> --agent claude --resume <session> --profile <pro
 agentdeck set <space>[/<pane>] key.path=value …     e.g. startup.restart=on-failure
 agentdeck set settings startup.on_app_start=restore
 agentdeck profile set <name> KEY=value …
+agentdeck set <space> profile=<name> git_identity.name="…" git_identity.email=…   (an account per space)
 agentdeck rm <space>[/<pane>] --yes
 agentdeck start <space>[/<pane>] [--dry-run]   skips panes already running
 agentdeck stop <space>[/<pane>] [--force] | --all   (inside the window: Ctrl+C first)

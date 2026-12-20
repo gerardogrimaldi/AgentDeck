@@ -30,6 +30,14 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 - **Editing.** *Edit space* and *Edit pane* open a form with every option: folder, color,
   icon, environment variables, secrets, the agent and its account (profile), and the
   startup options below.
+- **Accounts per space.** *Edit space → Accounts* sets who the space works as. **Agent account**
+  picks a profile (a named set of variables such as `CLAUDE_CONFIG_DIR` for a Claude login or
+  `CODEX_HOME` for a Codex one) that all the space's panes use, so one space can use your work
+  Claude and another your personal one; a pane can still choose its own. **Git name, email,
+  SSH key and GitHub login folder** make every commit and push from the space come from that
+  identity (the key file and the `gh` login stay where they are; nothing secret is saved in the
+  config). A task (worktree) of the space uses the same ones. Panes over SSH, WSL or Docker
+  don't get them.
 - **Startup options** (per pane): start automatically, wait for another pane first, wait
   until it is ready (a port answers, a line appears in its output, or a delay passes), run a
   command before it, and restart it when it crashes (with a growing wait between tries).

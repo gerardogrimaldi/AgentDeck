@@ -120,6 +120,27 @@ pub fn run(home: &crate::store::Home, exe_dir: Option<&Path>) -> Vec<Check> {
 
     // folders, profiles
     for s in &cfg.spaces {
+        if let Some(g) = &s.git_identity {
+            let name = format!("Git identity of {}", s.id);
+            if let Some(k) = g.ssh_key.as_deref().filter(|k| !k.trim().is_empty()) {
+                if !PathBuf::from(expand(k.trim())).is_file() {
+                    v.push(warn(
+                        name.clone(),
+                        format!(
+                            "ssh_key {k} is not a file on this PC — git over SSH will not use it"
+                        ),
+                    ));
+                }
+            }
+            if let Some(d) = g.gh_config.as_deref().filter(|d| !d.trim().is_empty()) {
+                if !PathBuf::from(expand(d.trim())).is_dir() {
+                    v.push(warn(
+                        name,
+                        format!("gh_config {d} does not exist yet — run `gh auth login` once in this space (GH_CONFIG_DIR is set there) to create it"),
+                    ));
+                }
+            }
+        }
         for p in &s.panes {
             let target = format!("{}/{}", s.id, p.id);
             let raw = p.cwd.as_deref().or(s.folder.as_deref()).unwrap_or("~");
@@ -133,7 +154,7 @@ pub fn run(home: &crate::store::Home, exe_dir: Option<&Path>) -> Vec<Check> {
                     ),
                 ));
             }
-            if let Some(pr) = &p.profile {
+            if let Some(pr) = p.profile.as_ref().or(s.profile.as_ref()) {
                 if let Some(dir) = cfg
                     .profiles
                     .get(pr)

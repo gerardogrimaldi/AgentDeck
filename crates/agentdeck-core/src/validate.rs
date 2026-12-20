@@ -111,6 +111,38 @@ pub fn validate(cfg: &Config) -> Vec<Problem> {
             }
         }
         v.color(format!("{sp}.color"), &s.color);
+        if let Some(pr) = &s.profile {
+            if !cfg.profiles.contains_key(pr) {
+                v.err(format!("{sp}.profile"), format!("no profile named '{pr}'"));
+            }
+        }
+        if let Some(g) = &s.git_identity {
+            let one_line = |x: &Option<String>| {
+                x.as_deref()
+                    .is_none_or(|t| !t.chars().any(char::is_control))
+            };
+            for (field, val) in [
+                ("name", &g.name),
+                ("email", &g.email),
+                ("ssh_key", &g.ssh_key),
+                ("gh_config", &g.gh_config),
+            ] {
+                if !one_line(val) {
+                    v.err(
+                        format!("{sp}.git_identity.{field}"),
+                        "must be one line of text",
+                    );
+                }
+            }
+            if let Some(m) = g.email.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+                let ok = m.split_once('@').is_some_and(|(a, b)| {
+                    !a.is_empty() && b.contains('.') && !m.contains(char::is_whitespace)
+                });
+                if !ok {
+                    v.err(format!("{sp}.git_identity.email"), "not an email address");
+                }
+            }
+        }
         v.dur(format!("{sp}.startup.delay"), &s.startup.delay);
         if let Some(w) = &s.startup.when {
             for d in &w.days {

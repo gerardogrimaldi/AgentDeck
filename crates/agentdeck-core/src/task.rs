@@ -195,6 +195,9 @@ pub fn create(cfg: &mut Config, t: &NewTask) -> Result<String> {
     let space = Space {
         id: id.clone(),
         name: Some(name.clone()),
+        // a task commits as, and logs in as, the space it branched from
+        profile: parent.profile.clone(),
+        git_identity: parent.git_identity.clone(),
         color: parent.color.clone(),
         folder: Some(dir.display().to_string()),
         panes,
@@ -484,6 +487,11 @@ mod tests {
         cfg.spaces.push(Space {
             id: "app".into(),
             folder: Some(repo.display().to_string()),
+            profile: Some("work".into()),
+            git_identity: Some(crate::model::GitIdentity {
+                name: Some("Work Me".into()),
+                ..Default::default()
+            }),
             ..Default::default()
         });
         let id = create(
@@ -501,6 +509,10 @@ mod tests {
         let t = cfg.space(&id).unwrap().clone();
         assert_eq!(t.task.as_ref().unwrap().branch, "task/fix-it");
         assert_eq!(t.task.as_ref().unwrap().base, "main");
+        // it commits as, and logs in as, the space it came from
+        let parent = cfg.space("app").unwrap();
+        assert_eq!(t.profile, parent.profile);
+        assert_eq!(t.git_identity, parent.git_identity);
         let dir = folder_of(&t).unwrap();
         std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
         assert_eq!(changes(&t).unwrap().added, 1);

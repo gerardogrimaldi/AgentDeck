@@ -161,7 +161,19 @@ pub fn claude_resume_arg(id: &str) -> String {
     id.to_string()
 }
 
-/// Claude Code config dirs: ~/.claude, ~/.claude-*, and $CLAUDE_CONFIG_DIR.
+/// Claude config folders named by a profile (`CLAUDE_CONFIG_DIR`) that are not under the usual
+/// names: remembered as panes are launched, so their sessions are found too.
+static EXTRA_CLAUDE_DIRS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+pub fn register_claude_dir(dir: &Path) {
+    if let Ok(mut v) = EXTRA_CLAUDE_DIRS.lock() {
+        if !v.iter().any(|d| d == dir) {
+            v.push(dir.to_path_buf());
+        }
+    }
+}
+
+/// Claude Code config dirs: ~/.claude, ~/.claude-*, $CLAUDE_CONFIG_DIR, and the ones profiles name.
 pub fn claude_dirs() -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Some(home) = dirs::home_dir() {
@@ -176,8 +188,12 @@ pub fn claude_dirs() -> Vec<PathBuf> {
             }
         }
     }
-    if let Ok(d) = std::env::var("CLAUDE_CONFIG_DIR") {
-        let p = PathBuf::from(d);
+    let from_env = std::env::var("CLAUDE_CONFIG_DIR").ok().map(PathBuf::from);
+    let extra = EXTRA_CLAUDE_DIRS
+        .lock()
+        .map(|v| v.clone())
+        .unwrap_or_default();
+    for p in from_env.into_iter().chain(extra) {
         if p.join("projects").is_dir() && !v.contains(&p) {
             v.push(p);
         }

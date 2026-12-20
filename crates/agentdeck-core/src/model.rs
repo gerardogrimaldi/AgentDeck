@@ -293,12 +293,52 @@ pub struct Space {
     pub font_size: Option<f32>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub startup: SpaceStartup,
+    /// The agent account of this space: a profile (a named set of environment variables, e.g.
+    /// `CLAUDE_CONFIG_DIR` for a Claude login and `CODEX_HOME` for a Codex one) that all its panes
+    /// use unless a pane names its own `profile`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Who commits and pushes from this space: set for every program run in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_identity: Option<GitIdentity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panes: Vec<Pane>,
     /// Set when this space is a task: a git worktree of another space's repo, on its own
     /// branch, shown nested under that space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<TaskInfo>,
+}
+
+/// The git identity of a space. Every field is optional; only what is set is applied.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GitIdentity {
+    /// Name on commits (`GIT_AUTHOR_NAME` and `GIT_COMMITTER_NAME`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Email on commits (`GIT_AUTHOR_EMAIL` and `GIT_COMMITTER_EMAIL`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// Private key file git uses over SSH (`GIT_SSH_COMMAND=ssh -i … -o IdentitiesOnly=yes`).
+    /// `~` and `%VAR%` are expanded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_key: Option<String>,
+    /// Folder of the GitHub CLI login to use (`GH_CONFIG_DIR`): `gh auth login` once with this
+    /// variable set, and `gh` in this space acts as that account. `~` and `%VAR%` are expanded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gh_config: Option<String>,
+}
+
+impl GitIdentity {
+    pub fn is_empty(&self) -> bool {
+        self.name.as_deref().is_none_or(|s| s.trim().is_empty())
+            && self.email.as_deref().is_none_or(|s| s.trim().is_empty())
+            && self.ssh_key.as_deref().is_none_or(|s| s.trim().is_empty())
+            && self
+                .gh_config
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty())
+    }
 }
 
 /// A task space: where its worktree came from.
