@@ -221,7 +221,7 @@
   // straight over the Wi-Fi, so it is as fast), Wi-Fi only when Tailscale does not; all tried at once
   // A network change makes every request fail, and each would ask again: they join the check that is
   // already running. A network event (`fresh`) starts a new one, and only the newest decides.
-  var chooseSeq = 0, choosing = null;
+  var chooseSeq = 0, choosing = null, answered = false;   // answered: did any address answer the last time
   function chooseBase(fresh) {
     if (choosing && !fresh) return choosing;
     var list = addrs(), want = pcId(), m = connMode(), mine = ++chooseSeq;
@@ -234,6 +234,7 @@
       if (choosing === p) choosing = null;
       if (mine !== chooseSeq) return;
       var i = ok.indexOf(true);
+      answered = i >= 0;
       if (i >= 0) { useAddr(cand[i]); moveToTailscale(cand[i]); }
       else { base = ""; via = originKind(); }              // none answered (they changed): the page's own address worked
       // the list shows how it is connected (a console shows its own state there)
@@ -454,13 +455,22 @@
           if (via !== "tailscale") msg.textContent = "Tailscale did not answer. Turn Tailscale on, on this phone, then tap again.";
         });
       } });
+      // for those who turn the VPN off at home: a second icon, with its own name, that opens only there
+      var wsteps = el("div", { class: "steps hidden", text: installSteps() + " It is called “AgentDeck Wi-Fi” and opens only at home, on this Wi-Fi, while the PC keeps this address. Keep the Tailscale icon for everywhere else." });
+      var wifi = el("button", { text: "Add a Wi-Fi icon", onclick: function () {
+        var m = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+        if (m) m.setAttribute("content", "AgentDeck Wi-Fi");
+        document.title = "AgentDeck Wi-Fi";
+        wsteps.classList.toggle("hidden");
+      } });
       var warn = el("div", { class: "install", id: "install-ts" }, [
         el("div", { class: "top" }, [
           el("img", { src: "/apple-touch-icon.png", alt: "" }),
           el("div", {}, [el("b", { text: "To put AgentDeck on your Home Screen" }), msg])
         ]),
+        wsteps,
         el("div", { class: "acts" }, [
-          sw,
+          sw, wifi,
           el("button", { text: "Not now", onclick: function () { try { localStorage.setItem(KEYI, "no"); } catch (e) {} warn.parentNode && warn.parentNode.removeChild(warn); } })
         ])
       ]);
@@ -776,11 +786,31 @@
     document.body.classList.add("snap"); setPull(off);
     setTimeout(function () { document.body.classList.remove("snap"); if (then) then(); }, 300);
   }
+  // Reload from the address the page came from, if it still answers. If it does not (the phone left
+  // the VPN or the Wi-Fi) but another of the PC's addresses does, go there instead, with a one-time
+  // code so the login follows: a reload that asks a dead address ends on Safari's own error page.
+  // If nothing answers, the "can't reach your PC" screen is shown instead of that error page.
+  function reloadNow() { if (window.AD_RELOAD) window.AD_RELOAD(); else location.reload(); }
+  function reloadPage(done) {
+    if (!token || !addrs().length) { reloadNow(); return; }
+    ping(location.origin, 2000).then(reloadNow, function () {
+      chooseBase(true).then(function () {
+        var to = addrs().filter(function (a) { return a.kind === via; })[0];
+        if (!answered || !via || !to) { done(); netDown(); return; }         // nothing answers
+        if (to.url === location.origin) { reloadNow(); return; }
+        api("/api/transfer", { method: "POST", body: {} }).then(function (j) {
+          go(to.url + "/?t=" + j.code + "#t=" + j.code);
+        }, function () { done(); netDown(); });
+      });
+    });
+  }
   // reload the page (the newest page and fresh data), and come back to the console that was open
   function reloadApp() {
     if (pull.loading) return;
     pull.loading = true; ptr.className = "loading"; ptrIcon.innerHTML = SPIN; ptrIcon.style.opacity = "1"; ptrIcon.style.transform = "none";
-    settle(Math.round(THRESH * 0.75), function () { location.reload(); });
+    settle(Math.round(THRESH * 0.75), function () {
+      reloadPage(function () { pull.loading = false; ptr.className = ""; ptrIcon.innerHTML = ARROW; settle(0); });
+    });
   }
   reloadBtn.addEventListener("click", reloadApp);
   function pullStartsHere(t) {

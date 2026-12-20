@@ -200,6 +200,13 @@ serves a small web page, and the phone opens it in its browser.
   the phone it says to turn it on, then tap again). *Show me how* appears on the Tailscale address.
   An icon that shows a black screen on mobile data or another Wi-Fi was added from the Wi-Fi
   address: delete it and add it again from the Tailscale address.
+  **If you turn the VPN off at home**, the Tailscale icon cannot open (the phone has no route to
+  that address and Safari says it is not connected to the internet). Either keep Tailscale
+  connected, or also add a Wi-Fi icon: on the Wi-Fi address the banner has *Add a Wi-Fi icon*,
+  which names it "AgentDeck Wi-Fi" so the two can sit side by side (it opens only at home, while
+  the PC keeps its Wi-Fi address). Pulling the open page down to reload checks that its address
+  still answers; if not, and another one does, it goes there with the login instead of ending on
+  Safari's error page, and if nothing answers it shows the *Can't reach your PC* screen.
 - **Which address the phone uses.** The PC tells a paired phone all its addresses (Tailscale and
   Wi-Fi) and its own id. On opening, the phone asks each one "are you there?" and uses Tailscale when it
   answers (encrypted) and Wi-Fi otherwise; if the connection drops later (you left home) it switches
