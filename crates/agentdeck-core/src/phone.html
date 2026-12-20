@@ -12,6 +12,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="/icon-192.png">
 <meta name="robots" content="noindex">
+<meta name="ad-version" content="__VERSION__">
 <title>AgentDeck</title>
 <style>
   :root { --bg:#0f1117; --panel:#181b25; --line:#2a2f3f; --text:#e8eaf2; --muted:#8b91a7;
@@ -150,6 +151,8 @@
   var $ = function (id) { return document.getElementById(id); };
   var main = $("main"), title = $("title"), back = $("back"), menu = $("menu"), reloadBtn = $("reload"), redo = $("redo"), stateEl = $("state"), cap = $("cap");
   var token = localStorage.getItem(KEY) || "";
+  // the address the page was started from, before it tidies it (an icon's saved address)
+  var START = location.href.split("#")[0];
   // A copy on the iPhone's Home Screen has its own storage and starts with no login. So the page,
   // while it is open in Safari, keeps a one-time transfer code in its address (?t=… and #t=…, never
   // its own login): whatever way the icon is added, it saves that address, and the copy trades the
@@ -200,7 +203,17 @@
     var t = setTimeout(function () { if (ctl) ctl.abort(); }, ms);
     return fetch(url + "/api/ping", { cache: "no-store", signal: ctl ? ctl.signal : undefined })
       .then(function (r) { clearTimeout(t); if (!r.ok) throw new Error("no"); return r.json(); })
-      .then(function (j) { return j.id || ""; });
+      .then(function (j) { if (j.version) serverV = j.version; return j.id || ""; });
+  }
+  // The phone keeps this page for a week, so the icon can start when its address does not answer.
+  // A kept page may be old: when the PC says it has another version, fetch the new one once.
+  var PAGE_V = (document.querySelector('meta[name="ad-version"]') || {}).content || "";
+  var serverV = "";
+  function checkVersion() {
+    if (!PAGE_V || PAGE_V.indexOf("__") === 0 || !serverV || serverV === PAGE_V) return;
+    try { if (sessionStorage.getItem("agentdeck.upd") === serverV) return; sessionStorage.setItem("agentdeck.upd", serverV); } catch (e) {}
+    // renew the kept copy of the address this page was started from (an icon's saved address), then reload
+    fetch(START, { cache: "reload" }).then(reloadNow, reloadNow);
   }
   function useAddr(a) { base = a.url === location.origin ? "" : a.url; via = a.kind; }
   // A Home Screen icon opens the address the page was at when it was added. Added from the Wi-Fi
@@ -235,7 +248,7 @@
       if (mine !== chooseSeq) return;
       var i = ok.indexOf(true);
       answered = i >= 0;
-      if (i >= 0) { useAddr(cand[i]); moveToTailscale(cand[i]); }
+      if (i >= 0) { useAddr(cand[i]); moveToTailscale(cand[i]); checkVersion(); }
       else { base = ""; via = originKind(); }              // none answered (they changed): the page's own address worked
       // the list shows how it is connected (a console shows its own state there)
       if (!current && stateEl) stateEl.textContent = via ? "via " + (NAMES[via] || via) : "";

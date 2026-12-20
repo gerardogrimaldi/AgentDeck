@@ -593,6 +593,20 @@ fn read_request(s: &mut TcpStream) -> Result<Req, &'static str> {
     })
 }
 
+/// What the phone may keep. The page and its icons are the same for everybody and hold nothing
+/// secret: kept for a week, the Home Screen icon can start (and show the "can't reach your PC"
+/// screen, or reach another address) when the address it was added from does not answer, instead of
+/// Safari's own error page. The page checks its version against the PC's and renews itself.
+/// Everything else (the API) is never kept.
+fn cache_control(r: &Resp) -> &'static str {
+    let page_or_icon = r.0 == 200 && (r.1 == "text/html" || r.1.starts_with("image/"));
+    if page_or_icon {
+        "max-age=604800"
+    } else {
+        "no-store"
+    }
+}
+
 fn write_response(s: &mut TcpStream, r: &Resp, cors: Option<&str>, origins: &[String]) {
     let reason = match r.0 {
         200 => "OK",
@@ -625,12 +639,13 @@ fn write_response(s: &mut TcpStream, r: &Resp, cors: Option<&str>, origins: &[St
     };
     let head = format!(
         "HTTP/1.1 {} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
-         Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
+         Cache-Control: {cache}\r\nVary: User-Agent\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
          {cors_headers}\
          Content-Security-Policy: default-src 'self'; connect-src 'self'{connect}; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\n\
          Connection: close\r\n\r\n",
         r.0,
-        r.2.len()
+        r.2.len(),
+        cache = cache_control(r)
     );
     let _ = s.write_all(head.as_bytes());
     let _ = s.write_all(&r.2);
@@ -667,10 +682,11 @@ fn page_for(user_agent: &str) -> Vec<u8> {
     let apple = ["iPhone", "iPad", "iPod", "Macintosh"]
         .iter()
         .any(|k| user_agent.contains(k));
+    let page = PAGE.replace("__VERSION__", env!("CARGO_PKG_VERSION"));
     if apple {
-        PAGE.replace(LINK, "").into_bytes()
+        page.replace(LINK, "").into_bytes()
     } else {
-        PAGE.as_bytes().to_vec()
+        page.into_bytes()
     }
 }
 
@@ -720,7 +736,11 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
     }
     // "are you there?": a phone tests which of the PC's addresses answers. Nothing in it.
     if req.method == "GET" && req.path == "/api/ping" {
-        return json(200, serde_json::json!({ "ok": true, "id": ctx.id }));
+        // the version lets a page the phone kept see that the PC has a newer one
+        return json(
+            200,
+            serde_json::json!({ "ok": true, "id": ctx.id, "version": env!("CARGO_PKG_VERSION") }),
+        );
     }
     // pairing: no token yet
     if req.path == "/api/pair" {
@@ -1617,6 +1637,39 @@ mod tests {
         assert!(revoke(&home, &copy_id));
         assert!(authorize(&home, &copy).is_none());
         assert!(authorize(&home, &token).is_some());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn only_the_page_and_its_icons_may_be_kept_by_the_phone() {
+        let r = |status, ty: &'static str| Resp(status, ty, Vec::new());
+        assert_eq!(cache_control(&r(200, "text/html")), "max-age=604800");
+        assert_eq!(cache_control(&r(200, "image/png")), "max-age=604800");
+        assert_eq!(
+            cache_control(&r(200, "application/json")),
+            "no-store",
+            "the API is never kept"
+        );
+        assert_eq!(cache_control(&r(401, "application/json")), "no-store");
+        assert_eq!(
+            cache_control(&r(404, "text/html")),
+            "no-store",
+            "an error page is not kept"
+        );
+    }
+
+    #[test]
+    fn the_page_and_the_ping_carry_the_same_version() {
+        let (home, _f, ctx) = setup("version");
+        let v = env!("CARGO_PKG_VERSION");
+        let page = String::from_utf8(handle(&ctx, &req("GET", "/", None, ""), IP).2).unwrap();
+        assert!(
+            page.contains(&format!("name=\"ad-version\" content=\"{v}\"")),
+            "the page says its version"
+        );
+        assert!(!page.contains("__VERSION__"));
+        let r = handle(&ctx, &req("GET", "/api/ping", None, ""), IP);
+        assert_eq!(body(&r)["version"].as_str(), Some(v));
         let _ = std::fs::remove_dir_all(&home);
     }
 
