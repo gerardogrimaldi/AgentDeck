@@ -261,8 +261,10 @@ fn add_phone(home: &Path, name: &str) -> std::result::Result<String, &'static st
     Ok(token)
 }
 
-/// How long a transfer code works.
-const TRANSFER_SECS: u64 = 120;
+/// How long a transfer code works. The page keeps a fresh one in the address it is at, and an icon
+/// added to the Home Screen keeps whichever it had then, so it must last until the icon is opened
+/// (a minute or two after adding it, usually; not days).
+const TRANSFER_SECS: u64 = 1800;
 
 #[derive(Serialize, Deserialize)]
 struct Transfer {
@@ -288,7 +290,7 @@ fn write_transfers(home: &Path, v: &[Transfer]) -> Result<()> {
     write_atomic(&transfer_path(home), &serde_json::to_string(v)?)
 }
 
-/// A code that works once, for two minutes, to log in a *second copy of the page* (the one put on
+/// A code that works once, for half an hour, to log in a *second copy of the page* (the one put on
 /// the Home Screen, which has its own storage) from a phone that is already paired. It goes in
 /// the address that copy saves, in place of the phone's own login: what the icon keeps is a
 /// used-up code, nothing that can be reused. The copy trades it for a login of its own (its own
@@ -297,7 +299,7 @@ pub fn new_transfer(home: &Path) -> Result<String> {
     let _g = locked();
     let mut v = read_transfers(home);
     // a few at most: someone asking over and over does not grow the file
-    if v.len() >= 8 {
+    if v.len() >= 32 {
         v.remove(0);
     }
     let code = random_hex(10);
@@ -1583,6 +1585,16 @@ mod tests {
         assert!(revoke(&home, &copy_id));
         assert!(authorize(&home, &copy).is_none());
         assert!(authorize(&home, &token).is_some());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_page_opens_with_a_transfer_code_in_the_address() {
+        // a Home Screen copy starts at /?t=<code>#t=<code>: the page is served as usual
+        let (home, _f, ctx) = setup("transferpage");
+        let r = handle(&ctx, &req("GET", "/?t=0123456789abcdef0123", None, ""), IP);
+        assert_eq!(r.0, 200);
+        assert!(r.1.starts_with("text/html"));
         let _ = std::fs::remove_dir_all(&home);
     }
 

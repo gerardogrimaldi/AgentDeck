@@ -179,13 +179,18 @@ serves a small web page, and the phone opens it in its browser.
   buttons (on an iPhone: Share, then *Add to Home Screen*). It then opens full screen, like an app.
   A phone only shows its own install question for secure (HTTPS) pages, which this is not, so
   the page asks in its own words. *Not now* hides it for good.
-  A Home Screen copy has its own storage, so it needs its own login. Add it from a Safari that is
-  already paired (tap *Show me how* first): the page asks the PC for a **one-time code** (good for
-  two minutes, renewed while the steps are open) and keeps it in the address the icon saves. The
-  copy trades the code for a login of its own the first time it opens, so it appears as its own
-  phone in Settings (*Name (Home Screen)*) and can be revoked on its own. Your Safari login is never
-  put in the address, and what the icon keeps is a used-up code. If the copy ever asks to pair, type
-  a fresh 6-digit code in it. Add it from the **Tailscale** address, so it opens anywhere.
+  On an iPhone a Home Screen copy has its own storage, so it needs its own login. Add it from a
+  Safari that is already paired, whichever way you add it (Share → *Add to Home Screen*, with or
+  without *Show me how*): while the page is open the PC gives it a **one-time code** (good for half an
+  hour, renewed every ten minutes and whenever you come back to the page) and the page keeps it in
+  its address, which is what the icon saves. The copy trades the code for a login of its own the first
+  time it opens, so it appears as its own phone in Settings (*Name (Home Screen)*) and can be
+  revoked on its own. A code works only once, so a second icon needs the page to be shown again
+  first (it fetches a new code by itself). Your Safari login is never put in the address, and what
+  the icon keeps is a used-up code. If the copy ever asks to pair (the icon was opened after the
+  half hour, or the code was already used), type a fresh 6-digit code in it. Android needs none of
+  this: its home-screen app shares the browser's login. Add it from the **Tailscale** address, so it
+  opens anywhere.
 - **Which address the phone uses.** The PC tells a paired phone all its addresses (Tailscale and
   Wi-Fi) and its own id. On opening, the phone asks each one "are you there?" and uses Tailscale when it
   answers (encrypted) and Wi-Fi otherwise; if the connection drops later (you left home) it switches

@@ -150,12 +150,13 @@
   var $ = function (id) { return document.getElementById(id); };
   var main = $("main"), title = $("title"), back = $("back"), menu = $("menu"), reloadBtn = $("reload"), redo = $("redo"), stateEl = $("state"), cap = $("cap");
   var token = localStorage.getItem(KEY) || "";
-  // A copy on the Home Screen has its own storage and starts with no login. So the page that is being
-  // added carries a one-time transfer code in the address it saves (#t=…), never its own login: the
-  // copy trades the code for a login of its own on its first start (it goes through the pairing
-  // code path). What the icon keeps in its address is a used-up code, of no use to anyone.
+  // A copy on the iPhone's Home Screen has its own storage and starts with no login. So the page,
+  // while it is open in Safari, keeps a one-time transfer code in its address (?t=… and #t=…, never
+  // its own login): whatever way the icon is added, it saves that address, and the copy trades the
+  // code for a login of its own on its first start (it goes through the pairing code path). What
+  // the icon keeps in its address is a used-up code, of no use to anyone.
   (function () {
-    var m = /^#t=([0-9a-f]{16,})$/.exec(location.hash);
+    var m = /^#t=([0-9a-f]{16,})$/.exec(location.hash) || /^\?t=([0-9a-f]{16,})$/.exec(location.search);
     if (!m) return;
     try { history.replaceState(null, "", location.pathname + (token ? "" : "#pair=" + m[1])); } catch (e) {}
   })();
@@ -363,38 +364,33 @@
     if (p === "android") return "In Chrome, tap the ⋮ menu, then “Install app” or “Add to Home screen”.";
     return "Use your browser’s “Install” or “Add to Home screen” option.";
   }
-  var carryTimer = null, carryStop = null, manifestLink = null, carryOn = false;
-  // While the install steps are shown, the address holds a one-time transfer code (good for two
-  // minutes, renewed every 90 s) that the Home Screen copy trades for a login of its own.
-  function carryLogin(on) {
+  var carryTimer = null, carryOn = false;
+  // On an iPhone, in Safari, while paired: keep a one-time transfer code (good for half an hour,
+  // renewed every ten minutes) in the address. iOS saves the address the page is at when it is
+  // added to the Home Screen; its manifest would give the copy another start address, without the
+  // code, so the manifest is taken off. Other phones need none of this: an Android home-screen app
+  // shares its storage with the browser, so it is logged in already.
+  function carryLogin() {
+    if (carryOn || !token || standalone() || platform() !== "ios") return;
+    carryOn = true;
     var link = document.querySelector('link[rel="manifest"]');
-    if (on && token && !standalone()) {
-      // without its manifest the page can only be saved as the address it is at, and that address
-      // holds the code; a manifest would give the copy its own start address, without it
-      if (link) { manifestLink = link; link.parentNode.removeChild(link); }
-      carryOn = true;
-      var put = function () {
-        if (!carryOn) return;
-        api("/api/transfer", { method: "POST", body: {} }).then(function (j) {
-          if (!carryOn) return;
-          try { history.replaceState(null, "", location.pathname + "#t=" + j.code); } catch (e) {}
-        }, function () {});
-      };
-      put();
-      clearInterval(carryTimer); carryTimer = setInterval(put, 90000);
-      clearTimeout(carryStop); carryStop = setTimeout(function () { carryLogin(false); }, 360000);   // not left in the address
-    } else {
-      carryOn = false;
-      clearInterval(carryTimer); clearTimeout(carryStop);
-      if (manifestLink && !link) document.head.appendChild(manifestLink);
-      try { history.replaceState(null, "", location.pathname); } catch (e) {}
-    }
+    if (link && link.parentNode) link.parentNode.removeChild(link);
+    var put = function () {
+      api("/api/transfer", { method: "POST", body: {} }).then(function (j) {
+        try { history.replaceState(null, "", location.pathname + "?t=" + j.code + "#t=" + j.code); } catch (e) {}
+      }, function () {});
+    };
+    put();
+    carryTimer = setInterval(put, 600000);
+    // a code works once: after an icon was added (and opened) the address has a used-up one, so a
+    // new one is fetched whenever the page comes back to the front
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") put(); });
   }
   function installBanner() {
     var gone = false; try { gone = localStorage.getItem(KEYI) === "no"; } catch (e) {}
     if (standalone() || gone) return null;
     var steps = el("div", { class: "steps hidden", text: installSteps() });
-    var how = el("button", { class: "primary", text: "Show me how", onclick: function () { steps.classList.toggle("hidden"); carryLogin(!steps.classList.contains("hidden")); } });
+    var how = el("button", { class: "primary", text: "Show me how", onclick: function () { steps.classList.toggle("hidden"); } });
     var box = el("div", { class: "install" }, [
       el("div", { class: "top" }, [
         el("img", { src: "/apple-touch-icon.png", alt: "" }),
@@ -403,7 +399,7 @@
       steps,
       el("div", { class: "acts" }, [
         how,
-        el("button", { text: "Not now", onclick: function () { carryLogin(false); try { localStorage.setItem(KEYI, "no"); } catch (e) {} box.parentNode && box.parentNode.removeChild(box); } })
+        el("button", { text: "Not now", onclick: function () { try { localStorage.setItem(KEYI, "no"); } catch (e) {} box.parentNode && box.parentNode.removeChild(box); } })
       ])
     ]);
     if (deferredInstall) {
@@ -416,6 +412,7 @@
   // ---------------------------------------------------------------- the list
   function showList() {
     stop(); current = null; lastText = null;
+    carryLogin();
     back.classList.add("hidden"); menu.classList.remove("hidden"); reloadBtn.classList.remove("hidden"); redo.classList.add("hidden");
     try { sessionStorage.removeItem(KEYC); } catch (e) {}
     title.textContent = "AgentDeck"; stateEl.textContent = "";
