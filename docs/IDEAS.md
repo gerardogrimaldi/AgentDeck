@@ -48,7 +48,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 ## Remote
 
 - **Auto-reconnect** when an SSH connection drops.
-- **Port forwarding per space** (the VPS dev server as localhost here).
+- **Port forwarding per space**: done (Edit space → Port forwards; `agentdeck forward add`; an `ssh -L` pane that starts with the space and reconnects).
 - **Panes inside Docker containers**: done (Runs on → Docker; Discover lists running containers).
 
 ## Windows and tabs

@@ -334,6 +334,19 @@ pub struct SpaceDraft {
     template: Option<usize>,
     /// What the last "Share this space" / "Save as template" did.
     msg: Option<String>,
+    /// The port forwards of the space (ssh -L kept running).
+    forwards: Vec<FwdRow>,
+}
+
+/// One port forward of the space as it is edited.
+#[derive(Clone, Default)]
+struct FwdRow {
+    ssh: String,
+    local: String,
+    remote: String,
+    /// Not edited here: kept as they are.
+    port: Option<u16>,
+    identity: Option<String>,
 }
 
 /// The templates, from the built-in ones and the templates folder.
@@ -376,6 +389,7 @@ impl SpaceDraft {
             templates: load_templates(),
             template: None,
             msg: None,
+            forwards: Vec::new(),
         }
     }
 
@@ -427,6 +441,18 @@ impl SpaceDraft {
             templates: Vec::new(),
             template: None,
             msg: None,
+            forwards: s
+                .panes
+                .iter()
+                .filter_map(|p| p.forward.as_ref())
+                .map(|f| FwdRow {
+                    ssh: f.ssh.clone(),
+                    local: f.local.to_string(),
+                    remote: f.remote.clone(),
+                    port: f.port,
+                    identity: f.identity.clone(),
+                })
+                .collect(),
         }
     }
 
@@ -468,6 +494,37 @@ impl SpaceDraft {
         });
         s.startup.when_path_exists =
             Some(self.path_exists.trim().to_string()).filter(|x| !x.is_empty());
+        // port forwards: a pane per row (the pane of a port still listed keeps its other settings)
+        let wanted: Vec<Forward> = self
+            .forwards
+            .iter()
+            .filter_map(|r| {
+                Some(Forward {
+                    ssh: r.ssh.trim().to_string(),
+                    local: r.local.trim().parse().ok()?,
+                    remote: Some(r.remote.trim().to_string())
+                        .filter(|x| !x.is_empty())
+                        .unwrap_or_else(|| r.local.trim().to_string()),
+                    port: r.port,
+                    identity: r.identity.clone(),
+                })
+            })
+            .collect();
+        s.panes.retain(|p| {
+            p.forward
+                .as_ref()
+                .is_none_or(|f| wanted.iter().any(|w| w.local == f.local))
+        });
+        for w in wanted {
+            match s
+                .panes
+                .iter_mut()
+                .find(|p| p.forward.as_ref().is_some_and(|f| f.local == w.local))
+            {
+                Some(p) => p.forward = Some(w),
+                None => s.panes.push(forward_pane(w)),
+            }
+        }
         s
     }
 
@@ -628,6 +685,65 @@ impl SpaceDraft {
             }
         });
         ui.add_space(6.0);
+        section(ui, "Port forwards", !self.forwards.is_empty(), |ui| {
+            ui.label(
+                RichText::new(
+                    "A port of this PC that reaches a port on another machine over ssh: the dev server of a VPS as localhost here. Each one starts with the space, starts again when the connection drops, and shows as ready when the port answers.",
+                )
+                .small()
+                .color(theme::muted()),
+            );
+            ui.add_space(4.0);
+            let mut remove = None;
+            egui::Grid::new("space-forwards")
+                .num_columns(4)
+                .spacing([6.0, 6.0])
+                .show(ui, |ui| {
+                    if !self.forwards.is_empty() {
+                        ui.label(RichText::new("ssh host").small().color(theme::muted()));
+                        ui.label(RichText::new("local port").small().color(theme::muted()));
+                        ui.label(
+                            RichText::new("reaches (host:port or port)")
+                                .small()
+                                .color(theme::muted()),
+                        );
+                        ui.label("");
+                        ui.end_row();
+                    }
+                    for (i, r) in self.forwards.iter_mut().enumerate() {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut r.ssh)
+                                .hint_text("user@host")
+                                .desired_width(150.0),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut r.local)
+                                .hint_text("5173")
+                                .desired_width(60.0),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut r.remote)
+                                .hint_text("localhost:5173")
+                                .desired_width(150.0),
+                        );
+                        if ui
+                            .small_button("✕")
+                            .on_hover_text("Remove this forward")
+                            .clicked()
+                        {
+                            remove = Some(i);
+                        }
+                        ui.end_row();
+                    }
+                });
+            if let Some(i) = remove {
+                self.forwards.remove(i);
+            }
+            if ui.small_button("Add a forward").clicked() {
+                self.forwards.push(FwdRow::default());
+            }
+        });
+        ui.add_space(6.0);
         section(ui, "Startup", true, |ui| {
             let st = &mut self.startup;
             ui.checkbox(&mut st.autostart, "Start this space when AgentDeck opens")
@@ -743,6 +859,14 @@ impl SpaceDraft {
             if self.original.as_deref() != Some(id.as_str()) && cfg.space(&id).is_some() {
                 self.problems
                     .push(format!("A space with id '{id}' already exists"));
+            }
+            for r in &self.forwards {
+                if r.local.trim().parse::<u16>().is_err() {
+                    self.problems.push(format!(
+                        "Port forward: '{}' is not a port of this PC (a number from 1024 up)",
+                        r.local.trim()
+                    ));
+                }
             }
             if !self.problems.is_empty() {
                 return Outcome::Keep;

@@ -45,6 +45,9 @@ enum Cmd {
     /// Space templates: list, save a space as one, remove one of yours.
     #[command(subcommand)]
     Template(TemplateCmd),
+    /// Port forwards of a space (ssh -L kept running): add, list, remove.
+    #[command(subcommand)]
+    Forward(ForwardCmd),
     /// Panes: list, add, remove.
     #[command(subcommand)]
     Pane(PaneCmd),
@@ -287,6 +290,34 @@ enum SpaceCmd {
         #[arg(long)]
         folder: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum ForwardCmd {
+    /// Forward a port of this PC to a port on another machine over ssh: the dev server of a VPS as
+    /// localhost here. It starts with the space and starts again when the connection drops.
+    Add {
+        space: String,
+        /// Where to connect: user@host, or a name from your ssh config.
+        #[arg(long)]
+        ssh: String,
+        /// The port on this PC.
+        #[arg(long)]
+        local: u16,
+        /// What it reaches on the other side: host:port or just the port (default: the same port on localhost).
+        #[arg(long)]
+        remote: Option<String>,
+        /// The ssh port, when it is not 22.
+        #[arg(long)]
+        port: Option<u16>,
+        /// Private key file.
+        #[arg(long)]
+        identity: Option<String>,
+    },
+    /// The forwards of one space, or of all.
+    List { space: Option<String> },
+    /// Stop keeping a forward (by its port on this PC).
+    Rm { space: String, local: u16 },
 }
 
 #[derive(Subcommand)]
@@ -621,6 +652,81 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
             ok(json, format!("added {}", r.ids.join(", ")));
         }
+        Cmd::Forward(ForwardCmd::Add {
+            space,
+            ssh,
+            local,
+            remote,
+            port,
+            identity,
+        }) => {
+            let mut cfg = home.load()?;
+            let s = cfg
+                .space_mut(&space)
+                .with_context(|| format!("no space '{space}'"))?;
+            let pane = forward_pane(Forward {
+                ssh,
+                local,
+                remote: remote.unwrap_or_else(|| format!("localhost:{local}")),
+                port,
+                identity,
+            });
+            if s.pane(&pane.id).is_some() {
+                bail!("space '{space}' already forwards port {local} (agentdeck forward rm {space} {local})");
+            }
+            let id = pane.id.clone();
+            s.panes.push(pane);
+            home.save(&cfg)?;
+            ok(
+                json,
+                format!("forwarding localhost:{local} in '{space}' (pane {id}; starts with the space, `agentdeck start {space}/{id}` now)"),
+            );
+        }
+        Cmd::Forward(ForwardCmd::List { space }) => {
+            let cfg = home.load()?;
+            let mut rows = Vec::new();
+            for s in cfg
+                .spaces
+                .iter()
+                .filter(|s| space.as_deref().is_none_or(|x| x == s.id))
+            {
+                for p in &s.panes {
+                    if let Some(f) = &p.forward {
+                        rows.push((s.id.clone(), p.id.clone(), f.clone()));
+                    }
+                }
+            }
+            out(
+                json,
+                json!(rows.iter().map(|(s, p, f)| json!({ "space": s, "pane": p, "local": f.local, "ssh": f.ssh, "remote": f.remote })).collect::<Vec<_>>()),
+                || {
+                    if rows.is_empty() {
+                        return "no port forwards".into();
+                    }
+                    rows.iter()
+                        .map(|(s, _, f)| format!("{s:<16} localhost:{:<6} -> {} {}", f.local, f.ssh, f.remote))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                },
+            );
+        }
+        Cmd::Forward(ForwardCmd::Rm { space, local }) => {
+            let mut cfg = home.load()?;
+            let s = cfg
+                .space_mut(&space)
+                .with_context(|| format!("no space '{space}'"))?;
+            let before = s.panes.len();
+            s.panes
+                .retain(|p| p.forward.as_ref().is_none_or(|f| f.local != local));
+            if s.panes.len() == before {
+                bail!("'{space}' does not forward port {local}");
+            }
+            home.save(&cfg)?;
+            ok(
+                json,
+                format!("no longer forwarding localhost:{local} in '{space}'"),
+            );
+        }
         Cmd::Template(TemplateCmd::List) => {
             let all = agentdeck_core::share::all_templates(&home.dir);
             let v: Vec<_> = all
@@ -668,9 +774,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 s.panes
                     .iter()
                     .map(|p| {
-                        let what = match (&p.agent, &p.command) {
-                            (Some(a), _) => format!("agent {:?}", a.kind).to_lowercase(),
-                            (None, Some(c)) => c.join(" "),
+                        let what = match (&p.forward, &p.agent, &p.command) {
+                            (Some(f), _, _) => {
+                                format!("forward localhost:{} -> {} {}", f.local, f.ssh, f.remote)
+                            }
+                            (None, Some(a), _) => format!("agent {:?}", a.kind).to_lowercase(),
+                            (None, None, Some(c)) => c.join(" "),
                             _ => "shell".into(),
                         };
                         format!(

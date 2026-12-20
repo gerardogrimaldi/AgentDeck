@@ -199,8 +199,64 @@ pub fn validate(cfg: &Config) -> Vec<Problem> {
     v.problems
 }
 
+fn validate_forward(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str, f: &Forward) {
+    let at = format!("{pp}.forward");
+    if p.command.is_some() || p.agent.is_some() || p.remote.is_some() {
+        v.err(
+            &at,
+            "a port forward makes its own command: no `command`, `agent` or `remote` with it",
+        );
+    }
+    let ssh = f.ssh.trim();
+    if ssh.is_empty() || ssh.contains(char::is_whitespace) || ssh.starts_with('-') {
+        v.err(
+            format!("{at}.ssh"),
+            "a host like user@host, or a name from your ssh config",
+        );
+    }
+    if f.local < 1024 {
+        v.err(format!("{at}.local"), "use a port from 1024 up");
+    }
+    if f.target().is_none() {
+        v.err(
+            format!("{at}.remote"),
+            "like localhost:5173, or just the port",
+        );
+    }
+    if f.port == Some(0) {
+        v.err(format!("{at}.port"), "not a port");
+    }
+    if f.identity
+        .as_deref()
+        .is_some_and(|i| i.chars().any(char::is_control))
+    {
+        v.err(format!("{at}.identity"), "must be one line of text");
+    }
+    // one program can only listen on a port: no two forwards on the same port of this PC
+    for other in &cfg.spaces {
+        for q in &other.panes {
+            if let Some(g) = &q.forward {
+                let before = (other.id.as_str(), q.id.as_str()) < (s.id.as_str(), p.id.as_str());
+                if g.local == f.local && before {
+                    v.err(
+                        format!("{at}.local"),
+                        format!(
+                            "port {} is already forwarded by {}/{}",
+                            f.local, other.id, q.id
+                        ),
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn validate_pane(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str) {
+    if let Some(f) = &p.forward {
+        validate_forward(v, cfg, s, p, pp, f);
+    }
     match (&p.command, &p.agent) {
+        (None, None) if p.forward.is_some() => {}
         (Some(_), Some(a)) if a.kind != AgentKind::Custom => v.err(
             pp,
             "set either `command` or `agent`, not both (or use agent.kind = \"custom\")",

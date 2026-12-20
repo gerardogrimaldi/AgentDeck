@@ -218,7 +218,38 @@ fn sh_dir(d: &str) -> String {
     }
 }
 
+/// `ssh -N -L` for a forward. It stops when the port cannot be taken or the connection goes quiet
+/// (ServerAlive), so a restart policy brings it back.
+pub fn forward_argv(f: &Forward) -> Result<Vec<String>> {
+    let (host, port) = f
+        .target()
+        .with_context(|| format!("'{}' is not a host:port to reach", f.remote))?;
+    let mut v: Vec<String> = vec![
+        "ssh".into(),
+        "-N".into(),
+        "-L".into(),
+        format!("127.0.0.1:{}:{host}:{port}", f.local),
+        "-o".into(),
+        "ExitOnForwardFailure=yes".into(),
+        "-o".into(),
+        "ServerAliveInterval=15".into(),
+        "-o".into(),
+        "ServerAliveCountMax=3".into(),
+    ];
+    if let Some(p) = f.port {
+        v.extend(["-p".into(), p.to_string()]);
+    }
+    if let Some(i) = f.identity.as_deref().filter(|i| !i.trim().is_empty()) {
+        v.extend(["-i".into(), expand(i)]);
+    }
+    v.push(f.ssh.clone());
+    Ok(v)
+}
+
 fn local_argv(cfg: &Config, pane: &Pane) -> Result<Vec<String>> {
+    if let Some(f) = &pane.forward {
+        return forward_argv(f);
+    }
     if let Some(a) = &pane.agent {
         let mut v: Vec<String> = Vec::new();
         let prog = |default: &str| {
@@ -755,5 +786,137 @@ mod tests {
         assert!(bad("git_identity = { email = \"a@b\" }").is_err());
         assert!(bad("git_identity = { name = \"a\\nb\" }").is_err());
         assert!(bad("git_identity = { name = \"A\", email = \"a@b.co\" }").is_ok());
+    }
+
+    fn fwd(extra: &str) -> Config {
+        crate::store::parse_and_validate(&format!(
+            "[[spaces]]\nid = \"s\"\nfolder = 'C:\\p'\n[[spaces.panes]]\nid = \"fwd-5173\"\nkind = \"server\"\n[spaces.panes.forward]\nssh = \"dev@vps.example\"\nlocal = 5173\nremote = \"localhost:5173\"\n{extra}"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_port_forward_runs_ssh_with_the_right_ports_and_keeps_watch_of_the_link() {
+        let c = fwd("");
+        let s = resolve(&c, "s", "fwd-5173").unwrap();
+        assert_eq!(
+            s.argv,
+            [
+                "ssh",
+                "-N",
+                "-L",
+                "127.0.0.1:5173:localhost:5173",
+                "-o",
+                "ExitOnForwardFailure=yes",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=3",
+                "dev@vps.example"
+            ]
+        );
+        // another port on the other side, the ssh port and a key
+        let c = fwd("port = 2222\nidentity = 'C:\\keys\\vps'\n");
+        let mut c2 = c.clone();
+        c2.spaces[0].panes[0].forward.as_mut().unwrap().remote = "3000".into();
+        let a = resolve(&c2, "s", "fwd-5173").unwrap().argv;
+        assert!(
+            a.contains(&"127.0.0.1:5173:localhost:3000".to_string()),
+            "{a:?}"
+        );
+        assert!(
+            a.windows(2).any(|w| w == ["-p", "2222"])
+                && a.windows(2).any(|w| w == ["-i", "C:\\keys\\vps"]),
+            "{a:?}"
+        );
+        assert_eq!(
+            a.last().unwrap(),
+            "dev@vps.example",
+            "the host is the last argument"
+        );
+    }
+
+    #[test]
+    fn what_a_forward_can_reach_is_read_carefully() {
+        let f = |r: &str| Forward {
+            ssh: "h".into(),
+            local: 5000,
+            remote: r.into(),
+            ..Default::default()
+        };
+        assert_eq!(f("5173").target(), Some(("localhost".into(), 5173)));
+        assert_eq!(
+            f("db.internal:5432").target(),
+            Some(("db.internal".into(), 5432))
+        );
+        assert_eq!(f("[::1]:80").target(), Some(("[::1]".into(), 80)));
+        for bad in [
+            "",
+            "host:",
+            ":80",
+            "host:0",
+            "host:99999",
+            "-oProxyCommand=x:80",
+            "a b:80",
+            "host:port",
+        ] {
+            assert!(f(bad).target().is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_forward_pane_is_made_to_start_with_the_space_and_come_back() {
+        let p = forward_pane(Forward {
+            ssh: "dev@vps".into(),
+            local: 8080,
+            remote: "8080".into(),
+            ..Default::default()
+        });
+        assert_eq!((p.id.as_str(), p.kind), ("fwd-8080", PaneKind::Server));
+        assert!(p.startup.autostart && p.startup.restart == Restart::Always);
+        assert_eq!(
+            p.startup.ready.as_ref().and_then(|r| r.port),
+            Some(8080),
+            "ready when the port answers"
+        );
+    }
+
+    #[test]
+    fn bad_forwards_are_refused() {
+        let bad = |change: &dyn Fn(&mut Config)| {
+            let mut c = fwd("");
+            change(&mut c);
+            crate::validate::validate(&c).is_empty()
+        };
+        assert!(crate::validate::validate(&fwd("")).is_empty());
+        assert!(
+            !bad(&|c| c.spaces[0].panes[0].forward.as_mut().unwrap().ssh =
+                "-oProxyCommand=evil".into()),
+            "an option as the host"
+        );
+        assert!(!bad(&|c| c.spaces[0].panes[0]
+            .forward
+            .as_mut()
+            .unwrap()
+            .ssh = "a b".into()));
+        assert!(
+            !bad(&|c| c.spaces[0].panes[0].forward.as_mut().unwrap().local = 80),
+            "ports below 1024"
+        );
+        assert!(!bad(&|c| c.spaces[0].panes[0]
+            .forward
+            .as_mut()
+            .unwrap()
+            .remote = "nonsense:".into()));
+        assert!(
+            !bad(&|c| c.spaces[0].panes[0].command = Some(vec!["x".into()])),
+            "a command of its own too"
+        );
+        // two forwards on one port of this PC
+        assert!(!bad(&|c| {
+            let mut p = c.spaces[0].panes[0].clone();
+            p.id = "other".into();
+            c.spaces[0].panes.push(p);
+        }));
     }
 }

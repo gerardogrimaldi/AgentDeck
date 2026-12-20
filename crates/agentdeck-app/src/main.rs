@@ -5071,6 +5071,10 @@ impl App {
         let color = theme::hex(pane.color.as_deref()).unwrap_or(space_color);
         let state = self.state_of(&target);
         let what = match (&pane.agent, &pane.command) {
+            _ if pane.forward.is_some() => {
+                let f = pane.forward.as_ref().unwrap();
+                format!("forward localhost:{} → {} {}", f.local, f.ssh, f.remote)
+            }
             (Some(a), _) => {
                 let mut s = match a.kind {
                     AgentKind::Claude => "Claude Code",

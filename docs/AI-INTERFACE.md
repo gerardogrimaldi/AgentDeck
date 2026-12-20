@@ -60,6 +60,7 @@ agentdeck space add my-api --template node --folder ~\code\api     # from a temp
 agentdeck space export my-api -o my-api.toml                         # no secrets / session ids / identity / home folder
 agentdeck space import my-api.toml --folder ~\code\api              # also: drop the file on the window
 agentdeck template list | save <space> <name> | rm <name>
+agentdeck forward add my-api --ssh dev@vps --local 5173 [--remote host:port]   # ssh -L kept running; also: forward list | rm <space> <port>
 agentdeck pane add my-api dev --kind server --command "npm start" --autostart --ready-port 3000 --restart on-failure
 agentdeck pane add my-api claude --agent claude --profile claude-work
 agentdeck set my-api profile=claude-work git_identity.name="Ada" git_identity.email=ada@work.example

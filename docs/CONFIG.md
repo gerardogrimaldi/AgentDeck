@@ -160,6 +160,7 @@ It applies to programs run on this PC: panes over SSH, in WSL or in Docker do no
 | `font` | string | theme's console font | console font of this pane (an installed font name) |
 | `open_in` | enum | settings | `embedded`: a terminal tab inside the AgentDeck window — it ends when the window closes. `windows-terminal`: a colored Windows Terminal tab that keeps running on its own |
 | `remote` | table | — | run the pane over SSH, in WSL or in a Docker container instead of on Windows (below) |
+| `forward` | table | — | keep a port forward running (`ssh -N -L`), see "Port forwards" below; instead of `command`, `agent` and `remote` |
 | `startup` | table | all off | autostart, delay, `depends_on`, `ready` check, restart policy and backoff, stop behavior, pre-start command, notifications — see [STARTUP.md](STARTUP.md) |
 
 Spaces also have a `startup` table (autostart on app start, behavior on open/close,
@@ -177,6 +178,23 @@ order, delay, day/hour window, skip-if-folder-missing). App-wide defaults are in
 `agent.program` overrides the program path when it isn't on PATH
 (e.g. `program = '%LOCALAPPDATA%\Programs\Ollama\ollama.exe'`).
 | `custom` | `command` as given, marked as an agent for status/attention |
+
+## Port forwards
+
+A pane with a `forward` keeps `ssh -N -L` running: a port of this PC reaches a port on another
+machine. It makes its own command, so it has no `command`, `agent` or `remote`.
+
+```toml
+  [[spaces.panes]]
+  id   = "fwd-5173"
+  kind = "server"
+  forward = { ssh = "dev@vps.example", local = 5173, remote = "localhost:5173" }   # port, identity optional
+  startup = { autostart = true, restart = "always", ready = { port = 5173 } }
+```
+
+`agentdeck forward add` and *Edit space → Port forwards* write this for you (with the start and
+restart settings above). The ssh host cannot start with `-`, the local port is 1024 or more, and
+two forwards cannot use the same local port.
 
 ## Remote panes (SSH, WSL, Docker)
 

@@ -474,6 +474,11 @@ pub struct Pane {
     /// Run this pane on another machine over SSH, or inside WSL, instead of on Windows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<Remote>,
+    /// A port forward kept running (`ssh -N -L`): a port of this PC that reaches a port on another
+    /// machine, like the dev server of a VPS as localhost here. The command is made from this, so
+    /// the pane has no `command`, `agent` or `remote` of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forward: Option<Forward>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub startup: PaneStartup,
 }
@@ -530,6 +535,65 @@ pub enum PaneKind {
     Console,
     Agent,
     Server,
+}
+
+/// A port forward over SSH.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Forward {
+    /// Where to connect: `user@host`, or a name from your ssh config.
+    pub ssh: String,
+    /// The port on this PC: what runs on the other machine is then at `localhost:<local>`.
+    pub local: u16,
+    /// What it reaches, as the ssh server sees it: `localhost:5173`, or just `5173` (= localhost).
+    pub remote: String,
+    /// The ssh port, when it is not 22.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// Private key file (ssh -i).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+}
+
+impl Forward {
+    /// The host and port `remote` stands for ("5173" is localhost:5173); None when it is not one.
+    pub fn target(&self) -> Option<(String, u16)> {
+        let r = self.remote.trim();
+        let (host, port) = if let Some(rest) = r.strip_prefix('[') {
+            let (h, p) = rest.split_once("]:")?;
+            (format!("[{h}]"), p)
+        } else if let Some((h, p)) = r.rsplit_once(':') {
+            (h.to_string(), p)
+        } else {
+            ("localhost".to_string(), r)
+        };
+        let port: u16 = port.parse().ok().filter(|p| *p > 0)?;
+        let ok = !host.is_empty()
+            && !host.starts_with('-')
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".-_[]:".contains(c));
+        ok.then_some((host, port))
+    }
+}
+
+/// The pane that keeps a forward running: starts with its space, starts again when the connection
+/// drops, and is "ready" once the local port answers.
+pub fn forward_pane(f: Forward) -> Pane {
+    let mut p = Pane {
+        id: format!("fwd-{}", f.local),
+        name: Some(format!("port {} → {}", f.local, f.ssh)),
+        kind: PaneKind::Server,
+        ..Default::default()
+    };
+    p.startup.autostart = true;
+    p.startup.restart = Restart::Always;
+    p.startup.ready = Some(Ready {
+        port: Some(f.local),
+        ..Default::default()
+    });
+    p.forward = Some(f);
+    p
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]

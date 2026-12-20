@@ -45,6 +45,14 @@ bar) to read it, and **Ctrl+K** finds any section by name.
   **SSH**, a **WSL** Linux, or a running **Docker** container (its programs run inside it
   with `docker exec`; start the container first). *Discover → SSH / WSL / Docker* lists
   them, ready to add.
+- **Port forwards.** *Edit space → Port forwards* keeps a port of this PC pointed at a port on
+  another machine over ssh: the dev server of a VPS as `localhost:5173` here. Each row is the ssh
+  host (`user@host` or a name from your ssh config), the local port and what it reaches
+  (`host:port`, or just the port for `localhost` on the server). A forward is a small pane
+  (`fwd-5173`) that starts with the space, starts again when the connection drops (it notices a dead
+  link within about a minute) and shows as ready when the local port answers. From the command
+  line: `agentdeck forward add web --ssh dev@vps --local 5173`, `forward list`, `forward rm web 5173`.
+  It uses the `ssh` that comes with Windows; if the key has a passphrase, type it in the pane.
 - **Templates.** *New space → Start from* offers a template: **Node project** (dev server, test
   watcher, Claude Code, shell), **Python project**, **Rust project**, **Two agents** (Claude Code
   and Codex), or one of your own. Its panes come with the space; you set the name and folder.
@@ -288,6 +296,7 @@ agentdeck space add web --name "Web" --folder ~\code\web --color "#1565C0"
 agentdeck pane add web api --command "npm run dev" --autostart --restart on-failure
 agentdeck pane add web ai --agent claude
 agentdeck space add shop --template node --folder ~\code\shop     agentdeck template list
+agentdeck forward add web --ssh dev@vps --local 5173   agentdeck forward list | rm web 5173
 agentdeck space export web -o web.toml       agentdeck space import web.toml --folder ~\code\web
 agentdeck template save web "Web stack"      agentdeck template rm "Web stack"
 agentdeck start web            agentdeck stop web            agentdeck status
