@@ -135,7 +135,7 @@ The bar under the consoles tells you about the tab in front and about this PC:
 - **The inbox** (the tray icon in the top bar) lists every console: first the ones that
   **need you**, then those **working**, then **quiet** and **ended** ones. The orange number
   on it counts the ones waiting for you. Click a row to jump to that console.
-- **The board** (the three-column icon next to the inbox, Ctrl+Shift+B, or "Board" in Ctrl+K) shows
+- **The board** ("Open as board" at the top of the inbox, Ctrl+Shift+B, or "Board" in Ctrl+K) shows
   every open console as a card in the column of what it needs from you: **Needs you**, **Working**
   and **Done** (quiet or ended; an ended one that failed says so in red). It lists agents only by
   default; untick *Only agents* to see servers and shells too. Click a card to go to that console;
@@ -283,7 +283,7 @@ serves a small web page, and the phone opens it in its browser.
 | Ctrl+= / Ctrl+− / Ctrl+0 | console text bigger / smaller / normal |
 | F1 | this manual |
 
-The keyboard button in the top bar shows these too. **The space switcher** (Ctrl+Alt+Space)
+The **?** button in the top bar shows these too (and opens the manual). **The space switcher** (Ctrl+Alt+Space)
 lists your spaces by recent use: Enter opens one, → shows its tabs.
 
 **Changing the keys.** Settings → Keyboard shortcuts lists every action above (except the

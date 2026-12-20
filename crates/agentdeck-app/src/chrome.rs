@@ -470,37 +470,6 @@ pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
     resp.on_hover_text("Inbox: every console, the ones waiting for you first")
 }
 
-/// The board button of the top bar: three columns of different heights. Lit while the board is shown.
-pub fn board_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
-    let (r, resp) = bar_slot(ui, Vec2::new(36.0, 30.0));
-    if resp.hovered() || active {
-        ui.painter().rect_filled(
-            r,
-            theme::radius().min(8.0),
-            if active {
-                theme::hover().gamma_multiply(1.4)
-            } else {
-                theme::hover()
-            },
-        );
-    }
-    let ink = if resp.hovered() || active {
-        theme::text()
-    } else {
-        theme::muted()
-    };
-    let c = r.center();
-    let p = ui.painter();
-    for (dx, h) in [(-5.5f32, 11.0f32), (0.0, 7.0), (5.5, 9.0)] {
-        let col = Rect::from_min_size(egui::pos2(c.x + dx - 2.0, c.y - 6.0), Vec2::new(4.0, h));
-        p.rect_stroke(col, 1.0, Stroke::new(1.2, ink), egui::StrokeKind::Middle);
-    }
-    resp.on_hover_text(format!(
-        "Board: agents by state ({})",
-        crate::shortcuts::text("board")
-    ))
-}
-
 /// The manual's button of the top bar: a ? in a circle.
 pub fn help_button(ui: &mut egui::Ui) -> egui::Response {
     // the same slot as the inbox and keyboard buttons, so the three line up
@@ -524,43 +493,6 @@ pub fn help_button(ui: &mut egui::Ui) -> egui::Response {
         ink,
     );
     resp.on_hover_text(format!("Manual ({})", crate::shortcuts::text("manual")))
-}
-
-pub fn keys_button(ui: &mut egui::Ui) -> egui::Response {
-    let (r, resp) = bar_slot(ui, Vec2::new(36.0, 30.0));
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(r, theme::radius().min(8.0), theme::hover());
-    }
-    let ink = if resp.hovered() {
-        theme::text()
-    } else {
-        theme::muted()
-    };
-    let c = r.center();
-    let p = ui.painter();
-    // a keyboard: a rounded outline, two rows of keys and a space bar
-    let body = Rect::from_center_size(c, Vec2::new(16.0, 11.0));
-    p.rect_stroke(body, 2.0, Stroke::new(1.2, ink), egui::StrokeKind::Middle);
-    for row in 0..2 {
-        for k in 0..4 {
-            let x = body.left() + 3.0 + k as f32 * 3.4;
-            let y = body.top() + 3.0 + row as f32 * 2.6;
-            p.rect_filled(
-                Rect::from_center_size(egui::pos2(x, y), Vec2::splat(1.4)),
-                0.3,
-                ink,
-            );
-        }
-    }
-    p.line_segment(
-        [
-            egui::pos2(body.left() + 4.5, body.bottom() - 2.6),
-            egui::pos2(body.right() - 4.5, body.bottom() - 2.6),
-        ],
-        Stroke::new(1.2, ink),
-    );
-    resp.on_hover_text("Keyboard shortcuts")
 }
 
 /// A small gear icon button.

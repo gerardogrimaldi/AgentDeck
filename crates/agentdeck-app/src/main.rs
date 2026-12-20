@@ -3048,9 +3048,10 @@ impl App {
         let mut act: Option<(String, u8)> = None; // (target, 0 = show, 1 = close, 2 = start)
         let mut add_pane = false;
         let mut jump: Option<String> = None; // picked in the inbox
-                                             // the whole bar moves the window and double-click maximizes/restores; added first,
-                                             // so the tabs and buttons drawn on top of it keep their own clicks
-                                             // from the window's very top edge (the bar's margin included) down to the bar's end
+        let mut to_board = false; // "Open as board" in the inbox
+                                  // the whole bar moves the window and double-click maximizes/restores; added first,
+                                  // so the tabs and buttons drawn on top of it keep their own clicks
+                                  // from the window's very top edge (the bar's margin included) down to the bar's end
         let inner = ui.max_rect();
         chrome::set_tab_floor(inner.bottom());
         let screen = ui.ctx().content_rect();
@@ -3513,22 +3514,42 @@ impl App {
                 // close together, as one group
                 ui.spacing_mut().item_spacing.x = 2.0;
                 chrome::window_buttons(ui);
-                if chrome::help_button(ui).clicked() {
+                // one help button: the manual and the keys
+                let help = chrome::help_button(ui);
+                let mut open_manual = false;
+                egui::Popup::from_toggle_button_response(&help)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                        if ui
+                            .button(format!("Manual  ({})", crate::shortcuts::text("manual")))
+                            .clicked()
+                        {
+                            open_manual = true;
+                            ui.close();
+                        }
+                        ui.separator();
+                        shortcuts_card(ui, &self.cfg.settings.hotkey);
+                    });
+                if open_manual {
                     self.help.open_at("");
                 }
-                let keys = chrome::keys_button(ui);
-                egui::Popup::from_toggle_button_response(&keys)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show(|ui| shortcuts_card(ui, &self.cfg.settings.hotkey));
                 let items = self.inbox_items();
                 let waiting = items.iter().filter(|i| i.group == Inbox::NeedsYou).count();
-                if chrome::board_button(ui, self.board_open).clicked() {
-                    self.toggle_board();
-                }
                 let inbox = chrome::inbox_button(ui, waiting);
                 egui::Popup::from_toggle_button_response(&inbox)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| {
+                        if ui
+                            .button(format!(
+                                "Open as board  ({})",
+                                crate::shortcuts::text("board")
+                            ))
+                            .clicked()
+                        {
+                            to_board = true;
+                            ui.close();
+                        }
+                        ui.add_space(4.0);
                         let recent: Vec<(String, String, String)> = self
                             .history
                             .iter()
@@ -3547,6 +3568,9 @@ impl App {
                     });
             });
         });
+        if to_board {
+            self.board_open = true;
+        }
         if toggle {
             self.toggle_sidebar();
         }
