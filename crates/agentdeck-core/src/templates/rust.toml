@@ -1,0 +1,29 @@
+# name: Rust project
+# description: cargo run, cargo test, Claude Code and a shell.
+version = 1
+
+[[spaces]]
+id = "rust-project"
+name = "Rust project"
+
+[[spaces.panes]]
+id = "run"
+name = "cargo run"
+kind = "server"
+command = ["cargo", "run"]
+
+[[spaces.panes]]
+id = "tests"
+name = "cargo test"
+kind = "server"
+command = ["cargo", "test"]
+
+[[spaces.panes]]
+id = "claude"
+name = "Claude"
+kind = "agent"
+agent = { kind = "claude" }
+
+[[spaces.panes]]
+id = "shell"
+name = "shell"

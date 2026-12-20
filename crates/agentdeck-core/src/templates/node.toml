@@ -1,0 +1,30 @@
+# name: Node project
+# description: A dev server, a test watcher, Claude Code and a shell.
+version = 1
+
+[[spaces]]
+id = "node-project"
+name = "Node project"
+
+[[spaces.panes]]
+id = "dev"
+name = "dev server"
+kind = "server"
+command = ["npm", "run", "dev"]
+startup = { restart = "on-failure" }
+
+[[spaces.panes]]
+id = "tests"
+name = "tests"
+kind = "server"
+command = ["npm", "test", "--", "--watch"]
+
+[[spaces.panes]]
+id = "claude"
+name = "Claude"
+kind = "agent"
+agent = { kind = "claude" }
+
+[[spaces.panes]]
+id = "shell"
+name = "shell"

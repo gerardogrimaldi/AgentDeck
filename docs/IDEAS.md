@@ -89,8 +89,8 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 
 ## Setup and sharing
 
-- **Space templates** (e.g. "Node project" = server + Claude + tests).
-- **Share a space** as a file, secrets left out.
+- **Space templates**: done (New space → Start from; Node, Python, Rust, Two agents and your own in `templates\`; `agentdeck space add --template`).
+- **Share a space** as a file, secrets left out: done (Edit space → Share this space…; `agentdeck space export` / `import`).
 - **Sync the config across PCs** (a git repo or OneDrive).
 
 ## Release

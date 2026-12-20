@@ -19,6 +19,7 @@ pub mod phone;
 pub mod remote;
 pub mod schema;
 pub mod secrets;
+pub mod share;
 pub mod shortcuts;
 pub mod store;
 pub mod supervise;

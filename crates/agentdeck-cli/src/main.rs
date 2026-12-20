@@ -42,6 +42,9 @@ enum Cmd {
     /// Spaces: list, add, remove.
     #[command(subcommand)]
     Space(SpaceCmd),
+    /// Space templates: list, save a space as one, remove one of yours.
+    #[command(subcommand)]
+    Template(TemplateCmd),
     /// Panes: list, add, remove.
     #[command(subcommand)]
     Pane(PaneCmd),
@@ -262,7 +265,42 @@ enum SpaceCmd {
         tags: Vec<String>,
         #[arg(long)]
         autostart: bool,
+        /// Start from a template (see `agentdeck template list`): its panes come with it.
+        #[arg(long)]
+        template: Option<String>,
     },
+    /// Write a space as a file you can give to someone: no secrets, session ids, git identity or
+    /// home folder in it. Others add it with `space import` or by dropping it on the window.
+    Export {
+        id: String,
+        /// The file to write (default: <id>.agentdeck-space.toml here; "-" prints it).
+        #[arg(short, long)]
+        output: Option<String>,
+    },
+    /// Add the space(s) of a file made by `space export`.
+    Import {
+        file: PathBuf,
+        /// The id of the space (default: the one in the file; a taken id gets -2, -3…).
+        #[arg(long)]
+        id: Option<String>,
+        /// The project folder of the space on this PC.
+        #[arg(long)]
+        folder: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum TemplateCmd {
+    /// The templates: those that come with AgentDeck and your own.
+    List,
+    /// Keep a space (without anything personal) as a template of your own.
+    Save {
+        space: String,
+        /// The template's name.
+        name: String,
+    },
+    /// Remove a template of your own.
+    Rm { name: String },
 }
 
 #[derive(Subcommand)]
@@ -483,24 +521,143 @@ fn run(cli: Cli) -> Result<ExitCode> {
             icon,
             tags,
             autostart,
+            template,
         }) => {
             let mut cfg = home.load()?;
             if cfg.space(&id).is_some() {
                 bail!("space '{id}' already exists (use `agentdeck set {id} …` to change it)");
             }
-            let mut s = Space {
-                id: id.clone(),
-                name,
-                folder,
-                color,
-                icon,
-                tags,
-                ..Default::default()
+            let mut s = match &template {
+                Some(tn) => {
+                    let all = agentdeck_core::share::all_templates(&home.dir);
+                    let Some(t) = all.iter().find(|t| t.id.eq_ignore_ascii_case(tn)) else {
+                        bail!(
+                            "no template '{tn}' (have: {})",
+                            all.iter()
+                                .map(|t| t.id.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        );
+                    };
+                    let (s, notes) = agentdeck_core::share::space_from_template(
+                        &cfg,
+                        t,
+                        &id,
+                        name.as_deref(),
+                        folder.as_deref(),
+                    )?;
+                    for n in notes {
+                        eprintln!("note: {n}");
+                    }
+                    s
+                }
+                None => Space {
+                    id: id.clone(),
+                    name,
+                    folder,
+                    ..Default::default()
+                },
             };
-            s.startup.autostart = autostart;
+            if color.is_some() {
+                s.color = color;
+            }
+            if icon.is_some() {
+                s.icon = icon;
+            }
+            if !tags.is_empty() {
+                s.tags = tags;
+            }
+            if autostart {
+                s.startup.autostart = true;
+            }
+            let panes = s.panes.len();
             cfg.spaces.push(s);
             home.save(&cfg)?;
-            ok(json, format!("added space '{id}'"));
+            ok(
+                json,
+                match template {
+                    Some(t) => {
+                        format!("added space '{id}' from the template '{t}' ({panes} pane(s))")
+                    }
+                    None => format!("added space '{id}'"),
+                },
+            );
+        }
+        Cmd::Space(SpaceCmd::Export { id, output }) => {
+            let cfg = home.load()?;
+            let shared =
+                agentdeck_core::share::export_space(&cfg, &id, &agentdeck_core::util::expand("~"))?;
+            for n in &shared.notes {
+                eprintln!("note: {n}");
+            }
+            match output.as_deref() {
+                Some("-") => print!("{}", shared.text),
+                o => {
+                    let path = PathBuf::from(
+                        o.map(str::to_string)
+                            .unwrap_or_else(|| format!("{id}.agentdeck-space.toml")),
+                    );
+                    std::fs::write(&path, &shared.text)
+                        .with_context(|| format!("writing {}", path.display()))?;
+                    ok(json, format!("wrote {}", path.display()));
+                }
+            }
+        }
+        Cmd::Space(SpaceCmd::Import { file, id, folder }) => {
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| format!("reading {}", file.display()))?;
+            let mut cfg = home.load()?;
+            let r = agentdeck_core::share::import_spaces(
+                &mut cfg,
+                &text,
+                &agentdeck_core::share::ImportOpts {
+                    id: id.as_deref(),
+                    folder: folder.as_deref(),
+                },
+            )?;
+            home.save(&cfg)?;
+            for n in &r.notes {
+                eprintln!("note: {n}");
+            }
+            ok(json, format!("added {}", r.ids.join(", ")));
+        }
+        Cmd::Template(TemplateCmd::List) => {
+            let all = agentdeck_core::share::all_templates(&home.dir);
+            let v: Vec<_> = all
+                .iter()
+                .map(|t| json!({ "id": t.id, "name": t.name, "description": t.description, "builtin": t.builtin }))
+                .collect();
+            out(json, json!(v), || {
+                all.iter()
+                    .map(|t| {
+                        format!(
+                            "{:<16} {:<18} {}{}",
+                            t.id,
+                            t.name,
+                            t.description,
+                            if t.builtin { "" } else { "  [yours]" }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+        }
+        Cmd::Template(TemplateCmd::Save { space, name }) => {
+            let cfg = home.load()?;
+            let shared = agentdeck_core::share::export_space(
+                &cfg,
+                &space,
+                &agentdeck_core::util::expand("~"),
+            )?;
+            for n in &shared.notes {
+                eprintln!("note: {n}");
+            }
+            let id = agentdeck_core::share::save_template(&home.dir, &name, &shared.text)?;
+            ok(json, format!("saved the template '{id}' (use it with: agentdeck space add <id> --template {id})"));
+        }
+        Cmd::Template(TemplateCmd::Rm { name }) => {
+            agentdeck_core::share::remove_template(&home.dir, &name)?;
+            ok(json, format!("removed the template '{name}'"));
         }
         Cmd::Pane(PaneCmd::List { space }) => {
             let cfg = home.load()?;

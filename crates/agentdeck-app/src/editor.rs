@@ -259,6 +259,53 @@ fn footer(
 
 // ===================================================================== space
 
+/// "Share this space…": ask where, write it, say what was left out.
+fn share_space_file(cfg: &Config, id: &str) -> String {
+    let shared =
+        match agentdeck_core::share::export_space(cfg, id, &agentdeck_core::util::expand("~")) {
+            Ok(s) => s,
+            Err(e) => return format!("{e:#}"),
+        };
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("Share this space")
+        .set_file_name(format!("{id}.agentdeck-space.toml"))
+        .add_filter("AgentDeck space", &["toml"])
+        .save_file()
+    else {
+        return "Cancelled.".into();
+    };
+    match std::fs::write(&path, &shared.text) {
+        Ok(()) => format!(
+            "Saved {}. Left out or changed: {}",
+            path.display(),
+            if shared.notes.is_empty() {
+                "nothing".to_string()
+            } else {
+                shared.notes.join("; ")
+            }
+        ),
+        Err(e) => format!("Could not write the file: {e}"),
+    }
+}
+
+/// "Save as template": keep it in the templates folder.
+fn save_space_template(cfg: &Config, id: &str) -> String {
+    let Some(space) = cfg.space(id) else {
+        return "No such space.".into();
+    };
+    let name = space.display_name().to_string();
+    let result = (|| -> anyhow::Result<String> {
+        let home = Home::locate()?;
+        let shared =
+            agentdeck_core::share::export_space(cfg, id, &agentdeck_core::util::expand("~"))?;
+        let tid = agentdeck_core::share::save_template(&home.dir, &name, &shared.text)?;
+        Ok(format!(
+            "Saved the template \"{name}\" ({tid}). It is in the \"Start from\" list of New space."
+        ))
+    })();
+    result.unwrap_or_else(|e| format!("{e:#}"))
+}
+
 pub struct SpaceDraft {
     original: Option<String>,
     id: String,
@@ -282,6 +329,19 @@ pub struct SpaceDraft {
     problems: Vec<String>,
     confirm_delete: bool,
     id_touched: bool,
+    /// New space: the templates to start from, and the one chosen (None = an empty space).
+    templates: Vec<agentdeck_core::share::Template>,
+    template: Option<usize>,
+    /// What the last "Share this space" / "Save as template" did.
+    msg: Option<String>,
+}
+
+/// The templates, from the built-in ones and the templates folder.
+fn load_templates() -> Vec<agentdeck_core::share::Template> {
+    match Home::locate() {
+        Ok(h) => agentdeck_core::share::all_templates(&h.dir),
+        Err(_) => agentdeck_core::share::builtin_templates(),
+    }
 }
 
 impl SpaceDraft {
@@ -313,6 +373,9 @@ impl SpaceDraft {
             problems: vec![],
             confirm_delete: false,
             id_touched: false,
+            templates: load_templates(),
+            template: None,
+            msg: None,
         }
     }
 
@@ -361,6 +424,9 @@ impl SpaceDraft {
             problems: vec![],
             confirm_delete: false,
             id_touched: true,
+            templates: Vec::new(),
+            template: None,
+            msg: None,
         }
     }
 
@@ -413,6 +479,39 @@ impl SpaceDraft {
             "A space groups the consoles, agents and servers of one project.",
         );
 
+        if is_new && !self.templates.is_empty() {
+            ui.label(RichText::new("Start from").small().color(theme::muted()));
+            let shown = match self.template {
+                Some(i) => self.templates[i].name.clone(),
+                None => "An empty space".to_string(),
+            };
+            let before = self.template;
+            egui::ComboBox::from_id_salt("space-template")
+                .selected_text(shown)
+                .width(260.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.template, None, "An empty space");
+                    for (i, t) in self.templates.iter().enumerate() {
+                        ui.selectable_value(&mut self.template, Some(i), &t.name)
+                            .on_hover_text(&t.description);
+                    }
+                });
+            if let Some(i) = self.template {
+                ui.label(
+                    RichText::new(&self.templates[i].description)
+                        .small()
+                        .color(theme::muted()),
+                );
+                // a name and id from the template while the person has not typed their own
+                if before != self.template && self.name.trim().is_empty() {
+                    self.name = self.templates[i].name.clone();
+                    if !self.id_touched {
+                        self.id = slugify(&self.name);
+                    }
+                }
+            }
+            ui.add_space(8.0);
+        }
         egui::Grid::new("space-basic")
             .num_columns(2)
             .spacing([10.0, 8.0])
@@ -598,13 +697,30 @@ impl SpaceDraft {
         });
 
         ui.add_space(8.0);
-        if let Some(orig) = &self.original {
-            if let Some(s) = cfg.space(orig) {
+        if let Some(orig) = self.original.clone() {
+            if let Some(s) = cfg.space(&orig) {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!("{} pane(s)", s.panes.len())).color(theme::muted()),
                     );
+                    if ui
+                        .small_button("Share this space…")
+                        .on_hover_text("Save it as a file to give to someone, without secrets, session ids, git identity or your home folder")
+                        .clicked()
+                    {
+                        self.msg = Some(share_space_file(cfg, &orig));
+                    }
+                    if ui
+                        .small_button("Save as template")
+                        .on_hover_text("Keep it (without anything personal) to start new spaces from")
+                        .clicked()
+                    {
+                        self.msg = Some(save_space_template(cfg, &orig));
+                    }
                 });
+                if let Some(m) = &self.msg {
+                    ui.label(RichText::new(m).small().color(theme::muted()));
+                }
             }
         }
         let (save, cancel, delete) = footer(ui, !is_new, &mut self.confirm_delete, &self.problems);
@@ -633,7 +749,21 @@ impl SpaceDraft {
             }
             let mut c = cfg.clone();
             match self.original.clone() {
-                None => c.spaces.push(self.build(None)),
+                None => {
+                    // from a template: its panes come with it, the form's name, folder and look over them
+                    let from = self.template.and_then(|i| {
+                        agentdeck_core::share::space_from_template(
+                            cfg,
+                            &self.templates[i],
+                            &id,
+                            None,
+                            None,
+                        )
+                        .ok()
+                        .map(|(s, _)| s)
+                    });
+                    c.spaces.push(self.build(from.as_ref()));
+                }
                 Some(orig) => {
                     rename_space(&mut c, &orig, &id);
                     let base = c.space(&id).cloned();

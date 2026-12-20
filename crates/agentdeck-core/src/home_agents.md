@@ -29,7 +29,8 @@ It validates, backs up and writes atomically. Every command takes `--json`.
 ```
 agentdeck get --json                         whole config
 agentdeck validate                           check agentdeck.toml
-agentdeck space add <id> --name "…" --folder <path> --color "#RRGGBB"
+agentdeck space add <id> --name "…" --folder <path> --color "#RRGGBB"   (--template node|python|rust|agents|<yours>)
+agentdeck space export <id> -o file.toml | space import file.toml | template list|save|rm   (share a space, no secrets)
 agentdeck pane add <space> <id> --kind server --command "npm run dev" --autostart --ready-port 5173
 agentdeck pane add <space> <id> --agent claude --resume <session> --profile <profile>
 agentdeck set <space>[/<pane>] key.path=value …     e.g. startup.restart=on-failure

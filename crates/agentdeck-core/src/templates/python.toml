@@ -1,0 +1,23 @@
+# name: Python project
+# description: A test runner, Claude Code and a shell.
+version = 1
+
+[[spaces]]
+id = "python-project"
+name = "Python project"
+
+[[spaces.panes]]
+id = "tests"
+name = "tests"
+kind = "server"
+command = ["python", "-m", "pytest"]
+
+[[spaces.panes]]
+id = "claude"
+name = "Claude"
+kind = "agent"
+agent = { kind = "claude" }
+
+[[spaces.panes]]
+id = "shell"
+name = "shell"

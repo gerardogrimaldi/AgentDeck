@@ -45,6 +45,18 @@ bar) to read it, and **Ctrl+K** finds any section by name.
   **SSH**, a **WSL** Linux, or a running **Docker** container (its programs run inside it
   with `docker exec`; start the container first). *Discover → SSH / WSL / Docker* lists
   them, ready to add.
+- **Templates.** *New space → Start from* offers a template: **Node project** (dev server, test
+  watcher, Claude Code, shell), **Python project**, **Rust project**, **Two agents** (Claude Code
+  and Codex), or one of your own. Its panes come with the space; you set the name and folder.
+  *Edit space → Save as template* keeps a space (without anything personal) as one of your own
+  (they live in `Documents\AgentDeck\templates`, one file each).
+- **Sharing a space as a file.** *Edit space → Share this space…* writes the space as a file to give
+  to someone, or to carry to another PC. Left out: secrets (`env_from`, and variables named like a
+  key, token or password), Claude / Codex session ids, the git identity and SSH key, the link to a
+  git worktree, and your user folder (written as `~`). Profiles stay as empty names to fill in on the
+  other side. It says what it left out. Drop the file on the AgentDeck window, or run
+  `agentdeck space import <file>`, and it is added (a taken id gets -2, -3…). Check its folder and
+  its profiles before you use it. The same from the command line: `agentdeck space export <id>`.
 - **Finding sessions.** *Discover* (in Ctrl+K) lists the Claude Code and Codex sessions and
   Ollama models on this PC, newest first; add one as a pane in one click and it resumes in
   its folder.
@@ -275,6 +287,9 @@ Everything the window does is also a command, and every command takes `--json`:
 agentdeck space add web --name "Web" --folder ~\code\web --color "#1565C0"
 agentdeck pane add web api --command "npm run dev" --autostart --restart on-failure
 agentdeck pane add web ai --agent claude
+agentdeck space add shop --template node --folder ~\code\shop     agentdeck template list
+agentdeck space export web -o web.toml       agentdeck space import web.toml --folder ~\code\web
+agentdeck template save web "Web stack"      agentdeck template rm "Web stack"
 agentdeck start web            agentdeck stop web            agentdeck status
 agentdeck set web/api startup.ready.port=3000
 agentdeck import launcher.bat --write
