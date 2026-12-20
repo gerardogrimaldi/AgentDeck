@@ -203,6 +203,19 @@
       .then(function (j) { return j.id || ""; });
   }
   function useAddr(a) { base = a.url === location.origin ? "" : a.url; via = a.kind; }
+  // A Home Screen icon opens the address the page was at when it was added. Added from the Wi-Fi
+  // address it cannot open at all on mobile data or another Wi-Fi (the page never loads, so nothing
+  // in it can help). So a page opened by the Wi-Fi address moves itself to the Tailscale one, which
+  // works from everywhere, once that address answers; a one-time code carries the login there.
+  var moved = false;
+  function go(url) { if (window.AD_GO) window.AD_GO(url); else location.replace(url); }
+  function moveToTailscale(a) {
+    if (moved || !token || standalone() || platform() === "other" || a.kind !== "tailscale" || a.url === location.origin) return;
+    moved = true;
+    api("/api/transfer", { method: "POST", body: {} }).then(function (j) {
+      go(a.url + "/?t=" + j.code + "#t=" + j.code);
+    }, function () { moved = false; });
+  }
   function originKind() { var a = addrs().filter(function (x) { return x.url === location.origin; })[0]; return a ? a.kind : ""; }
   // pick the address: Tailscale first when it answers (it is encrypted, and at home it connects
   // straight over the Wi-Fi, so it is as fast), Wi-Fi only when Tailscale does not; all tried at once
@@ -221,7 +234,7 @@
       if (choosing === p) choosing = null;
       if (mine !== chooseSeq) return;
       var i = ok.indexOf(true);
-      if (i >= 0) useAddr(cand[i]);
+      if (i >= 0) { useAddr(cand[i]); moveToTailscale(cand[i]); }
       else { base = ""; via = originKind(); }              // none answered (they changed): the page's own address worked
       // the list shows how it is connected (a console shows its own state there)
       if (!current && stateEl) stateEl.textContent = via ? "via " + (NAMES[via] || via) : "";

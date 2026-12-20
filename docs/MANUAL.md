@@ -189,8 +189,13 @@ serves a small web page, and the phone opens it in its browser.
   first (it fetches a new code by itself). Your Safari login is never put in the address, and what
   the icon keeps is a used-up code. If the copy ever asks to pair (the icon was opened after the
   half hour, or the code was already used), type a fresh 6-digit code in it. Android needs none of
-  this: its home-screen app shares the browser's login. Add it from the **Tailscale** address, so it
-  opens anywhere.
+  this: its home-screen app shares the browser's login.
+  **The icon opens the address the page was at when it was added**, and an icon added from the
+  Wi-Fi address cannot open at all on mobile data or another Wi-Fi (Safari just waits). So a page
+  opened by the Wi-Fi address moves itself to the PC's **Tailscale** address (the one that works
+  from everywhere) as soon as that answers, carrying the login with a one-time code. Add the icon
+  after that; if you have an icon from before, delete it and add it again. This needs Tailscale on
+  the phone; without it the page stays on the Wi-Fi address and the icon only works at home.
 - **Which address the phone uses.** The PC tells a paired phone all its addresses (Tailscale and
   Wi-Fi) and its own id. On opening, the phone asks each one "are you there?" and uses Tailscale when it
   answers (encrypted) and Wi-Fi otherwise; if the connection drops later (you left home) it switches
