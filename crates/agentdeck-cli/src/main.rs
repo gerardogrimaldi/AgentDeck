@@ -4,6 +4,7 @@
 mod mcp;
 
 use agentdeck_core::edit::{apply_to_target, parse_op, Op};
+mod attach;
 use agentdeck_core::import::import_file;
 use agentdeck_core::launch::resolve;
 use agentdeck_core::supervise::Supervisor;
@@ -216,6 +217,10 @@ enum ConsoleCmd {
         #[arg(long)]
         prompt: Option<String>,
     },
+    /// Take over a console in this terminal: see what it prints and type into it, from any
+    /// terminal. Ctrl+\ lets go. The console keeps running, and the AgentDeck window takes it back
+    /// by itself when you let go. (Only one viewer at a time: the window lets go while you are in.)
+    Attach { target: String },
     /// Print what a console shows: its last lines (scrollback included).
     Read {
         /// space/pane; omitted, the console this runs in.
@@ -1533,6 +1538,12 @@ fn console_cmd(home: &Home, json: bool, c: ConsoleCmd) -> Result<ExitCode> {
                 console::send(&home.dir, &target, &p, true)?;
             }
             ok(json, format!("started {target}"));
+        }
+        ConsoleCmd::Attach { target } => {
+            let code = attach::run(&home.dir, &target)?;
+            if code != 0 {
+                return Ok(ExitCode::from(code as u8));
+            }
         }
         ConsoleCmd::Read { target, lines } => {
             let target = match target {

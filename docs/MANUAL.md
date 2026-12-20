@@ -176,6 +176,13 @@ edit the same files.
   folder, otherwise by its id. A pane with its own `resume` in the config keeps that one.
 - To choose for good, Settings → Startup → *When AgentDeck closes*: keep running, stop all,
   or ask.
+- **From another terminal.** `agentdeck console attach web/api` takes the console over in the
+  terminal you run it in (Windows Terminal, PowerShell, cmd): it redraws the screen, shows what the
+  console prints and sends what you type, resizing with the terminal. **Ctrl+\** lets go (the
+  terminal comes back as it was), and the console keeps running. Only one viewer has a console at a
+  time: the AgentDeck window lets go while you are in and takes it back by itself when you let go (if
+  the window or another terminal takes it, you are told and dropped). It needs the AgentDeck
+  console process to be running, which it is while AgentDeck is open.
 
 ## Phone
 
@@ -323,6 +330,7 @@ window open:
 
 ```
 agentdeck console start web/review --prompt "review src/api.rs; say DONE when finished"
+agentdeck console attach web/review            take it over in this terminal (Ctrl+\ lets go)
 agentdeck console wait web/review --quiet 8s --lines 80
 agentdeck console send web/review "also check the tests"
 agentdeck console read web/review --lines 40

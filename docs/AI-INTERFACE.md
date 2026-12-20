@@ -48,6 +48,7 @@ agentdeck console start <space>/<pane> [--prompt "…"]
 agentdeck console send <space>/<pane> "text" [--no-enter] [--key esc|enter|tab|ctrl+c|up…]
 agentdeck console wait <space>/<pane> [--quiet 5s] [--timeout 30m] [--lines N]
 agentdeck console read [<space>/<pane>] [--lines N]
+agentdeck console attach <space>/<pane>      take it over in this terminal (interactive; Ctrl+\ lets go)
 agentdeck manual [topic]                     the user manual (or one section)
 agentdeck mcp                                 run the MCP server on stdio
 ```
