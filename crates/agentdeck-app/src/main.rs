@@ -1599,10 +1599,22 @@ impl App {
                                 .as_ref()
                                 .map(|p| p.display_name().to_string())
                                 .unwrap_or_else(|| tab_fallback(t));
-                            ui.label(strong(name));
+                            fit_label(ui, strong(name));
                             let u = spend.iter().find(|(k, _)| k == t).map(|(_, u)| u.clone());
+                            // room kept for the price chip: the model and the state go first
+                            let keep = u
+                                .as_ref()
+                                .map(|u| {
+                                    let chips = cost_items(u, dollars, today_total, today_tokens);
+                                    let texts: Vec<&str> =
+                                        chips.iter().map(|(_, t)| t.as_str()).collect();
+                                    cost_chip_width(ui, &texts) + 20.0 // and the separator
+                                })
+                                .unwrap_or(0.0);
                             if let Some(u) = &u {
-                                ui.label(small(u.model.clone()));
+                                if ui.available_width() > keep + 160.0 {
+                                    fit_label(ui, small(u.model.clone()));
+                                }
                             }
                             let sess = self.sessions.get(t);
                             let (word, col) = if self.attention.contains_key(t) {
@@ -1622,11 +1634,11 @@ impl App {
                                     },
                                 }
                             };
-                            if !word.is_empty() {
-                                ui.label(RichText::new(word).size(theme::fs(12.5)).color(col));
+                            if !word.is_empty() && ui.available_width() > keep + 80.0 {
+                                fit_label(ui, RichText::new(word).size(theme::fs(12.5)).color(col));
                             }
-                            if let Some(u) = &u {
-                                ui.label(RichText::new("|").color(theme::hover()));
+                            if let Some(u) = u.as_ref().filter(|_| ui.available_width() >= keep) {
+                                fit_label(ui, RichText::new("|").color(theme::hover()));
                                 // most useful first: what doesn't fit is left out from the end
                                 // this session or today, a click rolls to the other; hover lists
                                 // every agent
@@ -1645,15 +1657,17 @@ impl App {
                                 let texts: Vec<&str> =
                                     chips.iter().map(|(_, t)| t.as_str()).collect();
                                 let r = cost_chip(ui, &chips[cur].1, from, &texts);
-                                if r.clicked() && chips.len() > 1 {
+                                if r.as_ref().is_some_and(|r| r.clicked()) && chips.len() > 1 {
                                     chip_click = Some((
                                         chips[cur].0.to_string(),
                                         chips[(cur + 1) % chips.len()].0.to_string(),
                                     ));
                                 }
-                                r.on_hover_ui(|ui| {
-                                    spending_card(ui, &spend_rows, &today_text, dollars)
-                                });
+                                if let Some(r) = r {
+                                    r.on_hover_ui(|ui| {
+                                        spending_card(ui, &spend_rows, &today_text, dollars)
+                                    });
+                                }
                                 let mut price: Vec<(&str, String)> = match u.cost {
                                     Some(c) if dollars && !u.local => vec![
                                         ("This session", usage::dollars(c)),
@@ -1701,7 +1715,7 @@ impl App {
                                                 .flatten()
                                                 .map(|i| (i, t))
                                         });
-                                        ui.label(RichText::new("|").color(theme::hover()));
+                                        fit_label(ui, RichText::new("|").color(theme::hover()));
                                         let r = meter_widget(ui, &items[cur], from);
                                         if r.clicked() && items.len() > 1 {
                                             meter_click = Some((
@@ -1714,46 +1728,50 @@ impl App {
                                 }
                             } else if let Some((cpu, mem)) = stats.per.get(t).filter(|_| parts.load)
                             {
-                                ui.label(RichText::new("|").color(theme::hover()));
+                                fit_label(ui, RichText::new("|").color(theme::hover()));
                                 let h = stats.per_history.get(t).cloned().unwrap_or_default();
-                                ui.label(small(format!(
-                                    "CPU {:.0}% · {}",
-                                    cpu,
-                                    sysstats::bytes(*mem)
-                                )))
-                                .on_hover_ui(|ui| {
-                                    sysstats::sparkline(ui, &h, 0, "This console's programs");
-                                });
+                                let r = fit_label(
+                                    ui,
+                                    small(format!("CPU {:.0}% · {}", cpu, sysstats::bytes(*mem))),
+                                );
+                                if let Some(r) = r {
+                                    r.on_hover_ui(|ui| {
+                                        sysstats::sparkline(ui, &h, 0, "This console's programs");
+                                    });
+                                }
                             }
                         }
                         None => {
                             if let Some(s) = sid.as_ref().and_then(|s| self.cfg.space(s)) {
-                                ui.label(strong(s.display_name().to_string()));
+                                fit_label(ui, strong(s.display_name().to_string()));
                                 let prefix = format!("{}/", s.id);
                                 let live = self
                                     .running
                                     .keys()
                                     .filter(|k| k.starts_with(&prefix))
                                     .count();
-                                ui.label(small(format!(
-                                    "{} panes · {live} running",
-                                    s.panes.len()
-                                )));
+                                fit_label(
+                                    ui,
+                                    small(format!("{} panes · {live} running", s.panes.len())),
+                                );
                                 let mine = spend.iter().filter(|(k, _)| k.starts_with(&prefix));
                                 let (cost, toks): (f64, u64) = mine
                                     .fold((0.0, 0), |(c, n), (_, u)| {
                                         (c + u.today, n + u.today_tokens)
                                     });
                                 if parts.today && dollars && cost > 0.0 {
-                                    ui.label(small(format!(
-                                        "agents today {}",
-                                        usage::dollars(cost)
-                                    )));
+                                    fit_label(
+                                        ui,
+                                        small(format!("agents today {}", usage::dollars(cost))),
+                                    );
                                 } else if parts.today && toks > 0 {
-                                    ui.label(small(format!(
-                                        "agents today {} tokens",
-                                        usage::tokens(toks)
-                                    )));
+                                    fit_label(
+                                        ui,
+                                        small(format!(
+                                            "agents today {} tokens",
+                                            usage::tokens(toks)
+                                        )),
+                                    );
                                 }
                             }
                         }
@@ -6363,7 +6381,7 @@ impl App {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 // buttons on the title row; only very narrow cards put them on their own row
-                let wide = ui.available_width() > 300.0;
+                let wide = ui.available_width() > 380.0;
                 let title = |ui: &mut egui::Ui| {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, 18.0), Sense::hover());
                     ui.painter().rect_filled(
@@ -6379,16 +6397,19 @@ impl App {
                         )
                         .truncate(),
                     );
-                    ui.label(
+                    // what doesn't fit next to the buttons is left out, not drawn under them
+                    fit_label(
+                        ui,
                         RichText::new(format!("{:?}", pane.kind).to_lowercase())
                             .small()
                             .color(theme::muted()),
                     );
-                    if state.is_some() {
+                    if state.is_some() && ui.available_width() > 12.0 {
                         let (r, resp) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
                         ui.painter().circle_filled(r.center(), 3.5, dot);
                         resp.on_hover_text(tip);
-                        ui.label(
+                        fit_label(
+                            ui,
                             RichText::new(tip.split(' ').next().unwrap_or(tip))
                                 .small()
                                 .color(dot),
@@ -6396,8 +6417,8 @@ impl App {
                     }
                 };
                 if wide {
+                    // the buttons first: the title gets the room that is left, never more
                     ui.horizontal(|ui| {
-                        title(ui);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             card_controls(
                                 ui,
@@ -6406,6 +6427,15 @@ impl App {
                                 has_tab,
                                 pane.remote.is_none(),
                                 &mut act,
+                            );
+                            ui.add_space(8.0);
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    let room = ui.max_rect().intersect(ui.clip_rect());
+                                    ui.set_clip_rect(room);
+                                    title(ui);
+                                },
                             );
                         });
                     });
@@ -6870,14 +6900,20 @@ fn cost_items(
     }
 }
 
-/// The cost chip: its text on a card, rolling up to the next text like the agent meter.
-/// `texts`: everything it can show (it is as wide as the widest, so it doesn't jump).
-fn cost_chip(
-    ui: &mut egui::Ui,
-    text: &str,
-    from: Option<(&str, f32)>,
-    texts: &[&str],
-) -> egui::Response {
+/// A label only if all of it fits in what is left of the row (a cut word reads wrong).
+fn fit_label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> Option<egui::Response> {
+    let text: egui::WidgetText = text.into();
+    let g = text.clone().into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    );
+    (g.size().x <= ui.available_width()).then(|| ui.label(text))
+}
+
+/// How wide the cost chip is: as wide as the longest text it rolls through.
+fn cost_chip_width(ui: &egui::Ui, texts: &[&str]) -> f32 {
     let font = egui::FontId::proportional(theme::fs(12.5));
     let w = texts
         .iter()
@@ -6888,8 +6924,25 @@ fn cost_chip(
                 .x
         })
         .fold(0.0, f32::max);
+    w + ui.spacing().button_padding.x * 2.0
+}
+
+/// The cost chip: its text on a card, rolling up to the next text like the agent meter.
+/// `texts`: everything it can show (it is as wide as the widest, so it doesn't jump).
+fn cost_chip(
+    ui: &mut egui::Ui,
+    text: &str,
+    from: Option<(&str, f32)>,
+    texts: &[&str],
+) -> Option<egui::Response> {
+    let font = egui::FontId::proportional(theme::fs(12.5));
+    let w = cost_chip_width(ui, texts) - ui.spacing().button_padding.x * 2.0;
     let pad = ui.spacing().button_padding;
     let h = ui.spacing().interact_size.y;
+    // no room for the whole chip: none of it (half a price reads wrong)
+    if w + pad.x * 2.0 > ui.available_width() {
+        return None;
+    }
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w + pad.x * 2.0, h), Sense::click());
     let fill = if resp.hovered() {
         theme::hover()
@@ -6915,7 +6968,7 @@ fn cost_chip(
         }
         None => draw(text, 0.0, 1.0),
     }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    Some(resp.on_hover_cursor(egui::CursorIcon::PointingHand))
 }
 
 /// One agent console in the spending list.
