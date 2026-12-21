@@ -139,8 +139,9 @@ The bar under the consoles tells you about the tab in front and about this PC:
 
 - **The tab:** its icon, name and what it is doing (working, done, quiet, needs you). For a
   Claude or Codex console also its model, what the session cost (or its tokens), the
-  **agent meter** and the tokens used. Click the cost for
-  **Spending**: every agent console with its model, tokens and cost, and today's total.
+  **agent meter** and the tokens used. The cost chip shows this session and today together
+  ("$0.17 session · $1.20 today"); **hover** it for **Spending**: every agent console with its
+  model, tokens and cost, and today's total.
   Local models (Ollama) cost nothing.
 - **The agent meter** shows one thing at a time: the plan's **5-hour window** (the default),
   its **week**, or the **context** (how full the model's memory is). **Click** it and it rolls
@@ -154,7 +155,7 @@ The bar under the consoles tells you about the tab in front and about this PC:
   Claude reports them on Pro and Max plans, after the first reply of a session.
 - **Other consoles:** the CPU and memory their programs use. Hover for the last two minutes.
 - **On the right:** the space's branch and uncommitted changes,
-  what the agents used today, and this PC's CPU and memory (hover for the last two minutes).
+  what the agents used today (in the cost chip when an agent tab is in front), and this PC's CPU and memory (hover for the last two minutes).
 - When the window is narrow the less important parts are left out (the token count first).
 - **Settings → Consoles** turns the bar off, or each part of it: context, tokens, dollars,
   plan use, git, today, CPU / memory. With **dollars** off the bar counts tokens

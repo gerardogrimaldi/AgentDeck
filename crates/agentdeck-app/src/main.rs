@@ -272,7 +272,6 @@ pub struct App {
     /// This PC's load and each console's, for the bottom bar.
     sysstats: sysstats::SysStats,
     /// The Spending card (from the bottom bar's cost) is open.
-    spend_open: bool,
     /// The meter is rolling to its next value: what it showed, and since when.
     meter_roll: Option<(String, Instant)>,
     work_since: std::collections::HashMap<String, Instant>,
@@ -426,7 +425,6 @@ impl App {
             tasks_hidden: HashSet::new(),
             work: Default::default(),
             sysstats: Default::default(),
-            spend_open: false,
             meter_roll: None,
             work_since: Default::default(),
             reopen: Vec::new(),
@@ -1456,7 +1454,53 @@ impl App {
                 .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
                 .cloned()
         };
-        let mut spend_open = false;
+        let agent_front = tab
+            .as_ref()
+            .is_some_and(|t| spend.iter().any(|(k, _)| k == t));
+        // the spending list the cost chip shows on hover, costliest first
+        let mut spend_rows: Vec<SpendRow> = spend
+            .iter()
+            .map(|(t, u)| {
+                let pane = pane_of(t);
+                let space = t
+                    .split_once('/')
+                    .and_then(|(s, _)| self.cfg.space(s))
+                    .map(|s| s.display_name().to_string())
+                    .unwrap_or_default();
+                let name = pane
+                    .as_ref()
+                    .map(|p| p.display_name().to_string())
+                    .unwrap_or_else(|| tab_fallback(t));
+                let (cost, free) = match (u.local, u.cost) {
+                    (true, _) => ("free".to_string(), true),
+                    (false, Some(c)) if dollars => (usage::dollars(c), false),
+                    _ if !u.plan.is_empty() => (plan_text(&u.plan), false),
+                    _ => (format!("{} tokens", usage::tokens(u.today_tokens)), false),
+                };
+                SpendRow {
+                    glyph: pane
+                        .as_ref()
+                        .map(chrome::Glyph::of)
+                        .unwrap_or(chrome::Glyph::Claude),
+                    name: format!("{space} › {name}"),
+                    model: u.model.clone(),
+                    tokens: usage::tokens(u.tokens),
+                    cost,
+                    free,
+                    sort: u.cost.unwrap_or(0.0),
+                }
+            })
+            .collect();
+        spend_rows.sort_by(|a, b| {
+            b.sort
+                .partial_cmp(&a.sort)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let today_text = if dollars {
+            usage::dollars(today_total)
+        } else {
+            format!("{} tokens", usage::tokens(today_tokens))
+        };
         // the Context meter's place and the tab's plan limits, for the card above it
         // the meter was clicked: (what it showed, what comes next)
         let mut meter_click: Option<(String, String)> = None;
@@ -1476,7 +1520,9 @@ impl App {
                         sysstats::sparkline(ui, &stats.history, stats.mem_total, "This PC");
                     });
                 }
-                if parts.today && dollars && today_total > 0.0 {
+                // with an agent in front, today's total is in its cost chip
+                if agent_front {
+                } else if parts.today && dollars && today_total > 0.0 {
                     ui.label(strong(format!("Today {}", usage::dollars(today_total))))
                         .on_hover_text("What the agents cost today (estimated from list prices)");
                 } else if parts.today && today_tokens > 0 {
@@ -1569,23 +1615,28 @@ impl App {
                             if let Some(u) = &u {
                                 ui.label(RichText::new("|").color(theme::hover()));
                                 // most useful first: what doesn't fit is left out from the end
+                                // this session and today in one chip; hover lists every agent
                                 let cost = match (u.local, u.cost) {
                                     (true, _) => "local model · free".to_string(),
+                                    (false, Some(c)) if dollars && parts.today => format!(
+                                        "{} session · {} today",
+                                        usage::dollars(c),
+                                        usage::dollars(today_total)
+                                    ),
                                     (false, Some(c)) if dollars => {
                                         format!("{} this session", usage::dollars(c))
                                     }
-                                    _ => format!("{} tokens today", usage::tokens(u.today_tokens)),
+                                    _ => format!("{} tokens today", usage::tokens(today_tokens)),
                                 };
-                                spend_open = ui
-                                    .add(
-                                        egui::Button::new(strong(cost))
-                                            .fill(theme::card())
-                                            .corner_radius(6),
-                                    )
-                                    .on_hover_text(
-                                        "What every agent used (dollars estimated from list prices)",
-                                    )
-                                    .clicked();
+                                ui.add(
+                                    egui::Button::new(strong(cost))
+                                        .fill(theme::card())
+                                        .corner_radius(6)
+                                        .sense(Sense::hover()),
+                                )
+                                .on_hover_ui(|ui| {
+                                    spending_card(ui, &spend_rows, &today_text, dollars)
+                                });
                                 // one meter: the plan's 5-hour window, its week, or the context;
                                 // a click rolls it to the next, hovering shows them all
                                 if (parts.context || parts.plan) && ui.available_width() > 150.0 {
@@ -1619,7 +1670,8 @@ impl App {
                                         u.cached * 100.0
                                     )));
                                 }
-                            } else if let Some((cpu, mem)) = stats.per.get(t).filter(|_| parts.load) {
+                            } else if let Some((cpu, mem)) = stats.per.get(t).filter(|_| parts.load)
+                            {
                                 ui.label(RichText::new("|").color(theme::hover()));
                                 let h = stats.per_history.get(t).cloned().unwrap_or_default();
                                 ui.label(small(format!(
@@ -1641,12 +1693,20 @@ impl App {
                                     .keys()
                                     .filter(|k| k.starts_with(&prefix))
                                     .count();
-                                ui.label(small(format!("{} panes · {live} running", s.panes.len())));
+                                ui.label(small(format!(
+                                    "{} panes · {live} running",
+                                    s.panes.len()
+                                )));
                                 let mine = spend.iter().filter(|(k, _)| k.starts_with(&prefix));
-                                let (cost, toks): (f64, u64) =
-                                    mine.fold((0.0, 0), |(c, n), (_, u)| (c + u.today, n + u.today_tokens));
+                                let (cost, toks): (f64, u64) = mine
+                                    .fold((0.0, 0), |(c, n), (_, u)| {
+                                        (c + u.today, n + u.today_tokens)
+                                    });
                                 if parts.today && dollars && cost > 0.0 {
-                                    ui.label(small(format!("agents today {}", usage::dollars(cost))));
+                                    ui.label(small(format!(
+                                        "agents today {}",
+                                        usage::dollars(cost)
+                                    )));
                                 } else if parts.today && toks > 0 {
                                     ui.label(small(format!(
                                         "agents today {} tokens",
@@ -1659,111 +1719,6 @@ impl App {
                 });
             });
         });
-        if spend_open {
-            self.spend_open = !self.spend_open;
-        }
-        if self.spend_open {
-            let mut close = false;
-            let resp = egui::Window::new("Spending")
-                .id(egui::Id::unique("agentdeck-spending"))
-                .collapsible(false)
-                .resizable(false)
-                .title_bar(false)
-                .frame(theme::modal_frame())
-                .anchor(
-                    egui::Align2::LEFT_BOTTOM,
-                    Vec2::new(self.sidebar_w + 40.0, -44.0),
-                )
-                .show(ui.ctx(), |ui| {
-                    ui.set_width(440.0);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Spending").size(theme::fs(16.0)).strong());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if chrome::close_x(ui).clicked() {
-                                close = true;
-                            }
-                            ui.label(small("estimated from list prices".into()));
-                        });
-                    });
-                    ui.add_space(8.0);
-                    egui::Grid::new("spending")
-                        .num_columns(5)
-                        .spacing([12.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label("");
-                            ui.label(small("Console".into()));
-                            ui.label(small("Model".into()));
-                            ui.label(small("Tokens".into()));
-                            ui.label(small(if dollars { "Cost" } else { "Today" }.into()));
-                            ui.end_row();
-                            let mut rows = spend.clone();
-                            rows.sort_by(|a, b| {
-                                b.1.cost
-                                    .unwrap_or(0.0)
-                                    .partial_cmp(&a.1.cost.unwrap_or(0.0))
-                                    .unwrap_or(std::cmp::Ordering::Equal)
-                            });
-                            for (t, u) in &rows {
-                                let pane = pane_of(t);
-                                let (r, _) =
-                                    ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                                chrome::paint_glyph(
-                                    ui.painter(),
-                                    r.center(),
-                                    15.0,
-                                    pane.as_ref()
-                                        .map(chrome::Glyph::of)
-                                        .unwrap_or(chrome::Glyph::Claude),
-                                );
-                                let space = t
-                                    .split_once('/')
-                                    .and_then(|(s, _)| self.cfg.space(s))
-                                    .map(|s| s.display_name().to_string())
-                                    .unwrap_or_default();
-                                let name = pane
-                                    .map(|p| p.display_name().to_string())
-                                    .unwrap_or_else(|| tab_fallback(t));
-                                ui.label(strong(format!("{space} › {name}")));
-                                ui.label(small(u.model.clone()));
-                                ui.label(small(usage::tokens(u.tokens)));
-                                ui.label(match (u.local, u.cost) {
-                                    (true, _) => RichText::new("free")
-                                        .size(theme::fs(12.5))
-                                        .color(theme::running()),
-                                    (false, Some(c)) if dollars => strong(usage::dollars(c)),
-                                    _ if !u.plan.is_empty() => small(plan_text(&u.plan)),
-                                    _ => small(format!("{} tokens", usage::tokens(u.today_tokens))),
-                                });
-                                ui.end_row();
-                            }
-                        });
-                    if spend.is_empty() {
-                        ui.label(small("No agent sessions yet.".into()));
-                    }
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.label(small("Today, these sessions".into()));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(strong(if dollars {
-                                usage::dollars(today_total)
-                            } else {
-                                format!("{} tokens", usage::tokens(today_tokens))
-                            }));
-                        });
-                    });
-                    ui.add_space(4.0);
-                    ui.label(small(
-                        "Local models (Ollama) count tokens but cost nothing. On a Claude \
-                         subscription there is nothing to pay per token: dollars show what the \
-                         same work would cost on the API (turn them off in Settings → Consoles). \
-                         Codex shows its plan use instead of dollars."
-                            .into(),
-                    ));
-                });
-            if close || resp.is_some_and(|r| r.response.clicked_elsewhere()) {
-                self.spend_open = false;
-            }
-        }
         if let Some((from, next)) = meter_click {
             self.meter_roll = Some((from, Instant::now()));
             self.edit(|c| c.settings.bar.meter = next);
@@ -6804,6 +6759,65 @@ fn meter_items(u: &usage::Summary, context: bool, plan: bool) -> Vec<MeterItem> 
     v
 }
 
+/// One agent console in the spending list.
+struct SpendRow {
+    glyph: chrome::Glyph,
+    /// "Space › pane"
+    name: String,
+    model: String,
+    tokens: String,
+    /// "$0.17", "free", "5h 35% · week 79%", "12k tokens"
+    cost: String,
+    free: bool,
+    /// For the order (dollars).
+    sort: f64,
+}
+
+/// What hovering the cost chip shows (like the CPU history): every agent console with its
+/// model, tokens and cost, and today's total.
+fn spending_card(ui: &mut egui::Ui, rows: &[SpendRow], today: &str, dollars: bool) {
+    let muted = |s: &str| RichText::new(s).small().color(theme::muted());
+    ui.label(muted(if dollars {
+        "Spending (estimated from list prices)"
+    } else {
+        "Spending"
+    }));
+    ui.add_space(4.0);
+    if rows.is_empty() {
+        ui.label(muted("No agent sessions yet."));
+    }
+    egui::Grid::new("spending")
+        .num_columns(5)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            for r in rows {
+                let (g, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                chrome::paint_glyph(ui.painter(), g.center(), 13.0, r.glyph);
+                ui.label(RichText::new(&r.name).color(theme::text()));
+                ui.label(muted(&r.model));
+                ui.label(muted(&r.tokens));
+                ui.label(if r.free {
+                    RichText::new(&r.cost).color(theme::running())
+                } else {
+                    RichText::new(&r.cost).color(theme::text())
+                });
+                ui.end_row();
+            }
+        });
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(muted("Today, these sessions"));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(today).strong().color(theme::text()));
+        });
+    });
+    if dollars {
+        ui.label(muted(
+            "On a subscription there is nothing to pay per token: dollars\nshow what the same work would cost on the API.",
+        ));
+    }
+}
+
 /// What hovering the agent meter shows (like the CPU history): the plan's 5-hour window,
 /// its week and the context, as bars, with when each limit starts over.
 fn meter_card(ui: &mut egui::Ui, items: &[MeterItem]) {
@@ -6879,9 +6893,10 @@ fn meter_widget(
     let draw = |it: &MeterItem, dy: f32, alpha: f32| {
         let r = rect.translate(Vec2::new(0.0, dy));
         let c = r.center().y;
+        // next to its bar whatever its length
         p.text(
-            egui::pos2(r.left(), c),
-            egui::Align2::LEFT_CENTER,
+            egui::pos2(r.left() + name_w, c),
+            egui::Align2::RIGHT_CENTER,
             it.short,
             font.clone(),
             theme::muted().gamma_multiply(alpha),
