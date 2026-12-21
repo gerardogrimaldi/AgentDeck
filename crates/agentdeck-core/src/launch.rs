@@ -195,6 +195,9 @@ pub fn remote_argv(r: &Remote, inner: &[String]) -> Vec<String> {
                 "ServerAliveInterval=15".into(),
                 "-o".into(),
                 "ServerAliveCountMax=3".into(),
+                // a try at a host that can't be reached ends soon (the next try comes sooner)
+                "-o".into(),
+                "ConnectTimeout=10".into(),
             ]);
         }
         if let Some(p) = r.port {
@@ -295,6 +298,8 @@ pub fn forward_argv(f: &Forward) -> Result<Vec<String>> {
         "ServerAliveInterval=15".into(),
         "-o".into(),
         "ServerAliveCountMax=3".into(),
+        "-o".into(),
+        "ConnectTimeout=10".into(),
     ];
     if let Some(p) = f.port {
         v.extend(["-p".into(), p.to_string()]);
@@ -872,6 +877,8 @@ mod tests {
                 "ServerAliveInterval=15",
                 "-o",
                 "ServerAliveCountMax=3",
+                "-o",
+                "ConnectTimeout=10",
                 "dev@vps.example"
             ]
         );
@@ -991,14 +998,16 @@ mod tests {
         // a shell: attach to the session or start it; keep-alives so a dead link ends ssh
         let a = remote_argv(&r, &[]);
         assert_eq!(
-            &a[..6],
+            &a[..8],
             [
                 "ssh",
                 "-t",
                 "-o",
                 "ServerAliveInterval=15",
                 "-o",
-                "ServerAliveCountMax=3"
+                "ServerAliveCountMax=3",
+                "-o",
+                "ConnectTimeout=10"
             ]
         );
         assert_eq!(a[a.len() - 2], "dev@box");

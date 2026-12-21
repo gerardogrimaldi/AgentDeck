@@ -258,6 +258,9 @@ pub struct App {
     popped: HashSet<String>,
     /// Where a console dragged out of the window opens its own (screen position, points).
     popped_at: std::collections::HashMap<String, egui::Pos2>,
+    /// Where the pointer was last seen while a tab is dragged (let go outside the window, the
+    /// pointer can be reported gone in the same frame).
+    drag_ptr: Option<egui::Pos2>,
     /// Which account each space (or pane) runs as, and the repo-owner note: read from files and
     /// git, so kept for a while (key "space/pane" or "space/").
     acct_cache: std::collections::HashMap<
@@ -426,6 +429,7 @@ impl App {
             init_repo_ask: None,
             popped: Default::default(),
             popped_at: Default::default(),
+            drag_ptr: None,
             acct_cache: Default::default(),
             mismatch: Default::default(),
             mismatch_busy: Default::default(),
@@ -4164,7 +4168,11 @@ impl App {
                     self.drag_tab = d;
                 }
                 let strip_bottom = strip_y.map_or(f32::MAX, |y| y + chrome::TAB_H + 8.0);
-                let ptr = ui.ctx().pointer_latest_pos();
+                let ptr = ui
+                    .ctx()
+                    .pointer_latest_pos()
+                    .or(self.drag_ptr.filter(|_| self.drag_tab.is_some()));
+                self.drag_ptr = ptr.filter(|_| self.drag_tab.is_some());
                 let over_strip = ptr.is_none_or(|p| p.y <= strip_bottom);
                 // the dragged tab under the pointer: along the bar, or free over the consoles
                 if let (Some(dt), Some(p), Some(y)) = (&float_tab, ptr, strip_y) {
@@ -7101,7 +7109,7 @@ fn meter_card(ui: &mut egui::Ui, items: &[MeterItem], price: &[(&str, String)]) 
     if !items.iter().any(|i| i.key != "context") {
         ui.add_space(4.0);
         ui.label(muted(
-            "No plan numbers yet: Claude sends them after its first\nreply (Pro and Max plans), Codex too."
+            "No plan numbers yet: Claude sends them after its first\nreply (Pro and Max plans), Codex too. Still none after\na reply? The tab may have started before AgentDeck\nasked for them (v0.1.45): Restart it, it goes on with\nthe same conversation."
                 .into(),
         ));
     }

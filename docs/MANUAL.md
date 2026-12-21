@@ -158,7 +158,9 @@ The bar under the consoles tells you about the tab in front and about this PC:
   `agentdeck statusline`, which saves them for the bar, along with which conversation the
   console has (so a restart resumes the right one). Your Claude settings are not changed,
   and if you have a status line of your own AgentDeck leaves it alone (no plan bars then).
-  Claude reports them on Pro and Max plans, after the first reply of a session.
+  Claude reports them on Pro and Max plans, after the first reply of a session. A tab
+  started before AgentDeck asked for them (v0.1.45) keeps running without them: **Restart**
+  it (it goes on with the same conversation).
 - **Other consoles:** the CPU and memory their programs use. Hover for the last two minutes.
 - **On the right:** the space's branch and uncommitted changes,
   what the agents used today (in the cost chip when an agent tab is in front), and this PC's CPU and memory (hover for the last two minutes).

@@ -983,6 +983,7 @@ fn serve_conn(ctx: &Ctx, mut s: TcpStream) {
         .map(|a| a.ip())
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     let mut cors: Option<String> = None;
+    let mut token = String::new();
     let paired = |path: &str, h: &HashMap<String, String>| {
         path == "/api/paste"
             && h.get("authorization")
@@ -996,6 +997,12 @@ fn serve_conn(ctx: &Ctx, mut s: TcpStream) {
                 .get("origin")
                 .filter(|o| ctx.allowed_origin(o))
                 .cloned();
+            token = req
+                .headers
+                .get("authorization")
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .unwrap_or_default()
+                .to_string();
             if req.method == "OPTIONS" && req.path.starts_with("/api/") {
                 // the browser's question before a call from another address
                 if cors.is_some() {
@@ -1012,38 +1019,52 @@ fn serve_conn(ctx: &Ctx, mut s: TcpStream) {
     write_response(&mut s, &resp, cors.as_deref(), &ctx.origins());
     if resp.0 == 200 && resp.1 == STREAM {
         let target = String::from_utf8_lossy(&resp.2).into_owned();
-        stream(ctx, &mut s, &target);
+        stream(ctx, &mut s, &target, &token);
     }
 }
 
 /// Send the console's text and state each time they change (checked 4 times a second), a line
 /// of JSON each; `{}` every 10 s when nothing changed, so a connection that died is noticed on
-/// both ends. Ends when the console is gone, the phone went away, or after `STREAM_MAX`.
-fn stream(ctx: &Ctx, s: &mut TcpStream, target: &str) {
+/// both ends. Ends when the console is gone, the phone went away or was unpaired (checked every
+/// 10 s), or after `STREAM_MAX`.
+fn stream(ctx: &Ctx, s: &mut TcpStream, target: &str, token: &str) {
     let started = std::time::Instant::now();
     let mut beat = std::time::Instant::now();
     let mut last = String::new();
+    let mut last_state = "";
+    let mut checked = std::time::Instant::now();
+    // the text is made again only when the console printed since (it can be 2 MB to go through)
+    let mut drawn: Option<std::time::Instant> = None;
     while started.elapsed() < STREAM_MAX {
-        let state = ctx
-            .api
-            .list()
-            .iter()
-            .find(|l| l.target == target)
-            .map(state_of);
-        let Some(state) = state else {
+        let Some(l) = ctx.api.list().into_iter().find(|l| l.target == target) else {
             let _ = s.write_all(b"{\"gone\":true}\n");
             break;
         };
-        let text = ctx.api.text(target, 300).unwrap_or_default();
-        let line = serde_json::json!({ "text": text, "state": state }).to_string();
-        let out = if line != last {
-            last = line;
-            Some(format!("{last}\n"))
-        } else if beat.elapsed() >= Duration::from_secs(10) {
-            Some("{}\n".to_string())
-        } else {
-            None
-        };
+        // a phone unpaired meanwhile gets nothing more
+        if checked.elapsed() >= Duration::from_secs(10) {
+            if authorize(&ctx.home, token).is_none() {
+                break;
+            }
+            checked = std::time::Instant::now();
+        }
+        let state = state_of(&l);
+        let printed = drawn.is_none_or(|d| {
+            Duration::from_millis(l.quiet_ms) < d.elapsed() + Duration::from_millis(100)
+        });
+        let mut out = None;
+        if printed || state != last_state || beat.elapsed() >= Duration::from_secs(10) {
+            drawn = Some(std::time::Instant::now());
+            last_state = state;
+            let text = ctx.api.text(target, 300).unwrap_or_default();
+            let line = serde_json::json!({ "text": text, "state": state }).to_string();
+            if line != last {
+                last = line;
+                out = Some(format!("{last}\n"));
+            }
+        }
+        if out.is_none() && beat.elapsed() >= Duration::from_secs(10) {
+            out = Some("{}\n".to_string());
+        }
         if let Some(o) = out {
             if s.write_all(o.as_bytes()).and_then(|_| s.flush()).is_err() {
                 break;

@@ -22,8 +22,9 @@ const SSH_LINK_LOST: i32 = 255;
 const LINK_UP: Duration = Duration::from_secs(20);
 /// The longest wait between tries to get a lost connection back.
 const LINK_RETRY_MAX: Duration = Duration::from_secs(30);
-/// A connection back up for this long counts as reconnected (the "reconnecting" marker goes).
-const LINK_HELD: Duration = Duration::from_secs(5);
+/// A connection back up for this long counts as reconnected (the "reconnecting" marker goes):
+/// longer than ssh's ConnectTimeout, so a try still connecting doesn't count.
+const LINK_HELD: Duration = Duration::from_secs(15);
 
 /// The marker file (in the ready folder) of a connection pane whose connection is down.
 pub fn link_down_name(space: &str, pane: &str) -> String {
