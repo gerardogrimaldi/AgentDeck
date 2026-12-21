@@ -72,8 +72,8 @@ pub struct Settings {
     /// list. The board is also on Ctrl+Shift+B.
     #[serde(skip_serializing_if = "is_default")]
     pub inbox_as_board: bool,
-    /// The entries of the "+" menu that make a pane in one click (a label, an icon and what it
-    /// makes). Empty = the usual four: Terminal, Claude Code, Codex and SSH.
+    /// Your own entries of the "+" menu, after the usual three (Claude Code, Terminal and SSH):
+    /// each makes a pane in one click (a label, an icon and what it makes).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub quick_add: Vec<QuickItem>,
     /// Run the window's consoles in a small background process, so they can keep running
@@ -809,22 +809,25 @@ impl QuickItem {
     }
 }
 
-/// The entries of the "+" menu: the ones in `settings.quick_add`, or the usual four.
-pub fn quick_items(s: &Settings) -> Vec<QuickItem> {
-    if !s.quick_add.is_empty() {
-        return s.quick_add.clone();
-    }
+/// The three entries every "+" menu has: Claude Code, Terminal and an SSH box.
+pub fn default_quick_items() -> Vec<QuickItem> {
     let item = |label: &str, kind: QuickKind| QuickItem {
         label: label.into(),
         kind,
         ..Default::default()
     };
     vec![
-        item("Terminal", QuickKind::Terminal),
         item("Claude Code", QuickKind::Claude),
-        item("Codex", QuickKind::Codex),
+        item("Terminal", QuickKind::Terminal),
         item("SSH…", QuickKind::AskSsh),
     ]
+}
+
+/// The entries of the "+" menu: the three usual ones, then the ones in `settings.quick_add`.
+pub fn quick_items(s: &Settings) -> Vec<QuickItem> {
+    let mut v = default_quick_items();
+    v.extend(s.quick_add.iter().cloned());
+    v
 }
 
 impl Space {
@@ -1061,18 +1064,26 @@ mod quick_tests {
     }
 
     #[test]
-    fn the_menu_has_the_usual_four_unless_configured() {
+    fn the_menu_has_the_usual_three_and_then_yours() {
         let mut st = Settings::default();
         let v = quick_items(&st);
-        assert_eq!(v.len(), 4);
-        assert_eq!(v[0].icon_name(), "shell");
-        assert_eq!(v[3].icon_name(), "ssh");
-        st.quick_add = vec![QuickItem {
-            icon: Some("git".into()),
-            ..item("Mine", QuickKind::Terminal)
-        }];
+        let names: Vec<&str> = v.iter().map(|q| q.label.as_str()).collect();
+        assert_eq!(names, ["Claude Code", "Terminal", "SSH…"]);
+        assert_eq!(
+            v.iter().map(|q| q.icon_name()).collect::<Vec<_>>(),
+            ["claude", "shell", "ssh"]
+        );
+        st.quick_add = vec![
+            item("Codex", QuickKind::Codex),
+            QuickItem {
+                icon: Some("git".into()),
+                ..item("Mine", QuickKind::Terminal)
+            },
+        ];
         let v = quick_items(&st);
-        assert_eq!((v.len(), v[0].icon_name()), (1, "git"));
+        assert_eq!(v.len(), 5);
+        assert_eq!((v[3].label.as_str(), v[3].icon_name()), ("Codex", "codex"));
+        assert_eq!((v[4].label.as_str(), v[4].icon_name()), ("Mine", "git"));
     }
 }
 

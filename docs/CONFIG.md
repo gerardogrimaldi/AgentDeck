@@ -199,13 +199,13 @@ order, delay, day/hour window, skip-if-folder-missing). App-wide defaults are in
 ## The "+" menu
 
 The **+** at the end of the tabs lists the panes you can open and, under *New*, makes a pane in
-one click and starts it. Without any setting it offers Terminal, Claude Code, Codex and an SSH box.
-`[[settings.quick_add]]` replaces that list (at most 12 entries):
+one click and starts it. It always offers Claude Code, Terminal and an SSH box; `[[settings.quick_add]]`
+adds your own after them (at most 12 entries; also in Settings → The + menu):
 
 ```toml
 [[settings.quick_add]]
-label = "Terminal"
-kind = "terminal"                 # terminal | claude | codex | command | ssh | ask-ssh
+label = "Codex"
+kind = "codex"                    # terminal | claude | codex | command | ssh | ask-ssh
 
 [[settings.quick_add]]
 label = "Dev server"

@@ -1943,7 +1943,7 @@ impl PaneDraft {
     }
 }
 
-fn join_args(a: &[String]) -> String {
+pub fn join_args(a: &[String]) -> String {
     a.iter()
         .map(|x| {
             if x.is_empty() || x.contains(' ') {

@@ -33,6 +33,8 @@ pub struct SettingsWindow {
     shortcut_msg: Option<String>,
     /// The accounts (profiles) and who is logged in to each; filled by the app when Settings opens.
     accounts: Vec<agentdeck_core::accounts::Account>,
+    /// The command of each "+" menu entry as text (parallel to `quick_add`).
+    quick_cmd: Vec<String>,
     new_account: String,
     new_account_codex: bool,
 }
@@ -42,6 +44,113 @@ fn read_phones() -> Vec<agentdeck_core::phone::Paired> {
     Home::locate()
         .map(|h| agentdeck_core::phone::list(&h.dir))
         .unwrap_or_default()
+}
+
+/// The entries of the "+" menu that are yours: what each is called, what it makes, its icon.
+fn quick_menu_card(ui: &mut egui::Ui, d: &mut Settings, cmds: &mut Vec<String>) {
+    use agentdeck_core::model::{QuickItem, QuickKind, QUICK_ICONS};
+    // keep the command texts in step with the entries
+    cmds.resize(d.quick_add.len(), String::new());
+    let kinds = [
+        (QuickKind::Terminal, "A terminal"),
+        (QuickKind::Claude, "Claude Code"),
+        (QuickKind::Codex, "Codex"),
+        (QuickKind::Command, "A command"),
+        (QuickKind::Ssh, "A fixed SSH machine"),
+        (QuickKind::AskSsh, "Ask for the SSH machine"),
+    ];
+    let mut remove = None;
+    for (i, q) in d.quick_add.iter_mut().enumerate() {
+        egui::Frame::new()
+            .fill(theme::card())
+            .corner_radius(8.0)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (r, _) =
+                        ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+                    crate::chrome::paint_glyph(
+                        ui.painter(),
+                        r.center(),
+                        18.0,
+                        crate::chrome::Glyph::named(q.icon_name()),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut q.label)
+                            .hint_text("name in the menu")
+                            .desired_width(150.0),
+                    );
+                    egui::ComboBox::from_id_salt(("quick-kind", i))
+                        .selected_text(
+                            kinds
+                                .iter()
+                                .find(|(k, _)| *k == q.kind)
+                                .map(|(_, l)| *l)
+                                .unwrap_or(""),
+                        )
+                        .show_ui(ui, |ui| {
+                            for (k, l) in kinds {
+                                ui.selectable_value(&mut q.kind, k, l);
+                            }
+                        });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Icon").small().color(theme::muted()));
+                    let shown = q.icon.clone().unwrap_or_else(|| "automatic".into());
+                    egui::ComboBox::from_id_salt(("quick-icon", i))
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut q.icon, None, "automatic");
+                            for name in QUICK_ICONS {
+                                ui.selectable_value(&mut q.icon, Some((*name).to_string()), *name);
+                            }
+                        });
+                    match q.kind {
+                        QuickKind::Command => {
+                            let r = ui.add(
+                                egui::TextEdit::singleline(&mut cmds[i])
+                                    .hint_text("npm run dev")
+                                    .desired_width(f32::INFINITY),
+                            );
+                            if r.changed() {
+                                q.command = agentdeck_core::util::split_command(&cmds[i]);
+                            }
+                        }
+                        QuickKind::Ssh => {
+                            let mut host = q.ssh.clone().unwrap_or_default();
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut host)
+                                        .hint_text("user@host")
+                                        .desired_width(f32::INFINITY),
+                                )
+                                .changed()
+                            {
+                                q.ssh = Some(host);
+                            }
+                        }
+                        _ => {}
+                    }
+                });
+            });
+        ui.add_space(4.0);
+    }
+    if let Some(i) = remove {
+        d.quick_add.remove(i);
+        cmds.remove(i);
+    }
+    if d.quick_add.len() < 12 && ui.button("+ Add an entry").clicked() {
+        d.quick_add.push(QuickItem {
+            label: "New entry".into(),
+            ..Default::default()
+        });
+        cmds.push(String::new());
+    }
 }
 
 /// A toggle drawn as a small rounded pill: lit when on, dim when off.
@@ -185,6 +294,11 @@ impl SettingsWindow {
     pub fn open(&mut self, current: &Settings) {
         self.open = true;
         self.draft = Some(current.clone());
+        self.quick_cmd = current
+            .quick_add
+            .iter()
+            .map(|q| crate::editor::join_args(&q.command))
+            .collect();
         self.saved_phone = current.phone.clone();
         self.pairing = None;
         self.addrs = detect_addrs();
@@ -718,6 +832,12 @@ impl SettingsWindow {
                 }
             });
             crate::shortcuts::set_capturing(self.capturing.is_some());
+            crate::kit::section(
+                ui,
+                "The + menu",
+                "Claude Code, Terminal and an SSH box are always there; add your own after them.",
+            );
+            quick_menu_card(ui, d, &mut self.quick_cmd);
             crate::kit::section(
                 ui,
                 "Accounts",
