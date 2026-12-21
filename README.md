@@ -78,6 +78,18 @@ an AI agent.
 
 Requirements: Windows 10 or 11, x64.
 
+**With one command.** Paste this in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/gerardogrimaldi/AgentDeck/main/install.ps1 | iex
+```
+
+It downloads the setup from the latest release, checks its SHA-256 checksum and installs it for
+your user, with no window and no administrator rights. The script is
+[install.ps1](install.ps1) if you want to read it first.
+
+**By hand.**
+
 1. Download `AgentDeck-vX.Y.Z-Setup.exe` from the
    [latest release](https://github.com/gerardogrimaldi/AgentDeck/releases/latest).
 2. Run the installer. It installs per user, adds Start menu and desktop shortcuts, adds the
