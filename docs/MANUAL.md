@@ -30,6 +30,9 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 - **Editing.** *Edit space* and *Edit pane* open a form with every option: folder, color,
   icon, environment variables, secrets, the agent and its account (profile), and the
   startup options below.
+  The **⋯** menu on a pane's card also has *Duplicate* and **Delete pane…**, which asks before
+  it removes the pane from the space (a running one is stopped and its tab closed; the pane's
+  folder and files are not touched, and panes that waited for it stop waiting).
 - **Accounts per space.** *Edit space → Accounts* sets who the space works as. **Agent account**
   picks a profile (a named set of variables such as `CLAUDE_CONFIG_DIR` for a Claude login or
   `CODEX_HOME` for a Codex one) that all the space's panes use, so one space can use your work

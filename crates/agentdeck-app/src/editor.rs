@@ -1968,9 +1968,7 @@ impl PaneDraft {
         if delete {
             let mut c = cfg.clone();
             let id = self.original.clone().unwrap_or_default();
-            if let Some(s) = c.space_mut(&self.space) {
-                s.panes.retain(|p| p.id != id);
-            }
+            c.remove_pane(&self.space, &id);
             return Outcome::Save(c, format!("deleted pane '{}/{id}'", self.space));
         }
         if save {

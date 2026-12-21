@@ -916,6 +916,27 @@ impl Config {
         self.spaces.iter_mut().find(|s| s.id == id)
     }
 
+    /// Delete a pane. Panes that waited for it (`depends_on`, as `pane` or `space/pane`) stop
+    /// waiting. Returns false when there was no such pane. `self` still needs saving.
+    pub fn remove_pane(&mut self, space: &str, pane: &str) -> bool {
+        let full = format!("{space}/{pane}");
+        let Some(s) = self.space_mut(space) else {
+            return false;
+        };
+        let before = s.panes.len();
+        s.panes.retain(|p| p.id != pane);
+        let removed = s.panes.len() != before;
+        for sp in &mut self.spaces {
+            let own = sp.id == space;
+            for p in &mut sp.panes {
+                p.startup
+                    .depends_on
+                    .retain(|d| *d != full && !(own && d == pane));
+            }
+        }
+        removed
+    }
+
     /// Move a pane to another space. If the other space has a pane with that id, the moved one gets
     /// a number after it. Panes of the old space that waited for it (`depends_on`) stop waiting. A
     /// running console is not moved: it keeps running under its old name until it is stopped.
@@ -1103,6 +1124,30 @@ mod move_tests {
                 .collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn removing_a_pane_frees_what_waited_for_it() {
+        let mut cfg = Config::default();
+        cfg.spaces.push(space("a", &["db", "web"]));
+        cfg.spaces.push(space("b", &["x"]));
+        cfg.space_mut("a").unwrap().panes[1]
+            .startup
+            .depends_on
+            .extend(["db".to_string(), "a/db".to_string()]);
+        cfg.space_mut("b").unwrap().panes[0]
+            .startup
+            .depends_on
+            .extend(["a/db".to_string(), "x".to_string()]);
+        assert!(cfg.remove_pane("a", "db"));
+        assert_eq!(cfg.space("a").unwrap().panes.len(), 1);
+        assert!(cfg.space("a").unwrap().panes[0]
+            .startup
+            .depends_on
+            .is_empty());
+        assert_eq!(cfg.space("b").unwrap().panes[0].startup.depends_on, ["x"]);
+        assert!(!cfg.remove_pane("a", "db"), "already gone");
+        assert!(!cfg.remove_pane("nope", "x"));
     }
 
     #[test]

@@ -243,6 +243,8 @@ pub struct App {
     repos: repos_ui::ReposUi,
     /// "Ask several agents": the prompt and which agent consoles get it.
     ask: Option<AskDraft>,
+    /// A pane waiting for the yes of "Delete pane…" (space, pane).
+    delete_pane: Option<(String, String)>,
     /// Consoles shown in a window of their own (not in their tab).
     popped: HashSet<String>,
     /// Which account each space (or pane) runs as, and the repo-owner note: read from files and
@@ -396,6 +398,7 @@ impl App {
             quick_ssh: String::new(),
             repos: Default::default(),
             ask: None,
+            delete_pane: None,
             popped: Default::default(),
             acct_cache: Default::default(),
             tasks: Default::default(),
@@ -2246,6 +2249,87 @@ impl App {
             let target = format!("{space_id}/{id}");
             self.start(&target, false);
             self.select(space_id);
+        }
+    }
+
+    /// The confirmation of "Delete pane…": what it removes, and Delete or Cancel.
+    fn delete_pane_ui(&mut self, ctx: &egui::Context) {
+        let Some((sid, pid)) = self.delete_pane.clone() else {
+            return;
+        };
+        let Some(space) = self.cfg.space(&sid).cloned() else {
+            self.delete_pane = None;
+            return;
+        };
+        let Some(pane) = space.pane(&pid).cloned() else {
+            self.delete_pane = None;
+            return;
+        };
+        let target = format!("{sid}/{pid}");
+        let live = self.running.contains_key(&target)
+            || self.sessions.get(&target).is_some_and(|s| !s.exited());
+        let (mut yes, mut cancel) = (false, false);
+        let resp = egui::Modal::new(egui::Id::unique("delete-pane"))
+            .frame(theme::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(420.0);
+                ui.label(
+                    RichText::new(format!("Delete \u{201c}{}\u{201d}?", pane.display_name()))
+                        .size(theme::fs(19.0))
+                        .strong(),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!(
+                        "This removes the pane from {}. Its folder, its files and its git repo are not touched.",
+                        space.display_name()
+                    ))
+                    .color(theme::muted()),
+                );
+                if live {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("It is running now: it is stopped and its tab closed.")
+                            .color(theme::attention()),
+                    );
+                }
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Delete pane").strong())
+                                .fill(theme::failed().gamma_multiply(0.55)),
+                        )
+                        .clicked()
+                    {
+                        yes = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if resp.should_close() {
+            cancel = true;
+        }
+        if yes {
+            self.delete_pane = None;
+            if live {
+                self.stop(&target);
+            }
+            if self.sessions.contains_key(&target) {
+                if self.sessions.get(&target).is_some_and(|s| s.exited()) {
+                    self.close_tab(&target);
+                } else {
+                    self.close_when_done.insert(target.clone());
+                }
+            }
+            let mut c = self.cfg.clone();
+            if c.remove_pane(&sid, &pid) && self.save_config(c).is_ok() {
+                self.note(format!("deleted pane {}", pane.display_name()), false);
+            }
+        } else if cancel {
+            self.delete_pane = None;
         }
     }
 
@@ -6048,6 +6132,9 @@ impl App {
                 }
             }),
             Some(CardAct::Duplicate) => self.duplicate_pane(&space.id, &pane.id),
+            Some(CardAct::Delete) => {
+                self.delete_pane = Some((space.id.clone(), pane.id.clone()));
+            }
             Some(CardAct::Open) => {
                 self.tabs.insert(space.id.clone(), Some(target.clone()));
             }
@@ -7635,6 +7722,9 @@ impl eframe::App for App {
         if self.ask.is_some() {
             self.ask_ui(ui.ctx());
         }
+        if self.delete_pane.is_some() {
+            self.delete_pane_ui(ui.ctx());
+        }
         if !self.popped.is_empty() {
             let ctx = ui.ctx().clone();
             self.popout_windows(&ctx);
@@ -7808,6 +7898,7 @@ enum CardAct {
     Duplicate,
     Edit,
     Open,
+    Delete,
 }
 
 /// The buttons of a pane card: start/stop, its terminal, and a ⋯ menu for the rest.
@@ -7832,6 +7923,12 @@ fn card_controls(
         ui.separator();
         if ui.button("Duplicate").clicked() {
             *act = Some(CardAct::Duplicate);
+        }
+        if ui
+            .button(RichText::new("Delete pane…").color(theme::failed()))
+            .clicked()
+        {
+            *act = Some(CardAct::Delete);
         }
     });
     if has_tab && ui.button(">_").on_hover_text("Show its terminal").clicked() {
