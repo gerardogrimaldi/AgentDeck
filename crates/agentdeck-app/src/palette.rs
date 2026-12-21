@@ -18,6 +18,7 @@ pub enum Action {
     Manual(String),
     Board,
     PanesView,
+    AskMany,
 }
 
 impl Action {
@@ -33,6 +34,7 @@ impl Action {
             Action::Manual(slug) => app.help.open_at(slug),
             Action::Board => app.toggle_board(),
             Action::PanesView => app.toggle_panes_view(),
+            Action::AskMany => app.open_ask(),
         }
     }
 }
@@ -86,6 +88,11 @@ pub fn actions(cfg: &Config, running: &BTreeMap<String, PaneLive>) -> Vec<Item> 
             }
         }
     }
+    v.push(Item {
+        label: "Ask several agents…".into(),
+        hint: "one prompt to many, answers side by side".into(),
+        action: Action::AskMany,
+    });
     v.push(Item {
         label: "Board".into(),
         hint: "agents by state: needs you, working, done".into(),

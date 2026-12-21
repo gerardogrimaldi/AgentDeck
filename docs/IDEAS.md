@@ -28,7 +28,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 
 - **Git worktrees per agent**: done (tasks: New task… on a space).
 - **Current branch and changed-file count** on each space: done (space header and sidebar tooltip).
-- **One prompt to several agents**, to compare the answers.
+- **One prompt to several agents**, to compare the answers: done ("Ask several agents…" in Ctrl+K; sends to each and splits up to four side by side).
 - **Token usage and cost** per pane, from the session files: done (the bottom bar; Claude and Codex panes).
 - **Bottom bar extras**: done (Codex tokens and plan use, each part on/off in Settings, tokens-only mode, CPU/memory history on hover).
 - **Claude plan use** in the bar, if Claude Code ever writes it to its session files.

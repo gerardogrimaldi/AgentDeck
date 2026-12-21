@@ -113,6 +113,10 @@ bar) to read it, and **Ctrl+K** finds any section by name.
   or pane can also be set for good in its editor.
 - **Drop a file** on a console to type its path.
 - **Save the output** of a console to a file: right-click its tab → *Save output…*.
+- **Ask several agents:** "Ask several agents…" in Ctrl+K opens a box for one prompt and a list of
+  the agents that are running (the ones of the space in front are ticked). *Send* types the prompt
+  into each, as its own message with Enter, and puts up to four of them side by side in a split so
+  you can compare the answers.
 - **Type into several consoles at once:** right-click a tab → *Type into all consoles of
   this space* (or pick consoles one by one). A banner says so while it is on.
 - **Claude Code colors.** A Claude pane's color and the session's `/color` follow each

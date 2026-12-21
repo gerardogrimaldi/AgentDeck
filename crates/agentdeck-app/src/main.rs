@@ -235,6 +235,8 @@ pub struct App {
     board_agents_only: bool,
     /// How a space's panes are shown (cards or a board); remembered.
     panes_view: PanesView,
+    /// "Ask several agents": the prompt and which agent consoles get it.
+    ask: Option<AskDraft>,
     /// Which account each space (or pane) runs as, and the repo-owner note: read from files and
     /// git, so kept for a while (key "space/pane" or "space/").
     acct_cache: std::collections::HashMap<String, (Instant, AccountNote)>,
@@ -383,6 +385,7 @@ impl App {
             board_open: false,
             board_agents_only: true,
             panes_view: PanesView::Cards,
+            ask: None,
             acct_cache: Default::default(),
             tasks: Default::default(),
             tasks_hidden: HashSet::new(),
@@ -2218,6 +2221,162 @@ impl App {
         });
         self.acct_cache.insert(key, (Instant::now(), v.clone()));
         v
+    }
+
+    /// Open "Ask several agents": every running agent console, the ones of the space in front ticked.
+    pub fn open_ask(&mut self) {
+        let front = self.selected.clone().unwrap_or_default();
+        let rows: Vec<(String, String, bool)> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| !s.exited())
+            .filter_map(|(t, _)| {
+                let (sid, pid) = t.split_once('/')?;
+                let space = self.cfg.space(sid)?;
+                let pane = space.pane(pid)?;
+                pane.agent.as_ref()?;
+                Some((
+                    t.clone(),
+                    format!("{} · {}", space.display_name(), pane.display_name()),
+                    sid == front,
+                ))
+            })
+            .collect();
+        if rows.is_empty() {
+            self.note("No agent is running to ask: start some first", true);
+            return;
+        }
+        self.ask = Some(AskDraft {
+            prompt: String::new(),
+            rows,
+            focus: true,
+        });
+    }
+
+    /// Type the prompt into every ticked agent (each as its own message, Enter included), and show
+    /// them side by side when they are in one space (up to four).
+    fn send_ask(&mut self, d: AskDraft) {
+        let targets: Vec<String> = d
+            .rows
+            .iter()
+            .filter(|(_, _, on)| *on)
+            .map(|(t, _, _)| t.clone())
+            .collect();
+        let Some(home) = self.home.as_ref().map(|h| h.dir.clone()) else {
+            return;
+        };
+        for t in &targets {
+            let (home, t, text) = (home.clone(), t.clone(), d.prompt.clone());
+            std::thread::spawn(move || {
+                let _ = agentdeck_core::console::send(&home, &t, &text, true);
+            });
+        }
+        // side by side when they are all in one space
+        let space = targets
+            .first()
+            .and_then(|t| t.split_once('/').map(|(s, _)| s.to_string()));
+        let same = space.as_ref().is_some_and(|s| {
+            targets
+                .iter()
+                .all(|t| t.split_once('/').is_some_and(|(x, _)| x == s))
+        });
+        if let (Some(space), true) = (space, same) {
+            let shown: Vec<String> = targets.iter().take(split::MAX).cloned().collect();
+            if shown.len() >= 2 {
+                let layout: split::Layout = if shown.len() == 2 {
+                    shown.iter().map(|t| vec![t.clone()]).collect()
+                } else {
+                    shown.chunks(2).map(|c| c.to_vec()).collect()
+                };
+                self.splits.insert(space.clone(), layout);
+            }
+            self.selected = Some(space.clone());
+            self.board_open = false;
+            if let Some(first) = shown.first() {
+                self.tabs.insert(space, Some(first.clone()));
+            }
+        }
+        self.note(
+            format!(
+                "sent to {} agent{}{}",
+                targets.len(),
+                if targets.len() == 1 { "" } else { "s" },
+                if targets.len() > split::MAX {
+                    " (the split shows four)"
+                } else {
+                    ""
+                }
+            ),
+            false,
+        );
+    }
+
+    fn ask_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.ask.take() else {
+            return;
+        };
+        let mut send = false;
+        let mut cancel = false;
+        let resp = egui::Modal::new(egui::Id::unique("ask-many"))
+            .frame(theme::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(520.0);
+                ui.label(
+                    RichText::new("Ask several agents")
+                        .size(theme::fs(19.0))
+                        .strong(),
+                );
+                ui.label(
+                    RichText::new("The same prompt goes to each agent you tick; their answers show side by side.")
+                        .color(theme::muted()),
+                );
+                ui.add_space(10.0);
+                let r = ui.add(
+                    egui::TextEdit::multiline(&mut d.prompt)
+                        .desired_rows(4)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("What do you want to ask?"),
+                );
+                if std::mem::take(&mut d.focus) {
+                    r.request_focus();
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new("Agents").color(theme::muted()));
+                egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                    for (_, label, on) in d.rows.iter_mut() {
+                        ui.checkbox(on, label.as_str());
+                    }
+                });
+                let n = d.rows.iter().filter(|(_, _, on)| *on).count();
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let ok = n > 0 && !d.prompt.trim().is_empty();
+                    if ui
+                        .add_enabled(
+                            ok,
+                            egui::Button::new(
+                                RichText::new(format!("Send to {n} agent{}", if n == 1 { "" } else { "s" }))
+                                    .strong(),
+                            )
+                            .fill(theme::darken(theme::accent())),
+                        )
+                        .clicked()
+                    {
+                        send = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if resp.should_close() {
+            cancel = true;
+        }
+        if send {
+            self.send_ask(d);
+        } else if !cancel {
+            self.ask = Some(d);
+        }
     }
 
     fn toggle_sidebar(&mut self) {
@@ -6153,6 +6312,14 @@ fn board_columns(
     picked
 }
 
+/// The "Ask several agents" dialog: the prompt, and the agent consoles that can get it.
+struct AskDraft {
+    prompt: String,
+    /// (target "space/pane", label, on)
+    rows: Vec<(String, String, bool)>,
+    focus: bool,
+}
+
 /// An account label and the repo-owner note, when a space or pane has either.
 type AccountNote = Option<(agentdeck_core::accounts::Label, Option<String>)>;
 
@@ -7163,6 +7330,9 @@ impl eframe::App for App {
         }
         if self.close_dialog {
             self.close_dialog_ui(ui.ctx());
+        }
+        if self.ask.is_some() {
+            self.ask_ui(ui.ctx());
         }
         if let Some(d) = self.tasks.new.as_mut() {
             match tasks_ui::new_task_ui(ui.ctx(), d) {
