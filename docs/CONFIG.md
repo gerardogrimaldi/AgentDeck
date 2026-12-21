@@ -64,7 +64,7 @@ bottom_bar = true                 # the bar under the consoles
 context = true                    # how full the agent's context is
 tokens = true                     # tokens used, share read from the cache
 dollars = true                    # false = tokens only (subscriptions)
-plan = true                       # plan use the agent reports (Codex: 5 hours, week)
+plan = true                       # plan use (5 hours, week); off: Claude panes start without AgentDeck's status line
 git = true                        # branch and changed files
 today = true                      # what the agents used today
 load = true                       # CPU and memory (console in front, this PC)

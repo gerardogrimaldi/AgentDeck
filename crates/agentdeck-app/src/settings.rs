@@ -461,7 +461,7 @@ impl SettingsWindow {
                         pill(ui, &mut b.dollars, "dollars")
                             .on_hover_text("Off = tokens only (on a subscription there is nothing to pay per token)");
                         pill(ui, &mut b.plan, "plan use")
-                            .on_hover_text("The plan limits the agent reports (Codex: 5 hours and week)");
+                            .on_hover_text("The plan limits the agent reports (5 hours and week). Claude panes get them through a status line AgentDeck adds when they start.");
                         pill(ui, &mut b.git, "git");
                         pill(ui, &mut b.today, "today");
                         pill(ui, &mut b.load, "CPU / memory");

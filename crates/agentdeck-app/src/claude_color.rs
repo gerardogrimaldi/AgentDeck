@@ -101,7 +101,23 @@ struct Shared {
     file: Mutex<Option<PathBuf>>,
     /// Tokens and cost of the session so far (for the bottom bar).
     usage: Mutex<crate::usage::Tally>,
+    /// Plan limits Claude handed its status line for this session (see `set_limits_dir`).
+    limits: Mutex<Vec<crate::usage::Limit>>,
     stop: AtomicBool,
+}
+
+/// Where `agentdeck statusline` saves the plan limits of each session (`<session id>.json`).
+static LIMITS_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn set_limits_dir(dir: PathBuf) {
+    let _ = LIMITS_DIR.set(dir);
+}
+
+/// The plan limits saved for `session`, if any.
+fn saved_limits(session: &str) -> Option<Vec<crate::usage::Limit>> {
+    let p = LIMITS_DIR.get()?.join(format!("{session}.json"));
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
+    Some(crate::usage::claude_limits(&v))
 }
 
 /// Follows the session file of one Claude Code pane, in a thread of its own.
@@ -130,7 +146,11 @@ impl Watch {
     /// Tokens, context and cost of the session so far (None before its first reply).
     pub fn usage(&self, today: &str) -> Option<crate::usage::Summary> {
         let t = self.0.usage.lock().ok()?;
-        (!t.is_empty()).then(|| t.summary(today))
+        let mut sum = (!t.is_empty()).then(|| t.summary(today))?;
+        if let Ok(l) = self.0.limits.lock() {
+            sum.plan = l.clone();
+        }
+        Some(sum)
     }
     /// The id of the session followed now (its file's name), to resume it later.
     pub fn session(&self) -> Option<String> {
@@ -257,6 +277,17 @@ fn follow(s: &Shared, cwd: &Path, resume: Option<&str>, since: SystemTime) {
             }
         }
         read_more(s, file.as_deref(), &mut offset, &mut partial, true);
+        // the plan limits, saved by the status line after each reply
+        if let Some(l) = file
+            .as_deref()
+            .and_then(|f| f.file_stem())
+            .and_then(|n| n.to_str())
+            .and_then(saved_limits)
+        {
+            if let Ok(mut cur) = s.limits.lock() {
+                *cur = l;
+            }
+        }
         std::thread::sleep(Duration::from_millis(700));
     }
     if let Some(f) = file {

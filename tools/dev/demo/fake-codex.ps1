@@ -5,6 +5,9 @@ $now = Get-Date
 $dir = Join-Path (Join-Path (Join-Path (Join-Path $env:CODEX_HOME 'sessions') $now.ToString('yyyy')) $now.ToString('MM')) $now.ToString('dd')
 New-Item -ItemType Directory -Force $dir | Out-Null
 $id = [guid]::NewGuid().ToString()
+$epoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$h5Reset = $epoch + 3600 + 42 * 60
+$weekReset = $epoch + 5 * 86400 + 2 * 3600
 $file = Join-Path $dir ('rollout-' + $now.ToString('yyyy-MM-ddTHH-mm-ss') + "-$id.jsonl")
 function Stamp { (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
 function Add-Line($o) { [IO.File]::AppendAllText($file, ($o | ConvertTo-Json -Depth 8 -Compress) + "`n") }
@@ -29,8 +32,8 @@ while ($true) {
             model_context_window = 400000
         }
         rate_limits = @{
-            primary = @{ used_percent = $h5; window_minutes = 300 }
-            secondary = @{ used_percent = $week; window_minutes = 10080 }
+            primary = @{ used_percent = $h5; window_minutes = 300; resets_at = $h5Reset }
+            secondary = @{ used_percent = $week; window_minutes = 10080; resets_at = $weekReset }
         }
     } }
     Write-Host "Sure. (pretend answer $turn to: $q)" -ForegroundColor Cyan

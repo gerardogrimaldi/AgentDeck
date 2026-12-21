@@ -21,6 +21,15 @@ answer and write token lines the way the real ones do. Nothing is sent anywhere.
 7. Also: the bottom bar never overlaps itself on a narrow window (the least important parts
    go first), and `agentdeck console start … | something` no longer hangs.
 
+Newest (v0.1.44 and after):
+
+- **Middle click closes a tab**, like the ×.
+- **A closing tab shows it**: *closing…* with a spinner on the tab, and its console greyed
+  out with "Closing…" until the program has ended.
+- **Plan limits card**: click the **Context** meter in the bottom bar and a card slides up
+  with the 5-hour and weekly limits, as bars, with when each resets. The fake Claude hands
+  its numbers to `agentdeck statusline` after each answer, as real Claude does.
+
 ## Start it
 
 Needs a build first (`cargo build` in the repo). Then, in PowerShell from the repo folder:
@@ -63,6 +72,15 @@ It opens the test window with a **Demo** space: *Claude (fake)*, *Codex (fake)*,
    Where → Runs on → **Docker** → pick `agentdeck-demo` → Save → start it: a shell inside
    the container. Or Ctrl+K → Discover: the container is listed under SSH / WSL / Docker.
    Remove it afterwards with `docker rm -f agentdeck-demo`.
+
+## Try the newest
+
+1. **Plan limits.** Open *Claude (fake)*, type anything, press Enter (twice or more: the
+   numbers go up). Click the **Context** meter at the bottom: the card slides up with
+   *5-hour window* and *Week*, their bars and "resets in …". Click elsewhere to close it.
+   Same in *Codex (fake)*.
+2. **Middle click.** Middle-click the *shell* or *busy* tab: it says *closing…* with a
+   spinner, its console greys out, then the tab goes. Middle-click on *Overview* does nothing.
 
 ## Stop it
 

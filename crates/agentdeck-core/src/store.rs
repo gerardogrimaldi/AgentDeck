@@ -163,6 +163,12 @@ impl Home {
         self.dir.join("state").join("ready")
     }
 
+    /// Plan limits of each Claude session (`<session id>.json`), saved by
+    /// `agentdeck statusline` and shown in the window's bottom bar.
+    pub fn claude_limits_dir(&self) -> PathBuf {
+        self.dir.join("state").join("claude-limits")
+    }
+
     pub fn ready_marker(&self, target: &str) -> PathBuf {
         self.ready_dir().join(target.replace('/', "__"))
     }

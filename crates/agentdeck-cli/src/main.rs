@@ -150,6 +150,14 @@ enum Cmd {
         #[arg(long)]
         resume: Option<String>,
     },
+    /// Internal: Claude Code's status line in panes AgentDeck starts. Reads what Claude hands
+    /// it on stdin and saves the plan limits for the bottom bar; prints nothing.
+    #[command(hide = true)]
+    Statusline {
+        /// The folder to save `<session id>.json` in.
+        #[arg(long)]
+        dir: PathBuf,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -1326,6 +1334,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             );
         }
         Cmd::ExecPane { target, resume } => return exec_pane(&home, &target, resume),
+        Cmd::Statusline { dir } => {
+            // never fail loudly: Claude would show the error in its status line
+            let _ = save_claude_limits(&dir, std::io::stdin());
+        }
         Cmd::Discover { add, space } => {
             let mut cfg = home.load()?;
             let found = discover::discover(&cfg);
@@ -1529,6 +1541,18 @@ fn exec_pane(home: &Home, target: &Target, resume: Option<String>) -> Result<Exi
                 a.resume = Some(id);
             }
         }
+        if let Some(file) = claude_statusline(home, &cfg, &target.space, &pane) {
+            if let Some(a) = cfg
+                .spaces
+                .iter_mut()
+                .find(|s| s.id == target.space)
+                .and_then(|s| s.panes.iter_mut().find(|p| p.id == pane))
+                .and_then(|p| p.agent.as_mut())
+            {
+                a.flags
+                    .extend(["--settings".into(), file.to_string_lossy().into_owned()]);
+            }
+        }
         let spec = resolve(&cfg, &target.space, &pane)?;
         log(&format!("{} → {}", target, spec.argv.join(" ")));
         Supervisor {
@@ -1561,6 +1585,99 @@ fn exec_pane(home: &Home, target: &Target, resume: Option<String>) -> Result<Exi
     } else {
         ExitCode::from(code.clamp(1, 255) as u8)
     })
+}
+
+/// A Claude pane started here hands its plan limits to `agentdeck statusline`: the settings
+/// file to pass with `--settings`, written now. None when the bar doesn't show plan use, the
+/// pane is not a local Claude, it passes its own `--settings`, or the user has a status line
+/// of their own (in the account's or the project's settings): theirs stays.
+fn claude_statusline(home: &Home, cfg: &Config, space: &str, pane: &str) -> Option<PathBuf> {
+    if !cfg.settings.bar.plan {
+        return None;
+    }
+    let p = cfg.space(space)?.pane(pane)?;
+    let a = p.agent.as_ref()?;
+    if a.kind != AgentKind::Claude
+        || p.remote.is_some()
+        || a.flags.iter().any(|f| f == "--settings")
+    {
+        return None;
+    }
+    let spec = resolve(cfg, space, pane).ok()?;
+    let account = spec
+        .env
+        .get("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(util::expand("~/.claude")));
+    let theirs = [
+        account.join("settings.json"),
+        spec.cwd.join(".claude").join("settings.json"),
+        spec.cwd.join(".claude").join("settings.local.json"),
+    ];
+    if theirs.iter().any(|f| {
+        std::fs::read(f)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .is_some_and(|v| !v["statusLine"].is_null())
+    }) {
+        return None;
+    }
+    let dir = home.claude_limits_dir();
+    std::fs::create_dir_all(&dir).ok()?;
+    prune_old(&dir, std::time::Duration::from_secs(14 * 86_400));
+    // Claude runs it through a shell: forward slashes and quotes keep the paths whole
+    // (quotes only when needed: in PowerShell a quoted path is a string, not a command)
+    let slash = |p: &std::path::Path| {
+        let s = p.to_string_lossy().replace('\\', "/");
+        if s.contains(' ') {
+            format!("\"{s}\"")
+        } else {
+            s
+        }
+    };
+    let exe = std::env::current_exe().ok()?;
+    let command = format!("{} statusline --dir {}", slash(&exe), slash(&dir));
+    let file = home.dir.join("state").join("claude-statusline.json");
+    let body = json!({ "statusLine": { "type": "command", "command": command, "padding": 0 } });
+    std::fs::write(&file, serde_json::to_vec_pretty(&body).ok()?).ok()?;
+    Some(file)
+}
+
+/// Remove files in `dir` not changed for `age`.
+fn prune_old(dir: &std::path::Path, age: std::time::Duration) {
+    let Ok(list) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in list.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|d| d > age);
+        if old {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Save the `rate_limits` of what Claude handed its status line as `<dir>/<session id>.json`.
+fn save_claude_limits(dir: &std::path::Path, input: impl std::io::Read) -> Result<()> {
+    let v: serde_json::Value = serde_json::from_reader(input)?;
+    let id = v["session_id"].as_str().unwrap_or_default();
+    // a session id names a file: nothing else gets through
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Ok(());
+    }
+    let limits = &v["rate_limits"];
+    if !limits.is_object() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!("{id}.json.tmp"));
+    std::fs::write(&tmp, serde_json::to_vec(limits)?)?;
+    std::fs::rename(&tmp, dir.join(format!("{id}.json")))?;
+    Ok(())
 }
 
 fn theme_cmd(home: &Home, cmd: ThemeCmd, json: bool) -> Result<()> {
@@ -2038,4 +2155,25 @@ fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statusline_saves_limits() {
+        let dir = std::env::temp_dir().join(format!("agentdeck-limits-{}", std::process::id()));
+        let input = r#"{"session_id":"abc-123","rate_limits":{"five_hour":{"used_percentage":30,"resets_at":5}}}"#;
+        save_claude_limits(&dir, input.as_bytes()).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("abc-123.json")).unwrap()).unwrap();
+        assert_eq!(saved["five_hour"]["used_percentage"], 30);
+        // a session id that isn't one, or no limits: nothing written
+        save_claude_limits(&dir, r#"{"session_id":"../x","rate_limits":{}}"#.as_bytes()).unwrap();
+        save_claude_limits(&dir, r#"{"session_id":"def"}"#.as_bytes()).unwrap();
+        assert!(!dir.join("def.json").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

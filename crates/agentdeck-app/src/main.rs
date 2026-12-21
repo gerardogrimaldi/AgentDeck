@@ -88,6 +88,7 @@ fn main() -> eframe::Result {
     };
     let _instance = match Home::locate() {
         Ok(home) => {
+            claude_color::set_limits_dir(home.claude_limits_dir());
             // right after an update restart the old window may still be closing
             let wait = if args.iter().any(|a| a == "--after-update") {
                 std::time::Duration::from_secs(15)
@@ -272,6 +273,8 @@ pub struct App {
     sysstats: sysstats::SysStats,
     /// The Spending card (from the bottom bar's cost) is open.
     spend_open: bool,
+    /// The plan limits card above the Context meter (click the meter).
+    limits_open: bool,
     work_since: std::collections::HashMap<String, Instant>,
     /// Spaces whose tasks are folded away in the sidebar (state/ui.json).
     tasks_hidden: HashSet<String>,
@@ -424,6 +427,7 @@ impl App {
             work: Default::default(),
             sysstats: Default::default(),
             spend_open: false,
+            limits_open: false,
             work_since: Default::default(),
             reopen: Vec::new(),
             open_saved: Vec::new(),
@@ -1453,6 +1457,9 @@ impl App {
                 .cloned()
         };
         let mut spend_open = false;
+        // the Context meter's place and the tab's plan limits, for the card above it
+        let mut limits_at: Option<(egui::Rect, Vec<usage::Limit>)> = None;
+        let mut limits_click = false;
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             // the right side first: the left side gets the room that is left, never more
@@ -1609,12 +1616,19 @@ impl App {
                                             p.rect_filled(fill, 3.0, c);
                                             ui.label(strong(format!("{:.0}%", share * 100.0)));
                                         })
-                                        .response;
-                                    r.on_hover_text(format!(
-                                        "The model has {} of {} tokens in mind now",
-                                        usage::tokens(u.context),
-                                        usage::tokens(u.window)
-                                    ));
+                                        .response
+                                        .interact(Sense::click());
+                                    if r.clicked() {
+                                        limits_click = true;
+                                    }
+                                    limits_at = Some((r.rect, u.plan.clone()));
+                                    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(format!(
+                                            "The model has {} of {} tokens in mind now. \
+                                             Click for the plan's limits.",
+                                            usage::tokens(u.context),
+                                            usage::tokens(u.window)
+                                        ));
                                 }
                                 if parts.tokens && ui.available_width() > 190.0 {
                                     ui.label(small(format!(
@@ -1665,6 +1679,9 @@ impl App {
         });
         if spend_open {
             self.spend_open = !self.spend_open;
+        }
+        if limits_click {
+            self.limits_open = !self.limits_open;
         }
         if self.spend_open {
             let mut close = false;
@@ -1768,6 +1785,110 @@ impl App {
                 self.spend_open = false;
             }
         }
+        self.plan_limits_card(ui.ctx(), limits_at, limits_click);
+    }
+
+    /// The card that slides up above the Context meter: the plan's 5-hour window and week,
+    /// how much of each is used and when it starts over. `at`: the meter's place and the
+    /// tab's limits (None: no meter now, the card goes). `toggled`: the meter was clicked now.
+    fn plan_limits_card(
+        &mut self,
+        ctx: &egui::Context,
+        at: Option<(egui::Rect, Vec<usage::Limit>)>,
+        toggled: bool,
+    ) {
+        let id = egui::Id::unique("agentdeck-plan-limits");
+        if at.is_none() {
+            self.limits_open = false;
+        }
+        let t = ctx.animate_bool_with_time(id, self.limits_open, 0.18);
+        let Some((meter, plan)) = at.filter(|_| t > 0.0) else {
+            return;
+        };
+        let now = usage::now_secs();
+        let plan: Vec<usage::Limit> = plan.into_iter().filter(|l| !l.stale(now)).collect();
+        // it rises from the bar as it fades in
+        let ease = 1.0 - (1.0 - t) * (1.0 - t);
+        let pos = egui::pos2(
+            meter.left() - 14.0,
+            meter.top() - 10.0 + (1.0 - ease) * 16.0,
+        );
+        let small = |s: String| RichText::new(s).size(theme::fs(12.5)).color(theme::muted());
+        let resp = egui::Area::new(id)
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(pos)
+            .show(ctx, |ui| {
+                ui.multiply_opacity(ease);
+                theme::modal_frame().show(ui, |ui| {
+                    ui.set_width(280.0);
+                    ui.label(RichText::new("Plan limits").size(theme::fs(14.0)).strong());
+                    ui.add_space(6.0);
+                    if plan.is_empty() {
+                        ui.label(small(
+                            "No numbers yet. Claude sends them after its first reply \
+                             (Pro and Max plans); Codex after its first reply too."
+                                .into(),
+                        ));
+                    }
+                    for (i, l) in plan.iter().enumerate() {
+                        if i > 0 {
+                            ui.add_space(8.0);
+                        }
+                        let name = match l.span.as_str() {
+                            "5h" => "5-hour window".to_string(),
+                            "week" => "Week".to_string(),
+                            s => s.to_string(),
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(name)
+                                    .size(theme::fs(12.5))
+                                    .color(theme::text()),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{:.0}%", l.used))
+                                            .size(theme::fs(12.5))
+                                            .color(theme::text()),
+                                    );
+                                },
+                            );
+                        });
+                        let share = (l.used / 100.0).clamp(0.0, 1.0);
+                        let (bar, _) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 6.0),
+                            Sense::hover(),
+                        );
+                        let p = ui.painter();
+                        p.rect_filled(bar, 3.0, theme::hover());
+                        let mut fill = bar;
+                        // the bars fill up as the card comes in
+                        fill.set_width(bar.width() * share * ease);
+                        p.rect_filled(
+                            fill,
+                            3.0,
+                            if share > 0.85 {
+                                theme::failed()
+                            } else if share > 0.6 {
+                                theme::waiting()
+                            } else {
+                                theme::accent()
+                            },
+                        );
+                        if let Some(r) = l.resets {
+                            ui.label(small(format!("resets in {}", usage::until(r, now))));
+                        }
+                    }
+                });
+            });
+        if self.limits_open && !toggled && resp.response.clicked_elsewhere() {
+            self.limits_open = false;
+        }
+        // keep the countdown moving
+        ctx.request_repaint_after(Duration::from_secs(30));
     }
 
     /// The small "Rename" box of a tab: the pane's name (empty = its id).
@@ -6740,17 +6861,25 @@ fn crash_code(sess: &terminal::Session) -> Option<String> {
 /// "12s", "4m", "2h".
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
-/// "5h 35% · week 79%".
-fn plan_text(plan: &[(String, f32)]) -> String {
+/// "5h 35% · week 79%" (limits whose window ended are left out).
+fn plan_text(plan: &[usage::Limit]) -> String {
+    let now = usage::now_secs();
     plan.iter()
-        .map(|(k, v)| format!("{k} {v:.0}%"))
+        .filter(|l| !l.stale(now))
+        .map(|l| format!("{} {:.0}%", l.span, l.used))
         .collect::<Vec<_>>()
         .join(" · ")
 }
 
 /// Plan use in the bottom bar; amber past 80 %.
-fn plan_label(ui: &mut egui::Ui, plan: &[(String, f32)]) {
-    let high = plan.iter().any(|(_, v)| *v >= 80.0);
+fn plan_label(ui: &mut egui::Ui, plan: &[usage::Limit]) {
+    let now = usage::now_secs();
+    let plan: Vec<usage::Limit> = plan.iter().filter(|l| !l.stale(now)).cloned().collect();
+    if plan.is_empty() {
+        return;
+    }
+    let plan = &plan[..];
+    let high = plan.iter().any(|l| l.used >= 80.0);
     // all of it, or the first limit only, or nothing: never half a label
     let room = ui.available_width();
     let text = if room > 200.0 {

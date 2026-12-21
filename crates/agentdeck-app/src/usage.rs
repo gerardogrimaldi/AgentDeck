@@ -64,8 +64,63 @@ pub struct Summary {
     pub today_tokens: u64,
     /// A local model: tokens are free.
     pub local: bool,
-    /// Plan use the agent reports, like ("5h", 35.0) and ("week", 79.0) (Codex does).
-    pub plan: Vec<(String, f32)>,
+    /// Plan use the agent reports: the 5-hour window and the week.
+    pub plan: Vec<Limit>,
+}
+
+/// One limit of the plan, as the agent reports it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Limit {
+    /// "5h", "week"
+    pub span: String,
+    /// 0..100
+    pub used: f32,
+    /// When it starts over (Unix seconds), if known.
+    pub resets: Option<u64>,
+}
+
+impl Limit {
+    /// Its window ended: what it said is no longer true.
+    pub fn stale(&self, now: u64) -> bool {
+        self.resets.is_some_and(|r| r <= now)
+    }
+}
+
+/// Seconds since 1970 now.
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// "2h 10m", "3d 4h", "12m": the time until `at`.
+pub fn until(at: u64, now: u64) -> String {
+    let s = at.saturating_sub(now);
+    let (d, h, m) = (s / 86_400, s % 86_400 / 3_600, s % 3_600 / 60);
+    if d > 0 {
+        format!("{d}d {h}h")
+    } else if h > 0 {
+        format!("{h}h {m}m")
+    } else {
+        format!("{}m", m.max(1))
+    }
+}
+
+/// The limits in what Claude Code hands a status line: `{"five_hour": {"used_percentage":
+/// 23.5, "resets_at": 1738425600}, "seven_day": {…}}`. Either may be missing.
+pub fn claude_limits(rate_limits: &serde_json::Value) -> Vec<Limit> {
+    [("five_hour", "5h"), ("seven_day", "week")]
+        .iter()
+        .filter_map(|(k, span)| {
+            let l = &rate_limits[*k];
+            Some(Limit {
+                span: (*span).into(),
+                used: l["used_percentage"].as_f64()? as f32,
+                resets: l["resets_at"].as_u64(),
+            })
+        })
+        .collect()
 }
 
 impl Tally {
@@ -308,6 +363,31 @@ pub fn dollars(x: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_plan_limits() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"five_hour":{"used_percentage":23.5,"resets_at":1000},"seven_day":{"used_percentage":41.2}}"#,
+        )
+        .unwrap();
+        let l = claude_limits(&v);
+        assert_eq!(l.len(), 2);
+        assert_eq!(
+            (l[0].span.as_str(), l[0].used, l[0].resets),
+            ("5h", 23.5, Some(1000))
+        );
+        assert_eq!((l[1].span.as_str(), l[1].resets), ("week", None));
+        assert!(l[0].stale(1000) && !l[0].stale(999) && !l[1].stale(u64::MAX));
+        assert!(claude_limits(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn time_until() {
+        assert_eq!(until(100 + 2 * 3600 + 10 * 60, 100), "2h 10m");
+        assert_eq!(until(3 * 86_400 + 4 * 3600, 0), "3d 4h");
+        assert_eq!(until(12 * 60 + 5, 0), "12m");
+        assert_eq!(until(5, 10), "1m");
+    }
 
     const LINE: &str = r#"{"type":"assistant","timestamp":"2026-12-19T04:00:00Z","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1000,"cache_creation_input_tokens":2000,"cache_read_input_tokens":100000,"output_tokens":500,"cache_creation":{"ephemeral_1h_input_tokens":2000,"ephemeral_5m_input_tokens":0}}}}"#;
 

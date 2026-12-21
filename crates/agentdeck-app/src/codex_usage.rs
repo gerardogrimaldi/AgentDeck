@@ -3,7 +3,7 @@
 //! each reply with the running totals, the last reply's size, the context window and how much
 //! of the plan's limits is used. No list prices here: Codex shows tokens and plan use.
 
-use crate::usage::Summary;
+use crate::usage::{Limit, Summary};
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -21,7 +21,7 @@ pub struct CodexTally {
     cached: u64,
     context: u64,
     window: u64,
-    plan: Vec<(String, f32)>,
+    plan: Vec<Limit>,
     /// Tokens of replies stamped `day`.
     day: String,
     day_tokens: u64,
@@ -79,7 +79,11 @@ impl CodexTally {
                     let l = &limits[*k];
                     let used = l["used_percent"].as_f64()? as f32;
                     let mins = l["window_minutes"].as_u64().unwrap_or(0);
-                    Some((span(mins), used))
+                    Some(Limit {
+                        span: span(mins),
+                        used,
+                        resets: l["resets_at"].as_u64(),
+                    })
                 })
                 .collect();
         }
@@ -372,7 +376,7 @@ mod tests {
     const CTX: &str =
         r#"{"timestamp":"2026-12-19T01:00:00Z","type":"turn_context","payload":{"model":"gpt-x"}}"#;
     const EMPTY: &str = r#"{"timestamp":"2026-12-19T01:00:01Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"primary":{"used_percent":30.0,"window_minutes":300},"secondary":{"used_percent":70.0,"window_minutes":10080}}}}"#;
-    const COUNT: &str = r#"{"timestamp":"2026-12-19T01:00:02Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":50,"total_tokens":1050},"last_token_usage":{"input_tokens":400,"output_tokens":20,"total_tokens":420},"model_context_window":475000},"rate_limits":{"primary":{"used_percent":35.0,"window_minutes":300},"secondary":{"used_percent":79.0,"window_minutes":10080}}}}"#;
+    const COUNT: &str = r#"{"timestamp":"2026-12-19T01:00:02Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":50,"total_tokens":1050},"last_token_usage":{"input_tokens":400,"output_tokens":20,"total_tokens":420},"model_context_window":475000},"rate_limits":{"primary":{"used_percent":35.0,"window_minutes":300},"secondary":{"used_percent":79.0,"window_minutes":10080,"resets_at":1798409906}}}}"#;
 
     #[test]
     fn reads_codex_counts() {
@@ -392,7 +396,18 @@ mod tests {
         assert!(!s.local);
         assert_eq!(
             s.plan,
-            vec![("5h".to_string(), 35.0), ("week".to_string(), 79.0)]
+            vec![
+                Limit {
+                    span: "5h".into(),
+                    used: 35.0,
+                    resets: None
+                },
+                Limit {
+                    span: "week".into(),
+                    used: 79.0,
+                    resets: Some(1_798_409_906)
+                }
+            ]
         );
     }
 
