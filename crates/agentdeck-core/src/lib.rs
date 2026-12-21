@@ -18,6 +18,7 @@ pub mod model;
 pub mod packaged;
 pub mod phone;
 pub mod remote;
+pub mod repos;
 pub mod schema;
 pub mod secrets;
 pub mod share;

@@ -16,6 +16,7 @@ mod kit;
 mod notify;
 mod osc_notify;
 mod palette;
+mod repos_ui;
 mod settings;
 mod shortcuts;
 mod single;
@@ -236,6 +237,9 @@ pub struct App {
     board_agents_only: bool,
     /// How a space's panes are shown (cards or a board); remembered.
     panes_view: PanesView,
+    /// The repos of the space in front, found in the background; and the section folded or not.
+    repos: repos_ui::ReposUi,
+    repos_collapsed: bool,
     /// "Ask several agents": the prompt and which agent consoles get it.
     ask: Option<AskDraft>,
     /// Consoles shown in a window of their own (not in their tab).
@@ -388,6 +392,8 @@ impl App {
             board_open: false,
             board_agents_only: true,
             panes_view: PanesView::Cards,
+            repos: Default::default(),
+            repos_collapsed: false,
             ask: None,
             popped: Default::default(),
             acct_cache: Default::default(),
@@ -2553,6 +2559,8 @@ impl App {
         let mut toggle_tasks: Option<String> = None;
         let mut task_act: Option<(String, TaskAct)> = None;
         self.tasks.refresh(&self.cfg);
+        self.repos
+            .refresh(self.selected.as_deref().and_then(|s| self.cfg.space(s)));
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -5597,6 +5605,11 @@ impl App {
             });
             ui.add_space(4.0);
         }
+        // the repositories this space works in, with what is not committed yet
+        if let Some(r) = self.repos.get(&space.id).filter(|r| !r.repos.is_empty()) {
+            repos_ui::section(ui, &r, &mut self.repos_collapsed);
+            ui.add_space(8.0);
+        }
         if self.panes_view == PanesView::Board && !space.panes.is_empty() {
             self.space_board(ui, &space, color);
             return;
@@ -5830,6 +5843,19 @@ impl App {
         }
         if let Some(p) = &pane.profile {
             facts.push(format!("profile {p}"));
+        }
+        // the repo it works in: its branch and what is not committed yet
+        if let Some(r) = self.repos.get(&space.id) {
+            let list: Vec<agentdeck_core::repos::Repo> =
+                r.repos.iter().map(|(x, _)| x.clone()).collect();
+            if let Some(i) = agentdeck_core::repos::repo_of_pane(&list, space, pane) {
+                if let (Some(st), name) = (&r.repos[i].1, &r.repos[i].0.name) {
+                    facts.insert(
+                        0,
+                        format!("{name} · {} · {}", st.branch, repos_ui::counts_text(st)),
+                    );
+                }
+            }
         }
 
         let mut act: Option<CardAct> = None;
