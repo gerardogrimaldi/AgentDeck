@@ -745,6 +745,73 @@ pub struct Ready {
 
 // ---------------------------------------------------------------- lookup helpers
 
+/// What can be added to a space in one click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuickKind {
+    Terminal,
+    Claude,
+    Codex,
+    /// A shell on another machine over ssh.
+    Ssh,
+}
+
+impl Space {
+    /// Add a pane of `kind` (for `Ssh`, a shell on `host`: `user@host` or a name from
+    /// ~/.ssh/config) with an id that is free in the space. Returns the pane's id. The space's
+    /// account and folder apply to it as they do to every pane.
+    pub fn add_quick_pane(&mut self, kind: QuickKind, host: &str) -> String {
+        let host = host.trim();
+        let (base, name) = match kind {
+            QuickKind::Terminal => ("terminal".to_string(), "Terminal".to_string()),
+            QuickKind::Claude => ("claude".to_string(), "Claude Code".to_string()),
+            QuickKind::Codex => ("codex".to_string(), "Codex".to_string()),
+            QuickKind::Ssh => {
+                let slug: String = host
+                    .chars()
+                    .map(|ch| if ch.is_alphanumeric() { ch } else { '-' })
+                    .collect::<String>()
+                    .trim_matches('-')
+                    .to_string();
+                (format!("ssh-{slug}"), host.to_string())
+            }
+        };
+        let mut id = base.clone();
+        let mut n = 1;
+        while self.panes.iter().any(|p| p.id == id) {
+            n += 1;
+            id = format!("{base}-{n}");
+        }
+        let mut pane = Pane {
+            id: id.clone(),
+            name: Some(name),
+            ..Default::default()
+        };
+        match kind {
+            QuickKind::Terminal => pane.kind = PaneKind::Console,
+            QuickKind::Claude | QuickKind::Codex => {
+                pane.kind = PaneKind::Agent;
+                pane.agent = Some(Agent {
+                    kind: if kind == QuickKind::Claude {
+                        AgentKind::Claude
+                    } else {
+                        AgentKind::Codex
+                    },
+                    ..Default::default()
+                });
+            }
+            QuickKind::Ssh => {
+                pane.kind = PaneKind::Console;
+                pane.remote = Some(Remote {
+                    ssh: Some(host.to_string()),
+                    ..Default::default()
+                });
+            }
+        }
+        self.panes.push(pane);
+        id
+    }
+}
+
 impl Config {
     pub fn space(&self, id: &str) -> Option<&Space> {
         self.spaces.iter().find(|s| s.id == id)
@@ -790,6 +857,45 @@ impl Config {
         let id = moved.id.clone();
         dst.panes.push(moved);
         Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod quick_tests {
+    use super::*;
+
+    #[test]
+    fn quick_panes_are_valid_and_get_free_ids() {
+        let mut cfg = Config::default();
+        cfg.spaces.push(Space {
+            id: "s".into(),
+            ..Default::default()
+        });
+        let s = cfg.space_mut("s").unwrap();
+        assert_eq!(s.add_quick_pane(QuickKind::Terminal, ""), "terminal");
+        assert_eq!(s.add_quick_pane(QuickKind::Terminal, ""), "terminal-2");
+        assert_eq!(s.add_quick_pane(QuickKind::Claude, ""), "claude");
+        assert_eq!(s.add_quick_pane(QuickKind::Codex, ""), "codex");
+        assert_eq!(
+            s.add_quick_pane(QuickKind::Ssh, " dev@my-box.example.com "),
+            "ssh-dev-my-box-example-com"
+        );
+        let ssh = s.panes.last().unwrap();
+        assert_eq!(ssh.kind, PaneKind::Console);
+        assert_eq!(
+            ssh.remote.as_ref().and_then(|r| r.ssh.as_deref()),
+            Some("dev@my-box.example.com")
+        );
+        assert_eq!(ssh.name.as_deref(), Some("dev@my-box.example.com"));
+        let claude = &s.panes[2];
+        assert_eq!(claude.kind, PaneKind::Agent);
+        assert_eq!(
+            claude.agent.as_ref().map(|a| a.kind),
+            Some(AgentKind::Claude)
+        );
+        // the whole config still validates
+        let problems = crate::validate::validate(&cfg);
+        assert!(problems.is_empty(), "{problems:?}");
     }
 }
 

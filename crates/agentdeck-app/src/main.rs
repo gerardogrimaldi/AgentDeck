@@ -237,6 +237,8 @@ pub struct App {
     board_agents_only: bool,
     /// How a space's panes are shown (cards or a board); remembered.
     panes_view: PanesView,
+    /// The "user@host" typed in the "+" menu for a quick SSH pane.
+    quick_ssh: String,
     /// The repos of the space in front, found in the background; and the section folded or not.
     repos: repos_ui::ReposUi,
     /// "Ask several agents": the prompt and which agent consoles get it.
@@ -391,6 +393,7 @@ impl App {
             board_open: false,
             board_agents_only: true,
             panes_view: PanesView::Cards,
+            quick_ssh: String::new(),
             repos: Default::default(),
             ask: None,
             popped: Default::default(),
@@ -2231,6 +2234,21 @@ impl App {
         v
     }
 
+    /// Make a pane in a click and start it: a terminal, Claude Code, Codex, or an SSH connection
+    /// to `host`.
+    fn quick_pane(&mut self, space_id: &str, kind: QuickKind, host: &str) {
+        let mut c = self.cfg.clone();
+        let Some(space) = c.space_mut(space_id) else {
+            return;
+        };
+        let id = space.add_quick_pane(kind, host);
+        if self.save_config(c).is_ok() {
+            let target = format!("{space_id}/{id}");
+            self.start(&target, false);
+            self.select(space_id);
+        }
+    }
+
     /// Open "Ask several agents": every running agent console, the ones of the space in front ticked.
     pub fn open_ask(&mut self) {
         let front = self.selected.clone().unwrap_or_default();
@@ -3901,43 +3919,68 @@ impl App {
                 {
                     self.tab_scroll_to = Some((off + step).min(max_off));
                 }
-                // "+": start a pane of this space, or add one
-                let has_panes = space.as_ref().is_some_and(|s| !s.panes.is_empty());
-                let plus = chrome::plus_button(
-                    ui,
-                    if has_panes {
-                        "Open a pane"
-                    } else {
-                        "Add a pane"
-                    },
-                );
-                if !has_panes {
-                    // nothing to open yet: "+" goes straight to the form
-                    if plus.clicked() {
-                        add_pane = true;
-                    }
-                } else {
-                    egui::Popup::menu(&plus).show(|ui| {
-                        if let Some(space) = &space {
-                            let mut listed = false;
-                            for p in &space.panes {
-                                let t = format!("{}/{}", space.id, p.id);
-                                if !self.sessions.get(&t).is_some_and(|s| !s.exited()) {
-                                    listed = true;
-                                    if ui.button(p.display_name()).clicked() {
-                                        act = Some((t, 2));
-                                    }
+                // "+": open a pane of this space, or make a new one in a click
+                let plus = chrome::plus_button(ui, "New pane");
+                let mut quick: Option<(QuickKind, String)> = None;
+                egui::Popup::menu(&plus).show(|ui| {
+                    if let Some(space) = &space {
+                        let mut listed = false;
+                        for p in &space.panes {
+                            let t = format!("{}/{}", space.id, p.id);
+                            if !self.sessions.get(&t).is_some_and(|s| !s.exited()) {
+                                if !listed {
+                                    ui.label(RichText::new("Open").small().color(theme::muted()));
+                                }
+                                listed = true;
+                                if ui.button(p.display_name()).clicked() {
+                                    act = Some((t, 2));
                                 }
                             }
-                            // a line only when there is something above it
-                            if listed {
-                                ui.separator();
-                            }
                         }
-                        if ui.button("Add pane…").clicked() {
-                            add_pane = true;
+                        if listed {
+                            ui.separator();
+                        }
+                    }
+                    ui.label(RichText::new("New").small().color(theme::muted()));
+                    for (kind, label) in [
+                        (QuickKind::Terminal, "Terminal"),
+                        (QuickKind::Claude, "Claude Code"),
+                        (QuickKind::Codex, "Codex"),
+                    ] {
+                        if ui.button(label).clicked() {
+                            quick = Some((kind, String::new()));
+                            ui.close();
+                        }
+                    }
+                    // SSH: type user@host (or a name from ~/.ssh/config) and press Enter
+                    ui.horizontal(|ui| {
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut self.quick_ssh)
+                                .hint_text("SSH: user@host")
+                                .desired_width(130.0),
+                        );
+                        let go = ui
+                            .add_enabled(
+                                !self.quick_ssh.trim().is_empty(),
+                                egui::Button::new("Connect"),
+                            )
+                            .clicked()
+                            || (r.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                && !self.quick_ssh.trim().is_empty());
+                        if go {
+                            quick = Some((QuickKind::Ssh, std::mem::take(&mut self.quick_ssh)));
+                            ui.close();
                         }
                     });
+                    ui.separator();
+                    if ui.button("More options…").clicked() {
+                        add_pane = true;
+                        ui.close();
+                    }
+                });
+                if let (Some((kind, host)), Some(space)) = (quick, &space) {
+                    self.quick_pane(&space.id, kind, &host);
                 }
             }
             // the rest: drag area + window buttons

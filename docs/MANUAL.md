@@ -10,7 +10,7 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 1. **Make a space.** Click **+** next to *Spaces* in the sidebar. Give it a name, the
    project's folder and a color.
 2. **Add panes.** A pane is one program: a shell, an agent (Claude Code, Codex, Claude with
-   an Ollama model) or a server such as `npm run dev`. In the space, click **+** (in an empty space it opens the new pane form straight away, and the page offers one-click starts: Claude Code, Codex, Shell or a dev server).
+   an Ollama model) or a server such as `npm run dev`. In the space, click **+** at the end of the tabs: it lists the panes you can open, and under *New* makes one in a click and starts it: **Terminal**, **Claude Code**, **Codex**, or **SSH** (type `user@host`, or a name from your ssh config, and press Enter or *Connect*). *More options…* opens the full form. An empty space also offers one-click starts on its page.
 3. **Start it.** **Start** at the top of the space starts every pane in order; **▶** on a
    pane's card starts just that one. Each running pane gets a tab with its console.
 4. **Come back to it.** Spaces and panes are saved in `Documents\AgentDeck\agentdeck.toml`,
