@@ -1645,7 +1645,7 @@ impl App {
                                 r.on_hover_ui(|ui| {
                                     spending_card(ui, &spend_rows, &today_text, dollars)
                                 });
-                                let price: Vec<(&str, String)> = match u.cost {
+                                let mut price: Vec<(&str, String)> = match u.cost {
                                     Some(c) if dollars && !u.local => vec![
                                         ("This session", usage::dollars(c)),
                                         ("Today, all agents", usage::dollars(today_total)),
@@ -1661,6 +1661,21 @@ impl App {
                                         ),
                                     ],
                                 };
+                                // the tokens are in the meter's card, not on the bar
+                                // (with dollars off the rows below are tokens already)
+                                if parts.tokens && dollars && u.cost.is_some() && !u.local {
+                                    price.insert(
+                                        0,
+                                        (
+                                            "Tokens this session",
+                                            format!(
+                                                "{} · {:.0}% cached",
+                                                usage::tokens(u.tokens),
+                                                u.cached * 100.0
+                                            ),
+                                        ),
+                                    );
+                                }
                                 // one meter: the plan's 5-hour window, its week, or the context;
                                 // a click rolls it to the next, hovering shows them all
                                 if (parts.context || parts.plan) && ui.available_width() > 150.0 {
@@ -1686,13 +1701,6 @@ impl App {
                                         }
                                         r.on_hover_ui(|ui| meter_card(ui, &items, &price));
                                     }
-                                }
-                                if parts.tokens && ui.available_width() > 190.0 {
-                                    ui.label(small(format!(
-                                        "{} tokens · {:.0}% cached",
-                                        usage::tokens(u.tokens),
-                                        u.cached * 100.0
-                                    )));
                                 }
                             } else if let Some((cpu, mem)) = stats.per.get(t).filter(|_| parts.load)
                             {
