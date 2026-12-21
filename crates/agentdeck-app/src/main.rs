@@ -3991,10 +3991,20 @@ impl App {
                                 (Some(Work::Done(_)), _) => chrome::Mark::Done(theme::running()),
                                 (None, _) => chrome::Mark::Dot(dot),
                             };
+                            // asked to stop, waiting for its program to end
+                            let closing = self.close_when_done.contains(t);
+                            let (dot, label) = if closing {
+                                (
+                                    chrome::Mark::Spin(theme::muted()),
+                                    format!("{name} · closing…"),
+                                )
+                            } else {
+                                (dot, name.clone())
+                            };
                             let (clicked, close, resp) = chrome::tab(
                                 ui,
                                 egui::Id::unique(("tab", Some(t.as_str()))),
-                                &name,
+                                &label,
                                 Some(dot),
                                 Some(pipe),
                                 Some(pane.map(chrome::Glyph::of).unwrap_or(chrome::Glyph::Shell)),
@@ -5469,6 +5479,8 @@ impl App {
                 self.broadcast.remove(&space.id);
             }
         }
+        let closing = self.close_when_done.contains(t);
+        let area = ui.available_rect_before_wrap();
         if let Some(sess) = self.sessions.get_mut(t) {
             sess.files_in_editor = self.cfg.settings.open_files_in_vscode;
             // relative paths in its output (for Ctrl+click) are from the pane's folder
@@ -5486,6 +5498,9 @@ impl App {
                 .and_then(theme::pane_font_family)
                 .unwrap_or(egui::FontFamily::Monospace);
             sess.ui(ui, &colors, size, family, pane_color);
+            if closing {
+                closing_veil(ui, area);
+            }
             let opened = sess.opened.take();
             let typed = sess.take_typed();
             if !typed.is_empty() {
@@ -6678,6 +6693,31 @@ fn write_state(home: &std::path::Path, name: &str, v: &serde_json::Value) {
 /// Room under the bottom bar (the window's edge), as much as the panels above keep.
 fn bar_bottom() -> i8 {
     theme::m(12.0).max(6)
+}
+
+/// Over a console that is closing (its program was asked to stop): greyed out, a spinner
+/// and "Closing…" in the middle, and clicks no longer reach it.
+fn closing_veil(ui: &mut egui::Ui, area: egui::Rect) {
+    let _ = ui.interact(area, ui.scope_id().with("closing"), egui::Sense::click_and_drag());
+    let p = ui.painter_at(area);
+    p.rect_filled(area, 0.0, theme::chrome().gamma_multiply(0.75));
+    let c = area.center();
+    let text = p.layout_no_wrap(
+        "Closing…".to_string(),
+        egui::FontId::proportional(16.0),
+        theme::text(),
+    );
+    let w = 22.0 + 10.0 + text.size().x;
+    let left = c.x - w / 2.0;
+    ui.put(
+        egui::Rect::from_center_size(egui::pos2(left + 11.0, c.y), egui::vec2(22.0, 22.0)),
+        egui::Spinner::new().size(22.0).color(theme::text()),
+    );
+    p.galley(
+        egui::pos2(left + 32.0, c.y - text.size().y / 2.0),
+        text,
+        theme::text(),
+    );
 }
 
 /// The exit code in a supervised console's last "exited with N. Press Enter to close this
