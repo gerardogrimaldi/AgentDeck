@@ -186,7 +186,12 @@ The bar under the consoles tells you about the tab in front and about this PC:
 A **task** gives an agent its own copy of the repo on its own branch, so two agents never
 edit the same files.
 
-1. Right-click a space whose folder is a git repo (or use its **⋯**) → **New task…**.
+1. Right-click a space (or use its **⋯**) → **New task…**. A task belongs to **one git
+   repository**. AgentDeck finds the repos of the space by itself (its folder if it is one, the
+   repos one level under a projects folder, the folder of each pane); with several, the dialog
+   has a **Repository** list. Two repos can each have a task of the same name: they show as
+   *repo · name*. If the space has no repository at all, AgentDeck asks whether to make one in
+   its folder (`git init` and a first empty commit; never in your home folder).
 2. Give it a name, the branch to start from, and Claude, Codex or a shell, with an optional
    first message. AgentDeck makes a folder beside the repo on the branch `task/<name>` and
    starts the agent there.

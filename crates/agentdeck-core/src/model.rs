@@ -367,6 +367,10 @@ pub struct TaskInfo {
     pub branch: String,
     /// The branch it started from (and merges back into), e.g. "main".
     pub base: String,
+    /// The repository it is a worktree of (its folder). Left out for tasks made before a space
+    /// could hold several repos: those use their space's own repo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 impl Space {

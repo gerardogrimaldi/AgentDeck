@@ -14,6 +14,9 @@ pub struct NewTaskDraft {
     pub parent: String,
     pub parent_name: String,
     pub name: String,
+    /// The repositories of the space (name, folder) and the one chosen; the branches are its.
+    pub repos: Vec<(String, std::path::PathBuf)>,
+    pub repo: usize,
     pub branches: Vec<String>,
     pub from: usize,
     pub starter: Starter,
@@ -29,15 +32,27 @@ pub struct NewTaskDraft {
 }
 
 impl NewTaskDraft {
-    /// For a space whose folder is a git repo (the error says why not otherwise).
+    /// For a space that has a git repository (the error says so when it has none). With several,
+    /// the dialog asks which; it starts on the space's own when its folder is one.
     pub fn for_space(s: &Space, cfg: &Config) -> Result<NewTaskDraft, String> {
-        let repo = task::repo_root(s)
-            .ok_or_else(|| format!("{}'s folder is not in a git repo", s.display_name()))?;
+        let repos: Vec<(String, std::path::PathBuf)> = agentdeck_core::repos::find(s)
+            .into_iter()
+            .map(|r| (r.name, r.path))
+            .collect();
+        if repos.is_empty() {
+            return Err(format!("{} has no git repository", s.display_name()));
+        }
+        let own = task::repo_root(s);
+        let repo = own
+            .and_then(|o| repos.iter().position(|(_, p)| *p == o))
+            .unwrap_or(0);
         Ok(NewTaskDraft {
             parent: s.id.clone(),
             parent_name: s.display_name().to_string(),
             name: String::new(),
-            branches: task::branches(&repo),
+            branches: task::branches(&repos[repo].1),
+            repos,
+            repo,
             from: 0,
             starter: Starter::Claude,
             prompt: String::new(),
@@ -175,6 +190,25 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
                 .color(theme::muted()),
             );
             ui.add_space(12.0);
+            // with several repositories in the space: which one the task is made in
+            if d.repos.len() > 1 {
+                ui.label(RichText::new("Repository").color(theme::muted()));
+                let before = d.repo;
+                egui::ComboBox::from_id_salt("task-repo")
+                    .width(ui.available_width())
+                    .selected_text(d.repos[d.repo].0.clone())
+                    .show_ui(ui, |ui| {
+                        for (i, (name, path)) in d.repos.iter().enumerate() {
+                            ui.selectable_value(&mut d.repo, i, name.as_str())
+                                .on_hover_text(path.display().to_string());
+                        }
+                    });
+                if d.repo != before {
+                    d.branches = task::branches(&d.repos[d.repo].1);
+                    d.from = 0;
+                }
+                ui.add_space(8.0);
+            }
             ui.label(RichText::new("Task name").color(theme::muted()));
             let name = ui.add(
                 egui::TextEdit::singleline(&mut d.name)
@@ -184,7 +218,12 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
             if std::mem::take(&mut d.focus) {
                 name.request_focus();
             }
-            let slug = task::slug(&d.name);
+            // an empty name turns into "item": say nothing, and do not allow it
+            let slug = if d.name.trim().is_empty() {
+                String::new()
+            } else {
+                task::slug(&d.name)
+            };
             if !slug.is_empty() {
                 ui.label(
                     RichText::new(format!("Branch task/{slug}, in a folder beside the repo"))

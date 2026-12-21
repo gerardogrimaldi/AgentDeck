@@ -75,6 +75,58 @@ pub fn slug(name: &str) -> String {
     crate::util::slugify(name)
 }
 
+/// Where to make a repository for a space that has none: its folder, else the folder of its first
+/// pane that runs on this PC. None when there is no such folder, or when it is no place for a
+/// repository (the home folder, a drive's top): a repository there would take in everything.
+pub fn init_folder(space: &Space) -> Option<PathBuf> {
+    let dir = folder_of(space).or_else(|| {
+        space
+            .panes
+            .iter()
+            .filter(|p| p.remote.is_none())
+            .find_map(|p| crate::repos::pane_dir(space, p))
+    })?;
+    let home = dirs::home_dir();
+    let too_wide = dir.parent().is_none() || home.as_deref() == Some(dir.as_path());
+    (!too_wide).then_some(dir)
+}
+
+/// Make a git repository in `dir` (created if missing) with a first, empty commit: a task is a
+/// worktree, and a worktree needs a commit to start from. Nothing in the folder is touched.
+pub fn init_repo(dir: &Path) -> Result<()> {
+    let home = dirs::home_dir();
+    if dir.parent().is_none() || home.as_deref() == Some(dir) {
+        bail!(
+            "{} is too wide for one repository: pick a project folder",
+            dir.display()
+        );
+    }
+    if dir.join(".git").exists() {
+        bail!("{} is a git repository already", dir.display());
+    }
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    git(dir, &["init", "-q", "-b", "main"])?;
+    let msg = "Start of the repository (made by AgentDeck)";
+    // with the person's own git identity if they have one; else a placeholder, for this commit only
+    if git(dir, &["commit", "-q", "--allow-empty", "-m", msg]).is_err() {
+        git(
+            dir,
+            &[
+                "-c",
+                "user.name=AgentDeck",
+                "-c",
+                "user.email=agentdeck@localhost",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                msg,
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 /// What to start in a new task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Starter {
@@ -93,6 +145,54 @@ pub struct NewTask<'a> {
     pub shell: bool,
     /// The account (profile) the task's agents log in as; None = the one the repo's space uses.
     pub account: Option<&'a str>,
+    /// Which repository, when the space has several: a repo's name (as `agentdeck task repos`
+    /// lists) or the folder of one. None = the space's own repo.
+    pub repo: Option<&'a str>,
+}
+
+/// The repository a task of `parent` is made in: the one asked for (a name among the repos
+/// found for the space, or a repo's folder), else the space's own repo, else its only repo.
+pub fn resolve_repo(parent: &Space, spec: Option<&str>) -> Result<PathBuf> {
+    let found = crate::repos::find(parent);
+    let list = |v: &[crate::repos::Repo]| {
+        v.iter()
+            .map(|r| r.name.clone())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if let Some(spec) = spec.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(r) = found.iter().find(|r| r.name.eq_ignore_ascii_case(spec)) {
+            return Ok(r.path.clone());
+        }
+        let p = PathBuf::from(crate::util::expand(spec));
+        if p.join(".git").exists() {
+            return Ok(p);
+        }
+        bail!(
+            "no repository '{spec}' in {}{}",
+            parent.display_name(),
+            if found.is_empty() {
+                String::new()
+            } else {
+                format!(" (it has: {})", list(&found))
+            }
+        );
+    }
+    if let Some(own) = repo_root(parent) {
+        return Ok(own);
+    }
+    match found.len() {
+        0 => bail!(
+            "no git repository found in {}'s folder or in its panes' folders",
+            parent.display_name()
+        ),
+        1 => Ok(found[0].path.clone()),
+        _ => bail!(
+            "{} has several repositories ({}): say which one",
+            parent.display_name(),
+            list(&found)
+        ),
+    }
 }
 
 /// Where a task's worktree goes: beside the repo, `<repo>-tasks/<name>`.
@@ -110,10 +210,10 @@ pub fn worktree_dir(repo: &Path, name: &str) -> PathBuf {
 /// Create the worktree and branch and add the task space to `cfg` (right after its parent
 /// and its other tasks). Returns the new space's id. `cfg` still needs saving.
 pub fn create(cfg: &mut Config, t: &NewTask) -> Result<String> {
-    let name = slug(t.name);
-    if name.is_empty() {
+    if t.name.trim().is_empty() {
         bail!("give the task a name");
     }
+    let name = slug(t.name);
     let parent = cfg
         .space(t.parent)
         .with_context(|| format!("no space '{}'", t.parent))?
@@ -129,15 +229,26 @@ pub fn create(cfg: &mut Config, t: &NewTask) -> Result<String> {
             bail!("no account (profile) '{a}': see `agentdeck account list`");
         }
     }
-    let repo = repo_root(&parent)
-        .with_context(|| format!("{}'s folder is not in a git repo", parent.display_name()))?;
+    let repo = resolve_repo(&parent, t.repo)?;
+    // a repo that is not the space's own: its name goes in the task's id and name, so two repos
+    // can both have a task of the same name
+    let own = repo_root(&parent);
+    let other_repo = own.as_ref() != Some(&repo);
+    let repo_name = repo
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "repo".into());
     let base = if t.from.trim().is_empty() {
         current_branch(&repo)?
     } else {
         t.from.trim().to_string()
     };
     let branch = format!("task/{name}");
-    let id = slug(&format!("{}-{name}", parent.id));
+    let id = if other_repo {
+        slug(&format!("{}-{repo_name}-{name}", parent.id))
+    } else {
+        slug(&format!("{}-{name}", parent.id))
+    };
     if cfg.space(&id).is_some() {
         bail!(
             "there is a task '{name}' in {} already",
@@ -205,7 +316,11 @@ pub fn create(cfg: &mut Config, t: &NewTask) -> Result<String> {
     }
     let space = Space {
         id: id.clone(),
-        name: Some(name.clone()),
+        name: Some(if other_repo {
+            format!("{repo_name} · {name}")
+        } else {
+            name.clone()
+        }),
         // a task commits as, and logs in as, the space it branched from (or the account chosen)
         profile: t
             .account
@@ -220,6 +335,7 @@ pub fn create(cfg: &mut Config, t: &NewTask) -> Result<String> {
             parent: parent.id.clone(),
             branch,
             base,
+            repo: Some(repo.display().to_string()),
         }),
         ..Default::default()
     };
@@ -338,7 +454,14 @@ fn task_parts(cfg: &Config, id: &str) -> Result<(Space, TaskInfo, PathBuf, PathB
     let parent = cfg
         .space(&info.parent)
         .with_context(|| format!("its space '{}' is gone", info.parent))?;
-    let repo = repo_root(parent).context("its space's folder is no longer a git repo")?;
+    // its own repository, as made; tasks from before that was kept use their space's repo
+    let repo = info
+        .repo
+        .as_deref()
+        .map(|r| PathBuf::from(crate::util::expand(r)))
+        .filter(|r| r.is_dir())
+        .or_else(|| repo_root(parent))
+        .context("its repository is gone (and its space's folder is not a git repo)")?;
     Ok((task, info, dir, repo))
 }
 
@@ -482,6 +605,125 @@ mod tests {
     }
 
     #[test]
+    fn a_repository_can_be_made_where_there_is_none() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // no git here
+        }
+        let root = std::env::temp_dir().join(format!("adtask-init-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("newproj");
+        let space = Space {
+            id: "p".into(),
+            folder: Some(dir.display().to_string()),
+            ..Default::default()
+        };
+        assert_eq!(init_folder(&space).as_deref(), Some(dir.as_path()));
+        init_repo(&dir).unwrap();
+        // a repo with a first commit: a task can be made in it
+        assert!(git(&dir, &["rev-parse", "HEAD"]).is_ok());
+        assert_eq!(
+            repo_root(&space).map(|p| p.file_name().map(|n| n.to_owned())),
+            Some(dir.file_name().map(|n| n.to_owned()))
+        );
+        assert!(init_repo(&dir).is_err(), "already a repo");
+        let mut cfg = Config::default();
+        cfg.spaces.push(space);
+        let id = create(
+            &mut cfg,
+            &NewTask {
+                parent: "p",
+                name: "first",
+                from: "",
+                starter: Starter::Shell,
+                shell: true,
+                account: None,
+                repo: None,
+            },
+        )
+        .unwrap();
+        assert!(cfg.space(&id).is_some());
+        // the home folder and a drive's top are refused
+        if let Some(h) = dirs::home_dir() {
+            assert!(init_repo(&h).is_err());
+            assert!(init_folder(&Space {
+                folder: Some(h.display().to_string()),
+                ..Default::default()
+            })
+            .is_none());
+        }
+        assert!(init_repo(Path::new(if cfg!(windows) { "C:\\" } else { "/" })).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_space_with_several_repos_makes_the_task_in_the_one_asked_for() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // no git here
+        }
+        let root = std::env::temp_dir().join(format!("adtask-multi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for name in ["alpha", "beta"] {
+            let repo = root.join(name);
+            std::fs::create_dir_all(&repo).unwrap();
+            let g = |a: &[&str]| git(&repo, a).unwrap();
+            g(&["init", "-q", "-b", "main"]);
+            g(&["config", "user.email", "t@example.com"]);
+            g(&["config", "user.name", "t"]);
+            std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+            g(&["add", "."]);
+            g(&["commit", "-q", "-m", "first"]);
+        }
+        let mut cfg = Config::default();
+        cfg.spaces.push(Space {
+            id: "proj".into(),
+            folder: Some(root.display().to_string()),
+            ..Default::default()
+        });
+        let new = |repo: Option<&'static str>| NewTask {
+            parent: "proj",
+            name: "fix it",
+            from: "",
+            starter: Starter::Shell,
+            shell: true,
+            account: None,
+            repo,
+        };
+        // the folder is not a repo and holds two: it must be said which
+        let e = format!("{:#}", create(&mut cfg, &new(None)).unwrap_err());
+        assert!(e.contains("alpha") && e.contains("beta"), "{e}");
+        let e = format!("{:#}", create(&mut cfg, &new(Some("gamma"))).unwrap_err());
+        assert!(
+            e.contains("no repository 'gamma'") && e.contains("alpha"),
+            "{e}"
+        );
+        // a task in each, with the same name
+        let b = create(&mut cfg, &new(Some("beta"))).unwrap();
+        let a = create(&mut cfg, &new(Some("ALPHA"))).unwrap();
+        assert_eq!(
+            (a.as_str(), b.as_str()),
+            ("proj-alpha-fix-it", "proj-beta-fix-it")
+        );
+        let sb = cfg.space(&b).unwrap();
+        assert_eq!(sb.name.as_deref(), Some("beta · fix-it"));
+        assert!(sb
+            .task
+            .as_ref()
+            .unwrap()
+            .repo
+            .as_deref()
+            .unwrap()
+            .ends_with("beta"));
+        assert!(root.join("beta-tasks").join("fix-it").is_dir());
+        assert!(root.join("alpha-tasks").join("fix-it").is_dir());
+        // finishing one uses its own repo, and leaves the other
+        discard(&mut cfg, &b).unwrap();
+        assert!(!root.join("beta-tasks").join("fix-it").exists());
+        assert!(root.join("alpha-tasks").join("fix-it").is_dir());
+        assert!(cfg.space(&b).is_none() && cfg.space(&a).is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn create_merge_discard() {
         if Command::new("git").arg("--version").output().is_err() {
             return; // no git here
@@ -518,6 +760,7 @@ mod tests {
                 starter: Starter::Shell,
                 shell: true,
                 account: None,
+                repo: None,
             },
         )
         .unwrap();
@@ -554,6 +797,7 @@ mod tests {
                 starter: Starter::Shell,
                 shell: true,
                 account: None,
+                repo: None,
             },
         )
         .unwrap();

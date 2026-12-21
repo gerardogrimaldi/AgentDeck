@@ -243,6 +243,8 @@ pub struct App {
     repos: repos_ui::ReposUi,
     /// "Ask several agents": the prompt and which agent consoles get it.
     ask: Option<AskDraft>,
+    /// A space with no git repository, waiting for the yes of "create one?" (space id, name).
+    init_repo_ask: Option<(String, String)>,
     /// A pane waiting for the yes of "Delete pane…" (space, pane).
     delete_pane: Option<(String, String)>,
     /// Consoles shown in a window of their own (not in their tab).
@@ -399,6 +401,7 @@ impl App {
             repos: Default::default(),
             ask: None,
             delete_pane: None,
+            init_repo_ask: None,
             popped: Default::default(),
             acct_cache: Default::default(),
             tasks: Default::default(),
@@ -2249,6 +2252,88 @@ impl App {
             let target = format!("{space_id}/{id}");
             self.start(&target, false);
             self.select(space_id);
+        }
+    }
+
+    /// "This space has no git repository: create one?" The question before `git init`.
+    fn init_repo_ui(&mut self, ctx: &egui::Context) {
+        let Some((sid, name)) = self.init_repo_ask.clone() else {
+            return;
+        };
+        let folder = self
+            .cfg
+            .space(&sid)
+            .and_then(agentdeck_core::task::init_folder);
+        let (mut yes, mut cancel) = (false, false);
+        let resp = egui::Modal::new(egui::Id::unique("init-repo"))
+            .frame(theme::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(460.0);
+                ui.label(
+                    RichText::new("No git repository here")
+                        .size(theme::fs(19.0))
+                        .strong(),
+                );
+                ui.add_space(4.0);
+                match &folder {
+                    Some(f) => {
+                        ui.label(
+                            RichText::new(format!(
+                                "{name} has no git repository, and a task is a git worktree: it needs one. Create one in this folder?"
+                            ))
+                            .color(theme::muted()),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(f.display().to_string()).monospace());
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("This runs git init and makes a first empty commit. Your files are not changed.")
+                                .small()
+                                .color(theme::muted()),
+                        );
+                    }
+                    None => {
+                        ui.label(
+                            RichText::new(format!(
+                                "{name} has no project folder to make one in (a repository in your home folder would take in everything). Give the space a folder in Edit space first."
+                            ))
+                            .color(theme::muted()),
+                        );
+                    }
+                }
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if folder.is_some()
+                        && ui
+                            .add(
+                                egui::Button::new(RichText::new("Create repository").strong())
+                                    .fill(theme::darken(theme::accent())),
+                            )
+                            .clicked()
+                    {
+                        yes = true;
+                    }
+                    if ui.button(if folder.is_some() { "Cancel" } else { "OK" }).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if resp.should_close() {
+            cancel = true;
+        }
+        if yes {
+            self.init_repo_ask = None;
+            if let Some(f) = folder {
+                match agentdeck_core::task::init_repo(&f) {
+                    Ok(()) => {
+                        // on to the New task dialog, now that there is a repository
+                        self.open_new_task(&sid);
+                    }
+                    Err(e) => self.note(format!("{e:#}"), true),
+                }
+            }
+        } else if cancel {
+            self.init_repo_ask = None;
         }
     }
 
@@ -4285,6 +4370,11 @@ impl App {
             Some(parent) => parent.clone(), // a task's own menu: a sibling task
             None => s.clone(),
         };
+        // no repository at all: offer to make one (after asking)
+        if agentdeck_core::repos::find(&s).is_empty() {
+            self.init_repo_ask = Some((s.id.clone(), s.display_name().to_string()));
+            return;
+        }
         match tasks_ui::NewTaskDraft::for_space(&s, &self.cfg) {
             Ok(d) => self.tasks.new = Some(d),
             Err(e) => self.note(e, true),
@@ -4297,6 +4387,7 @@ impl App {
             return;
         };
         let mut c = self.cfg.clone();
+        let repo_path = d.repos.get(d.repo).map(|(_, p)| p.display().to_string());
         let made = agentdeck_core::task::create(
             &mut c,
             &agentdeck_core::task::NewTask {
@@ -4306,6 +4397,7 @@ impl App {
                 starter: d.starter,
                 shell: d.shell,
                 account: d.account.as_deref(),
+                repo: repo_path.as_deref(),
             },
         );
         let id = match made {
@@ -7724,6 +7816,9 @@ impl eframe::App for App {
         }
         if self.delete_pane.is_some() {
             self.delete_pane_ui(ui.ctx());
+        }
+        if self.init_repo_ask.is_some() {
+            self.init_repo_ui(ui.ctx());
         }
         if !self.popped.is_empty() {
             let ctx = ui.ctx().clone();

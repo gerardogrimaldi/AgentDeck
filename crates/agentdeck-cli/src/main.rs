@@ -195,7 +195,15 @@ enum TaskCmd {
         /// The account (profile) its agents log in as (default: the repo's space's).
         #[arg(long)]
         account: Option<String>,
+        /// Which repository, when the space has several (a name from `task repos`, or a folder).
+        #[arg(long)]
+        repo: Option<String>,
     },
+    /// The git repositories of a space (its folder, the repos under it, its panes' folders).
+    Repos { space: String },
+    /// Make a git repository in a space that has none (`git init` in its folder, with a first
+    /// empty commit), so a task can be made in it.
+    Init { space: String },
     /// Merge a task into the branch it came from, then remove it.
     Merge { task: String },
     /// Push the task's branch and open a pull request (GitHub CLI).
@@ -1865,6 +1873,42 @@ fn phone_cmd(home: &Home, json: bool, c: PhoneCmd) -> Result<ExitCode> {
 fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
     use agentdeck_core::task;
     match c {
+        TaskCmd::Repos { space } => {
+            let cfg = home.load()?;
+            let s = cfg
+                .space(&space)
+                .with_context(|| format!("no space '{space}'"))?;
+            let found = agentdeck_core::repos::find(s);
+            out(
+                json,
+                json!(found
+                    .iter()
+                    .map(|r| json!({ "name": r.name, "path": r.path }))
+                    .collect::<Vec<_>>()),
+                || {
+                    if found.is_empty() {
+                        "none (agentdeck task init <space> makes one)".to_string()
+                    } else {
+                        found
+                            .iter()
+                            .map(|r| format!("{}  {}", r.name, r.path.display()))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    }
+                },
+            );
+        }
+        TaskCmd::Init { space } => {
+            let cfg = home.load()?;
+            let s = cfg
+                .space(&space)
+                .with_context(|| format!("no space '{space}'"))?;
+            let dir = task::init_folder(s).with_context(|| {
+                format!("{space} has no project folder (not your home folder): set one first")
+            })?;
+            task::init_repo(&dir)?;
+            println!("made a git repository in {}", dir.display());
+        }
         TaskCmd::List { space } => {
             let cfg = home.load()?;
             let rows: Vec<serde_json::Value> = cfg
@@ -1907,6 +1951,7 @@ fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
             prompt,
             no_start,
             account,
+            repo,
         } => {
             let mut cfg = home.load()?;
             let starter = match agent {
@@ -1923,6 +1968,7 @@ fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
                     starter,
                     shell,
                     account: account.as_deref(),
+                    repo: repo.as_deref(),
                 },
             )?;
             home.save(&cfg)?;

@@ -72,7 +72,8 @@ Give a helper its own branch so it never edits your files: `agentdeck task new <
 space nested under `<space>`; its consoles are `<space>-<name>/codex` (or `/claude`, `/shell`).
 `agentdeck task list | merge | pr | discard --yes` finish it. Add a pane first if needed
 (`agentdeck pane add <space> <id> --agent codex`). `--account <profile>` makes the task's agents
-log in as another account; `agentdeck account list | add | login` manage the logins.
+log in as another account; `--repo <name>` picks the repository when the space has several
+(`agentdeck task repos <space>` lists them, `task init <space>` makes one where there is none); `agentdeck account list | add | login` manage the logins.
 
 Editing `agentdeck.toml` by hand is fine too; run `agentdeck validate` afterwards.
 

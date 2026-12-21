@@ -88,7 +88,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
   login folder for everything run in the space).
 - **An agent account per space**: done (a space's profile is the default of its panes;
   `CLAUDE_CONFIG_DIR` for Claude, `CODEX_HOME` for Codex).
-- **Repos on every pane**: done (each pane card and board card shows its repo, branch and changes; files on hover). Still to come: tasks by repo (a Repository choice in New task, one task per repo, merge and PR in the task's own repo).
+- **Repos on every pane**: done (each pane card and board card shows its repo, branch and changes; files on hover). Tasks by repo: done too (a Repository choice in New task; one task per repo, shown as repo · name; merge, PR and discard in the task's own repo; a question to create a repository where there is none).
 - **Accounts list, login, shown in the header and bar, repo-owner hint, per-task account**: done
   (Settings → Accounts; `agentdeck account list | add | login`; `task new --account`).
 

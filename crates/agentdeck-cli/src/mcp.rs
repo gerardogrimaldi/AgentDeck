@@ -169,6 +169,8 @@ pub struct TaskArg {
     pub shell: bool,
     /// The account (profile name) its agents log in as; default: the repo's space's.
     pub account: Option<String>,
+    /// Which repository, when the space has several: a repo's name or its folder.
+    pub repo: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -630,6 +632,7 @@ impl AgentDeckMcp {
                     starter,
                     shell: a.shell,
                     account: a.account.as_deref(),
+                    repo: a.repo.as_deref(),
                 },
             )?;
             home.save(&cfg)?;
