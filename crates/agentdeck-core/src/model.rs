@@ -108,7 +108,7 @@ pub struct BarParts {
     pub tokens: bool,
     /// Dollars (estimated from list prices). Off = tokens only, for subscriptions.
     pub dollars: bool,
-    /// Plan use the agent reports (Codex: the 5-hour and weekly limits).
+    /// Plan use the agent reports (the 5-hour and weekly limits).
     pub plan: bool,
     /// The space's branch and changed files.
     pub git: bool,
@@ -116,6 +116,9 @@ pub struct BarParts {
     pub today: bool,
     /// CPU and memory: the console in front, and this PC.
     pub load: bool,
+    /// What the agent meter shows: "5h" (the plan's 5-hour window), "week" or "context".
+    /// A click on the meter rolls it to the next one and saves it here.
+    pub meter: String,
 }
 
 impl Default for BarParts {
@@ -128,6 +131,7 @@ impl Default for BarParts {
             git: true,
             today: true,
             load: true,
+            meter: "5h".into(),
         }
     }
 }

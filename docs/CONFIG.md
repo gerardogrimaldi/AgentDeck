@@ -65,6 +65,7 @@ context = true                    # how full the agent's context is
 tokens = true                     # tokens used, share read from the cache
 dollars = true                    # false = tokens only (subscriptions)
 plan = true                       # plan use (5 hours, week); off: Claude panes start without AgentDeck's status line
+meter = "5h"                      # what the agent meter shows: "5h", "week" or "context" (a click on it changes this)
 git = true                        # branch and changed files
 today = true                      # what the agents used today
 load = true                       # CPU and memory (console in front, this PC)

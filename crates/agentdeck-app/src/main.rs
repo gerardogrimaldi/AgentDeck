@@ -273,8 +273,10 @@ pub struct App {
     sysstats: sysstats::SysStats,
     /// The Spending card (from the bottom bar's cost) is open.
     spend_open: bool,
-    /// The plan limits card above the Context meter (click the meter).
+    /// The card above the agent meter, with all its values (while the mouse is on the meter).
     limits_open: bool,
+    /// The meter is rolling to its next value: what it showed, and since when.
+    meter_roll: Option<(String, Instant)>,
     work_since: std::collections::HashMap<String, Instant>,
     /// Spaces whose tasks are folded away in the sidebar (state/ui.json).
     tasks_hidden: HashSet<String>,
@@ -428,6 +430,7 @@ impl App {
             sysstats: Default::default(),
             spend_open: false,
             limits_open: false,
+            meter_roll: None,
             work_since: Default::default(),
             reopen: Vec::new(),
             open_saved: Vec::new(),
@@ -1458,8 +1461,10 @@ impl App {
         };
         let mut spend_open = false;
         // the Context meter's place and the tab's plan limits, for the card above it
-        let mut limits_at: Option<(egui::Rect, Vec<usage::Limit>)> = None;
-        let mut limits_click = false;
+        let mut limits_at: Option<(egui::Rect, Vec<MeterItem>)> = None;
+        let mut limits_hover = false;
+        // the meter was clicked: (what it showed, what comes next)
+        let mut meter_click: Option<(String, String)> = None;
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             // the right side first: the left side gets the room that is left, never more
@@ -1586,49 +1591,32 @@ impl App {
                                         "What every agent used (dollars estimated from list prices)",
                                     )
                                     .clicked();
-                                if parts.plan && !u.plan.is_empty() {
-                                    plan_label(ui, &u.plan);
-                                }
-                                // context: how full the model's memory is
-                                if parts.context && ui.available_width() > 150.0 {
-                                    let share = if u.window > 0 {
-                                        (u.context as f32 / u.window as f32).clamp(0.0, 1.0)
-                                    } else {
-                                        0.0
-                                    };
-                                    let r = ui
-                                        .horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 6.0;
-                                            ui.label(small("Context".into()));
-                                            let (bar, _) = ui
-                                                .allocate_exact_size(Vec2::new(64.0, 6.0), Sense::hover());
-                                            let p = ui.painter();
-                                            p.rect_filled(bar, 3.0, theme::hover());
-                                            let mut fill = bar;
-                                            fill.set_width(bar.width() * share);
-                                            let c = if share > 0.85 {
-                                                theme::failed()
-                                            } else if share > 0.6 {
-                                                theme::waiting()
-                                            } else {
-                                                theme::accent()
-                                            };
-                                            p.rect_filled(fill, 3.0, c);
-                                            ui.label(strong(format!("{:.0}%", share * 100.0)));
-                                        })
-                                        .response
-                                        .interact(Sense::click());
-                                    if r.clicked() {
-                                        limits_click = true;
+                                // one meter: the plan's 5-hour window, its week, or the context;
+                                // a click rolls it to the next, hovering shows them all
+                                if (parts.context || parts.plan) && ui.available_width() > 150.0 {
+                                    let items = meter_items(u, parts.context, parts.plan);
+                                    if !items.is_empty() {
+                                        let cur = items
+                                            .iter()
+                                            .position(|i| i.key == parts.meter)
+                                            .unwrap_or(0);
+                                        let from = self.meter_roll.as_ref().and_then(|(k, at)| {
+                                            let t = at.elapsed().as_secs_f32() / METER_ROLL;
+                                            (t < 1.0)
+                                                .then(|| items.iter().find(|i| &i.key == k))
+                                                .flatten()
+                                                .map(|i| (i, t))
+                                        });
+                                        let r = meter_widget(ui, &items[cur], from);
+                                        if r.clicked() && items.len() > 1 {
+                                            meter_click = Some((
+                                                items[cur].key.clone(),
+                                                items[(cur + 1) % items.len()].key.clone(),
+                                            ));
+                                        }
+                                        limits_hover = r.hovered();
+                                        limits_at = Some((r.rect, items));
                                     }
-                                    limits_at = Some((r.rect, u.plan.clone()));
-                                    r.on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .on_hover_text(format!(
-                                            "The model has {} of {} tokens in mind now. \
-                                             Click for the plan's limits.",
-                                            usage::tokens(u.context),
-                                            usage::tokens(u.window)
-                                        ));
                                 }
                                 if parts.tokens && ui.available_width() > 190.0 {
                                     ui.label(small(format!(
@@ -1679,9 +1667,6 @@ impl App {
         });
         if spend_open {
             self.spend_open = !self.spend_open;
-        }
-        if limits_click {
-            self.limits_open = !self.limits_open;
         }
         if self.spend_open {
             let mut close = false;
@@ -1785,28 +1770,33 @@ impl App {
                 self.spend_open = false;
             }
         }
-        self.plan_limits_card(ui.ctx(), limits_at, limits_click);
+        if let Some((from, next)) = meter_click {
+            self.meter_roll = Some((from, Instant::now()));
+            self.edit(|c| c.settings.bar.meter = next);
+        }
+        if self
+            .meter_roll
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed().as_secs_f32() < METER_ROLL)
+        {
+            ui.ctx().request_repaint();
+        }
+        self.limits_open = limits_hover;
+        self.plan_limits_card(ui.ctx(), limits_at);
     }
 
-    /// The card that slides up above the Context meter: the plan's 5-hour window and week,
-    /// how much of each is used and when it starts over. `at`: the meter's place and the
-    /// tab's limits (None: no meter now, the card goes). `toggled`: the meter was clicked now.
-    fn plan_limits_card(
-        &mut self,
-        ctx: &egui::Context,
-        at: Option<(egui::Rect, Vec<usage::Limit>)>,
-        toggled: bool,
-    ) {
+    /// The card that slides up above the agent meter while the mouse is on it: the plan's
+    /// 5-hour window, its week and the context, as bars, with when each starts over.
+    /// `at`: the meter's place and its values (None: no meter now, the card goes).
+    fn plan_limits_card(&mut self, ctx: &egui::Context, at: Option<(egui::Rect, Vec<MeterItem>)>) {
         let id = egui::Id::unique("agentdeck-plan-limits");
         if at.is_none() {
             self.limits_open = false;
         }
         let t = ctx.animate_bool_with_time(id, self.limits_open, 0.18);
-        let Some((meter, plan)) = at.filter(|_| t > 0.0) else {
+        let Some((meter, items)) = at.filter(|_| t > 0.0) else {
             return;
         };
-        let now = usage::now_secs();
-        let plan: Vec<usage::Limit> = plan.into_iter().filter(|l| !l.stale(now)).collect();
         // it rises from the bar as it fades in
         let ease = 1.0 - (1.0 - t) * (1.0 - t);
         let pos = egui::pos2(
@@ -1814,50 +1804,29 @@ impl App {
             meter.top() - 10.0 + (1.0 - ease) * 16.0,
         );
         let small = |s: String| RichText::new(s).size(theme::fs(12.5)).color(theme::muted());
-        let resp = egui::Area::new(id)
+        let text = |s: String| RichText::new(s).size(theme::fs(12.5)).color(theme::text());
+        egui::Area::new(id)
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::LEFT_BOTTOM)
             .fixed_pos(pos)
+            .interactable(false)
             .show(ctx, |ui| {
                 ui.multiply_opacity(ease);
                 theme::modal_frame().show(ui, |ui| {
                     ui.set_width(280.0);
-                    ui.label(RichText::new("Plan limits").size(theme::fs(14.0)).strong());
-                    ui.add_space(6.0);
-                    if plan.is_empty() {
-                        ui.label(small(
-                            "No numbers yet. Claude sends them after its first reply \
-                             (Pro and Max plans); Codex after its first reply too."
-                                .into(),
-                        ));
-                    }
-                    for (i, l) in plan.iter().enumerate() {
+                    for (i, it) in items.iter().enumerate() {
                         if i > 0 {
                             ui.add_space(8.0);
                         }
-                        let name = match l.span.as_str() {
-                            "5h" => "5-hour window".to_string(),
-                            "week" => "Week".to_string(),
-                            s => s.to_string(),
-                        };
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(name)
-                                    .size(theme::fs(12.5))
-                                    .color(theme::text()),
-                            );
+                            ui.label(text(it.name.into()));
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.label(
-                                        RichText::new(format!("{:.0}%", l.used))
-                                            .size(theme::fs(12.5))
-                                            .color(theme::text()),
-                                    );
+                                    ui.label(text(format!("{:.0}%", it.share * 100.0)));
                                 },
                             );
                         });
-                        let share = (l.used / 100.0).clamp(0.0, 1.0);
                         let (bar, _) = ui.allocate_exact_size(
                             Vec2::new(ui.available_width(), 6.0),
                             Sense::hover(),
@@ -1866,27 +1835,24 @@ impl App {
                         p.rect_filled(bar, 3.0, theme::hover());
                         let mut fill = bar;
                         // the bars fill up as the card comes in
-                        fill.set_width(bar.width() * share * ease);
-                        p.rect_filled(
-                            fill,
-                            3.0,
-                            if share > 0.85 {
-                                theme::failed()
-                            } else if share > 0.6 {
-                                theme::waiting()
-                            } else {
-                                theme::accent()
-                            },
-                        );
-                        if let Some(r) = l.resets {
-                            ui.label(small(format!("resets in {}", usage::until(r, now))));
+                        fill.set_width(bar.width() * it.share * ease);
+                        p.rect_filled(fill, 3.0, meter_color(it.share));
+                        if !it.detail.is_empty() {
+                            ui.label(small(it.detail.clone()));
                         }
                     }
+                    if !items.iter().any(|i| i.key != "context") {
+                        ui.add_space(6.0);
+                        ui.label(small(
+                            "No plan numbers yet. Claude sends them after its first reply \
+                             (Pro and Max plans), Codex after its first reply too."
+                                .into(),
+                        ));
+                    }
+                    ui.add_space(4.0);
+                    ui.label(small("Click the meter to show the next one.".into()));
                 });
             });
-        if self.limits_open && !toggled && resp.response.clicked_elsewhere() {
-            self.limits_open = false;
-        }
         // keep the countdown moving
         ctx.request_repaint_after(Duration::from_secs(30));
     }
@@ -6861,6 +6827,138 @@ fn crash_code(sess: &terminal::Session) -> Option<String> {
 /// "12s", "4m", "2h".
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
+/// How long the agent meter takes to roll to its next value, in seconds.
+const METER_ROLL: f32 = 0.28;
+
+/// One value the agent meter can show.
+#[derive(Clone)]
+struct MeterItem {
+    /// "5h", "week", "context" (as saved in `settings.bar.meter`)
+    key: String,
+    /// On the meter: "5h", "Week", "Context".
+    short: &'static str,
+    /// On the card: "5-hour window", "Week", "Context".
+    name: &'static str,
+    /// 0..1
+    share: f32,
+    /// "resets in 2h 10m", "110k of 1M tokens"
+    detail: String,
+}
+
+/// The values the meter can show for a tab, in the order a click goes through them.
+fn meter_items(u: &usage::Summary, context: bool, plan: bool) -> Vec<MeterItem> {
+    let now = usage::now_secs();
+    let mut v = Vec::new();
+    if plan {
+        for l in u.plan.iter().filter(|l| !l.stale(now)) {
+            let (short, name) = match l.span.as_str() {
+                "5h" => ("5h", "5-hour window"),
+                "week" => ("Week", "Week"),
+                _ => continue,
+            };
+            v.push(MeterItem {
+                key: l.span.clone(),
+                short,
+                name,
+                share: (l.used / 100.0).clamp(0.0, 1.0),
+                detail: l
+                    .resets
+                    .map(|r| format!("resets in {}", usage::until(r, now)))
+                    .unwrap_or_default(),
+            });
+        }
+    }
+    if context && u.window > 0 {
+        v.push(MeterItem {
+            key: "context".into(),
+            short: "Context",
+            name: "Context",
+            share: (u.context as f32 / u.window as f32).clamp(0.0, 1.0),
+            detail: format!(
+                "{} of {} tokens in the model's mind",
+                usage::tokens(u.context),
+                usage::tokens(u.window)
+            ),
+        });
+    }
+    v
+}
+
+/// Blue, amber past 60 %, red past 85 %.
+fn meter_color(share: f32) -> egui::Color32 {
+    if share > 0.85 {
+        theme::failed()
+    } else if share > 0.6 {
+        theme::waiting()
+    } else {
+        theme::accent()
+    }
+}
+
+/// The agent meter: a name, a bar and a percentage. `from`: the value it is rolling away
+/// from and how far along (0..1); the old one goes up and out, the new one comes up from
+/// below.
+fn meter_widget(
+    ui: &mut egui::Ui,
+    item: &MeterItem,
+    from: Option<(&MeterItem, f32)>,
+) -> egui::Response {
+    let font = egui::FontId::proportional(theme::fs(12.5));
+    let width = |s: &str| {
+        ui.painter()
+            .layout_no_wrap(s.to_string(), font.clone(), theme::text())
+            .size()
+            .x
+    };
+    // the same size whatever it shows, so the bar doesn't jump
+    let name_w = ["5h", "Week", "Context"]
+        .iter()
+        .map(|s| width(s))
+        .fold(0.0, f32::max);
+    let pct_w = width("100%");
+    let h = ui.spacing().interact_size.y;
+    let (rect, resp) = ui.allocate_exact_size(
+        Vec2::new(name_w + 6.0 + 64.0 + 6.0 + pct_w, h),
+        Sense::click(),
+    );
+    let p = ui.painter_at(rect);
+    let draw = |it: &MeterItem, dy: f32, alpha: f32| {
+        let r = rect.translate(Vec2::new(0.0, dy));
+        let c = r.center().y;
+        p.text(
+            egui::pos2(r.left(), c),
+            egui::Align2::LEFT_CENTER,
+            it.short,
+            font.clone(),
+            theme::muted().gamma_multiply(alpha),
+        );
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(r.left() + name_w + 6.0, c - 3.0),
+            Vec2::new(64.0, 6.0),
+        );
+        p.rect_filled(bar, 3.0, theme::hover().gamma_multiply(alpha));
+        let mut fill = bar;
+        fill.set_width(bar.width() * it.share);
+        p.rect_filled(fill, 3.0, meter_color(it.share).gamma_multiply(alpha));
+        p.text(
+            egui::pos2(bar.right() + 6.0, c),
+            egui::Align2::LEFT_CENTER,
+            format!("{:.0}%", it.share * 100.0),
+            font.clone(),
+            theme::text().gamma_multiply(alpha),
+        );
+    };
+    match from {
+        Some((old, t)) => {
+            let e = 1.0 - (1.0 - t).powi(3);
+            draw(old, -e * h, 1.0 - e);
+            draw(item, (1.0 - e) * h, e);
+        }
+        None => draw(item, 0.0, 1.0),
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// "5h 35% · week 79%" (limits whose window ended are left out).
 fn plan_text(plan: &[usage::Limit]) -> String {
     let now = usage::now_secs();
@@ -6869,32 +6967,6 @@ fn plan_text(plan: &[usage::Limit]) -> String {
         .map(|l| format!("{} {:.0}%", l.span, l.used))
         .collect::<Vec<_>>()
         .join(" · ")
-}
-
-/// Plan use in the bottom bar; amber past 80 %.
-fn plan_label(ui: &mut egui::Ui, plan: &[usage::Limit]) {
-    let now = usage::now_secs();
-    let plan: Vec<usage::Limit> = plan.iter().filter(|l| !l.stale(now)).cloned().collect();
-    if plan.is_empty() {
-        return;
-    }
-    let plan = &plan[..];
-    let high = plan.iter().any(|l| l.used >= 80.0);
-    // all of it, or the first limit only, or nothing: never half a label
-    let room = ui.available_width();
-    let text = if room > 200.0 {
-        format!("Plan {}", plan_text(plan))
-    } else if room > 90.0 {
-        format!("Plan {}", plan_text(&plan[..1]))
-    } else {
-        return;
-    };
-    ui.label(RichText::new(text).size(theme::fs(12.5)).color(if high {
-        theme::waiting()
-    } else {
-        theme::muted()
-    }))
-    .on_hover_text("How much of the plan's limits is used (as the agent reports it)");
 }
 
 fn short_age(d: Duration) -> String {
