@@ -256,6 +256,8 @@ pub struct App {
     delete_pane: Option<(String, String)>,
     /// Consoles shown in a window of their own (not in their tab).
     popped: HashSet<String>,
+    /// Where a console dragged out of the window opens its own (screen position, points).
+    popped_at: std::collections::HashMap<String, egui::Pos2>,
     /// Which account each space (or pane) runs as, and the repo-owner note: read from files and
     /// git, so kept for a while (key "space/pane" or "space/").
     acct_cache: std::collections::HashMap<
@@ -423,6 +425,7 @@ impl App {
             delete_pane: None,
             init_repo_ask: None,
             popped: Default::default(),
+            popped_at: Default::default(),
             acct_cache: Default::default(),
             mismatch: Default::default(),
             mismatch_busy: Default::default(),
@@ -4209,7 +4212,19 @@ impl App {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 }
                 if tab_drop || (self.drag_tab.is_some() && !ui.input(|i| i.pointer.any_down())) {
-                    if !over_strip {
+                    // let go outside the window: the console opens in a window of its own there
+                    let outside = ptr.is_some_and(|p| !ui.ctx().content_rect().contains(p));
+                    if outside && self.drag_tab.is_some() {
+                        if let (Some(dt), Some(p)) = (self.drag_tab.take(), ptr) {
+                            let origin = ui
+                                .ctx()
+                                .input(|i| i.viewport().inner_rect)
+                                .map_or(egui::Pos2::ZERO, |r| r.min);
+                            let at = origin + p.to_vec2() - Vec2::new(self.drag_off, 16.0);
+                            self.popped_at.insert(dt.clone(), at);
+                            self.popped.insert(dt);
+                        }
+                    } else if !over_strip {
                         // let go over the consoles: the space view splits with it
                         self.split_drop = self.drag_tab.take();
                     }
@@ -5452,10 +5467,14 @@ impl App {
                 .and_then(|p| theme::hex(p.color.as_deref()))
                 .or_else(|| theme::hex(space.color.as_deref()))
                 .unwrap_or(theme::accent());
-            let builder = egui::ViewportBuilder::default()
+            let mut builder = egui::ViewportBuilder::default()
                 .with_title(title)
                 .with_inner_size([900.0, 600.0])
                 .with_min_inner_size([360.0, 240.0]);
+            // dragged out: where it was let go (only when the window is made)
+            if let Some(at) = self.popped_at.remove(&t) {
+                builder = builder.with_position(at);
+            }
             let mut back = false;
             ctx.show_viewport_immediate(
                 egui::ViewportId::from_hash_of(("agentdeck-popout", &t)),

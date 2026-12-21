@@ -107,7 +107,8 @@ bar) to read it, and **Ctrl+K** finds any section by name.
   tabs*, *Open in its own window*, *Move to space*, and typing into several consoles at once.
   **Its own window** puts that console in a window of its own (a normal window: put it on another
   monitor, resize it); the tab says so and has *Bring it back to this tab*, and closing the window
-  does the same. **Move to space** moves the pane to another space (a running one is stopped and
+  does the same. **Dragging a tab out of the window** and letting go does it too: the window
+  opens where you let go. **Move to space** moves the pane to another space (a running one is stopped and
   started again there; what it waited for stays behind; `agentdeck pane move <space>/<pane> <to>`).
 
 ## Consoles
