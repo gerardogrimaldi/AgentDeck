@@ -80,7 +80,8 @@ It opens the test window with a **Demo** space: *Claude (fake)*, *Codex (fake)*,
    numbers go up). The meter at the bottom shows **5h**. Click it: it rolls up to **Week**,
    then **Context**, then back. Hover it: a card shows all three and "resets in …".
    Close and reopen the demo: it shows what you picked last. Same in *Codex (fake)*.
-   The cost chip next to it reads "$… session · $… today"; hover it for the spending list.
+   The cost chip next to it shows *this session*; click it to roll to *today* (and back);
+   hover it for the spending list. The meter's card shows both prices too.
 2. **Middle click.** Middle-click the *shell* or *busy* tab: it says *closing…* with a
    spinner, its console greys out, then the tab goes. Middle-click on *Overview* does nothing.
 

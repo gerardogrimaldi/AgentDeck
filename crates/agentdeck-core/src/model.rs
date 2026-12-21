@@ -119,6 +119,8 @@ pub struct BarParts {
     /// What the agent meter shows: "5h" (the plan's 5-hour window), "week" or "context".
     /// A click on the meter rolls it to the next one and saves it here.
     pub meter: String,
+    /// What the cost chip shows: "session" or "today" (a click on it switches and saves).
+    pub cost: String,
 }
 
 impl Default for BarParts {
@@ -132,6 +134,7 @@ impl Default for BarParts {
             today: true,
             load: true,
             meter: "5h".into(),
+            cost: "session".into(),
         }
     }
 }

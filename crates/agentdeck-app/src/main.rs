@@ -274,6 +274,8 @@ pub struct App {
     /// The Spending card (from the bottom bar's cost) is open.
     /// The meter is rolling to its next value: what it showed, and since when.
     meter_roll: Option<(String, Instant)>,
+    /// The cost chip is rolling to its other value: what it showed, and since when.
+    chip_roll: Option<(String, Instant)>,
     work_since: std::collections::HashMap<String, Instant>,
     /// Spaces whose tasks are folded away in the sidebar (state/ui.json).
     tasks_hidden: HashSet<String>,
@@ -426,6 +428,7 @@ impl App {
             work: Default::default(),
             sysstats: Default::default(),
             meter_roll: None,
+            chip_roll: None,
             work_since: Default::default(),
             reopen: Vec::new(),
             open_saved: Vec::new(),
@@ -1504,6 +1507,7 @@ impl App {
         // the Context meter's place and the tab's plan limits, for the card above it
         // the meter was clicked: (what it showed, what comes next)
         let mut meter_click: Option<(String, String)> = None;
+        let mut chip_click: Option<(String, String)> = None;
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             // the right side first: the left side gets the room that is left, never more
@@ -1615,28 +1619,48 @@ impl App {
                             if let Some(u) = &u {
                                 ui.label(RichText::new("|").color(theme::hover()));
                                 // most useful first: what doesn't fit is left out from the end
-                                // this session and today in one chip; hover lists every agent
-                                let cost = match (u.local, u.cost) {
-                                    (true, _) => "local model · free".to_string(),
-                                    (false, Some(c)) if dollars && parts.today => format!(
-                                        "{} session · {} today",
-                                        usage::dollars(c),
-                                        usage::dollars(today_total)
-                                    ),
-                                    (false, Some(c)) if dollars => {
-                                        format!("{} this session", usage::dollars(c))
-                                    }
-                                    _ => format!("{} tokens today", usage::tokens(today_tokens)),
-                                };
-                                ui.add(
-                                    egui::Button::new(strong(cost))
-                                        .fill(theme::card())
-                                        .corner_radius(6)
-                                        .sense(Sense::hover()),
-                                )
-                                .on_hover_ui(|ui| {
+                                // this session or today, a click rolls to the other; hover lists
+                                // every agent
+                                let chips = cost_items(u, dollars, today_total, today_tokens);
+                                let cur = chips
+                                    .iter()
+                                    .position(|(k, _)| *k == parts.cost)
+                                    .unwrap_or(0);
+                                let from = self.chip_roll.as_ref().and_then(|(k, at)| {
+                                    let t = at.elapsed().as_secs_f32() / METER_ROLL;
+                                    (t < 1.0)
+                                        .then(|| chips.iter().find(|(c, _)| c == k))
+                                        .flatten()
+                                        .map(|(_, text)| (text.as_str(), t))
+                                });
+                                let texts: Vec<&str> =
+                                    chips.iter().map(|(_, t)| t.as_str()).collect();
+                                let r = cost_chip(ui, &chips[cur].1, from, &texts);
+                                if r.clicked() && chips.len() > 1 {
+                                    chip_click = Some((
+                                        chips[cur].0.to_string(),
+                                        chips[(cur + 1) % chips.len()].0.to_string(),
+                                    ));
+                                }
+                                r.on_hover_ui(|ui| {
                                     spending_card(ui, &spend_rows, &today_text, dollars)
                                 });
+                                let price: Vec<(&str, String)> = match u.cost {
+                                    Some(c) if dollars && !u.local => vec![
+                                        ("This session", usage::dollars(c)),
+                                        ("Today, all agents", usage::dollars(today_total)),
+                                    ],
+                                    _ => vec![
+                                        (
+                                            "This session",
+                                            format!("{} tokens", usage::tokens(u.tokens)),
+                                        ),
+                                        (
+                                            "Today, all agents",
+                                            format!("{} tokens", usage::tokens(today_tokens)),
+                                        ),
+                                    ],
+                                };
                                 // one meter: the plan's 5-hour window, its week, or the context;
                                 // a click rolls it to the next, hovering shows them all
                                 if (parts.context || parts.plan) && ui.available_width() > 150.0 {
@@ -1660,7 +1684,7 @@ impl App {
                                                 items[(cur + 1) % items.len()].key.clone(),
                                             ));
                                         }
-                                        r.on_hover_ui(|ui| meter_card(ui, &items));
+                                        r.on_hover_ui(|ui| meter_card(ui, &items, &price));
                                     }
                                 }
                                 if parts.tokens && ui.available_width() > 190.0 {
@@ -1719,6 +1743,17 @@ impl App {
                 });
             });
         });
+        if let Some((from, next)) = chip_click {
+            self.chip_roll = Some((from, Instant::now()));
+            self.edit(|c| c.settings.bar.cost = next);
+        }
+        if self
+            .chip_roll
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed().as_secs_f32() < METER_ROLL)
+        {
+            ui.ctx().request_repaint();
+        }
         if let Some((from, next)) = meter_click {
             self.meter_roll = Some((from, Instant::now()));
             self.edit(|c| c.settings.bar.meter = next);
@@ -6759,6 +6794,81 @@ fn meter_items(u: &usage::Summary, context: bool, plan: bool) -> Vec<MeterItem> 
     v
 }
 
+/// What the cost chip can show, in the order a click goes through them: ("session" |
+/// "today", its text). A local model is free: one value only.
+fn cost_items(
+    u: &usage::Summary,
+    dollars: bool,
+    today_total: f64,
+    today_tokens: u64,
+) -> Vec<(&'static str, String)> {
+    match u.cost {
+        _ if u.local => vec![("session", "local model · free".into())],
+        Some(c) if dollars => vec![
+            ("session", format!("{} this session", usage::dollars(c))),
+            ("today", format!("{} today", usage::dollars(today_total))),
+        ],
+        _ => vec![
+            (
+                "session",
+                format!("{} tokens this session", usage::tokens(u.tokens)),
+            ),
+            (
+                "today",
+                format!("{} tokens today", usage::tokens(today_tokens)),
+            ),
+        ],
+    }
+}
+
+/// The cost chip: its text on a card, rolling up to the next text like the agent meter.
+/// `texts`: everything it can show (it is as wide as the widest, so it doesn't jump).
+fn cost_chip(
+    ui: &mut egui::Ui,
+    text: &str,
+    from: Option<(&str, f32)>,
+    texts: &[&str],
+) -> egui::Response {
+    let font = egui::FontId::proportional(theme::fs(12.5));
+    let w = texts
+        .iter()
+        .map(|t| {
+            ui.painter()
+                .layout_no_wrap(t.to_string(), font.clone(), theme::text())
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    let pad = ui.spacing().button_padding;
+    let h = ui.spacing().interact_size.y;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w + pad.x * 2.0, h), Sense::click());
+    let fill = if resp.hovered() {
+        theme::hover()
+    } else {
+        theme::card()
+    };
+    ui.painter().rect_filled(rect, 6.0, fill);
+    let p = ui.painter_at(rect);
+    let draw = |t: &str, dy: f32, alpha: f32| {
+        p.text(
+            rect.center() + Vec2::new(0.0, dy),
+            egui::Align2::CENTER_CENTER,
+            t,
+            font.clone(),
+            theme::text().gamma_multiply(alpha),
+        );
+    };
+    match from {
+        Some((old, t)) => {
+            let e = 1.0 - (1.0 - t).powi(3);
+            draw(old, -e * h, 1.0 - e);
+            draw(text, (1.0 - e) * h, e);
+        }
+        None => draw(text, 0.0, 1.0),
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// One agent console in the spending list.
 struct SpendRow {
     glyph: chrome::Glyph,
@@ -6820,7 +6930,7 @@ fn spending_card(ui: &mut egui::Ui, rows: &[SpendRow], today: &str, dollars: boo
 
 /// What hovering the agent meter shows (like the CPU history): the plan's 5-hour window,
 /// its week and the context, as bars, with when each limit starts over.
-fn meter_card(ui: &mut egui::Ui, items: &[MeterItem]) {
+fn meter_card(ui: &mut egui::Ui, items: &[MeterItem], price: &[(&str, String)]) {
     let muted = |s: String| RichText::new(s).small().color(theme::muted());
     ui.label(muted("Plan and context".into()));
     let now_used = |it: &MeterItem| {
@@ -6845,6 +6955,17 @@ fn meter_card(ui: &mut egui::Ui, items: &[MeterItem]) {
             "No plan numbers yet: Claude sends them after its first\nreply (Pro and Max plans), Codex too."
                 .into(),
         ));
+    }
+    if !price.is_empty() {
+        ui.separator();
+        for (k, v) in price {
+            ui.horizontal(|ui| {
+                ui.label(muted((*k).into()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(v).color(theme::text()));
+                });
+            });
+        }
     }
     ui.add_space(4.0);
     ui.label(muted("Click to show the next one".into()));
@@ -8228,7 +8349,7 @@ impl eframe::App for App {
             if let settings::Outcome::Save(new) = out {
                 let changed_login = new.startup.launch_with_windows
                     != self.cfg.settings.startup.launch_with_windows;
-                self.edit(|c| c.settings = new);
+                self.edit(|c| c.settings = *new);
                 if changed_login {
                     if let Ok(exe) = std::env::current_exe() {
                         match autostart::sync_launch_with_windows(

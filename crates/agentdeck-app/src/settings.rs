@@ -255,7 +255,7 @@ fn draw_qr(ui: &mut egui::Ui, m: &[Vec<bool>]) {
 pub enum Outcome {
     None,
     /// Save and close the window.
-    Save(Settings),
+    Save(Box<Settings>),
     /// Only the phone settings, saved at once (the Phone card applies its changes as you make them).
     SavePhone(Phone),
     /// Add an account (a profile with a new login folder) and open its login.
@@ -988,7 +988,7 @@ impl SettingsWindow {
                 {
                     match parse_duration(&d.startup.startup_delay) {
                         Ok(_) => {
-                            outcome = Outcome::Save(d.clone());
+                            outcome = Outcome::Save(Box::new(d.clone()));
                             close = true;
                         }
                         Err(e) => self.error = Some(e),
