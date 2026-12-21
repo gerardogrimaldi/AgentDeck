@@ -63,6 +63,10 @@ const FAILS: u32 = 10;
 const FAIL_WINDOW: Duration = Duration::from_secs(600);
 /// Connections served at once; more are dropped (a phone needs one or two).
 const MAX_CONNS: usize = 32;
+/// A live stream of a console (`/api/stream`): the response's type, and how long one lasts
+/// before the page opens the next (so one that went stale doesn't stay forever).
+const STREAM: &str = "application/x-ndjson";
+const STREAM_MAX: Duration = Duration::from_secs(300);
 
 // ---------------------------------------------------------------- tokens and pairing
 /// Pairing and the paired-phones file are read, changed and written as one step: two phones (or one
@@ -637,18 +641,25 @@ fn write_response(s: &mut TcpStream, r: &Resp, cors: Option<&str>, origins: &[St
         ),
         None => String::new(),
     };
+    // a stream has no length: it ends when the connection closes
+    let length = if r.1 == STREAM {
+        String::new()
+    } else {
+        format!("Content-Length: {}\r\n", r.2.len())
+    };
     let head = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
+        "HTTP/1.1 {} {reason}\r\nContent-Type: {content_type}\r\n{length}\
          Cache-Control: {cache}\r\nVary: User-Agent\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
          {cors_headers}\
          Content-Security-Policy: default-src 'self'; connect-src 'self'{connect}; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\n\
          Connection: close\r\n\r\n",
         r.0,
-        r.2.len(),
         cache = cache_control(r)
     );
     let _ = s.write_all(head.as_bytes());
-    let _ = s.write_all(&r.2);
+    if r.1 != STREAM {
+        let _ = s.write_all(&r.2);
+    }
     let _ = s.flush();
 }
 
@@ -845,6 +856,15 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
                 _ => err(404, "no such console"),
             }
         }
+        // the console as it changes, one JSON line each time (see `stream`)
+        ("GET", "/api/stream") => {
+            let target = req.query.get("target").map(String::as_str).unwrap_or("");
+            if ctx.api.list().iter().any(|l| l.target == target) {
+                Resp(200, STREAM, target.as_bytes().to_vec())
+            } else {
+                err(404, "no such console")
+            }
+        }
         ("POST", "/api/send") => {
             let v: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
             let target = v["target"].as_str().unwrap_or("");
@@ -945,6 +965,48 @@ fn serve_conn(ctx: &Ctx, mut s: TcpStream) {
         Err(_) => err(400, "bad request"),
     };
     write_response(&mut s, &resp, cors.as_deref(), &ctx.origins());
+    if resp.0 == 200 && resp.1 == STREAM {
+        let target = String::from_utf8_lossy(&resp.2).into_owned();
+        stream(ctx, &mut s, &target);
+    }
+}
+
+/// Send the console's text and state each time they change (checked 4 times a second), a line
+/// of JSON each; `{}` every 10 s when nothing changed, so a connection that died is noticed on
+/// both ends. Ends when the console is gone, the phone went away, or after `STREAM_MAX`.
+fn stream(ctx: &Ctx, s: &mut TcpStream, target: &str) {
+    let started = std::time::Instant::now();
+    let mut beat = std::time::Instant::now();
+    let mut last = String::new();
+    while started.elapsed() < STREAM_MAX {
+        let state = ctx
+            .api
+            .list()
+            .iter()
+            .find(|l| l.target == target)
+            .map(state_of);
+        let Some(state) = state else {
+            let _ = s.write_all(b"{\"gone\":true}\n");
+            break;
+        };
+        let text = ctx.api.text(target, 300).unwrap_or_default();
+        let line = serde_json::json!({ "text": text, "state": state }).to_string();
+        let out = if line != last {
+            last = line;
+            Some(format!("{last}\n"))
+        } else if beat.elapsed() >= Duration::from_secs(10) {
+            Some("{}\n".to_string())
+        } else {
+            None
+        };
+        if let Some(o) = out {
+            if s.write_all(o.as_bytes()).and_then(|_| s.flush()).is_err() {
+                break;
+            }
+            beat = std::time::Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }
 
 // ---------------------------------------------------------------- addresses and serving
@@ -1260,6 +1322,66 @@ mod tests {
         assert!(revoke(&home, &id));
         assert!(authorize(&home, &token).is_none());
         assert!(!revoke(&home, &id));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_console_streams_live_to_a_paired_phone() {
+        let (home, _f, ctx) = setup("stream");
+        let code = new_pairing_code(&home).unwrap();
+        let token = redeem(&home, &code, "p").unwrap();
+        // the route: a paired phone and a console that exists
+        let r = handle(
+            &ctx,
+            &req("GET", "/api/stream?target=demo/claude", Some(&token), ""),
+            IP,
+        );
+        assert_eq!((r.0, r.1), (200, STREAM));
+        let r = handle(
+            &ctx,
+            &req("GET", "/api/stream?target=demo/nope", Some(&token), ""),
+            IP,
+        );
+        assert_eq!(r.0, 404);
+        let r = handle(
+            &ctx,
+            &req("GET", "/api/stream?target=demo/claude", None, ""),
+            IP,
+        );
+        assert_eq!(r.0, 401);
+        // over a real connection: headers with no length, then the console as a JSON line
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let ctx = Arc::new(ctx);
+        let c2 = ctx.clone();
+        std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            serve_conn(&c2, s);
+        });
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(
+            s,
+            "GET /api/stream?target=demo/claude HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\n\r\n"
+        )
+        .unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !String::from_utf8_lossy(&got).contains("world") {
+            let n = std::io::Read::read(&mut s, &mut buf).unwrap();
+            assert!(n > 0, "closed early: {}", String::from_utf8_lossy(&got));
+            got.extend_from_slice(&buf[..n]);
+        }
+        let text = String::from_utf8_lossy(&got);
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        assert!(
+            !head.to_ascii_lowercase().contains("content-length"),
+            "{head}"
+        );
+        let first: serde_json::Value = serde_json::from_str(body.lines().next().unwrap()).unwrap();
+        assert_eq!(first["text"], "hello\nworld\n");
+        assert_eq!(first["state"], "quiet");
         let _ = std::fs::remove_dir_all(&home);
     }
 

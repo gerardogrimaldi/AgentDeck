@@ -268,6 +268,8 @@ serves a small web page, and the phone opens it in its browser.
   hash of it is stored on the PC. Without a QR code: `agentdeck phone pair` prints it.
 - **On the phone:** the consoles that are waiting for you come first (amber), then the ones
   working (green) and the ones that ended. Tap one to read its screen and type straight into it.
+  The screen is **live**: the PC sends it each time it changes (within a quarter of a second);
+  an old phone browser that can't take that asks every second or so instead.
   Above the phone's keyboard: Esc, Tab, ~ | / -, the arrows, a sticky Ctrl (tap it, then a letter)
   and the digits. The keyboard key at the right opens a panel in its place, with F1–F10,
   brackets and symbols, Home, End, PgUp, PgDn, Ins and Del.

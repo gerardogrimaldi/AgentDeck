@@ -177,7 +177,7 @@
     return e;
   }
   function clear() { while (main.firstChild) main.removeChild(main.firstChild); main.className = ""; }
-  function stop() { if (timer) { clearInterval(timer); timer = null; } reading = false; cap.blur(); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } stopStream(); reading = false; cap.blur(); }
 
   // the page fits what is visible: above the phone's own keyboard when it is up
   function fit() {
@@ -295,7 +295,10 @@
   // The phone changed network, woke up or came back to the page: look for the PC again at once.
   function rechoose() {
     if (!token || !addrs().length) return;
-    chooseBase(true).then(function () { if (current) refresh(); else if (reloadList) reloadList(); });
+    chooseBase(true).then(function () {
+      if (current) { refresh(); if (canStream()) startStream(current); }   // the stream to the address chosen now
+      else if (reloadList) reloadList();
+    });
   }
   window.addEventListener("online", rechoose);
   window.addEventListener("pageshow", function (e) { if (e.persisted) rechoose(); });
@@ -508,18 +511,69 @@
     });
   }
   var reading = false;
+  // what the PC says about the open console: its text and state
+  function show(c, j) {
+    if (current !== c || !outEl || j.text === undefined) return;
+    stateEl.textContent = j.state === "quiet" ? "waiting" : j.state;
+    if (j.text !== lastText) {
+      lastText = j.text; outEl.textContent = j.text;
+      if (stick) outEl.scrollTop = outEl.scrollHeight;
+    }
+  }
   function refresh() {
     var c = current; if (!c || reading) return;
     reading = true;
     api("/api/read?lines=300&target=" + encodeURIComponent(c)).then(function (j) {
-      reading = false;
-      if (current !== c || !outEl) return;
-      stateEl.textContent = j.state === "quiet" ? "waiting" : j.state;
-      if (j.text !== lastText) {
-        lastText = j.text; outEl.textContent = j.text;
-        if (stick) outEl.scrollTop = outEl.scrollHeight;
-      }
+      reading = false; show(c, j);
     }).catch(function (e) { reading = false; if (e.message !== "unpaired") stateEl.textContent = e.message; });
+  }
+
+  // Live: the PC sends the console each time it changes, over one connection that stays open (a
+  // line of JSON each time, "{}" every 10 s when nothing changed). Without it (an old phone), or
+  // while it is down, the page asks every 1.2 s as before.
+  var live = null;                      // { ctl, seen, watch } of the open stream
+  function stopStream() { if (live) { clearInterval(live.watch); live.ctl.abort(); live = null; } }
+  function canStream() { return !!(window.ReadableStream && window.TextDecoder && window.AbortController && window.fetch); }
+  function startStream(c) {
+    stopStream();
+    var me = { ctl: new AbortController(), seen: Date.now(), watch: null };
+    live = me;
+    // nothing for 25 s (not even the 10 s "{}"): the network changed under it; start again
+    me.watch = setInterval(function () { if (Date.now() - me.seen > 25000) me.ctl.abort(); }, 5000);
+    var headers = token ? { Authorization: "Bearer " + token } : {};
+    fetch(base + "/api/stream?target=" + encodeURIComponent(c), { headers: headers, cache: "no-store", signal: me.ctl.signal })
+      .then(function (r) {
+        if (r.status === 401) { unpair("This phone is not paired any more."); throw new Error("unpaired"); }
+        if (!r.ok || !r.body) throw new Error("no stream");
+        netUp();
+        if (timer) { clearInterval(timer); timer = null; }   // live now: no need to ask
+        var rd = r.body.getReader(), dec = new TextDecoder(), buf = "";
+        function pump() {
+          return rd.read().then(function (x) {
+            if (x.done) throw new Error("ended");
+            me.seen = Date.now();
+            buf += dec.decode(x.value, { stream: true });
+            var i;
+            while ((i = buf.indexOf("\n")) >= 0) {
+              var line = buf.slice(0, i); buf = buf.slice(i + 1);
+              if (!line) continue;
+              var j; try { j = JSON.parse(line); } catch (e) { continue; }
+              if (j.gone) { refresh(); throw new Error("ended"); }
+              show(c, j);
+            }
+            return pump();
+          });
+        }
+        return pump();
+      })
+      .catch(function (e) {
+        if (live !== me || current !== c || (e && e.message === "unpaired")) return;   // closed on purpose
+        clearInterval(me.watch); live = null;
+        // ask meanwhile, and try the stream again in a moment (it ends by itself every 5 minutes)
+        if (!timer) timer = setInterval(refresh, 1200);
+        refresh();
+        setTimeout(function () { if (current === c && !live) chooseBase().then(function () { if (current === c && !live) startStream(c); }); }, 2000);
+      });
   }
 
   // a character, with Ctrl held if the Ctrl key is on
@@ -678,6 +732,7 @@
     drawOwn();
 
     refresh(); timer = setInterval(refresh, 1200);
+    if (canStream()) startStream(c.target);
     cap.textContent = ""; cap.blur();
     setTimeout(fit, 50);
   }

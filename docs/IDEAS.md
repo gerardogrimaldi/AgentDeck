@@ -75,7 +75,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
   screen).
 - **Paste a screenshot** from the phone into a console.
 - **Push notifications** to the phone, so it tells you when a console needs you.
-- **A live stream** of a console instead of polling every second or so.
+- **A live stream** of a console instead of polling every second or so: done (`/api/stream`, a line of JSON per change; polling stays as the fallback).
 - **HTTPS through Tailscale** (a certificate for the PC's Tailscale name): no "Not Secure" label,
   a real install prompt, and a page that can start with no connection at all.
 - **One address with no VPN**: an opt-in public tunnel (Tailscale Funnel, Cloudflare). The page can
