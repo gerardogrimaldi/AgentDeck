@@ -59,6 +59,7 @@ inbox_as_board = false            # true: the top bar's inbox button opens the b
 ctrl_wheel_zoom = true            # Ctrl + mouse wheel sizes a console's text (Ctrl+= / - / 0 too)
 open_files_in_vscode = true       # Ctrl+click on a file: VS Code at its line (if installed)
 bottom_bar = true                 # the bar under the consoles
+hover_delay_ms = 300              # how long the mouse rests before a hover card opens
 
 [settings.bar]                    # each part of the bottom bar (all on by default)
 context = true                    # how full the agent's context is

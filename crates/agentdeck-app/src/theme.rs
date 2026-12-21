@@ -266,8 +266,6 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
     let d = t.layout.density.factor();
     let sp = t.layout.spacing * d;
     ctx.all_styles_mut(|s| {
-        // hover cards open a little sooner than egui's half second
-        s.interaction.tooltip_delay = 0.3;
         let v = &mut s.visuals;
         v.dark_mode = dark;
         v.panel_fill = p.bg;

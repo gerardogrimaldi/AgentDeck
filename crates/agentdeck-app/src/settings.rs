@@ -469,6 +469,15 @@ impl SettingsWindow {
                 });
                 ui.add_space(4.0);
             }
+            ui.horizontal(|ui| {
+                ui.label("Hover cards open after");
+                ui.add(
+                    egui::Slider::new(&mut d.hover_delay_ms, 0..=1500)
+                        .step_by(50.0)
+                        .suffix(" ms"),
+                )
+                .on_hover_text("How long the mouse rests on something before its card opens (the bottom bar's cards, tips)");
+            });
             ui.checkbox(
                 &mut d.open_files_in_vscode,
                 if crate::terminal::vscode().is_some() {

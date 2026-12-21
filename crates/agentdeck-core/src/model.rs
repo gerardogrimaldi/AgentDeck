@@ -93,6 +93,9 @@ pub struct Settings {
     /// The bar under the consoles: the tab in front (agent, tokens, cost), git, this PC.
     #[serde(skip_serializing_if = "is_true")]
     pub bottom_bar: bool,
+    /// How long the mouse rests on something before its hover card opens (the bottom bar's
+    /// cards, tips), in milliseconds.
+    pub hover_delay_ms: u32,
     /// What the bottom bar shows (each part on or off).
     #[serde(skip_serializing_if = "is_default")]
     pub bar: BarParts,
@@ -180,6 +183,7 @@ impl Default for Settings {
             ctrl_wheel_zoom: true,
             open_files_in_vscode: true,
             bottom_bar: true,
+            hover_delay_ms: 300,
             bar: BarParts::default(),
             phone: Phone::default(),
             hotkey: DEFAULT_HOTKEY.into(),

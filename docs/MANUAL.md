@@ -158,7 +158,8 @@ The bar under the consoles tells you about the tab in front and about this PC:
 - **On the right:** the space's branch and uncommitted changes,
   what the agents used today (in the cost chip when an agent tab is in front), and this PC's CPU and memory (hover for the last two minutes).
 - When the window is narrow the less important parts are left out.
-- **Settings → Consoles** turns the bar off, or each part of it: context, tokens, dollars,
+- **Settings → Consoles** sets how long the mouse rests before a hover card opens (0.3 s by
+  default), and turns the bar off, or each part of it: context, tokens, dollars,
   plan use, git, today, CPU / memory. With **dollars** off the bar counts tokens
   instead (handy on a subscription, where there is nothing to pay per token).
 

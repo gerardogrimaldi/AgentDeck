@@ -7008,11 +7008,10 @@ fn meter_widget(
             .size()
             .x
     };
-    // the same size whatever it shows, so the bar doesn't jump
-    let name_w = ["5h", "Week", "Context"]
-        .iter()
-        .map(|s| width(s))
-        .fold(0.0, f32::max);
+    // as wide as its name (while rolling, the wider of the two): no gap before a short one
+    let name_w = from
+        .map_or(0.0, |(o, _)| width(o.short))
+        .max(width(item.short));
     let pct_w = width("100%");
     let h = ui.spacing().interact_size.y;
     let (rect, resp) = ui.allocate_exact_size(
@@ -7883,6 +7882,12 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // how long hover cards wait (Settings → Consoles); only touched when it changed
+        let delay = self.cfg.settings.hover_delay_ms as f32 / 1000.0;
+        if ui.style().interaction.tooltip_delay != delay {
+            ui.ctx()
+                .all_styles_mut(|s| s.interaction.tooltip_delay = delay);
+        }
         if !self.corners_done {
             chrome::round_corners(frame);
             self.hwnd = chrome::hwnd(frame);
