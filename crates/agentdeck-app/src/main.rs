@@ -3923,25 +3923,6 @@ impl App {
                 let plus = chrome::plus_button(ui, "New pane");
                 let mut quick: Option<(agentdeck_core::model::QuickItem, String)> = None;
                 egui::Popup::menu(&plus).show(|ui| {
-                    if let Some(space) = &space {
-                        let mut listed = false;
-                        for p in &space.panes {
-                            let t = format!("{}/{}", space.id, p.id);
-                            if !self.sessions.get(&t).is_some_and(|s| !s.exited()) {
-                                if !listed {
-                                    ui.label(RichText::new("Open").small().color(theme::muted()));
-                                }
-                                listed = true;
-                                if menu_item(ui, chrome::Glyph::of(p), p.display_name()).clicked() {
-                                    act = Some((t, 2));
-                                    ui.close();
-                                }
-                            }
-                        }
-                        if listed {
-                            ui.separator();
-                        }
-                    }
                     ui.label(RichText::new("New").small().color(theme::muted()));
                     for item in agentdeck_core::model::quick_items(&self.cfg.settings) {
                         let glyph = chrome::Glyph::named(item.icon_name());
@@ -3975,6 +3956,37 @@ impl App {
                         }
                     }
                     ui.separator();
+                    // the panes of this space that are not running: in a submenu, so the menu
+                    // stays short however many there are
+                    if let Some(space) = &space {
+                        let closed: Vec<&Pane> = space
+                            .panes
+                            .iter()
+                            .filter(|p| {
+                                !self
+                                    .sessions
+                                    .get(&format!("{}/{}", space.id, p.id))
+                                    .is_some_and(|s| !s.exited())
+                            })
+                            .collect();
+                        if !closed.is_empty() {
+                            ui.menu_button(format!("Open a pane ({})", closed.len()), |ui| {
+                                egui::ScrollArea::vertical()
+                                    .max_height(320.0)
+                                    .show(ui, |ui| {
+                                        for p in &closed {
+                                            let t = format!("{}/{}", space.id, p.id);
+                                            if menu_item(ui, chrome::Glyph::of(p), p.display_name())
+                                                .clicked()
+                                            {
+                                                act = Some((t, 2));
+                                                ui.close();
+                                            }
+                                        }
+                                    });
+                            });
+                        }
+                    }
                     if ui.button("More options…").clicked() {
                         add_pane = true;
                         ui.close();
