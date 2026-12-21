@@ -64,6 +64,7 @@ enum TabMenu {
     BroadcastAll,
     BroadcastToggle,
     BroadcastStop,
+    PopOut,
 }
 
 fn main() -> eframe::Result {
@@ -237,6 +238,8 @@ pub struct App {
     panes_view: PanesView,
     /// "Ask several agents": the prompt and which agent consoles get it.
     ask: Option<AskDraft>,
+    /// Consoles shown in a window of their own (not in their tab).
+    popped: HashSet<String>,
     /// Which account each space (or pane) runs as, and the repo-owner note: read from files and
     /// git, so kept for a while (key "space/pane" or "space/").
     acct_cache: std::collections::HashMap<String, (Instant, AccountNote)>,
@@ -386,6 +389,7 @@ impl App {
             board_agents_only: true,
             panes_view: PanesView::Cards,
             ask: None,
+            popped: Default::default(),
             acct_cache: Default::default(),
             tasks: Default::default(),
             tasks_hidden: HashSet::new(),
@@ -3501,6 +3505,15 @@ impl App {
                 let mut tab_target: Option<usize> = None;
                 let mut float_tab: Option<String> = None;
                 let mut tab_menu: Option<(String, TabMenu)> = None;
+                // "Move to space": the other spaces, and the pick (console, space)
+                let move_to: Vec<(String, String)> = self
+                    .cfg
+                    .spaces
+                    .iter()
+                    .filter(|s| s.id != sid && s.task.is_none())
+                    .map(|s| (s.id.clone(), s.display_name().to_string()))
+                    .collect();
+                let mut move_pick: Option<(String, String)> = None;
                 // where each tab is, to count the ones scrolled out of sight
                 let mut tab_rects: Vec<egui::Rect> = Vec::new();
                 // the mouse wheel over the tabs scrolls them sideways
@@ -3708,6 +3721,18 @@ impl App {
                                         pick(ui, "Restart", TabMenu::Restart);
                                         pick(ui, "Close other tabs", TabMenu::CloseOthers);
                                         ui.separator();
+                                        pick(ui, "Open in its own window", TabMenu::PopOut);
+                                        if !move_to.is_empty() {
+                                            ui.menu_button("Move to space", |ui| {
+                                                for (id, name) in &move_to {
+                                                    if ui.button(name).clicked() {
+                                                        move_pick = Some((t.clone(), id.clone()));
+                                                        ui.close();
+                                                    }
+                                                }
+                                            });
+                                        }
+                                        ui.separator();
                                         pick(
                                             ui,
                                             "Type into all consoles of this space",
@@ -3828,6 +3853,9 @@ impl App {
                             }
                         }
                     }
+                }
+                if let Some((t, to)) = move_pick {
+                    self.move_console(&t, &to);
                 }
                 if let Some((t, m)) = tab_menu {
                     self.tab_menu(&sid, &t, m);
@@ -4770,6 +4798,9 @@ impl App {
                     s.open_find();
                 }
             }
+            TabMenu::PopOut => {
+                self.popped.insert(t.to_string());
+            }
             TabMenu::Save => {
                 let Some(text) = self.sessions.get(t).map(|s| s.all_text()) else {
                     return;
@@ -4841,7 +4872,93 @@ impl App {
         }
     }
 
+    /// Move a pane (a tab's console) to another space: its definition goes to the other space and
+    /// the console, if it was running, is stopped and started again there.
+    fn move_console(&mut self, t: &str, to: &str) {
+        let Some((from, pane)) = t.split_once('/') else {
+            return;
+        };
+        let mut c = self.cfg.clone();
+        let id = match c.move_pane(from, pane, to) {
+            Ok(id) => id,
+            Err(e) => {
+                self.note(e, true);
+                return;
+            }
+        };
+        let was_running = self.running.contains_key(t);
+        if self.save_config(c).is_err() {
+            return; // the reasons are shown
+        }
+        if was_running {
+            self.stop(t);
+            self.close_when_done.insert(t.to_string());
+        } else if self.sessions.contains_key(t) {
+            self.close_tab(t);
+        }
+        let new = format!("{to}/{id}");
+        self.select(to);
+        if was_running {
+            self.start(&new, false);
+        }
+        self.note(format!("moved to {to}"), false);
+    }
+
+    /// The consoles that are in a window of their own, one OS window each (any monitor). Closing
+    /// the window puts the console back in its tab.
+    fn popout_windows(&mut self, ctx: &egui::Context) {
+        for t in self.popped.clone() {
+            let space = t
+                .split_once('/')
+                .and_then(|(s, _)| self.cfg.space(s))
+                .cloned();
+            let Some(space) = space.filter(|_| self.sessions.contains_key(&t)) else {
+                self.popped.remove(&t);
+                continue;
+            };
+            let pane = t.split_once('/').and_then(|(_, p)| space.pane(p)).cloned();
+            let title = format!(
+                "{} · {}",
+                pane.as_ref()
+                    .map(|p| p.display_name().to_string())
+                    .unwrap_or_else(|| t.clone()),
+                space.display_name()
+            );
+            let color = pane
+                .as_ref()
+                .and_then(|p| theme::hex(p.color.as_deref()))
+                .or_else(|| theme::hex(space.color.as_deref()))
+                .unwrap_or(theme::accent());
+            let builder = egui::ViewportBuilder::default()
+                .with_title(title)
+                .with_inner_size([900.0, 600.0])
+                .with_min_inner_size([360.0, 240.0]);
+            let mut back = false;
+            ctx.show_viewport_immediate(
+                egui::ViewportId::from_hash_of(("agentdeck-popout", &t)),
+                builder,
+                |ctx, _class| {
+                    if ctx.input(|i| i.viewport().close_requested()) {
+                        back = true;
+                    }
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().fill(theme::panel()).inner_margin(8))
+                        .show(ctx, |ui| {
+                            self.console(ui, &space, &t, color);
+                        });
+                },
+            );
+            if back {
+                self.popped.remove(&t);
+                if let Some(s) = self.sessions.get_mut(&t) {
+                    s.want_focus = true;
+                }
+            }
+        }
+    }
+
     fn close_tab(&mut self, t: &str) {
+        self.popped.remove(t);
         if let Some(s) = self.sessions.remove(t) {
             s.close();
         }
@@ -4857,6 +4974,20 @@ impl App {
 
     /// One console filling `ui`: the theme's colors and the pane's font, framed in its color.
     fn console(&mut self, ui: &mut egui::Ui, space: &Space, t: &str, color: Color32) {
+        // in its own window: here only a note, and a way back (the window shows it)
+        if self.popped.contains(t) && ui.ctx().viewport_id() == egui::ViewportId::ROOT {
+            ui.add_space(24.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new("This console is open in its own window.").color(theme::muted()),
+                );
+                ui.add_space(6.0);
+                if ui.button("Bring it back to this tab").clicked() {
+                    self.popped.remove(t);
+                }
+            });
+            return;
+        }
         let mut colors = self.theme.colors.terminal.clone();
         // a terminal on the page color blends into the panel, without a box around it
         if colors
@@ -7333,6 +7464,10 @@ impl eframe::App for App {
         }
         if self.ask.is_some() {
             self.ask_ui(ui.ctx());
+        }
+        if !self.popped.is_empty() {
+            let ctx = ui.ctx().clone();
+            self.popout_windows(&ctx);
         }
         if let Some(d) = self.tasks.new.as_mut() {
             match tasks_ui::new_task_ui(ui.ctx(), d) {

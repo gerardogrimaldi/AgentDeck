@@ -362,7 +362,16 @@ enum TemplateCmd {
 
 #[derive(Subcommand)]
 enum PaneCmd {
-    List { space: String },
+    List {
+        space: String,
+    },
+    /// Move a pane to another space (a running console keeps running until it is stopped).
+    Move {
+        /// "space/pane".
+        pane: String,
+        /// The space to move it to.
+        to: String,
+    },
     Add(Box<PaneAdd>),
 }
 
@@ -858,6 +867,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Template(TemplateCmd::Rm { name }) => {
             agentdeck_core::share::remove_template(home.shared_dir(), &name)?;
             ok(json, format!("removed the template '{name}'"));
+        }
+        Cmd::Pane(PaneCmd::Move { pane, to }) => {
+            let (s, p) = pane
+                .split_once('/')
+                .context("name the pane as space/pane")?;
+            let mut cfg = home.load()?;
+            let id = cfg.move_pane(s, p, &to).map_err(anyhow::Error::msg)?;
+            home.save(&cfg)?;
+            println!("moved {pane} to {to}/{id}");
         }
         Cmd::Pane(PaneCmd::List { space }) => {
             let cfg = home.load()?;

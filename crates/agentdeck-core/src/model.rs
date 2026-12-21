@@ -752,6 +752,92 @@ impl Config {
     pub fn space_mut(&mut self, id: &str) -> Option<&mut Space> {
         self.spaces.iter_mut().find(|s| s.id == id)
     }
+
+    /// Move a pane to another space. If the other space has a pane with that id, the moved one gets
+    /// a number after it. Panes of the old space that waited for it (`depends_on`) stop waiting. A
+    /// running console is not moved: it keeps running under its old name until it is stopped.
+    /// Returns the pane's id in the new space. `self` still needs validating and saving.
+    pub fn move_pane(&mut self, from: &str, pane: &str, to: &str) -> Result<String, String> {
+        if from == to {
+            return Err("that is the space it is in".into());
+        }
+        if self.space(to).is_none() {
+            return Err(format!("no space '{to}'"));
+        }
+        let src = self
+            .space_mut(from)
+            .ok_or_else(|| format!("no space '{from}'"))?;
+        let at = src
+            .panes
+            .iter()
+            .position(|p| p.id == pane)
+            .ok_or_else(|| format!("no pane '{pane}' in {from}"))?;
+        let mut moved = src.panes.remove(at);
+        // what it waited for stays behind
+        moved.startup.depends_on.clear();
+        for p in &mut src.panes {
+            p.startup.depends_on.retain(|d| d != pane);
+        }
+        let dst = self
+            .space_mut(to)
+            .ok_or_else(|| format!("no space '{to}'"))?;
+        let base = moved.id.clone();
+        let mut n = 1;
+        while dst.panes.iter().any(|p| p.id == moved.id) {
+            n += 1;
+            moved.id = format!("{base}-{n}");
+        }
+        let id = moved.id.clone();
+        dst.panes.push(moved);
+        Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod move_tests {
+    use super::*;
+
+    fn space(id: &str, panes: &[&str]) -> Space {
+        Space {
+            id: id.into(),
+            panes: panes
+                .iter()
+                .map(|p| Pane {
+                    id: (*p).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_pane_moves_to_another_space_and_keeps_a_free_id() {
+        let mut cfg = Config::default();
+        cfg.spaces.push(space("a", &["web", "db"]));
+        cfg.spaces.push(space("b", &["web"]));
+        cfg.space_mut("a").unwrap().panes[0]
+            .startup
+            .depends_on
+            .push("db".into());
+        cfg.space_mut("a").unwrap().panes[1]
+            .startup
+            .depends_on
+            .push("web".into());
+        let id = cfg.move_pane("a", "web", "b").unwrap();
+        assert_eq!(id, "web-2");
+        assert_eq!(cfg.space("a").unwrap().panes.len(), 1);
+        assert!(cfg.space("a").unwrap().panes[0]
+            .startup
+            .depends_on
+            .is_empty());
+        let b = cfg.space("b").unwrap();
+        assert_eq!(b.panes.len(), 2);
+        assert!(b.panes[1].startup.depends_on.is_empty());
+        assert!(cfg.move_pane("a", "db", "a").is_err());
+        assert!(cfg.move_pane("a", "nope", "b").is_err());
+        assert!(cfg.move_pane("a", "db", "zzz").is_err());
+    }
 }
 
 /// "space" or "space/pane".

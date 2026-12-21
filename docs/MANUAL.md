@@ -94,7 +94,11 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 - **On an agent's tab** a small spinner means it is working; a check means it finished
   (orange until you look). An orange dot means it needs you.
 - **Right-click a tab** for: *Find…*, *Save output…*, *Rename…*, *Restart*, *Close other
-  tabs*, and typing into several consoles at once.
+  tabs*, *Open in its own window*, *Move to space*, and typing into several consoles at once.
+  **Its own window** puts that console in a window of its own (a normal window: put it on another
+  monitor, resize it); the tab says so and has *Bring it back to this tab*, and closing the window
+  does the same. **Move to space** moves the pane to another space (a running one is stopped and
+  started again there; what it waited for stays behind; `agentdeck pane move <space>/<pane> <to>`).
 
 ## Consoles
 

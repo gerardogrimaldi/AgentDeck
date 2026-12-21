@@ -66,6 +66,7 @@ agentdeck sync status | use <folder> | off                            # the same
 agentdeck forward add my-api --ssh dev@vps --local 5173 [--remote host:port]   # ssh -L kept running; also: forward list | rm <space> <port>
 agentdeck pane add my-api dev --kind server --command "npm start" --autostart --ready-port 3000 --restart on-failure
 agentdeck pane add my-api claude --agent claude --profile claude-work
+agentdeck pane move my-api/dev other-space      # a pane to another space
 agentdeck set my-api profile=claude-work git_identity.name="Ada" git_identity.email=ada@work.example
 agentdeck theme set accent=#FF7A1A radius.window=12 font.ui.size=14
 ```

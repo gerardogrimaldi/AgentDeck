@@ -58,8 +58,8 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 
 ## Windows and tabs
 
-- **Drag a tab out** into its own window; move tabs between spaces.
-- **Several windows** / a second monitor.
+- **A tab in its own window, and tabs between spaces**: done (right-click a tab → *Open in its own window*, *Move to space*; `agentdeck pane move`). Not done: dragging a tab out of the strip with the mouse.
+- **Several windows / a second monitor**: done as far as consoles go (each console can have its own window on any monitor); the space list and tabs stay in the main window.
 - **Custom keyboard shortcuts** in Settings: done (Settings → Keyboard shortcuts; `[settings.shortcuts]`).
 - **Move tabs with the keyboard**: done (Ctrl+Shift+PageUp / PageDown).
 - **More in a tab's right-click menu**: done (Rename, Restart, Close others).
