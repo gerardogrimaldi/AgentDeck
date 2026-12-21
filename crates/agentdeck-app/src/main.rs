@@ -2767,11 +2767,12 @@ impl App {
                             Some((b, _)) => format!("\n{b} · nothing to commit"),
                             None => String::new(),
                         };
-                        resp.on_hover_text(format!(
-                            "{}\n{}{git}{tip}",
-                            s.display_name(),
-                            s.folder.clone().unwrap_or_default()
-                        ));
+                        // only when there is something the row does not say already
+                        let body = format!("{}{git}{tip}", s.folder.clone().unwrap_or_default());
+                        let body = body.trim();
+                        if !body.is_empty() {
+                            resp.on_hover_text(format!("{}\n{body}", s.display_name()));
+                        }
                     }
                 }
                 if let (Some(id), Some(t)) = (dragging.clone(), target) {
