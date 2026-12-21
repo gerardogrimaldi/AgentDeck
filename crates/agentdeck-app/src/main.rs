@@ -1692,6 +1692,7 @@ impl App {
                                                 .flatten()
                                                 .map(|i| (i, t))
                                         });
+                                        ui.label(RichText::new("|").color(theme::hover()));
                                         let r = meter_widget(ui, &items[cur], from);
                                         if r.clicked() && items.len() > 1 {
                                             meter_click = Some((
