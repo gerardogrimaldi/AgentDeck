@@ -229,6 +229,10 @@ pub struct App {
     /// Closing (or restarting for an update) with "keep them running": leave the
     /// background consoles running.
     keep_consoles: bool,
+    /// Temporary consoles (a shell opened in a pane's folder): they live in this window only,
+    /// are never saved or restored, and end with their tab or with the program.
+    temp_consoles: HashSet<String>,
+    temp_seq: u32,
     /// When the host was last asked for consoles started elsewhere (the command line).
     adopt_at: Instant,
     /// The board (agents in columns by state) is shown instead of the space, and whether it lists
@@ -400,6 +404,8 @@ impl App {
             tray: notify::Tray::default(),
             drop_offer: None,
             keep_consoles: false,
+            temp_consoles: HashSet::new(),
+            temp_seq: 0,
             adopt_at: Instant::now(),
             board_open: false,
             board_agents_only: true,
@@ -714,6 +720,7 @@ impl App {
         let mut open: Vec<String> = self
             .sessions
             .iter()
+            .filter(|(t, _)| !self.temp_consoles.contains(*t))
             .filter(|(t, s)| {
                 !s.exited()
                     || self
@@ -1321,6 +1328,52 @@ impl App {
         }
     }
 
+    /// The folder a pane works in on this PC (None for a remote pane or when it is missing).
+    fn pane_folder(&mut self, space: &str, pane: &str) -> Option<std::path::PathBuf> {
+        match launch::resolve(&self.cfg, space, pane) {
+            Ok(spec) if spec.cwd.is_dir() => Some(spec.cwd),
+            Ok(spec) => {
+                self.note(
+                    format!("folder {} does not exist", spec.cwd.display()),
+                    true,
+                );
+                None
+            }
+            Err(e) => {
+                self.note(format!("{space}/{pane}: {e:#}"), true);
+                None
+            }
+        }
+    }
+
+    /// Open a pane's folder in Explorer.
+    fn open_pane_folder(&mut self, space: &str, pane: &str) {
+        if let Some(dir) = self.pane_folder(space, pane) {
+            let _ = std::process::Command::new("explorer").arg(dir).spawn();
+        }
+    }
+
+    /// A temporary shell in a pane's folder, as a tab of its space. It runs in this window
+    /// (not the background host), is not saved to the config, and ends when its tab is
+    /// closed with the x or when the program closes.
+    fn open_temp_console(&mut self, space: &str, pane: &str) {
+        let Some(dir) = self.pane_folder(space, pane) else {
+            return;
+        };
+        let mut argv = launch::shell_argv(&self.cfg.settings.default_shell);
+        let program = std::path::PathBuf::from(argv.remove(0));
+        self.temp_seq += 1;
+        let tgt = format!("{space}/tmp-{}", self.temp_seq);
+        match terminal::Session::spawn(&self.ctx, &tgt, &program, &argv, &dir, Default::default()) {
+            Ok(sess) => {
+                self.sessions.insert(tgt.clone(), sess);
+                self.temp_consoles.insert(tgt.clone());
+                self.tabs.insert(space.to_string(), Some(tgt));
+            }
+            Err(e) => self.note(format!("could not open a terminal: {e:#}"), true),
+        }
+    }
+
     pub fn select(&mut self, space: &str) {
         self.selected = Some(space.to_string());
     }
@@ -1479,7 +1532,7 @@ impl App {
                             let name = pane
                                 .as_ref()
                                 .map(|p| p.display_name().to_string())
-                                .unwrap_or_else(|| t.clone());
+                                .unwrap_or_else(|| tab_fallback(t));
                             ui.label(strong(name));
                             let u = spend.iter().find(|(k, _)| k == t).map(|(_, u)| u.clone());
                             if let Some(u) = &u {
@@ -1673,7 +1726,7 @@ impl App {
                                     .unwrap_or_default();
                                 let name = pane
                                     .map(|p| p.display_name().to_string())
-                                    .unwrap_or_else(|| t.clone());
+                                    .unwrap_or_else(|| tab_fallback(t));
                                 ui.label(strong(format!("{space} › {name}")));
                                 ui.label(small(u.model.clone()));
                                 ui.label(small(usage::tokens(u.tokens)));
@@ -2001,7 +2054,7 @@ impl App {
                 .split_once('/')
                 .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
                 .map(|p| p.display_name().to_string())
-                .unwrap_or_else(|| t.clone());
+                .unwrap_or_else(|| tab_fallback(&t));
             self.history.push_front((
                 t.clone(),
                 name,
@@ -2022,7 +2075,7 @@ impl App {
                             (
                                 sp.display_name().to_string(),
                                 p.map(|p| p.display_name().to_string())
-                                    .unwrap_or_else(|| t.clone()),
+                                    .unwrap_or_else(|| tab_fallback(&t)),
                             )
                         })
                         .unwrap_or_else(|| (String::new(), t.clone()));
@@ -2052,7 +2105,11 @@ impl App {
     }
 
     fn state_of(&self, target: &str) -> Option<State> {
-        self.running.get(target).map(|l| l.state)
+        self.running.get(target).map(|l| l.state).or_else(|| {
+            self.temp_consoles
+                .contains(target)
+                .then_some(State::Running)
+        })
     }
 
     // ------------------------------------------------------------ ui
@@ -3850,7 +3907,7 @@ impl App {
                             let pane = space.as_ref().and_then(|s| s.pane(pid));
                             let name = pane
                                 .map(|p| p.display_name().to_string())
-                                .unwrap_or_else(|| pid.to_string());
+                                .unwrap_or_else(|| pane_fallback(pid));
                             let pipe = theme::hex(pane.and_then(|p| p.color.as_deref()))
                                 .or_else(|| {
                                     theme::hex(space.as_ref().and_then(|s| s.color.as_deref()))
@@ -3905,7 +3962,7 @@ impl App {
                             let pane = space.as_ref().and_then(|s| s.pane(pid));
                             let name = pane
                                 .map(|p| p.display_name().to_string())
-                                .unwrap_or_else(|| pid.to_string());
+                                .unwrap_or_else(|| pane_fallback(pid));
                             let pipe = theme::hex(pane.and_then(|p| p.color.as_deref()))
                                 .or_else(|| {
                                     theme::hex(space.as_ref().and_then(|s| s.color.as_deref()))
@@ -4052,7 +4109,7 @@ impl App {
                     let pane = space.as_ref().and_then(|s| s.pane(pid));
                     let name = pane
                         .map(|p| p.display_name().to_string())
-                        .unwrap_or_else(|| pid.to_string());
+                        .unwrap_or_else(|| pane_fallback(pid));
                     let pipe = theme::hex(pane.and_then(|p| p.color.as_deref()))
                         .or_else(|| theme::hex(space.as_ref().and_then(|s| s.color.as_deref())))
                         .unwrap_or(theme::accent());
@@ -4327,7 +4384,9 @@ impl App {
             }
             Some((t, 1)) => {
                 // × : a finished tab closes; a running one is stopped first (Ctrl+C, then force)
-                if self.sessions.get(&t).is_some_and(|s| s.exited()) {
+                if self.temp_consoles.contains(&t)
+                    || self.sessions.get(&t).is_some_and(|s| s.exited())
+                {
                     self.close_tab(&t);
                 } else {
                     self.stop(&t);
@@ -4817,7 +4876,7 @@ impl App {
                     .unwrap_or((None, None));
                 let name = p
                     .map(|p| p.display_name().to_string())
-                    .unwrap_or_else(|| t.clone());
+                    .unwrap_or_else(|| tab_fallback(t));
                 let space = sp.map(|s| s.display_name().to_string()).unwrap_or_default();
                 let color = p
                     .and_then(|p| p.color.as_deref())
@@ -5288,7 +5347,7 @@ impl App {
                 "{} · {}",
                 pane.as_ref()
                     .map(|p| p.display_name().to_string())
-                    .unwrap_or_else(|| t.clone()),
+                    .unwrap_or_else(|| tab_fallback(&t)),
                 space.display_name()
             );
             let color = pane
@@ -5330,6 +5389,7 @@ impl App {
             s.close();
         }
         self.close_when_done.remove(t);
+        self.temp_consoles.remove(t);
         let sid = t.split('/').next().unwrap_or_default().to_string();
         if let Some(m) = self.broadcast.get_mut(&sid) {
             m.remove(t);
@@ -5476,7 +5536,7 @@ impl App {
                 let name = space
                     .pane(&t[sid.len() + 1..])
                     .map(|p| p.display_name().to_string())
-                    .unwrap_or_else(|| t.clone());
+                    .unwrap_or_else(|| tab_fallback(t));
                 (t.clone(), name)
             })
             .collect();
@@ -5493,7 +5553,7 @@ impl App {
                     .split_once('/')
                     .and_then(|(_, p)| space.pane(p))
                     .map(|p| p.display_name().to_string())
-                    .unwrap_or_else(|| t.clone());
+                    .unwrap_or_else(|| tab_fallback(&t));
                 let (status, col) = if self.sessions.get(&t).is_some_and(|s| s.exited()) {
                     ("ended", theme::stopped())
                 } else if self.state_of(&t) == Some(State::Running) {
@@ -5871,7 +5931,7 @@ impl App {
                         .split_once('/')
                         .and_then(|(_, p)| space.pane(p))
                         .map(|p| p.display_name().to_string())
-                        .unwrap_or_else(|| t.clone());
+                        .unwrap_or_else(|| tab_fallback(t));
                     let focused = Some(t) == self.tabs.get(&sid).and_then(|x| x.as_ref());
                     let g = ui.painter().layout_no_wrap(
                         name,
@@ -6229,7 +6289,13 @@ impl App {
             ),
             None => (theme::stopped(), "stopped"),
         };
-        egui::Frame::new()
+        // a double click on the card shows its console. The click area is made before the
+        // card's buttons so they stay on top (it uses the card's size from the last frame)
+        let card_id = ui.make_persistent_id(("pane-card", &target));
+        let card_hit = ui
+            .data(|d| d.get_temp::<egui::Rect>(card_id))
+            .map(|r| ui.interact(r, card_id.with("hit"), Sense::click()));
+        let card = egui::Frame::new()
             .fill(theme::card())
             .corner_radius(theme::panel_radius().min(12.0))
             .inner_margin(egui::Margin::symmetric(theme::m(20.0), theme::m(16.0)))
@@ -6277,6 +6343,7 @@ impl App {
                                 state.is_some(),
                                 pane.startup.autostart,
                                 has_tab,
+                                pane.remote.is_none(),
                                 &mut act,
                             );
                         });
@@ -6306,12 +6373,17 @@ impl App {
                                 state.is_some(),
                                 pane.startup.autostart,
                                 has_tab,
+                                pane.remote.is_none(),
                                 &mut act,
                             );
                         });
                     });
                 }
             });
+        ui.data_mut(|d| d.insert_temp(card_id, card.response.rect));
+        if has_tab && act.is_none() && card_hit.is_some_and(|r| r.double_clicked()) {
+            act = Some(CardAct::Open);
+        }
         let (sid, pid) = (space.id.clone(), pane.id.clone());
         match act {
             Some(CardAct::Start) => self.start(&target, false),
@@ -6331,6 +6403,8 @@ impl App {
             Some(CardAct::Open) => {
                 self.tabs.insert(space.id.clone(), Some(target.clone()));
             }
+            Some(CardAct::Folder) => self.open_pane_folder(&space.id, &pane.id),
+            Some(CardAct::TempTerminal) => self.open_temp_console(&space.id, &pane.id),
             Some(CardAct::Edit) => {
                 self.editor = Some(editor::Editor::Pane(Box::new(editor::PaneDraft::edit(
                     space, pane,
@@ -6731,12 +6805,32 @@ fn board_card(
         color,
     );
     let inner = rect.shrink2(Vec2::new(pad + 4.0, pad));
-    p.text(
-        egui::pos2(inner.left() + 4.0, inner.top()),
-        egui::Align2::LEFT_TOP,
-        name,
+    // the name gets what the space's name leaves, and is cut with "…" when longer
+    let space_w = if space.is_empty() {
+        0.0
+    } else {
+        p.layout_no_wrap(
+            space.to_string(),
+            egui::FontId::proportional(what_f),
+            theme::muted(),
+        )
+        .size()
+        .x + 10.0
+    };
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        name.to_string(),
         egui::FontId::proportional(name_f),
         if dim { theme::muted() } else { theme::text() },
+    );
+    job.wrap.max_width = (inner.width() - 4.0 - space_w).max(20.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('…');
+    let galley = p.layout_job(job);
+    p.galley(
+        egui::pos2(inner.left() + 4.0, inner.top()),
+        galley,
+        theme::text(),
     );
     if !space.is_empty() {
         p.text(
@@ -7269,6 +7363,23 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
         });
 }
 
+/// The name of a console that is not a pane of the config (a temporary terminal).
+fn pane_fallback(pid: &str) -> String {
+    if pid.starts_with("tmp-") {
+        "terminal (temporary)".to_string()
+    } else {
+        pid.to_string()
+    }
+}
+
+/// The name of a console tab without a pane in the config: a temporary terminal says so.
+fn tab_fallback(t: &str) -> String {
+    match t.split_once('/') {
+        Some((_, p)) if p.starts_with("tmp-") => pane_fallback(p),
+        _ => t.to_string(),
+    }
+}
+
 fn short(s: &str) -> String {
     if s.len() > 12 {
         format!("{}…", &s[..8])
@@ -7283,6 +7394,10 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // the consoles open now (ones that just ended count, see save_open)
         self.save_open();
+        // temporary consoles end with the program (dropping a window console shuts it down)
+        for t in std::mem::take(&mut self.temp_consoles) {
+            self.sessions.remove(&t);
+        }
         if let Some(h) = &self.home {
             // closed keeping the consoles: if they are gone next time (a reboot), they
             // open again
@@ -8100,6 +8215,8 @@ enum CardAct {
     Duplicate,
     Edit,
     Open,
+    Folder,
+    TempTerminal,
     Delete,
 }
 
@@ -8110,6 +8227,7 @@ fn card_controls(
     running: bool,
     autostart: bool,
     has_tab: bool,
+    local: bool,
     act: &mut Option<CardAct>,
 ) {
     chrome::flat_buttons(ui);
@@ -8133,8 +8251,31 @@ fn card_controls(
             *act = Some(CardAct::Delete);
         }
     });
-    if has_tab && ui.button(">_").on_hover_text("Show its terminal").clicked() {
-        *act = Some(CardAct::Open);
+    // always there: shows the terminal, or starts the pane first when it has none
+    let tip = if has_tab {
+        "Show its terminal"
+    } else {
+        "Start it and show its terminal"
+    };
+    if ui.button(">_").on_hover_text(tip).clicked() {
+        *act = Some(if has_tab {
+            CardAct::Open
+        } else {
+            CardAct::Start
+        });
+    }
+    if local {
+        // right to left: the folder ends up first, then the temporary terminal
+        if ui
+            .button("+_")
+            .on_hover_text("A temporary terminal in its folder (ends with its tab or the program)")
+            .clicked()
+        {
+            *act = Some(CardAct::TempTerminal);
+        }
+        if ui.button("📁").on_hover_text("Open its folder").clicked() {
+            *act = Some(CardAct::Folder);
+        }
     }
     if running {
         if ui

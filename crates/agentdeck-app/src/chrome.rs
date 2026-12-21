@@ -903,19 +903,22 @@ fn paint_tab_face(
         egui::FontId::proportional(theme::fs(TAB_FONT)),
         text,
     );
+    // the letters sit lower than the middle of their line (more room above than below), so the
+    // dot, stripe and icon go down by that much to share the text's line
+    let my = mid + theme::fs(TAB_FONT) * 0.17;
     let mut x = rect.left() + TAB_PAD;
     if let Some(d) = dot {
-        paint_mark(p, Pos2::new(x + 3.5, mid), d);
+        paint_mark(p, Pos2::new(x + 3.5, my), d);
         x += 15.0;
     }
     // the pane's color, like the stripe on its card
     if let Some(c) = stripe {
-        let bar = Rect::from_min_size(Pos2::new(x, mid - 7.0), Vec2::new(3.0, 14.0));
+        let bar = Rect::from_min_size(Pos2::new(x, my - 7.0), Vec2::new(3.0, 14.0));
         p.rect_filled(bar, 1.5, c);
         x += 11.0;
         // and what kind of program it is (room for it is in tab_width with the stripe)
         if let Some(g) = glyph {
-            paint_glyph(p, Pos2::new(x + 7.0, mid), 15.0, g);
+            paint_glyph(p, Pos2::new(x + 7.0, my), 15.0, g);
         }
         x += 20.0;
     }

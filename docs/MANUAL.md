@@ -26,7 +26,10 @@ bar) to read it, and **Ctrl+K** finds any section by name.
   the work not committed yet (`main · 3 changed +40 −2`); the sidebar's tooltip says it too.
 - **The Overview tab** shows a card per pane: what it runs, its state (running, ready, idle,
   ended, failed), and ▶ / ■ to start or stop it. **⋯** on a card edits, duplicates or
-  removes the pane.
+  removes the pane. **>_** shows its terminal (or starts the pane first); a double click on
+  the card does the same when it has one. For a pane on this PC, **📁** opens its folder and
+  **+_** opens a temporary terminal there: a tab of the space that is not saved, ends when
+  you close its tab, and closes with AgentDeck.
 - **Editing.** *Edit space* and *Edit pane* open a form with every option: folder, color,
   icon, environment variables, secrets, the agent and its account (profile), and the
   startup options below.
