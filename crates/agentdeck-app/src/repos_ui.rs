@@ -88,30 +88,17 @@ pub fn counts_text(st: &RepoStatus) -> String {
     s
 }
 
-/// A small rounded count: "6", "4 with changes".
-fn tag(ui: &mut egui::Ui, text: &str, color: Color32) {
-    egui::Frame::new()
-        .fill(color.gamma_multiply(0.18))
-        .corner_radius(8.0)
-        .inner_margin(egui::Margin::symmetric(7, 1))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).small().color(color));
-        });
-}
-
 /// The "Repositories" section of a space's Overview: one row per repo (name, branch, counts); a
 /// row opens to the files not committed yet. `collapsed` is the whole section folded.
 pub fn section(ui: &mut egui::Ui, space: &SpaceRepos, collapsed: &mut bool) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        // quiet, like the "View" row: a small label with an arrow, then small count tags
         let arrow = if *collapsed { "▸" } else { "▾" };
         if ui
             .add(
                 egui::Label::new(
-                    RichText::new(format!("{arrow} Repositories"))
-                        .small()
-                        .color(theme::muted()),
+                    RichText::new(format!("{arrow}  Repositories"))
+                        .strong()
+                        .color(theme::text()),
                 )
                 .sense(egui::Sense::click()),
             )
@@ -120,15 +107,24 @@ pub fn section(ui: &mut egui::Ui, space: &SpaceRepos, collapsed: &mut bool) {
         {
             *collapsed = !*collapsed;
         }
-        tag(ui, &space.repos.len().to_string(), theme::muted());
         let dirty = space
             .repos
             .iter()
             .filter(|(_, s)| s.as_ref().is_some_and(|s| !s.files.is_empty()))
             .count();
-        if dirty > 0 {
-            tag(ui, &format!("{dirty} with changes"), theme::waiting());
-        }
+        ui.label(
+            RichText::new(format!(
+                "{} found{}",
+                space.repos.len(),
+                if dirty > 0 {
+                    format!(" · {dirty} with changes")
+                } else {
+                    String::new()
+                }
+            ))
+            .small()
+            .color(theme::muted()),
+        );
     });
     if *collapsed {
         return;
