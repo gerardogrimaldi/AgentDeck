@@ -3923,6 +3923,12 @@ impl App {
                 let plus = chrome::plus_button(ui, "New pane");
                 let mut quick: Option<(agentdeck_core::model::QuickItem, String)> = None;
                 egui::Popup::menu(&plus).show(|ui| {
+                    // the full form, first
+                    if ui.button(RichText::new("New pane…").strong()).clicked() {
+                        add_pane = true;
+                        ui.close();
+                    }
+                    ui.separator();
                     ui.label(RichText::new("New").small().color(theme::muted()));
                     for item in agentdeck_core::model::quick_items(&self.cfg.settings) {
                         let glyph = chrome::Glyph::named(item.icon_name());
@@ -3955,7 +3961,6 @@ impl App {
                             ui.close();
                         }
                     }
-                    ui.separator();
                     // the panes of this space that are not running: in a submenu, so the menu
                     // stays short however many there are
                     if let Some(space) = &space {
@@ -3970,6 +3975,7 @@ impl App {
                             })
                             .collect();
                         if !closed.is_empty() {
+                            ui.separator();
                             ui.menu_button(format!("Open a pane ({})", closed.len()), |ui| {
                                 egui::ScrollArea::vertical()
                                     .max_height(320.0)
@@ -3986,10 +3992,6 @@ impl App {
                                     });
                             });
                         }
-                    }
-                    if ui.button("More options…").clicked() {
-                        add_pane = true;
-                        ui.close();
                     }
                 });
                 if let (Some((item, host)), Some(space)) = (quick, &space) {
