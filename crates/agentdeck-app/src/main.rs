@@ -251,7 +251,14 @@ pub struct App {
     popped: HashSet<String>,
     /// Which account each space (or pane) runs as, and the repo-owner note: read from files and
     /// git, so kept for a while (key "space/pane" or "space/").
-    acct_cache: std::collections::HashMap<String, (Instant, AccountNote)>,
+    acct_cache: std::collections::HashMap<
+        String,
+        (Instant, Option<(agentdeck_core::accounts::Label, bool)>),
+    >,
+    /// The "other account's repo" note per space: found by git on a background thread (it runs
+    /// a program), never while the window draws.
+    mismatch: RepoNotes,
+    mismatch_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Tasks (git worktrees): the New task dialog, confirmations, changed lines.
     tasks: tasks_ui::TaskUi,
     /// Agents at work (a spinner on their tab) or done with what they were asked (a check),
@@ -404,6 +411,8 @@ impl App {
             init_repo_ask: None,
             popped: Default::default(),
             acct_cache: Default::default(),
+            mismatch: Default::default(),
+            mismatch_busy: Default::default(),
             tasks: Default::default(),
             tasks_hidden: HashSet::new(),
             work: Default::default(),
@@ -751,6 +760,7 @@ impl App {
         match h.load() {
             Ok(c) => {
                 self.cfg = c;
+                self.config_changed();
                 self.load_error = None;
             }
             Err(e) => self.load_error = Some(format!("{e:#}")),
@@ -852,6 +862,7 @@ impl App {
         match h.save(&c) {
             Ok(()) => {
                 self.cfg = c;
+                self.config_changed();
                 self.config_mtime = std::fs::metadata(h.config_path())
                     .and_then(|m| m.modified())
                     .ok();
@@ -868,6 +879,7 @@ impl App {
         match h.save(&c) {
             Ok(()) => {
                 self.cfg = c;
+                self.config_changed();
                 self.config_mtime = std::fs::metadata(h.config_path())
                     .and_then(|m| m.modified())
                     .ok();
@@ -2218,26 +2230,85 @@ impl App {
 
     /// The account a space (or one of its panes) runs as, when it has one of its own, and a note
     /// when the repo belongs to another GitHub account. Kept 20 seconds.
+    /// The config was replaced: what was worked out from it (the account of a space or pane, the
+    /// repo note) is looked at again.
+    fn config_changed(&mut self) {
+        self.acct_cache.clear();
+        if let Ok(mut n) = self.mismatch.lock() {
+            n.clear();
+        }
+    }
+
     fn account_of(&mut self, sid: &str, pane: Option<&str>) -> AccountNote {
         let key = format!("{sid}/{}", pane.unwrap_or(""));
-        if let Some((at, v)) = self.acct_cache.get(&key) {
-            if at.elapsed() < Duration::from_secs(20) {
-                return v.clone();
+        let fresh = self
+            .acct_cache
+            .get(&key)
+            .filter(|(at, _)| at.elapsed() < Duration::from_secs(20))
+            .map(|(_, v)| v.clone());
+        let base = match fresh {
+            Some(v) => v,
+            None => {
+                // the label reads a small file; the repo note below is the slow part
+                let v = self.cfg.space(sid).map(|space| {
+                    let pane_def = pane.and_then(|p| space.pane(p));
+                    let explicit = agentdeck_core::accounts::profile_of(space, pane_def).is_some();
+                    (
+                        agentdeck_core::accounts::label(&self.cfg, space, pane_def),
+                        explicit,
+                    )
+                });
+                self.acct_cache.insert(key, (Instant::now(), v.clone()));
+                v
+            }
+        };
+        let (label, explicit) = base?;
+        let note = self.repo_owner_note(sid);
+        (explicit || note.is_some()).then_some((label, note))
+    }
+
+    /// The "this repo belongs to another GitHub account" note of a space, as last found. When it is
+    /// older than 20 seconds (or not found yet) it is looked for again on a background thread.
+    fn repo_owner_note(&mut self, sid: &str) -> Option<String> {
+        let (known, stale) = match self.mismatch.lock() {
+            Ok(m) => match m.get(sid) {
+                Some((at, v)) => (v.clone(), at.elapsed() >= Duration::from_secs(20)),
+                None => (None, true),
+            },
+            Err(_) => (None, false),
+        };
+        // only a space that names a GitHub login folder can have one
+        let wants = self
+            .cfg
+            .space(sid)
+            .and_then(|s| s.git_identity.as_ref())
+            .and_then(|g| g.gh_config.as_deref())
+            .is_some_and(|g| !g.trim().is_empty());
+        if wants
+            && stale
+            && !self
+                .mismatch_busy
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            if let Some(space) = self.cfg.space(sid).cloned() {
+                let (cache, busy, id) = (
+                    self.mismatch.clone(),
+                    self.mismatch_busy.clone(),
+                    sid.to_string(),
+                );
+                std::thread::spawn(move || {
+                    let _reset = repos_ui::ResetOnDrop(busy);
+                    let note = agentdeck_core::accounts::owner_mismatch(&space);
+                    if let Ok(mut m) = cache.lock() {
+                        m.insert(id, (Instant::now(), note));
+                    }
+                });
+            } else {
+                self.mismatch_busy
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
             }
         }
-        let v = self.cfg.space(sid).and_then(|space| {
-            let pane_def = pane.and_then(|p| space.pane(p));
-            let explicit = agentdeck_core::accounts::profile_of(space, pane_def).is_some();
-            let mismatch = agentdeck_core::accounts::owner_mismatch(space);
-            (explicit || mismatch.is_some()).then(|| {
-                (
-                    agentdeck_core::accounts::label(&self.cfg, space, pane_def),
-                    mismatch,
-                )
-            })
-        });
-        self.acct_cache.insert(key, (Instant::now(), v.clone()));
-        v
+        known
     }
 
     /// Make a pane in a click and start it: a terminal, Claude Code, Codex, or an SSH connection
@@ -5162,6 +5233,36 @@ impl App {
         } else if self.sessions.contains_key(t) {
             self.close_tab(t);
         }
+        // nothing in the old space may keep pointing at the old name: its own window, its place
+        // in a split, its tab, typing into several consoles
+        self.popped.remove(t);
+        if let Some(l) = self.splits.get_mut(from) {
+            split::remove(l, t);
+            if split::count(l) < 2 {
+                self.splits.remove(from);
+            }
+        }
+        if self.tabs.get(from).cloned().flatten().as_deref() == Some(t) {
+            self.tabs.insert(from.to_string(), None);
+        }
+        if let Some(b) = self.broadcast.get_mut(from) {
+            b.remove(t);
+        }
+        // nothing in the old space may keep pointing at the old name: its own window, its place
+        // in a split, its tab, typing into several consoles
+        self.popped.remove(t);
+        if let Some(l) = self.splits.get_mut(from) {
+            split::remove(l, t);
+            if split::count(l) < 2 {
+                self.splits.remove(from);
+            }
+        }
+        if self.tabs.get(from).cloned().flatten().as_deref() == Some(t) {
+            self.tabs.insert(from.to_string(), None);
+        }
+        if let Some(b) = self.broadcast.get_mut(from) {
+            b.remove(t);
+        }
         let new = format!("{to}/{id}");
         self.select(to);
         if was_running {
@@ -6800,6 +6901,10 @@ fn menu_item(ui: &mut egui::Ui, glyph: chrome::Glyph, label: &str) -> egui::Resp
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// The "other account's repo" note of each space, and when it was found.
+type RepoNotes =
+    std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, (Instant, Option<String>)>>>;
+
 /// An account label and the repo-owner note, when a space or pane has either.
 type AccountNote = Option<(agentdeck_core::accounts::Label, Option<String>)>;
 
@@ -7773,6 +7878,8 @@ impl eframe::App for App {
                     }
                 }
                 settings::Outcome::RefreshAccounts => {
+                    // somebody may have just logged in: read the logins again
+                    self.acct_cache.clear();
                     self.settings
                         .set_accounts(agentdeck_core::accounts::list(&self.cfg));
                 }

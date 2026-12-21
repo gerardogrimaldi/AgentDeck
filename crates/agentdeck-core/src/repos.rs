@@ -39,12 +39,36 @@ fn is_repo(p: &Path) -> bool {
     p.join(".git").exists()
 }
 
-/// `p` if it is a repo's top, or the nearest folder above it that is.
+/// Are these the same folder, whatever the spelling (case, slashes, `~`, a link)?
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    let canon = |p: &Path| std::fs::canonicalize(p).ok();
+    match (canon(a), canon(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => {
+            let norm = |p: &Path| {
+                p.to_string_lossy()
+                    .replace('/', "\\")
+                    .trim_end_matches('\\')
+                    .to_lowercase()
+            };
+            norm(a) == norm(b)
+        }
+    }
+}
+
+/// A folder too wide to be one project's repository: the home folder and a drive's top. A
+/// repository there (a dotfiles repo is common) takes in everything under it.
+fn too_wide(d: &Path) -> bool {
+    d.parent().is_none() || dirs::home_dir().is_some_and(|h| same_path(&h, d))
+}
+
+/// `p` if it is a repo's top, or the nearest folder above it that is (not the home folder or a
+/// drive's top: those would swallow every project folder inside them).
 fn repo_containing(p: &Path) -> Option<PathBuf> {
     let mut cur = Some(p);
     for _ in 0..10 {
         let d = cur?;
-        if is_repo(d) {
+        if is_repo(d) && !too_wide(d) {
             return Some(d.to_path_buf());
         }
         cur = d.parent();
@@ -246,6 +270,33 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn the_same_folder_is_the_same_whatever_its_spelling() {
+        let root = tmp("same");
+        let p = root.join("MyApp");
+        fs::create_dir_all(&p).unwrap();
+        assert!(same_path(&p, &p));
+        // another case and slashes (Windows paths are not case sensitive; elsewhere only the slashes)
+        let spelled = PathBuf::from(p.display().to_string().replace('\\', "/"));
+        assert!(same_path(&p, &spelled));
+        if cfg!(windows) {
+            let upper = PathBuf::from(p.display().to_string().to_uppercase());
+            assert!(same_path(&p, &upper));
+        }
+        assert!(!same_path(&p, &root));
+        // a repo in the home folder or a drive's top never takes in a projects folder
+        assert!(too_wide(Path::new(if cfg!(windows) {
+            "C:\\"
+        } else {
+            "/"
+        })));
+        if let Some(h) = dirs::home_dir() {
+            assert!(too_wide(&h));
+        }
+        assert!(!too_wide(&p));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

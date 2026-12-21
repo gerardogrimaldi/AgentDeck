@@ -961,10 +961,34 @@ impl Config {
             .position(|p| p.id == pane)
             .ok_or_else(|| format!("no pane '{pane}' in {from}"))?;
         let mut moved = src.panes.remove(at);
+        // a relative folder was from the old space's folder: say where that was, so it still
+        // runs in the same place (an absolute one, or none, needs nothing)
+        let old_folder = src
+            .folder
+            .as_deref()
+            .filter(|f| !f.is_empty())
+            .map(crate::util::expand);
+        if let (Some(cwd), Some(base)) = (moved.cwd.clone(), old_folder) {
+            let expanded = crate::util::expand(&cwd);
+            if !std::path::Path::new(&expanded).is_absolute() {
+                moved.cwd = Some(
+                    std::path::Path::new(&base)
+                        .join(expanded)
+                        .display()
+                        .to_string(),
+                );
+            }
+        }
         // what it waited for stays behind
         moved.startup.depends_on.clear();
-        for p in &mut src.panes {
-            p.startup.depends_on.retain(|d| d != pane);
+        let full = format!("{from}/{pane}");
+        for sp in &mut self.spaces {
+            let own = sp.id == from;
+            for p in &mut sp.panes {
+                p.startup
+                    .depends_on
+                    .retain(|d| *d != full && !(own && d == pane));
+            }
         }
         let dst = self
             .space_mut(to)
@@ -1177,6 +1201,25 @@ mod move_tests {
         let b = cfg.space("b").unwrap();
         assert_eq!(b.panes.len(), 2);
         assert!(b.panes[1].startup.depends_on.is_empty());
+        // a relative folder keeps pointing at the same place; other spaces stop waiting for it
+        cfg.spaces.push(space("c", &["w"]));
+        cfg.space_mut("a").unwrap().folder = Some("C:\\code\\a".into());
+        cfg.space_mut("a").unwrap().panes[0].cwd = Some("api".into());
+        cfg.space_mut("c").unwrap().panes[0]
+            .startup
+            .depends_on
+            .push("a/db".into());
+        cfg.move_pane("a", "db", "b").unwrap();
+        let moved = cfg.space("b").unwrap().panes.last().unwrap();
+        assert!(
+            moved.cwd.as_deref().unwrap().starts_with("C:\\code\\a"),
+            "{:?}",
+            moved.cwd
+        );
+        assert!(cfg.space("c").unwrap().panes[0]
+            .startup
+            .depends_on
+            .is_empty());
         assert!(cfg.move_pane("a", "db", "a").is_err());
         assert!(cfg.move_pane("a", "nope", "b").is_err());
         assert!(cfg.move_pane("a", "db", "zzz").is_err());

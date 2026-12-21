@@ -44,7 +44,11 @@ impl NewTaskDraft {
         }
         let own = task::repo_root(s);
         let repo = own
-            .and_then(|o| repos.iter().position(|(_, p)| *p == o))
+            .and_then(|o| {
+                repos
+                    .iter()
+                    .position(|(_, p)| agentdeck_core::repos::same_path(p, &o))
+            })
             .unwrap_or(0);
         Ok(NewTaskDraft {
             parent: s.id.clone(),

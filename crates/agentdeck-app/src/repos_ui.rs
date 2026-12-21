@@ -11,6 +11,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// Sets a flag back to false when dropped, even when the thread holding it panics: a background
+/// refresh that died must not stop every later one.
+pub struct ResetOnDrop(pub Arc<AtomicBool>);
+
+impl Drop for ResetOnDrop {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
 /// The repos of one space and how each stands.
 #[derive(Clone, Default)]
 pub struct SpaceRepos {
@@ -43,6 +53,7 @@ impl ReposUi {
         self.refreshing.store(true, Ordering::Relaxed);
         let (cache, flag, space) = (self.cache.clone(), self.refreshing.clone(), space.clone());
         std::thread::spawn(move || {
+            let _reset = ResetOnDrop(flag);
             let repos = repos::find(&space);
             let v: Vec<(Repo, Option<RepoStatus>)> = repos
                 .into_iter()
@@ -54,7 +65,6 @@ impl ReposUi {
             if let Ok(mut c) = cache.lock() {
                 c.insert(space.id.clone(), SpaceRepos { repos: v });
             }
-            flag.store(false, Ordering::Relaxed);
         });
     }
 

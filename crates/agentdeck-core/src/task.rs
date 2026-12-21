@@ -161,12 +161,28 @@ pub fn resolve_repo(parent: &Space, spec: Option<&str>) -> Result<PathBuf> {
             .join(", ")
     };
     if let Some(spec) = spec.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(r) = found.iter().find(|r| r.name.eq_ignore_ascii_case(spec)) {
-            return Ok(r.path.clone());
+        // by name: it must be one of the space's repos, and say which when two share a name
+        let named: Vec<&crate::repos::Repo> = found
+            .iter()
+            .filter(|r| r.name.eq_ignore_ascii_case(spec))
+            .collect();
+        match named.len() {
+            1 => return Ok(named[0].path.clone()),
+            0 => {}
+            _ => bail!(
+                "{} has several repositories called '{spec}': give the folder of one ({})",
+                parent.display_name(),
+                named
+                    .iter()
+                    .map(|r| r.path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            ),
         }
+        // by folder: only one of the space's own repos (a task never reaches into another project)
         let p = PathBuf::from(crate::util::expand(spec));
-        if p.join(".git").exists() {
-            return Ok(p);
+        if let Some(r) = found.iter().find(|r| crate::repos::same_path(&r.path, &p)) {
+            return Ok(r.path.clone());
         }
         bail!(
             "no repository '{spec}' in {}{}",
@@ -233,7 +249,9 @@ pub fn create(cfg: &mut Config, t: &NewTask) -> Result<String> {
     // a repo that is not the space's own: its name goes in the task's id and name, so two repos
     // can both have a task of the same name
     let own = repo_root(&parent);
-    let other_repo = own.as_ref() != Some(&repo);
+    let other_repo = !own
+        .as_ref()
+        .is_some_and(|o| crate::repos::same_path(o, &repo));
     let repo_name = repo
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -696,6 +714,12 @@ mod tests {
             e.contains("no repository 'gamma'") && e.contains("alpha"),
             "{e}"
         );
+        // a folder outside the space is no repository of it
+        let e = format!(
+            "{:#}",
+            create(&mut cfg, &new(Some("C:\\somewhere\\else"))).unwrap_err()
+        );
+        assert!(e.contains("no repository"), "{e}");
         // a task in each, with the same name
         let b = create(&mut cfg, &new(Some("beta"))).unwrap();
         let a = create(&mut cfg, &new(Some("ALPHA"))).unwrap();
