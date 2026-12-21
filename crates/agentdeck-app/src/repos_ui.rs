@@ -5,7 +5,7 @@
 use crate::theme;
 use agentdeck_core::repos::{self, Repo, RepoStatus};
 use agentdeck_core::Space;
-use eframe::egui::{self, text::LayoutJob, Color32, RichText, TextFormat};
+use eframe::egui::{self, Color32, RichText};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -73,131 +73,42 @@ fn status_color(status: &str) -> Color32 {
     }
 }
 
-/// "3 changed +40 −12", or "clean".
-pub fn counts_text(st: &RepoStatus) -> String {
-    if st.files.is_empty() {
-        return "no changes".into();
-    }
-    let mut s = format!("{} changed", st.files.len());
-    if st.added > 0 {
-        s += &format!(" +{}", st.added);
-    }
-    if st.removed > 0 {
-        s += &format!(" −{}", st.removed);
-    }
-    s
-}
-
-/// The "Repositories" section of a space's Overview: one row per repo (name, branch, counts); a
-/// row opens to the files not committed yet. `collapsed` is the whole section folded.
-pub fn section(ui: &mut egui::Ui, space: &SpaceRepos, collapsed: &mut bool) {
-    ui.horizontal(|ui| {
-        let arrow = if *collapsed { "▸" } else { "▾" };
-        if ui
-            .add(
-                egui::Label::new(
-                    RichText::new(format!("{arrow}  Repositories"))
-                        .strong()
-                        .color(theme::text()),
-                )
-                .sense(egui::Sense::click()),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
-            *collapsed = !*collapsed;
-        }
-        let dirty = space
-            .repos
-            .iter()
-            .filter(|(_, s)| s.as_ref().is_some_and(|s| !s.files.is_empty()))
-            .count();
-        ui.label(
-            RichText::new(format!(
-                "{} found{}",
-                space.repos.len(),
-                if dirty > 0 {
-                    format!(" · {dirty} with changes")
-                } else {
-                    String::new()
-                }
-            ))
-            .small()
-            .color(theme::muted()),
-        );
-    });
-    if *collapsed {
-        return;
-    }
-    ui.add_space(4.0);
-    egui::Frame::new()
-        .fill(theme::card())
-        .corner_radius(theme::panel_radius().min(12.0))
-        .inner_margin(egui::Margin::symmetric(10, 6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            egui::ScrollArea::vertical()
-                .max_height(240.0)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.spacing_mut().interact_size.y = 20.0;
-                    for (repo, st) in &space.repos {
-                        row(ui, repo, st.as_ref());
-                    }
-                });
-        });
-}
-
-fn row(ui: &mut egui::Ui, repo: &Repo, st: Option<&RepoStatus>) {
-    let mut job = LayoutJob::default();
-    let f = |color: Color32| TextFormat {
-        font_id: egui::FontId::proportional(theme::fs(14.0)),
-        color,
-        ..Default::default()
-    };
-    let small = |color: Color32| TextFormat {
-        font_id: egui::FontId::proportional(theme::fs(12.5)),
-        color,
-        ..Default::default()
-    };
-    job.append(&repo.name, 0.0, f(theme::text()));
-    match st {
-        Some(st) => {
-            job.append(&format!("   {}", st.branch), 0.0, small(theme::accent()));
-            // git's colors: yellow for what changed, green for added lines, red for removed ones
+/// The repo a pane works in, as a line on its card: the repo's name, its branch, and what is not
+/// committed yet in git's colors (yellow changed, green added, red removed). Hovering lists the files.
+pub fn pane_line(ui: &mut egui::Ui, name: &str, st: &RepoStatus) {
+    let r = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(RichText::new(name).small().color(theme::text_dim()));
+            ui.label(RichText::new(&st.branch).small().color(theme::accent()));
             if st.files.is_empty() {
-                job.append("   no changes", 0.0, small(theme::muted()));
+                ui.label(RichText::new("no changes").small().color(theme::muted()));
             } else {
-                job.append(
-                    &format!("   {} changed", st.files.len()),
-                    0.0,
-                    small(theme::waiting()),
+                ui.label(
+                    RichText::new(format!("{} changed", st.files.len()))
+                        .small()
+                        .color(theme::waiting()),
                 );
                 if st.added > 0 {
-                    job.append(&format!("  +{}", st.added), 0.0, small(theme::running()));
+                    ui.label(
+                        RichText::new(format!("+{}", st.added))
+                            .small()
+                            .color(theme::running()),
+                    );
                 }
                 if st.removed > 0 {
-                    job.append(&format!("  −{}", st.removed), 0.0, small(theme::failed()));
+                    ui.label(
+                        RichText::new(format!("−{}", st.removed))
+                            .small()
+                            .color(theme::failed()),
+                    );
                 }
             }
-        }
-        None => job.append("   can't read it", 0.0, small(theme::muted())),
-    }
-    let body = egui::CollapsingHeader::new(job)
-        .id_salt(("repo-row", repo.path.display().to_string()))
-        .default_open(false)
-        .show(ui, |ui| {
-            let Some(st) = st else { return };
-            if st.files.is_empty() {
-                ui.label(
-                    RichText::new("Nothing to commit.")
-                        .small()
-                        .color(theme::muted()),
-                );
-                return;
-            }
-            for fc in st.files.iter().take(40) {
+        })
+        .response;
+    if !st.files.is_empty() {
+        r.on_hover_ui(|ui| {
+            for fc in st.files.iter().take(20) {
                 ui.horizontal(|ui| {
                     ui.allocate_ui_with_layout(
                         egui::vec2(64.0, 16.0),
@@ -210,22 +121,55 @@ fn row(ui: &mut egui::Ui, repo: &Repo, st: Option<&RepoStatus>) {
                             );
                         },
                     );
-                    ui.label(
-                        RichText::new(&fc.path)
-                            .monospace()
-                            .small()
-                            .color(theme::text()),
-                    );
+                    ui.label(RichText::new(&fc.path).monospace().small());
                 });
             }
-            if st.files.len() > 40 {
+            if st.files.len() > 20 {
                 ui.label(
-                    RichText::new(format!("… and {} more", st.files.len() - 40))
+                    RichText::new(format!("… and {} more", st.files.len() - 20))
                         .small()
                         .color(theme::muted()),
                 );
             }
         });
-    body.header_response
-        .on_hover_text(repo.path.display().to_string());
+    }
+}
+
+/// The repo on two short lines, painted with the bottom left corner at `pos`: the repo and its
+/// branch, then what is not committed yet in git's colors. For the board's narrow cards.
+pub fn paint_two_lines(p: &egui::Painter, pos: egui::Pos2, size: f32, name: &str, st: &RepoStatus) {
+    let font = egui::FontId::proportional(size);
+    let line = |y: f32, parts: Vec<(String, Color32)>| {
+        let mut x = pos.x;
+        for (text, color) in parts {
+            let r = p.text(
+                egui::pos2(x, y),
+                egui::Align2::LEFT_BOTTOM,
+                text,
+                font.clone(),
+                color,
+            );
+            x = r.right() + 8.0;
+        }
+    };
+    let counts = if st.files.is_empty() {
+        vec![("no changes".to_string(), theme::muted())]
+    } else {
+        let mut v = vec![(format!("{} changed", st.files.len()), theme::waiting())];
+        if st.added > 0 {
+            v.push((format!("+{}", st.added), theme::running()));
+        }
+        if st.removed > 0 {
+            v.push((format!("−{}", st.removed), theme::failed()));
+        }
+        v
+    };
+    line(pos.y, counts);
+    line(
+        pos.y - size - 3.0,
+        vec![
+            (name.to_string(), theme::text_dim()),
+            (st.branch.clone(), theme::accent()),
+        ],
+    );
 }

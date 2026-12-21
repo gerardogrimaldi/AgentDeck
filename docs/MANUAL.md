@@ -150,6 +150,12 @@ The bar under the consoles tells you about the tab in front and about this PC:
 - **The inbox** (the tray icon in the top bar) lists every console: first the ones that
   **need you**, then those **working**, then **quiet** and **ended** ones. The orange number
   on it counts the ones waiting for you. Click a row to jump to that console.
+- **The repo of each pane.** On a space's Overview every pane card, and every card of its board,
+  shows the git repository the pane works in: its name, its branch and what is not committed yet
+  (`3 changed +40 −12`, in git's colors: yellow changed, green added, red removed). On a card,
+  hover the line to see the files (modified, new, deleted). AgentDeck finds the repos by itself:
+  the space's folder if it is a repo, every repo one level under a projects folder, and the repo of
+  each pane's folder. It looks again every few seconds.
 - **The board** (Ctrl+Shift+B, or "Board" in Ctrl+K; Settings → Consoles can make the inbox button open it instead of the list) shows
   every open console as a card in the column of what it needs from you: **Needs you**, **Working**
   and **Done** (quiet or ended; an ended one that failed says so in red). It lists agents only by

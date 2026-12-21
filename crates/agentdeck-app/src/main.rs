@@ -239,7 +239,6 @@ pub struct App {
     panes_view: PanesView,
     /// The repos of the space in front, found in the background; and the section folded or not.
     repos: repos_ui::ReposUi,
-    repos_collapsed: bool,
     /// "Ask several agents": the prompt and which agent consoles get it.
     ask: Option<AskDraft>,
     /// Consoles shown in a window of their own (not in their tab).
@@ -393,7 +392,6 @@ impl App {
             board_agents_only: true,
             panes_view: PanesView::Cards,
             repos: Default::default(),
-            repos_collapsed: false,
             ask: None,
             popped: Default::default(),
             acct_cache: Default::default(),
@@ -4411,11 +4409,35 @@ impl App {
                 }
             })
             .collect();
-        match board_columns(ui, &mine, &stopped) {
+        let repo_lines = self.repo_lines();
+        match board_columns(ui, &mine, &stopped, &repo_lines) {
             Some(BoardPick::Open(t)) => self.show_console(&t),
             Some(BoardPick::Start(t)) => self.start(&t, false),
             None => {}
         }
+    }
+
+    /// The repo each console works in, from what was found for the spaces looked at.
+    fn repo_lines(&self) -> RepoLines {
+        let mut out = RepoLines::new();
+        for space in &self.cfg.spaces {
+            let Some(r) = self.repos.get(&space.id) else {
+                continue;
+            };
+            let list: Vec<agentdeck_core::repos::Repo> =
+                r.repos.iter().map(|(x, _)| x.clone()).collect();
+            for pane in &space.panes {
+                if let Some(i) = agentdeck_core::repos::repo_of_pane(&list, space, pane) {
+                    if let Some(st) = &r.repos[i].1 {
+                        out.insert(
+                            format!("{}/{}", space.id, pane.id),
+                            (r.repos[i].0.name.clone(), st.clone()),
+                        );
+                    }
+                }
+            }
+        }
+        out
     }
 
     pub fn toggle_board(&mut self) {
@@ -4469,7 +4491,8 @@ impl App {
             });
             return;
         }
-        if let Some(BoardPick::Open(t)) = board_columns(ui, &shown, &[]) {
+        let repo_lines = self.repo_lines();
+        if let Some(BoardPick::Open(t)) = board_columns(ui, &shown, &[], &repo_lines) {
             self.board_open = false;
             self.show_console(&t);
         }
@@ -5605,11 +5628,6 @@ impl App {
             });
             ui.add_space(4.0);
         }
-        // the repositories this space works in, with what is not committed yet
-        if let Some(r) = self.repos.get(&space.id).filter(|r| !r.repos.is_empty()) {
-            repos_ui::section(ui, &r, &mut self.repos_collapsed);
-            ui.add_space(8.0);
-        }
         if self.panes_view == PanesView::Board && !space.panes.is_empty() {
             self.space_board(ui, &space, color);
             return;
@@ -5844,19 +5862,14 @@ impl App {
         if let Some(p) = &pane.profile {
             facts.push(format!("profile {p}"));
         }
-        // the repo it works in: its branch and what is not committed yet
-        if let Some(r) = self.repos.get(&space.id) {
+        // the repo it works in: its name, branch and what is not committed yet
+        let repo_line = self.repos.get(&space.id).and_then(|r| {
             let list: Vec<agentdeck_core::repos::Repo> =
                 r.repos.iter().map(|(x, _)| x.clone()).collect();
-            if let Some(i) = agentdeck_core::repos::repo_of_pane(&list, space, pane) {
-                if let (Some(st), name) = (&r.repos[i].1, &r.repos[i].0.name) {
-                    facts.insert(
-                        0,
-                        format!("{name} · {} · {}", st.branch, repos_ui::counts_text(st)),
-                    );
-                }
-            }
-        }
+            let i = agentdeck_core::repos::repo_of_pane(&list, space, pane)?;
+            let (repo, st) = &r.repos[i];
+            st.clone().map(|st| (repo.name.clone(), st))
+        });
 
         let mut act: Option<CardAct> = None;
         let has_tab = self.sessions.contains_key(&target);
@@ -5930,6 +5943,9 @@ impl App {
                     ui.horizontal(title);
                 }
                 ui.label(RichText::new(what).monospace().color(theme::text_dim()));
+                if let Some((name, st)) = &repo_line {
+                    repos_ui::pane_line(ui, name, st);
+                }
                 if !facts.is_empty() {
                     ui.label(
                         RichText::new(facts.join("  ·  "))
@@ -6314,6 +6330,9 @@ struct StoppedPane {
     color: Color32,
 }
 
+/// For each console target ("space/pane"): the repo it works in and how it stands.
+type RepoLines = std::collections::HashMap<String, (String, agentdeck_core::repos::RepoStatus)>;
+
 /// What was clicked on a board.
 enum BoardPick {
     /// A console that is open: go to it.
@@ -6333,11 +6352,21 @@ fn board_card(
     color: Color32,
     dim: bool,
     hint: &str,
+    repo: Option<&(String, agentdeck_core::repos::RepoStatus)>,
 ) -> egui::Response {
     let room = theme::room();
     let (name_f, what_f) = (theme::fs(14.0), theme::fs(12.0));
     let pad = 10.0 * room;
-    let card_h = name_f + what_f + 10.0 + 2.0 * pad;
+    // two more lines when the pane's repo is known
+    let card_h = name_f
+        + what_f
+        + 10.0
+        + 2.0 * pad
+        + if repo.is_some() {
+            2.0 * (what_f + 3.0)
+        } else {
+            0.0
+        };
     let (rect, resp) = ui.allocate_exact_size(
         Vec2::new(ui.available_width() - 8.0, card_h),
         Sense::click(),
@@ -6373,13 +6402,33 @@ fn board_card(
             theme::muted(),
         );
     }
-    p.text(
-        egui::pos2(inner.left() + 4.0, inner.bottom()),
-        egui::Align2::LEFT_BOTTOM,
-        what,
-        egui::FontId::proportional(what_f),
-        what_color,
-    );
+    match repo {
+        Some((rname, st)) => {
+            p.text(
+                egui::pos2(inner.left() + 4.0, inner.top() + name_f + 6.0),
+                egui::Align2::LEFT_TOP,
+                what,
+                egui::FontId::proportional(what_f),
+                what_color,
+            );
+            repos_ui::paint_two_lines(
+                &p,
+                egui::pos2(inner.left() + 4.0, inner.bottom()),
+                what_f,
+                rname,
+                st,
+            );
+        }
+        None => {
+            p.text(
+                egui::pos2(inner.left() + 4.0, inner.bottom()),
+                egui::Align2::LEFT_BOTTOM,
+                what,
+                egui::FontId::proportional(what_f),
+                what_color,
+            );
+        }
+    }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(hint)
 }
@@ -6390,6 +6439,7 @@ fn board_columns(
     ui: &mut egui::Ui,
     items: &[&InboxItem],
     stopped: &[StoppedPane],
+    repos: &RepoLines,
 ) -> Option<BoardPick> {
     let mut picked = None;
     let mut heads = vec![
@@ -6435,6 +6485,7 @@ fn board_columns(
                                 s.color,
                                 true,
                                 "Click to start it",
+                                repos.get(&s.target),
                             );
                             if r.clicked() {
                                 picked = Some(BoardPick::Start(s.target.clone()));
@@ -6459,6 +6510,7 @@ fn board_columns(
                             it.color,
                             false,
                             "Click to go to it",
+                            repos.get(&it.target),
                         );
                         if r.clicked() {
                             picked = Some(BoardPick::Open(it.target.clone()));
