@@ -5391,14 +5391,21 @@ impl App {
                             account_chip(ui, l);
                         }
                     } else {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(space.display_name())
-                                    .size(crate::theme::fs(15.0))
-                                    .strong(),
-                            )
-                            .truncate(),
-                        );
+                        // only the room left of the buttons: whatever does not fit is cut, never
+                        // drawn over them; the name keeps at most 60% so the rest has some room
+                        let room = ui.available_rect_before_wrap();
+                        ui.set_clip_rect(room.intersect(ui.clip_rect()));
+                        ui.scope(|ui| {
+                            ui.set_max_width((room.width() * 0.6).max(90.0).min(room.width()));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(space.display_name())
+                                        .size(crate::theme::fs(15.0))
+                                        .strong(),
+                                )
+                                .truncate(),
+                            );
+                        });
                         // the account it runs as, and a note when the repo is another account's
                         if let Some((l, mismatch)) = &acct {
                             account_chip(ui, l);
