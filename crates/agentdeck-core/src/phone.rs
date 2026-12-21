@@ -347,7 +347,15 @@ pub trait Consoles: Send + Sync {
     /// Start it again (ending its run first if it is still going); a Claude pane resumes
     /// its session.
     fn restart(&self, target: &str) -> std::result::Result<(), String>;
+    /// Paste a picture (PNG) into it, as Ctrl+V with a picture does in the window: it goes on
+    /// this PC's clipboard and the console gets Alt+V (Claude Code reads it from there).
+    fn paste_image(&self, target: &str, _png: &[u8]) -> std::result::Result<(), String> {
+        Err(format!("pictures can't be pasted into {target} here"))
+    }
 }
+
+/// The most a picture from the phone may be (the page makes it smaller before it sends it).
+const PICTURE_MAX: usize = 12 * 1024 * 1024;
 
 /// "working" (printed just now), "quiet" (waiting, probably for you) or "ended".
 pub fn state_of(l: &Listed) -> &'static str {
@@ -545,7 +553,12 @@ fn parse_query(q: &str) -> HashMap<String, String> {
 }
 
 /// Read one request (limits: 16 KB of headers, 64 KB of body).
-fn read_request(s: &mut TcpStream) -> Result<Req, &'static str> {
+/// `big`: may this request (its path and headers) send a body up to `PICTURE_MAX`? Asked before
+/// the body is read, so only a paired phone can send that much.
+fn read_request(
+    s: &mut TcpStream,
+    big: impl Fn(&str, &HashMap<String, String>) -> bool,
+) -> Result<Req, &'static str> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 2048];
     let end = loop {
@@ -576,7 +589,12 @@ fn read_request(s: &mut TcpStream) -> Result<Req, &'static str> {
         .get("content-length")
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
-    if len > 64 * 1024 {
+    let max = if big(path, &headers) {
+        PICTURE_MAX
+    } else {
+        64 * 1024
+    };
+    if len > max {
         return Err("body too large");
     }
     let mut body = buf[end + 4..].to_vec();
@@ -651,7 +669,7 @@ fn write_response(s: &mut TcpStream, r: &Resp, cors: Option<&str>, origins: &[St
         "HTTP/1.1 {} {reason}\r\nContent-Type: {content_type}\r\n{length}\
          Cache-Control: {cache}\r\nVary: User-Agent\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
          {cors_headers}\
-         Content-Security-Policy: default-src 'self'; connect-src 'self'{connect}; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\n\
+         Content-Security-Policy: default-src 'self'; img-src 'self' blob:; connect-src 'self'{connect}; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\n\
          Connection: close\r\n\r\n",
         r.0,
         cache = cache_control(r)
@@ -865,6 +883,27 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
                 err(404, "no such console")
             }
         }
+        // a picture from the phone into a console (the body is the PNG itself)
+        ("POST", "/api/paste") => {
+            let target = req.query.get("target").map(String::as_str).unwrap_or("");
+            if !req.body.starts_with(b"\x89PNG\r\n\x1a\n") {
+                return err(400, "send a PNG picture");
+            }
+            match ctx.api.paste_image(target, &req.body) {
+                Ok(()) => {
+                    crate::log::write(
+                        &ctx.home,
+                        "phone",
+                        &format!(
+                            "pasted a picture ({} KB) into {target} from {ip}",
+                            req.body.len() / 1024
+                        ),
+                    );
+                    json(200, serde_json::json!({ "ok": true }))
+                }
+                Err(e) => err(400, &e),
+            }
+        }
         ("POST", "/api/send") => {
             let v: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
             let target = v["target"].as_str().unwrap_or("");
@@ -944,7 +983,13 @@ fn serve_conn(ctx: &Ctx, mut s: TcpStream) {
         .map(|a| a.ip())
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     let mut cors: Option<String> = None;
-    let resp = match read_request(&mut s) {
+    let paired = |path: &str, h: &HashMap<String, String>| {
+        path == "/api/paste"
+            && h.get("authorization")
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .is_some_and(|t| authorize(&ctx.home, t).is_some())
+    };
+    let resp = match read_request(&mut s, paired) {
         Ok(req) => {
             cors = req
                 .headers
@@ -1383,6 +1428,44 @@ mod tests {
         assert_eq!(first["text"], "hello\nworld\n");
         assert_eq!(first["state"], "quiet");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_picture_needs_a_png_and_a_console_that_takes_it() {
+        let (home, _f, ctx) = setup("paste");
+        let code = new_pairing_code(&home).unwrap();
+        let token = redeem(&home, &code, "p").unwrap();
+        let mut r = req("POST", "/api/paste?target=demo/claude", Some(&token), "");
+        r.body = b"GIF89a....".to_vec();
+        assert_eq!(handle(&ctx, &r, IP).0, 400, "only PNG");
+        r.body = b"\x89PNG\r\n\x1a\nrest".to_vec();
+        // the fake consoles can't take pictures: a clear error, not a crash
+        let out = handle(&ctx, &r, IP);
+        assert_eq!(out.0, 400);
+        assert!(body(&out)["error"].as_str().unwrap().contains("picture"));
+        r.headers.clear();
+        assert_eq!(handle(&ctx, &r, IP).0, 401);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn only_a_paired_phone_may_send_a_big_body() {
+        let send = |head: &str, len: usize, big: bool| {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = l.local_addr().unwrap();
+            let head = format!("{head}Content-Length: {len}\r\n\r\n");
+            std::thread::spawn(move || {
+                let mut c = TcpStream::connect(addr).unwrap();
+                let _ = c.write_all(head.as_bytes());
+                let _ = c.write_all(&vec![b'x'; len]);
+            });
+            let (mut s, _) = l.accept().unwrap();
+            read_request(&mut s, |_, _| big).map(|r| r.body.len())
+        };
+        let post = "POST /api/paste HTTP/1.1\r\n";
+        assert_eq!(send(post, 200 * 1024, true), Ok(200 * 1024));
+        assert_eq!(send(post, 200 * 1024, false), Err("body too large"));
+        assert_eq!(send(post, 1024, false), Ok(1024));
     }
 
     #[test]

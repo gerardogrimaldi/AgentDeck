@@ -219,6 +219,25 @@ impl agentdeck_core::phone::Consoles for PhoneApi {
         }
         Ok(())
     }
+    fn paste_image(&self, target: &str, png: &[u8]) -> std::result::Result<(), String> {
+        let Some(c) = self.0.get(target) else {
+            return Err(format!("no console {target}"));
+        };
+        if !c.running() {
+            return Err(format!("{target} has ended"));
+        }
+        let (width, height, rgba) = png_rgba(png)?;
+        let mut cb = arboard::Clipboard::new().map_err(|e| format!("the clipboard: {e}"))?;
+        cb.set_image(arboard::ImageData {
+            width,
+            height,
+            bytes: rgba.into(),
+        })
+        .map_err(|e| format!("the clipboard: {e}"))?;
+        // what Ctrl+V with a picture does in the window: Alt+V, Claude Code's "paste a picture"
+        c.type_in(b"\x1bv");
+        Ok(())
+    }
     fn restart(&self, target: &str) -> std::result::Result<(), String> {
         let home = agentdeck_core::Home::at(&self.0.home);
         let cfg = home.load().map_err(|e| format!("{e:#}"))?;
@@ -567,6 +586,43 @@ impl Host {
     }
 }
 
+/// A PNG as RGBA pixels: (width, height, bytes). Big pictures are refused (the phone page
+/// makes them smaller first).
+fn png_rgba(data: &[u8]) -> std::result::Result<(usize, usize, Vec<u8>), String> {
+    let bad = |e: png::DecodingError| format!("not a picture AgentDeck can read: {e}");
+    let mut dec = png::Decoder::new(std::io::Cursor::new(data));
+    dec.set_transformations(png::Transformations::normalize_to_color8());
+    let mut r = dec.read_info().map_err(bad)?;
+    let (w, h) = (r.info().width as usize, r.info().height as usize);
+    if w == 0 || h == 0 || w > 8000 || h > 8000 {
+        return Err("the picture is too big (at most 8000 pixels a side)".into());
+    }
+    let mut buf = vec![0u8; r.output_buffer_size().ok_or("the picture is too big")?];
+    let f = r.next_frame(&mut buf).map_err(bad)?;
+    buf.truncate(f.buffer_size());
+    let rgba = match f.color_type {
+        png::ColorType::Rgba => buf,
+        png::ColorType::Rgb => buf
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::GrayscaleAlpha => buf
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        png::ColorType::Grayscale => buf.iter().flat_map(|g| [*g, *g, *g, 255]).collect(),
+        png::ColorType::Indexed => return Err("an indexed PNG was not expanded".into()),
+    };
+    if rgba.len() != w * h * 4 {
+        return Err("the picture's size doesn't match its pixels".into());
+    }
+    Ok((w, h, rgba))
+}
+
 /// The last bracketed-paste switch in `b`, if any.
 fn bracketed_paste(b: &[u8]) -> Option<bool> {
     let on = b.windows(8).rposition(|w| w == b"\x1b[?2004h");
@@ -663,6 +719,24 @@ mod tests {
         assert_eq!(bracketed_paste(b"x\x1b[?2004hy"), Some(true));
         assert_eq!(bracketed_paste(b"\x1b[?2004h..\x1b[?2004l"), Some(false));
         assert_eq!(bracketed_paste(b"plain"), None);
+    }
+
+    #[test]
+    fn a_png_becomes_pixels() {
+        // a 2x1 picture: red, then half-transparent blue
+        let mut png = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut png, 2, 1);
+            e.set_color(png::ColorType::Rgba);
+            e.set_depth(png::BitDepth::Eight);
+            let mut w = e.write_header().unwrap();
+            w.write_image_data(&[255, 0, 0, 255, 0, 0, 255, 128])
+                .unwrap();
+        }
+        let (w, h, px) = png_rgba(&png).unwrap();
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(px, vec![255, 0, 0, 255, 0, 0, 255, 128]);
+        assert!(png_rgba(b"not a png").is_err());
     }
 
     #[test]

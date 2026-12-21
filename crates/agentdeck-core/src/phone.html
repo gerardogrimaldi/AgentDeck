@@ -576,6 +576,54 @@
       });
   }
 
+  // A picture from the phone (a screenshot, a photo) pasted into the console, as Ctrl+V with a
+  // picture does on the PC: made at most 2000 pixels a side and sent as PNG; the PC puts it on its
+  // clipboard and presses Alt+V (Claude Code takes it from there).
+  var picIn = null;
+  function pickPicture() {
+    if (!picIn) {
+      picIn = el("input", { type: "file", accept: "image/*" });
+      picIn.style.display = "none";
+      document.body.appendChild(picIn);
+      picIn.addEventListener("change", function () {
+        var f = picIn.files && picIn.files[0]; picIn.value = "";
+        if (f && current) sendPicture(current, f);
+      });
+    }
+    picIn.click();
+  }
+  function sendPicture(c, file) {
+    stateEl.textContent = "sending the picture…";
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onerror = function () { URL.revokeObjectURL(url); stateEl.textContent = "that picture can't be read"; };
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      var MAX = 2000, w = img.naturalWidth, h = img.naturalHeight, sc = Math.min(1, MAX / Math.max(w, h));
+      var cv = document.createElement("canvas");
+      cv.width = Math.max(1, Math.round(w * sc)); cv.height = Math.max(1, Math.round(h * sc));
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      cv.toBlob(function (png) {
+        if (!png) { stateEl.textContent = "that picture can't be read"; return; }
+        var headers = { "Content-Type": "image/png" };
+        if (token) headers.Authorization = "Bearer " + token;
+        var ctl = window.AbortController ? new AbortController() : null;
+        var limit = ctl ? setTimeout(function () { ctl.abort(); }, 60000) : null;
+        fetch(base + "/api/paste?target=" + encodeURIComponent(c), { method: "POST", headers: headers, body: png, signal: ctl ? ctl.signal : undefined })
+          .then(function (r) {
+            clearTimeout(limit);
+            return r.json().catch(function () { return {}; }).then(function (j) {
+              if (r.status === 401) { unpair("This phone is not paired any more."); return; }
+              if (current !== c) return;
+              stateEl.textContent = r.ok ? "picture pasted" : (j.error || ("error " + r.status));
+              if (r.ok) { stick = true; setTimeout(refresh, 400); }
+            });
+          }, function () { clearTimeout(limit); if (current === c) stateEl.textContent = "the picture didn't go (no connection)"; });
+      }, "image/png");
+    };
+    img.src = url;
+    if (moreOpen) showMore(false);
+  }
+
   // a character, with Ctrl held if the Ctrl key is on
   function typeText(s) {
     if (!s) return;
@@ -725,7 +773,9 @@
     syms1.push(kKey("ins", "ins", "dim"), kKey("home", "home", "dim"), kKey("pgup", "pgup", "dim"));
     var syms2 = ["+", "*", "=", "%", "`", "\\"].map(function (s) { return kText(s, s); });
     syms2.push(kRepKey("⌫", "backspace", "dim"), kKey("⌦", "del", "dim"), kKey("end", "end", "dim"), kKey("pgdn", "pgdn", "dim"));
-    moreEl = el("div", { class: "more" }, [el("div", { class: "row" }, fkeys), el("div", { class: "row" }, syms1), el("div", { class: "row" }, syms2)]);
+    var pic = k("picture or screenshot…", pickPicture, "dim");
+    moreEl = el("div", { class: "more" }, [el("div", { class: "row" }, fkeys), el("div", { class: "row" }, syms1), el("div", { class: "row" }, syms2),
+      el("div", { class: "row" }, [pic])]);
     ownEl = el("div", { class: "own" });
     var bar = el("div", { class: "kb" }, [row1, row2, moreEl, ownEl]);
     main.appendChild(outEl); main.appendChild(bar);

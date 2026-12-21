@@ -73,7 +73,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
   code; the phone keeps the page for a week so the icon starts when its address is dead; Wi-Fi
   first, Tailscale as the fallback; no hanging when the network changes; a "Can't reach your PC"
   screen).
-- **Paste a screenshot** from the phone into a console.
+- **Paste a screenshot** from the phone into a console: done (the keys panel → *picture or screenshot…*; the PC's clipboard, then Alt+V).
 - **Push notifications** to the phone, so it tells you when a console needs you.
 - **A live stream** of a console instead of polling every second or so: done (`/api/stream`, a line of JSON per change; polling stays as the fallback).
 - **HTTPS through Tailscale** (a certificate for the PC's Tailscale name): no "Not Secure" label,
