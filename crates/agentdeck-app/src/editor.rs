@@ -1039,6 +1039,57 @@ impl PaneDraft {
         }
     }
 
+    /// Fill the form from one entry of the "Start from" list: a terminal, Claude Code, Codex, a
+    /// command, or an SSH machine. What was typed is replaced.
+    fn apply_quick(&mut self, space: &Space, q: &agentdeck_core::model::QuickItem) {
+        use agentdeck_core::model::QuickKind;
+        let mut d = match q.kind {
+            QuickKind::Claude => PaneDraft::preset(space, PanePreset::Claude),
+            QuickKind::Codex => PaneDraft::preset(space, PanePreset::Codex),
+            QuickKind::Command => PaneDraft::preset(space, PanePreset::Server),
+            QuickKind::Terminal | QuickKind::Ssh | QuickKind::AskSsh => {
+                PaneDraft::preset(space, PanePreset::Shell)
+            }
+        };
+        let unique = |base: &str| {
+            let mut id = base.to_string();
+            let mut n = 1;
+            while space.panes.iter().any(|x| x.id == id) {
+                n += 1;
+                id = format!("{base}-{n}");
+            }
+            id
+        };
+        match q.kind {
+            QuickKind::Terminal => {
+                // named like the "+" menu names it
+                d.name = "Terminal".into();
+                d.id = unique("terminal");
+            }
+            QuickKind::Command => {
+                d.command = join_args(&q.command);
+                d.name = q.label.clone();
+                d.id = unique(&slugify(&q.label));
+            }
+            QuickKind::Ssh | QuickKind::AskSsh => {
+                d.runs_on = RunsOn::Ssh;
+                d.ssh_host = q.ssh.clone().unwrap_or_default();
+                d.name = if d.ssh_host.is_empty() {
+                    "SSH".into()
+                } else {
+                    d.ssh_host.clone()
+                };
+                d.id = unique(&if d.ssh_host.is_empty() {
+                    "ssh".to_string()
+                } else {
+                    format!("ssh-{}", slugify(&d.ssh_host))
+                });
+            }
+            _ => {}
+        }
+        *self = d;
+    }
+
     /// A new pane that starts from one of the usual kinds, so the form opens already filled
     /// in (an id that is free in the space, a name, the right kind).
     pub fn preset(space: &Space, p: PanePreset) -> PaneDraft {
@@ -1324,6 +1375,28 @@ impl PaneDraft {
                 space.display_name()
             ),
         );
+
+        // a new pane starts from one of the usual kinds, or yours (Settings → The + menu)
+        if is_new {
+            let mut pick = None;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Start from").color(theme::muted()));
+                egui::ComboBox::from_id_salt("pane-start-from")
+                    .selected_text("Choose a kind…")
+                    .width(220.0)
+                    .show_ui(ui, |ui| {
+                        for q in start_choices(cfg) {
+                            if ui.selectable_label(false, &q.label).clicked() {
+                                pick = Some(q);
+                            }
+                        }
+                    });
+            });
+            if let Some(q) = pick {
+                self.apply_quick(&space, &q);
+            }
+            ui.add_space(6.0);
+        }
 
         egui::Grid::new("pane-basic")
             .num_columns(2)
@@ -1943,6 +2016,26 @@ impl PaneDraft {
     }
 }
 
+/// What a new pane can start from: the usual kinds (Claude Code, Codex, a terminal, a dev server,
+/// an SSH machine), then the entries of Settings → The + menu.
+fn start_choices(cfg: &Config) -> Vec<agentdeck_core::model::QuickItem> {
+    use agentdeck_core::model::{default_quick_items, QuickItem, QuickKind};
+    let mut v = default_quick_items();
+    v.push(QuickItem {
+        label: "Codex".into(),
+        kind: QuickKind::Codex,
+        ..Default::default()
+    });
+    v.push(QuickItem {
+        label: "Dev server".into(),
+        kind: QuickKind::Command,
+        command: vec!["npm".into(), "run".into(), "dev".into()],
+        ..Default::default()
+    });
+    v.extend(cfg.settings.quick_add.iter().cloned());
+    v
+}
+
 pub fn join_args(a: &[String]) -> String {
     a.iter()
         .map(|x| {
@@ -2061,6 +2154,75 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Start from" fills the form: each choice builds the pane it names.
+    #[test]
+    fn start_from_fills_the_form() {
+        use agentdeck_core::model::{QuickItem, QuickKind};
+        let cfg: Config = toml::from_str(
+            r##"
+            [[settings.quick_add]]
+            label = "Git log"
+            kind = "command"
+            command = ["git", "log", "--oneline"]
+            [[spaces]]
+            id = "s"
+            [[spaces.panes]]
+            id = "terminal"
+            "##,
+        )
+        .unwrap();
+        let space = cfg.space("s").unwrap().clone();
+        let names: Vec<String> = start_choices(&cfg).into_iter().map(|q| q.label).collect();
+        assert_eq!(
+            names,
+            [
+                "Claude Code",
+                "Terminal",
+                "SSH…",
+                "Codex",
+                "Dev server",
+                "Git log"
+            ]
+        );
+        let make = |q: QuickItem| {
+            let mut d = PaneDraft::new_pane(&space);
+            d.apply_quick(&space, &q);
+            d.build(None).unwrap()
+        };
+        let item = |label: &str, kind| QuickItem {
+            label: label.into(),
+            kind,
+            ..Default::default()
+        };
+        // a terminal: the id "terminal" is taken, so the next one is free
+        let term = make(item("Terminal", QuickKind::Terminal));
+        assert_eq!(term.id, "terminal-2");
+        assert!(term.command.is_none() && term.agent.is_none());
+        let claude = make(item("Claude Code", QuickKind::Claude));
+        assert_eq!(
+            claude.agent.as_ref().map(|a| a.kind),
+            Some(AgentKind::Claude)
+        );
+        let cmd = make(QuickItem {
+            command: vec!["git".into(), "log".into(), "--oneline".into()],
+            ..item("Git log", QuickKind::Command)
+        });
+        assert_eq!(cmd.id, "git-log");
+        assert_eq!(
+            cmd.command.as_deref(),
+            Some(&["git".to_string(), "log".into(), "--oneline".into()][..])
+        );
+        let ssh = make(QuickItem {
+            ssh: Some("dev@box".into()),
+            ..item("Box", QuickKind::Ssh)
+        });
+        assert_eq!(
+            ssh.remote.as_ref().and_then(|r| r.ssh.as_deref()),
+            Some("dev@box")
+        );
+        assert_eq!(ssh.id, "ssh-dev-box");
+    }
 
     /// Opening a pane in the editor and saving without changes must not change it.
     #[test]
