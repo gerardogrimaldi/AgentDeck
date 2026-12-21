@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-agentdeck-core = { version = "0.1.45", path = "../agentdeck-core" }
+agentdeck-core = { version = "0.1.46", path = "../agentdeck-core" }
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 ctrlc = "3.5.4"

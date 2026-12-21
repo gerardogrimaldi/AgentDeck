@@ -151,7 +151,8 @@ The bar under the consoles tells you about the tab in front and about this PC:
   Without plan numbers it shows the context. Codex writes these numbers to its session files. Claude
   gives them only to a *status line* program, so AgentDeck starts its Claude panes with one
   (`--settings`, a small file in `state\`): after each reply Claude hands the numbers to
-  `agentdeck statusline`, which saves them for the bar. Your Claude settings are not changed,
+  `agentdeck statusline`, which saves them for the bar, along with which conversation the
+  console has (so a restart resumes the right one). Your Claude settings are not changed,
   and if you have a status line of your own AgentDeck leaves it alone (no plan bars then).
   Claude reports them on Pro and Max plans, after the first reply of a session.
 - **Other consoles:** the CPU and memory their programs use. Hover for the last two minutes.
@@ -227,6 +228,12 @@ edit the same files.
 - **Whenever a Claude Code pane starts** (also after it stopped by itself) it picks up the
   conversation it had last: by its name (`/rename`) when that name is used only once in the
   folder, otherwise by its id. A pane with its own `resume` in the config keeps that one.
+  Which conversation that is comes from Claude itself (through the status line above), so
+  `/clear`, `/resume` or another Claude in the same folder don't confuse it. With a status line
+  of your own AgentDeck goes by the newest session file in the folder instead.
+- **If a tab loses its console** (the connection drops), it connects back to it by itself
+  within a couple of seconds, and the program goes on as if nothing happened. A tab says
+  *ended* only when its program really stopped.
 - To choose for good, Settings → Startup → *When AgentDeck closes*: keep running, stop all,
   or ask.
 - **From another terminal.** `agentdeck console attach web/api` takes the console over in the

@@ -122,7 +122,7 @@ Distribution (checked Dec 20, 2026):
 - **Microsoft Store, EXE app** "AgentsDeck": entry exists, not started. Probably not needed if
   the MSIX app goes live. Its installer URL would be on the maintainer's site
   (`/agentdeck/download/`), which only holds v0.1.15.
-- Latest release: v0.1.45 (Dec 21).
+- Latest release: v0.1.46 (Dec 21).
 
 Known rough edges:
 - Prices in `usage.rs` are list prices; on a subscription the dollars are "what it would
