@@ -7,33 +7,22 @@ Short handover for continuing work.
 
 ## Where things stand
 
-- Released: v0.1.39 (iPhone Home Screen login, the phone keeps the page, Wi-Fi first with a Tailscale fallback, no hanging when the network changes).
+- Released: v0.1.46 (tabs reconnect when they lose their console; Restart resumes the conversation Claude reports).
+- Branch `next-smalls` (not released): narrow-window fixes, *reconnecting* status for SSH panes and
+  port forwards, drag a tab out into its own window, phone live stream, phone picture paste.
 - Open branch: `console-images` (pictures in the console; needs the ConPTY test in `tools/dev/images/README.md`).
-- Branch: `main`, clean. New work goes on a branch; release only when the owner says so.
+- New work goes on a branch; release only when the owner says so.
 
-## The list, in order
+## The list
+
+Everything from the first list is done except these (details in `docs/IDEAS.md`):
 
 | # | Item | Size |
 |---|------|------|
-| 1 | ~~Codex tokens and cost in the bottom bar~~ done | S |
-| 2 | ~~Each bottom-bar block on/off in Settings~~ done | S |
-| 3 | ~~"Tokens and plan use" mode for subscriptions~~ done | S |
-| 4 | ~~CPU/memory history on hover~~ done | S |
-| 5 | ~~Fix: CLI restart of an open tab~~ done | S |
-| 6 | One prompt to several agents, compare answers | M |
-| 7 | Board view (needs you / working / done columns) | M |
-| 8 | `agentdeck console attach <pane>` | M |
-| 9 | ~~Answer agents from the phone (web page on LAN/Tailscale)~~ done (left: paste a screenshot, push notifications, live stream) | L |
-| 10 | Auto-reconnect SSH; remote agents that outlive the connection | M |
-| 11 | Port forwarding per space | M |
-| 12 | ~~Docker panes (`docker exec`)~~ done | S |
-| 13 | Space templates; share a space as a file (no secrets) | M |
-| 14 | Custom keyboard shortcuts | M |
-| 15 | Drag a tab out; several windows | L |
 | 16 | Images in the console (Sixel/Kitty): built on `console-images`, waiting for the ConPTY test | L |
 | 17 | Linux/macOS builds | L |
-| 18 | ~~Git identity per space~~ done (left: Settings list of accounts, "as …" on the space header, warn + Fix on a wrong-account repo) | M |
-| 19 | ~~Agent account per space~~ done, tasks use it too (left: "Add account…" login, per-task choice, account in the bottom bar) | M |
+| 20 | Phone: HTTPS through Tailscale (then push notifications become possible) | L |
+| 21 | Phone: one address with no VPN (a public tunnel; needs much stricter protection) | L |
 | — | Code signing: skip (paid) | — |
 
 ## Plan
