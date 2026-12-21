@@ -4,7 +4,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 
 ## Window
 
-- **Remember the window's place**: done (position, size and maximized, on this PC; back to the default place when the screen is gone). Not done: the space and tab in front, and the split layout.
+- **Remember the window's place and view**: done (position, size and maximized, on this PC, back to the default place when the screen is gone; also the space in front, each space's tab and the splits, put back as the consoles return).
 
 ## Tray
 

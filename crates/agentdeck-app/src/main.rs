@@ -303,6 +303,13 @@ pub struct App {
     win_max: bool,
     win_changed: Option<Instant>,
     win_restored: bool,
+    /// What was in front last time (state/ui.json "view"): the space, each space's tab and the
+    /// splits. Put back as the consoles come back, until you click or type, or 30 seconds pass.
+    view_restore: Option<serde_json::Value>,
+    view_applied: std::collections::HashSet<String>,
+    /// The view as last written (or, while restoring, as read).
+    view_saved: serde_json::Value,
+    view_started: Instant,
     /// Diagnostics dialog (agentdeck doctor) when open.
     doctor: Option<Vec<agentdeck_core::doctor::Check>>,
 
@@ -411,6 +418,10 @@ impl App {
             win_max: false,
             win_changed: None,
             win_restored: false,
+            view_restore: None,
+            view_applied: Default::default(),
+            view_saved: serde_json::Value::Null,
+            view_started: Instant::now(),
             doctor: None,
             settings: settings::SettingsWindow::default(),
             pending_autostart: None,
@@ -2012,6 +2023,18 @@ impl App {
                 .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
                 .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
                 .map(|v| v["window"].clone());
+            let view = self
+                .home
+                .as_ref()
+                .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .map(|v| v["view"].clone())
+                .filter(|v| v.is_object());
+            if let Some(v) = view {
+                self.view_saved = v.clone();
+                self.view_restore = Some(v);
+                self.view_started = Instant::now();
+            }
             if let Some(w) = saved.filter(|w| w.is_object()) {
                 let n = |k: &str| w[k].as_i64().map(|v| v as i32);
                 if let (Some(x), Some(y), Some(wd), Some(ht)) = (n("x"), n("y"), n("w"), n("h")) {
@@ -2029,7 +2052,7 @@ impl App {
             return;
         }
         let maxed = chrome::maximized(ctx);
-        let mut changed = false;
+        let mut changed = self.restore_view(ctx);
         if maxed != self.win_max {
             self.win_max = maxed;
             changed = true;
@@ -2056,6 +2079,108 @@ impl App {
         }
     }
 
+    /// What is in front now, to be written to state/ui.json: the space, the tab of each space
+    /// that has an open console, and the splits.
+    fn view_now(&self) -> serde_json::Value {
+        let tabs: std::collections::BTreeMap<&String, &String> = self
+            .tabs
+            .iter()
+            .filter_map(|(s, t)| {
+                t.as_ref()
+                    .filter(|t| self.sessions.contains_key(*t))
+                    .map(|t| (s, t))
+            })
+            .collect();
+        let splits: std::collections::BTreeMap<&String, &split::Layout> = self
+            .splits
+            .iter()
+            .filter(|(_, l)| l.iter().flatten().all(|t| self.sessions.contains_key(t)))
+            .collect();
+        serde_json::json!({ "selected": self.selected, "tabs": tabs, "splits": splits })
+    }
+
+    /// Put back the space, tabs and splits of last time as the consoles come back; then keep the
+    /// current view written. Returns true when the saved view changed.
+    fn restore_view(&mut self, ctx: &egui::Context) -> bool {
+        let Some(saved) = self.view_restore.clone() else {
+            let now = self.view_now();
+            if now != self.view_saved {
+                self.view_saved = now;
+                return true;
+            }
+            return false;
+        };
+        // you took over: stop putting things back
+        let touched = ctx.input(|i| {
+            i.pointer.any_pressed()
+                || i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
+        });
+        let mut waiting = false;
+        if !self.view_applied.contains("selected") {
+            self.view_applied.insert("selected".into());
+            if let Some(s) = saved["selected"]
+                .as_str()
+                .filter(|s| self.cfg.space(s).is_some())
+            {
+                self.selected = Some(s.to_string());
+            }
+        }
+        if let Some(tabs) = saved["tabs"].as_object() {
+            for (space, t) in tabs {
+                let key = format!("tab:{space}");
+                let Some(t) = t.as_str() else { continue };
+                if self.view_applied.contains(&key) {
+                    continue;
+                }
+                if self.sessions.contains_key(t) {
+                    self.view_applied.insert(key);
+                    if self.tabs.get(space).cloned().flatten().is_none() {
+                        self.tabs.insert(space.clone(), Some(t.to_string()));
+                        if self.selected.as_deref() == Some(space.as_str()) {
+                            if let Some(s) = self.sessions.get_mut(t) {
+                                s.want_focus = true;
+                            }
+                        }
+                    }
+                } else {
+                    waiting = true;
+                }
+            }
+        }
+        if let Some(splits) = saved["splits"].as_object() {
+            for (space, l) in splits {
+                let key = format!("split:{space}");
+                if self.view_applied.contains(&key) {
+                    continue;
+                }
+                let layout: Option<split::Layout> = serde_json::from_value(l.clone()).ok();
+                let Some(layout) = layout.filter(|l| split::count(l) >= 2) else {
+                    self.view_applied.insert(key);
+                    continue;
+                };
+                if layout
+                    .iter()
+                    .flatten()
+                    .all(|t| self.sessions.contains_key(t))
+                {
+                    self.view_applied.insert(key);
+                    self.splits.entry(space.clone()).or_insert(layout);
+                } else {
+                    waiting = true;
+                }
+            }
+        }
+        if touched || !waiting || self.view_started.elapsed() > Duration::from_secs(30) {
+            self.view_restore = None;
+            self.view_saved = self.view_now();
+            return true;
+        }
+        ctx.request_repaint_after(Duration::from_millis(500));
+        false
+    }
+
     fn toggle_sidebar(&mut self) {
         self.sidebar_slim = !self.sidebar_slim;
         self.save_ui_state();
@@ -2074,6 +2199,7 @@ impl App {
                     "seen_version": agentdeck_core::update::CURRENT,
                     "notifications_paused": notify::paused(),
                     "tasks_hidden": self.tasks_hidden,
+                    "view": self.view_saved,
                     "window": self.win_rect.map(|r| serde_json::json!({
                         "x": r[0], "y": r[1], "w": r[2], "h": r[3], "maximized": self.win_max
                     })),
