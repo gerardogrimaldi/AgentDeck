@@ -6698,7 +6698,11 @@ fn bar_bottom() -> i8 {
 /// Over a console that is closing (its program was asked to stop): greyed out, a spinner
 /// and "Closing…" in the middle, and clicks no longer reach it.
 fn closing_veil(ui: &mut egui::Ui, area: egui::Rect) {
-    let _ = ui.interact(area, ui.scope_id().with("closing"), egui::Sense::click_and_drag());
+    let _ = ui.interact(
+        area,
+        ui.scope_id().with("closing"),
+        egui::Sense::click_and_drag(),
+    );
     let p = ui.painter_at(area);
     p.rect_filled(area, 0.0, theme::chrome().gamma_multiply(0.75));
     let c = area.center();
