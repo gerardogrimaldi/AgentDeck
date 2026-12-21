@@ -2,6 +2,10 @@
 
 Things that could come next, roughly grouped. Not promises; pick from here.
 
+## Window
+
+- **Remember the window's place**: done (position, size and maximized, on this PC; back to the default place when the screen is gone). Not done: the space and tab in front, and the split layout.
+
 ## Tray
 
 - **Global hotkey** to show or hide AgentDeck from anywhere: done (Ctrl+Alt+Space, changeable in Settings).

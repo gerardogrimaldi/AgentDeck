@@ -296,6 +296,13 @@ pub struct App {
     /// Tabs closed with × while running: removed once their program has ended.
     close_when_done: HashSet<String>,
     corners_done: bool,
+    /// The window's place, kept in state/ui.json so it opens where it was: the last normal
+    /// (not maximized) rectangle in physical pixels, whether it was maximized, and when it last
+    /// changed (it is written a second after the last change).
+    win_rect: Option<[i32; 4]>,
+    win_max: bool,
+    win_changed: Option<Instant>,
+    win_restored: bool,
     /// Diagnostics dialog (agentdeck doctor) when open.
     doctor: Option<Vec<agentdeck_core::doctor::Check>>,
 
@@ -400,6 +407,10 @@ impl App {
             ended_at: Default::default(),
             close_when_done: HashSet::new(),
             corners_done: false,
+            win_rect: None,
+            win_max: false,
+            win_changed: None,
+            win_restored: false,
             doctor: None,
             settings: settings::SettingsWindow::default(),
             pending_autostart: None,
@@ -1988,6 +1999,63 @@ impl App {
 
     // ------------------------------------------------------------ ui
 
+    /// Open where the window was last time, and keep its place up to date in state/ui.json.
+    fn remember_window(&mut self, ctx: &egui::Context) {
+        if self.hwnd == 0 {
+            return;
+        }
+        if !self.win_restored {
+            self.win_restored = true;
+            let saved = self
+                .home
+                .as_ref()
+                .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .map(|v| v["window"].clone());
+            if let Some(w) = saved.filter(|w| w.is_object()) {
+                let n = |k: &str| w[k].as_i64().map(|v| v as i32);
+                if let (Some(x), Some(y), Some(wd), Some(ht)) = (n("x"), n("y"), n("w"), n("h")) {
+                    let r = [x, y, wd.max(400), ht.max(300)];
+                    // only where a screen still is; else the default place stays
+                    if chrome::on_a_screen(r) && chrome::place_window(r) {
+                        self.win_rect = Some(r);
+                    }
+                    if w["maximized"].as_bool() == Some(true) && self.win_rect.is_some() {
+                        self.win_max = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                    }
+                }
+            }
+            return;
+        }
+        let maxed = chrome::maximized(ctx);
+        let mut changed = false;
+        if maxed != self.win_max {
+            self.win_max = maxed;
+            changed = true;
+        }
+        // a maximized window keeps the rectangle it will go back to
+        if !maxed {
+            if let Some(r) = chrome::window_rect() {
+                if self.win_rect != Some(r) {
+                    self.win_rect = Some(r);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.win_changed = Some(Instant::now());
+        }
+        if let Some(at) = self.win_changed {
+            if at.elapsed() >= Duration::from_secs(1) {
+                self.win_changed = None;
+                self.save_ui_state();
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(1100) - at.elapsed());
+            }
+        }
+    }
+
     fn toggle_sidebar(&mut self) {
         self.sidebar_slim = !self.sidebar_slim;
         self.save_ui_state();
@@ -2006,6 +2074,9 @@ impl App {
                     "seen_version": agentdeck_core::update::CURRENT,
                     "notifications_paused": notify::paused(),
                     "tasks_hidden": self.tasks_hidden,
+                    "window": self.win_rect.map(|r| serde_json::json!({
+                        "x": r[0], "y": r[1], "w": r[2], "h": r[3], "maximized": self.win_max
+                    })),
                 })
                 .to_string(),
             );
@@ -6394,6 +6465,7 @@ impl eframe::App for App {
             self.tray_ready = true;
             self.corners_done = true;
         }
+        self.remember_window(ui.ctx());
         // the keys of the shortcuts come from the config (Settings → Keyboard shortcuts)
         shortcuts::set(&self.cfg.settings.shortcuts);
         // next / previous tab of this space (Ctrl+Tab and Ctrl+Shift+Tab by default; taken before

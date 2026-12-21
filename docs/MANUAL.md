@@ -304,6 +304,9 @@ file it is `[settings.shortcuts]` (only the ones you change), or from the comman
   high-contrast. The theme editor changes any color, font, corner and spacing live; themes
   are files in `Documents\AgentDeck\themes` and reload when changed. **Density** (compact,
   comfortable, spacious) sizes the whole window.
+- **The window remembers its place.** AgentDeck opens where you left it: the same spot, size and
+  maximized or not, on the same screen. If that screen is not connected any more it opens in the
+  default place instead. (It is kept in `state/ui.json`, on this PC only.)
 - **The tray icon** shows or hides the window, starts and stops spaces, pauses
   notifications and quits.
 - **Updates** are offered once a day from the status bar (or `agentdeck update`); every

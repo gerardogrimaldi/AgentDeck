@@ -15,7 +15,7 @@ pub fn set_main_window(hwnd: isize) {
 
 /// Is the window maximized? Windows knows for sure; egui's copy can lag or be wrong for a
 /// window without the system title bar.
-fn maximized(ctx: &egui::Context) -> bool {
+pub fn maximized(ctx: &egui::Context) -> bool {
     #[cfg(windows)]
     {
         #[link(name = "user32")]
@@ -29,6 +29,93 @@ fn maximized(ctx: &egui::Context) -> bool {
         }
     }
     ctx.input(|i| i.viewport().maximized.unwrap_or(false))
+}
+
+/// Where the main window is, in physical pixels: (left, top, width, height). None when it is
+/// minimized, not known yet, or off Windows.
+pub fn window_rect() -> Option<[i32; 4]> {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetWindowRect(hwnd: isize, r: *mut [i32; 4]) -> i32;
+            fn IsIconic(hwnd: isize) -> i32;
+        }
+        let h = MAIN_HWND.load(std::sync::atomic::Ordering::Relaxed);
+        if h == 0 {
+            return None;
+        }
+        let mut r = [0i32; 4];
+        // SAFETY: a plain query on our own window, writing into a local.
+        let ok = unsafe { IsIconic(h) == 0 && GetWindowRect(h, &mut r) != 0 };
+        if ok {
+            return Some([r[0], r[1], r[2] - r[0], r[3] - r[1]]);
+        }
+    }
+    None
+}
+
+/// Is this window rectangle (left, top, width, height in physical pixels) on a screen that is
+/// connected now? The middle of its title strip must be on a monitor, so the window can be grabbed.
+pub fn on_a_screen(r: [i32; 4]) -> bool {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct Point {
+            x: i32,
+            y: i32,
+        }
+        #[link(name = "user32")]
+        extern "system" {
+            fn MonitorFromPoint(p: Point, flags: u32) -> isize;
+        }
+        // SAFETY: a plain query; 0 = MONITOR_DEFAULTTONULL (no monitor gives 0).
+        unsafe {
+            MonitorFromPoint(
+                Point {
+                    x: r[0] + r[2] / 2,
+                    y: r[1] + 12,
+                },
+                0,
+            ) != 0
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = r;
+        false
+    }
+}
+
+/// Move and size the main window (physical pixels), without showing or activating it.
+pub fn place_window(r: [i32; 4]) -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn SetWindowPos(
+                h: isize,
+                after: isize,
+                x: i32,
+                y: i32,
+                cx: i32,
+                cy: i32,
+                flags: u32,
+            ) -> i32;
+        }
+        let h = MAIN_HWND.load(std::sync::atomic::Ordering::Relaxed);
+        if h == 0 {
+            return false;
+        }
+        // SWP_NOZORDER | SWP_NOACTIVATE
+        // SAFETY: moves our own window.
+        unsafe { SetWindowPos(h, 0, r[0], r[1], r[2], r[3], 0x0004 | 0x0010) != 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = r;
+        false
+    }
 }
 
 /// The empty part of the top bar: drag moves the window, double-click maximizes or
