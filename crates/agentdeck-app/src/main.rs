@@ -273,8 +273,6 @@ pub struct App {
     sysstats: sysstats::SysStats,
     /// The Spending card (from the bottom bar's cost) is open.
     spend_open: bool,
-    /// The card above the agent meter, with all its values (while the mouse is on the meter).
-    limits_open: bool,
     /// The meter is rolling to its next value: what it showed, and since when.
     meter_roll: Option<(String, Instant)>,
     work_since: std::collections::HashMap<String, Instant>,
@@ -429,7 +427,6 @@ impl App {
             work: Default::default(),
             sysstats: Default::default(),
             spend_open: false,
-            limits_open: false,
             meter_roll: None,
             work_since: Default::default(),
             reopen: Vec::new(),
@@ -1461,8 +1458,6 @@ impl App {
         };
         let mut spend_open = false;
         // the Context meter's place and the tab's plan limits, for the card above it
-        let mut limits_at: Option<(egui::Rect, Vec<MeterItem>)> = None;
-        let mut limits_hover = false;
         // the meter was clicked: (what it showed, what comes next)
         let mut meter_click: Option<(String, String)> = None;
         ui.horizontal_centered(|ui| {
@@ -1614,8 +1609,7 @@ impl App {
                                                 items[(cur + 1) % items.len()].key.clone(),
                                             ));
                                         }
-                                        limits_hover = r.hovered();
-                                        limits_at = Some((r.rect, items));
+                                        r.on_hover_ui(|ui| meter_card(ui, &items));
                                     }
                                 }
                                 if parts.tokens && ui.available_width() > 190.0 {
@@ -1781,80 +1775,6 @@ impl App {
         {
             ui.ctx().request_repaint();
         }
-        self.limits_open = limits_hover;
-        self.plan_limits_card(ui.ctx(), limits_at);
-    }
-
-    /// The card that slides up above the agent meter while the mouse is on it: the plan's
-    /// 5-hour window, its week and the context, as bars, with when each starts over.
-    /// `at`: the meter's place and its values (None: no meter now, the card goes).
-    fn plan_limits_card(&mut self, ctx: &egui::Context, at: Option<(egui::Rect, Vec<MeterItem>)>) {
-        let id = egui::Id::unique("agentdeck-plan-limits");
-        if at.is_none() {
-            self.limits_open = false;
-        }
-        let t = ctx.animate_bool_with_time(id, self.limits_open, 0.18);
-        let Some((meter, items)) = at.filter(|_| t > 0.0) else {
-            return;
-        };
-        // it rises from the bar as it fades in
-        let ease = 1.0 - (1.0 - t) * (1.0 - t);
-        let pos = egui::pos2(
-            meter.left() - 14.0,
-            meter.top() - 10.0 + (1.0 - ease) * 16.0,
-        );
-        let small = |s: String| RichText::new(s).size(theme::fs(12.5)).color(theme::muted());
-        let text = |s: String| RichText::new(s).size(theme::fs(12.5)).color(theme::text());
-        egui::Area::new(id)
-            .order(egui::Order::Foreground)
-            .pivot(egui::Align2::LEFT_BOTTOM)
-            .fixed_pos(pos)
-            .interactable(false)
-            .show(ctx, |ui| {
-                ui.multiply_opacity(ease);
-                theme::modal_frame().show(ui, |ui| {
-                    ui.set_width(280.0);
-                    for (i, it) in items.iter().enumerate() {
-                        if i > 0 {
-                            ui.add_space(8.0);
-                        }
-                        ui.horizontal(|ui| {
-                            ui.label(text(it.name.into()));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(text(format!("{:.0}%", it.share * 100.0)));
-                                },
-                            );
-                        });
-                        let (bar, _) = ui.allocate_exact_size(
-                            Vec2::new(ui.available_width(), 6.0),
-                            Sense::hover(),
-                        );
-                        let p = ui.painter();
-                        p.rect_filled(bar, 3.0, theme::hover());
-                        let mut fill = bar;
-                        // the bars fill up as the card comes in
-                        fill.set_width(bar.width() * it.share * ease);
-                        p.rect_filled(fill, 3.0, meter_color(it.share));
-                        if !it.detail.is_empty() {
-                            ui.label(small(it.detail.clone()));
-                        }
-                    }
-                    if !items.iter().any(|i| i.key != "context") {
-                        ui.add_space(6.0);
-                        ui.label(small(
-                            "No plan numbers yet. Claude sends them after its first reply \
-                             (Pro and Max plans), Codex after its first reply too."
-                                .into(),
-                        ));
-                    }
-                    ui.add_space(4.0);
-                    ui.label(small("Click the meter to show the next one.".into()));
-                });
-            });
-        // keep the countdown moving
-        ctx.request_repaint_after(Duration::from_secs(30));
     }
 
     /// The small "Rename" box of a tab: the pane's name (empty = its id).
@@ -6882,6 +6802,40 @@ fn meter_items(u: &usage::Summary, context: bool, plan: bool) -> Vec<MeterItem> 
         });
     }
     v
+}
+
+/// What hovering the agent meter shows (like the CPU history): the plan's 5-hour window,
+/// its week and the context, as bars, with when each limit starts over.
+fn meter_card(ui: &mut egui::Ui, items: &[MeterItem]) {
+    let muted = |s: String| RichText::new(s).small().color(theme::muted());
+    ui.label(muted("Plan and context".into()));
+    let now_used = |it: &MeterItem| {
+        RichText::new(format!("{}  {:.0}%", it.name, it.share * 100.0)).color(meter_color(it.share))
+    };
+    for it in items {
+        ui.add_space(4.0);
+        ui.label(now_used(it));
+        let (bar, _) = ui.allocate_exact_size(Vec2::new(220.0, 6.0), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(bar, 3.0, theme::card());
+        let mut fill = bar;
+        fill.set_width(bar.width() * it.share);
+        p.rect_filled(fill, 3.0, meter_color(it.share));
+        if !it.detail.is_empty() {
+            ui.label(muted(it.detail.clone()));
+        }
+    }
+    if !items.iter().any(|i| i.key != "context") {
+        ui.add_space(4.0);
+        ui.label(muted(
+            "No plan numbers yet: Claude sends them after its first\nreply (Pro and Max plans), Codex too."
+                .into(),
+        ));
+    }
+    ui.add_space(4.0);
+    ui.label(muted("Click to show the next one".into()));
+    // keep the countdown moving
+    ui.ctx().request_repaint_after(Duration::from_secs(30));
 }
 
 /// Blue, amber past 60 %, red past 85 %.

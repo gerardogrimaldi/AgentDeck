@@ -27,7 +27,7 @@ Newest (v0.1.44 and after):
 - **A closing tab shows it**: *closing…* with a spinner on the tab, and its console greyed
   out with "Closing…" until the program has ended.
 - **One agent meter**: the bottom bar's meter shows the 5-hour window, the week or the
-  context; a click rolls it up to the next (and remembers it), hovering slides up a card with
+  context; a click rolls it up to the next (and remembers it), hovering shows a card with
   all three and when each resets. The fake Claude hands
   its numbers to `agentdeck statusline` after each answer, as real Claude does.
 
@@ -78,7 +78,7 @@ It opens the test window with a **Demo** space: *Claude (fake)*, *Codex (fake)*,
 
 1. **Agent meter.** Open *Claude (fake)*, type anything, press Enter (twice or more: the
    numbers go up). The meter at the bottom shows **5h**. Click it: it rolls up to **Week**,
-   then **Context**, then back. Hover it: a card slides up with all three and "resets in …".
+   then **Context**, then back. Hover it: a card shows all three and "resets in …".
    Close and reopen the demo: it shows what you picked last. Same in *Codex (fake)*.
 2. **Middle click.** Middle-click the *shell* or *busy* tab: it says *closing…* with a
    spinner, its console greys out, then the tab goes. Middle-click on *Overview* does nothing.

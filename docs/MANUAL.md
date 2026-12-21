@@ -144,8 +144,8 @@ The bar under the consoles tells you about the tab in front and about this PC:
   Local models (Ollama) cost nothing.
 - **The agent meter** shows one thing at a time: the plan's **5-hour window** (the default),
   its **week**, or the **context** (how full the model's memory is). **Click** it and it rolls
-  up to the next one, which stays your choice (saved in settings). **Hover** it and a card
-  slides up with all three as bars, and when each limit starts over ("resets in 2h 10m").
+  up to the next one, which stays your choice (saved in settings). **Hover** it for a card
+  with all three as bars, and when each limit starts over ("resets in 2h 10m").
   Without plan numbers it shows the context. Codex writes these numbers to its session files. Claude
   gives them only to a *status line* program, so AgentDeck starts its Claude panes with one
   (`--settings`, a small file in `state\`): after each reply Claude hands the numbers to
