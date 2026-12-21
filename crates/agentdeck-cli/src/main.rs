@@ -61,6 +61,9 @@ enum Cmd {
     /// Named env sets (e.g. CLAUDE_CONFIG_DIR per account).
     #[command(subcommand)]
     Profile(ProfileCmd),
+    /// Accounts: the Claude / Codex logins your spaces can use (profiles), and who is logged in.
+    #[command(subcommand)]
+    Account(AccountCmd),
     /// Change any field: `set my-game/api startup.restart=always color=#ff0000 tags+=web -icon`.
     /// Target "settings" edits app settings.
     Set {
@@ -189,6 +192,9 @@ enum TaskCmd {
         /// Only create it, start nothing.
         #[arg(long)]
         no_start: bool,
+        /// The account (profile) its agents log in as (default: the repo's space's).
+        #[arg(long)]
+        account: Option<String>,
     },
     /// Merge a task into the branch it came from, then remove it.
     Merge { task: String },
@@ -444,6 +450,40 @@ enum ThemeCmd {
     },
     /// Print a resolved theme (all tokens).
     Show { name: Option<String> },
+}
+
+#[derive(Subcommand)]
+enum AccountCmd {
+    /// Every account with who is logged in to it.
+    List,
+    /// Add an account: a profile pointing at a new login folder (`~\.claude-<name>`).
+    Add {
+        name: String,
+        /// Which agent it is for.
+        #[arg(long, value_enum, default_value = "claude")]
+        agent: AccountAgent,
+    },
+    /// Open a terminal window to log in to an account (Claude: /login inside it; Codex: codex login).
+    Login {
+        name: String,
+        #[arg(long, value_enum, default_value = "claude")]
+        agent: AccountAgent,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum AccountAgent {
+    Claude,
+    Codex,
+}
+
+impl From<AccountAgent> for agentdeck_core::accounts::Agent {
+    fn from(a: AccountAgent) -> Self {
+        match a {
+            AccountAgent::Claude => agentdeck_core::accounts::Agent::Claude,
+            AccountAgent::Codex => agentdeck_core::accounts::Agent::Codex,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -869,6 +909,51 @@ fn run(cli: Cli) -> Result<ExitCode> {
             ok(json, format!("added pane '{space_id}/{id}'"));
         }
         Cmd::Theme(t) => theme_cmd(&home, t, json)?,
+        Cmd::Account(AccountCmd::List) => {
+            let cfg = home.load()?;
+            let list = agentdeck_core::accounts::list(&cfg);
+            out(
+                json,
+                json!(list
+                    .iter()
+                    .map(|a| json!({
+                        "name": a.name,
+                        "claude": a.claude_dir, "claude_login": a.claude_login,
+                        "codex": a.codex_dir, "codex_login": a.codex_login,
+                    }))
+                    .collect::<Vec<_>>()),
+                || {
+                    if list.is_empty() {
+                        "no accounts: agentdeck account add <name> --agent claude".to_string()
+                    } else {
+                        list.iter()
+                            .map(|a| format!("{}  {}", a.name, a.login_text()))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    }
+                },
+            );
+        }
+        Cmd::Account(AccountCmd::Add { name, agent }) => {
+            let mut cfg = home.load()?;
+            let (n, dir) = agentdeck_core::accounts::add(&mut cfg, &name, agent.into())?;
+            home.save(&cfg)?;
+            println!(
+                "added account {n} ({}); log in with: agentdeck account login {n}",
+                dir.display()
+            );
+        }
+        Cmd::Account(AccountCmd::Login { name, agent }) => {
+            let cfg = home.load()?;
+            let agent: agentdeck_core::accounts::Agent = agent.into();
+            let dir = cfg
+                .profiles
+                .get(&name)
+                .and_then(|v| v.get(agent.var()))
+                .with_context(|| format!("account {name} has no {} login folder", agent.name()))?;
+            agentdeck_core::accounts::open_login(agent, dir)?;
+            println!("a terminal window opened: log in to {} there", agent.name());
+        }
         Cmd::Profile(ProfileCmd::List) => {
             let cfg = home.load()?;
             out(json, serde_json::to_value(&cfg.profiles)?, || {
@@ -1803,6 +1888,7 @@ fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
             shell,
             prompt,
             no_start,
+            account,
         } => {
             let mut cfg = home.load()?;
             let starter = match agent {
@@ -1818,6 +1904,7 @@ fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
                     from: from.as_deref().unwrap_or(""),
                     starter,
                     shell,
+                    account: account.as_deref(),
                 },
             )?;
             home.save(&cfg)?;

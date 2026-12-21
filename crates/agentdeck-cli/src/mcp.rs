@@ -167,6 +167,8 @@ pub struct TaskArg {
     /// Also open a shell in it.
     #[serde(default)]
     pub shell: bool,
+    /// The account (profile name) its agents log in as; default: the repo's space's.
+    pub account: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -627,6 +629,7 @@ impl AgentDeckMcp {
                     from: a.from.as_deref().unwrap_or(""),
                     starter,
                     shell: a.shell,
+                    account: a.account.as_deref(),
                 },
             )?;
             home.save(&cfg)?;

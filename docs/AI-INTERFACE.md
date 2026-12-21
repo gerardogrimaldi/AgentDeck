@@ -39,7 +39,8 @@ agentdeck status [--json]
 agentdeck output <space>/<pane> [--lines N]  last output of a running pane
 agentdeck discover [--json]                  sessions found on this PC
 agentdeck import <file>… [--write]
-agentdeck task new <space> <name> [--from B] [--agent claude|codex|shell] [--shell] [--prompt "…"]
+agentdeck task new <space> <name> [--from B] [--agent claude|codex|shell] [--shell] [--prompt "…"] [--account <profile>]
+agentdeck account list | add <name> [--agent claude|codex] | login <name> [--agent …]   logins your spaces can use
 agentdeck task list | merge <task> | pr <task> | discard <task> --yes
 agentdeck phone pair                       a one-time code and QR code for pairing a phone (5 minutes)
 agentdeck phone list | revoke <id>           paired phones, or stop one from getting in

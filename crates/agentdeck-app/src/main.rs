@@ -235,6 +235,9 @@ pub struct App {
     board_agents_only: bool,
     /// How a space's panes are shown (cards or a board); remembered.
     panes_view: PanesView,
+    /// Which account each space (or pane) runs as, and the repo-owner note: read from files and
+    /// git, so kept for a while (key "space/pane" or "space/").
+    acct_cache: std::collections::HashMap<String, (Instant, AccountNote)>,
     /// Tasks (git worktrees): the New task dialog, confirmations, changed lines.
     tasks: tasks_ui::TaskUi,
     /// Agents at work (a spinner on their tab) or done with what they were asked (a check),
@@ -380,6 +383,7 @@ impl App {
             board_open: false,
             board_agents_only: true,
             panes_view: PanesView::Cards,
+            acct_cache: Default::default(),
             tasks: Default::default(),
             tasks_hidden: HashSet::new(),
             work: Default::default(),
@@ -952,6 +956,8 @@ impl App {
             "settings" => {
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
+                self.settings
+                    .set_accounts(agentdeck_core::accounts::list(&self.cfg));
             }
             "profiles" => {
                 self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
@@ -1348,6 +1354,12 @@ impl App {
         let tab = sid
             .as_ref()
             .and_then(|s| self.tabs.get(s).cloned().flatten());
+        let acct = sid.as_deref().and_then(|s| {
+            let pane = tab
+                .as_deref()
+                .and_then(|t| t.split_once('/').map(|(_, p)| p.to_string()));
+            self.account_of(s, pane.as_deref())
+        });
         let small = |t: String| RichText::new(t).size(theme::fs(12.5)).color(theme::muted());
         let strong = |t: String| RichText::new(t).size(theme::fs(12.5)).color(theme::text());
         let pane_of = |t: &str| {
@@ -1410,6 +1422,9 @@ impl App {
                             .size(theme::fs(12.5))
                             .color(theme::accent()),
                     );
+                }
+                if let Some((l, _)) = &acct {
+                    account_chip(ui, l);
                 }
                 ui.add_space(8.0);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -2181,6 +2196,30 @@ impl App {
         false
     }
 
+    /// The account a space (or one of its panes) runs as, when it has one of its own, and a note
+    /// when the repo belongs to another GitHub account. Kept 20 seconds.
+    fn account_of(&mut self, sid: &str, pane: Option<&str>) -> AccountNote {
+        let key = format!("{sid}/{}", pane.unwrap_or(""));
+        if let Some((at, v)) = self.acct_cache.get(&key) {
+            if at.elapsed() < Duration::from_secs(20) {
+                return v.clone();
+            }
+        }
+        let v = self.cfg.space(sid).and_then(|space| {
+            let pane_def = pane.and_then(|p| space.pane(p));
+            let explicit = agentdeck_core::accounts::profile_of(space, pane_def).is_some();
+            let mismatch = agentdeck_core::accounts::owner_mismatch(space);
+            (explicit || mismatch.is_some()).then(|| {
+                (
+                    agentdeck_core::accounts::label(&self.cfg, space, pane_def),
+                    mismatch,
+                )
+            })
+        });
+        self.acct_cache.insert(key, (Instant::now(), v.clone()));
+        v
+    }
+
     fn toggle_sidebar(&mut self) {
         self.sidebar_slim = !self.sidebar_slim;
         self.save_ui_state();
@@ -2755,6 +2794,8 @@ impl App {
             Some("settings") => {
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
+                self.settings
+                    .set_accounts(agentdeck_core::accounts::list(&self.cfg));
             }
             Some("folder") => self.open_folder(),
             Some("update") => {
@@ -3908,7 +3949,7 @@ impl App {
             Some(parent) => parent.clone(), // a task's own menu: a sibling task
             None => s.clone(),
         };
-        match tasks_ui::NewTaskDraft::for_space(&s) {
+        match tasks_ui::NewTaskDraft::for_space(&s, &self.cfg) {
             Ok(d) => self.tasks.new = Some(d),
             Err(e) => self.note(e, true),
         }
@@ -3928,6 +3969,7 @@ impl App {
                 from: d.base_branch(),
                 starter: d.starter,
                 shell: d.shell,
+                account: d.account.as_deref(),
             },
         );
         let id = match made {
@@ -4804,6 +4846,16 @@ impl App {
                 };
                 (name, status, col)
             });
+        let acct = self.account_of(
+            &sid,
+            self.tabs
+                .get(&sid)
+                .cloned()
+                .flatten()
+                .filter(|t| self.sessions.contains_key(t))
+                .and_then(|t| t.split_once('/').map(|(_, p)| p.to_string()))
+                .as_deref(),
+        );
         let head_color = self
             .tabs
             .get(&sid)
@@ -4957,6 +5009,9 @@ impl App {
                         } else {
                             resp.on_hover_text(*status);
                         }
+                        if let Some((l, _)) = acct.as_ref().filter(|_| show_word && room > 420.0) {
+                            account_chip(ui, l);
+                        }
                     } else {
                         ui.add(
                             egui::Label::new(
@@ -4966,6 +5021,18 @@ impl App {
                             )
                             .truncate(),
                         );
+                        // the account it runs as, and a note when the repo is another account's
+                        if let Some((l, mismatch)) = &acct {
+                            account_chip(ui, l);
+                            if let Some(m) = mismatch {
+                                ui.label(
+                                    RichText::new("⚠ other account's repo")
+                                        .small()
+                                        .color(theme::attention()),
+                                )
+                                .on_hover_text(m.as_str());
+                            }
+                        }
                         // its repo: the branch, and the work not committed yet
                         if let Some((branch, c)) = self.tasks.working(&space.id) {
                             ui.label(RichText::new(branch).small().color(theme::accent()))
@@ -6086,6 +6153,26 @@ fn board_columns(
     picked
 }
 
+/// An account label and the repo-owner note, when a space or pane has either.
+type AccountNote = Option<(agentdeck_core::accounts::Label, Option<String>)>;
+
+/// The account a space or pane runs as: a small tag, "work · me@example.com".
+fn account_chip(ui: &mut egui::Ui, l: &agentdeck_core::accounts::Label) {
+    let text = match &l.login {
+        Some(e) => format!("{} · {e}", l.profile),
+        None => l.profile.clone(),
+    };
+    egui::Frame::new()
+        .fill(theme::hover())
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(7, 1))
+        .show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(text).small().color(theme::muted())).truncate());
+        })
+        .response
+        .on_hover_text("The account its agents log in as");
+}
+
 /// The inbox card: every console by state. Returns the one clicked.
 fn inbox_card(
     ui: &mut egui::Ui,
@@ -6549,6 +6636,8 @@ impl eframe::App for App {
         if notify::take_settings() {
             let st = self.cfg.settings.clone();
             self.settings.open(&st);
+            self.settings
+                .set_accounts(agentdeck_core::accounts::list(&self.cfg));
         }
         if notify::take_paused_changed() {
             self.save_ui_state();
@@ -6989,6 +7078,65 @@ impl eframe::App for App {
         }
         if self.settings.open {
             let out = self.settings.show(ui.ctx());
+            match &out {
+                settings::Outcome::AddAccount(name, agent) => {
+                    let mut c = self.cfg.clone();
+                    match agentdeck_core::accounts::add(&mut c, name, *agent) {
+                        Ok((n, dir)) => {
+                            if self.save_config(c).is_ok() {
+                                let d = self
+                                    .cfg
+                                    .profiles
+                                    .get(&n)
+                                    .and_then(|v| v.get(agent.var()))
+                                    .cloned()
+                                    .unwrap_or_else(|| dir.display().to_string());
+                                match agentdeck_core::accounts::open_login(*agent, &d) {
+                                    Ok(()) => self.note(
+                                        format!("account {n} added: log in to {} in the window that opened", agent.name()),
+                                        false,
+                                    ),
+                                    Err(e) => self.note(format!("account {n} added, but the login window: {e:#}"), true),
+                                }
+                            }
+                        }
+                        Err(e) => self.note(format!("{e:#}"), true),
+                    }
+                    self.settings
+                        .set_accounts(agentdeck_core::accounts::list(&self.cfg));
+                }
+                settings::Outcome::LoginAccount(name, agent) => {
+                    let dir = self
+                        .cfg
+                        .profiles
+                        .get(name)
+                        .and_then(|v| v.get(agent.var()))
+                        .cloned();
+                    match dir {
+                        Some(d) => match agentdeck_core::accounts::open_login(*agent, &d) {
+                            Ok(()) => self.note(
+                                format!("log in to {} in the window that opened", agent.name()),
+                                false,
+                            ),
+                            Err(e) => self.note(format!("{e:#}"), true),
+                        },
+                        None => {
+                            self.note(format!("{name} has no {} login folder", agent.name()), true)
+                        }
+                    }
+                }
+                settings::Outcome::RefreshAccounts => {
+                    self.settings
+                        .set_accounts(agentdeck_core::accounts::list(&self.cfg));
+                }
+                settings::Outcome::EditProfiles => {
+                    self.settings.open = false;
+                    self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
+                        &self.cfg,
+                    )));
+                }
+                _ => {}
+            }
             if let settings::Outcome::SavePhone(p) = &out {
                 // the Phone card applies as it is changed (the window stays open for the code)
                 let p = p.clone();

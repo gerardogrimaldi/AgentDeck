@@ -19,13 +19,18 @@ pub struct NewTaskDraft {
     pub starter: Starter,
     pub prompt: String,
     pub shell: bool,
+    /// The accounts (profiles) to choose from, and the one the space uses now (for the first line).
+    pub accounts: Vec<String>,
+    pub space_account: String,
+    /// The account chosen for this task; None = the space's.
+    pub account: Option<String>,
     pub error: Option<String>,
     focus: bool,
 }
 
 impl NewTaskDraft {
     /// For a space whose folder is a git repo (the error says why not otherwise).
-    pub fn for_space(s: &Space) -> Result<NewTaskDraft, String> {
+    pub fn for_space(s: &Space, cfg: &Config) -> Result<NewTaskDraft, String> {
         let repo = task::repo_root(s)
             .ok_or_else(|| format!("{}'s folder is not in a git repo", s.display_name()))?;
         Ok(NewTaskDraft {
@@ -37,6 +42,9 @@ impl NewTaskDraft {
             starter: Starter::Claude,
             prompt: String::new(),
             shell: false,
+            accounts: cfg.profiles.keys().cloned().collect(),
+            space_account: s.profile.clone().unwrap_or_else(|| "default".into()),
+            account: None,
             error: None,
             focus: true,
         })
@@ -219,6 +227,20 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
                     }
                 }
             });
+            if d.starter != Starter::Shell && !d.accounts.is_empty() {
+                ui.add_space(8.0);
+                ui.label(RichText::new("Account").color(theme::muted()));
+                let same = format!("Same as {} ({})", d.parent_name, d.space_account);
+                egui::ComboBox::from_id_salt("task-account")
+                    .width(ui.available_width())
+                    .selected_text(d.account.clone().unwrap_or_else(|| same.clone()))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut d.account, None, same);
+                        for a in d.accounts.clone() {
+                            ui.selectable_value(&mut d.account, Some(a.clone()), a);
+                        }
+                    });
+            }
             if d.starter != Starter::Shell {
                 ui.add_space(8.0);
                 ui.label(RichText::new("First message (optional)").color(theme::muted()));

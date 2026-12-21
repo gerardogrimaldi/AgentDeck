@@ -88,9 +88,8 @@ Things that could come next, roughly grouped. Not promises; pick from here.
   login folder for everything run in the space).
 - **An agent account per space**: done (a space's profile is the default of its panes;
   `CLAUDE_CONFIG_DIR` for Claude, `CODEX_HOME` for Codex).
-- **Still to come for accounts**: a Settings list of accounts and an "Add account…" login, the
-  account shown on the space header and in the bottom bar, a warning when a repo belongs to another
-  account, and choosing the account per task.
+- **Accounts list, login, shown in the header and bar, repo-owner hint, per-task account**: done
+  (Settings → Accounts; `agentdeck account list | add | login`; `task new --account`).
 
 ## Setup and sharing
 

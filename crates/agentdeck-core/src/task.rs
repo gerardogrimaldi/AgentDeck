@@ -91,6 +91,8 @@ pub struct NewTask<'a> {
     pub starter: Starter,
     /// Also add a shell pane (always for Starter::Shell).
     pub shell: bool,
+    /// The account (profile) the task's agents log in as; None = the one the repo's space uses.
+    pub account: Option<&'a str>,
 }
 
 /// Where a task's worktree goes: beside the repo, `<repo>-tasks/<name>`.
@@ -121,6 +123,11 @@ pub fn create(cfg: &mut Config, t: &NewTask) -> Result<String> {
             "{} is a task itself: make the new task from its repo's space",
             parent.id
         );
+    }
+    if let Some(a) = t.account.filter(|a| !a.is_empty()) {
+        if !cfg.profiles.contains_key(a) {
+            bail!("no account (profile) '{a}': see `agentdeck account list`");
+        }
     }
     let repo = repo_root(&parent)
         .with_context(|| format!("{}'s folder is not in a git repo", parent.display_name()))?;
@@ -173,7 +180,11 @@ pub fn create(cfg: &mut Config, t: &NewTask) -> Result<String> {
         };
         if let Some(l) = like {
             p.agent = l.agent.clone().map(|a| Agent { resume: None, ..a });
-            p.profile = l.profile.clone();
+            p.profile = t
+                .account
+                .filter(|a| !a.is_empty())
+                .map(String::from)
+                .or_else(|| l.profile.clone());
             p.env = l.env.clone();
             p.env_from = l.env_from.clone();
             p.color = l.color.clone();
@@ -195,8 +206,12 @@ pub fn create(cfg: &mut Config, t: &NewTask) -> Result<String> {
     let space = Space {
         id: id.clone(),
         name: Some(name.clone()),
-        // a task commits as, and logs in as, the space it branched from
-        profile: parent.profile.clone(),
+        // a task commits as, and logs in as, the space it branched from (or the account chosen)
+        profile: t
+            .account
+            .filter(|a| !a.is_empty())
+            .map(String::from)
+            .or_else(|| parent.profile.clone()),
         git_identity: parent.git_identity.clone(),
         color: parent.color.clone(),
         folder: Some(dir.display().to_string()),
@@ -502,6 +517,7 @@ mod tests {
                 from: "",
                 starter: Starter::Shell,
                 shell: true,
+                account: None,
             },
         )
         .unwrap();
@@ -537,6 +553,7 @@ mod tests {
                 from: "main",
                 starter: Starter::Shell,
                 shell: true,
+                account: None,
             },
         )
         .unwrap();

@@ -37,7 +37,14 @@ bar) to read it, and **Ctrl+K** finds any section by name.
   SSH key and GitHub login folder** make every commit and push from the space come from that
   identity (the key file and the `gh` login stay where they are; nothing secret is saved in the
   config). A task (worktree) of the space uses the same ones. Panes over SSH, WSL or Docker
-  don't get them.
+  don't get them. **Settings → Accounts** lists your accounts (the profiles that name a Claude or
+  Codex login folder) with who is logged in to each (the email only); **Add account…** makes a new
+  login folder and opens a terminal to log in to it (Claude: type `/login` there), **Log in to
+  Claude / Codex** does it again. The space header and the bottom bar show the account the space or
+  pane runs as ("work · me@example.com"). If the space has a GitHub login folder and its repo
+  belongs to a different GitHub owner, the header says "other account's repo" (an organization you
+  belong to looks the same, so it is a hint). **New task** lets you pick the account for that task
+  (`agentdeck task new … --account <name>`).
 - **Startup options** (per pane): start automatically, wait for another pane first, wait
   until it is ready (a port answers, a line appears in its output, or a delay passes), run a
   command before it, and restart it when it crashes (with a growing wait between tries).

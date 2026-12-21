@@ -31,6 +31,10 @@ pub struct SettingsWindow {
     /// The shortcut waiting for its new keys, and what to tell about the last keys that did not work.
     capturing: Option<&'static str>,
     shortcut_msg: Option<String>,
+    /// The accounts (profiles) and who is logged in to each; filled by the app when Settings opens.
+    accounts: Vec<agentdeck_core::accounts::Account>,
+    new_account: String,
+    new_account_codex: bool,
 }
 
 /// The phones that are paired.
@@ -145,6 +149,14 @@ pub enum Outcome {
     Save(Settings),
     /// Only the phone settings, saved at once (the Phone card applies its changes as you make them).
     SavePhone(Phone),
+    /// Add an account (a profile with a new login folder) and open its login.
+    AddAccount(String, agentdeck_core::accounts::Agent),
+    /// Open a terminal to log in to this account.
+    LoginAccount(String, agentdeck_core::accounts::Agent),
+    /// Read who is logged in again.
+    RefreshAccounts,
+    /// The profiles editor, for the variables of an account.
+    EditProfiles,
 }
 
 /// A pairing code and the links and QR codes for it, from the saved phone settings.
@@ -165,6 +177,11 @@ fn make_pairing(saved: &Phone) -> Result<Pairing, String> {
 }
 
 impl SettingsWindow {
+    /// The accounts to list (who is logged in to each).
+    pub fn set_accounts(&mut self, v: Vec<agentdeck_core::accounts::Account>) {
+        self.accounts = v;
+    }
+
     pub fn open(&mut self, current: &Settings) {
         self.open = true;
         self.draft = Some(current.clone());
@@ -701,6 +718,101 @@ impl SettingsWindow {
                 }
             });
             crate::shortcuts::set_capturing(self.capturing.is_some());
+            crate::kit::section(
+                ui,
+                "Accounts",
+                "The Claude and Codex logins your spaces can use. A space picks one in Edit space; a new task can pick its own.",
+            );
+            if self.accounts.is_empty() {
+                ui.label(
+                    RichText::new("No accounts yet: everything runs as the login this PC already has.")
+                        .small()
+                        .color(theme::muted()),
+                );
+            }
+            for a in &self.accounts {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&a.name).strong());
+                    let text = a.login_text();
+                    ui.label(RichText::new(&text).small().color(if text == "not signed in" {
+                        theme::attention()
+                    } else {
+                        theme::muted()
+                    }));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if a.codex_dir.is_some()
+                            && ui.small_button("Log in to Codex").clicked()
+                        {
+                            outcome = Outcome::LoginAccount(
+                                a.name.clone(),
+                                agentdeck_core::accounts::Agent::Codex,
+                            );
+                        }
+                        if a.claude_dir.is_some()
+                            && ui.small_button("Log in to Claude").clicked()
+                        {
+                            outcome = Outcome::LoginAccount(
+                                a.name.clone(),
+                                agentdeck_core::accounts::Agent::Claude,
+                            );
+                        }
+                    });
+                });
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_account)
+                        .hint_text("account name, e.g. work")
+                        .desired_width(170.0),
+                );
+                for (codex, label) in [(false, "Claude"), (true, "Codex")] {
+                    let on = self.new_account_codex == codex;
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(label).color(if on {
+                                theme::text()
+                            } else {
+                                theme::muted()
+                            }))
+                            .fill(if on {
+                                theme::accent().gamma_multiply(0.3)
+                            } else {
+                                egui::Color32::TRANSPARENT
+                            })
+                            .corner_radius(6.0),
+                        )
+                        .clicked()
+                    {
+                        self.new_account_codex = codex;
+                    }
+                }
+                if ui
+                    .add_enabled(
+                        !self.new_account.trim().is_empty(),
+                        egui::Button::new("Add account…"),
+                    )
+                    .on_hover_text("Makes the account and opens a terminal to log in to it")
+                    .clicked()
+                {
+                    outcome = Outcome::AddAccount(
+                        std::mem::take(&mut self.new_account),
+                        if self.new_account_codex {
+                            agentdeck_core::accounts::Agent::Codex
+                        } else {
+                            agentdeck_core::accounts::Agent::Claude
+                        },
+                    );
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.small_button("Check who is logged in").clicked() {
+                    outcome = Outcome::RefreshAccounts;
+                }
+                if ui.small_button("Edit the variables…").clicked() {
+                    outcome = Outcome::EditProfiles;
+                }
+            });
             crate::kit::section(ui, "Updates", "");
             if agentdeck_core::packaged::is_packaged() {
                 ui.label(
