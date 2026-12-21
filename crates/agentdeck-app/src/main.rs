@@ -183,6 +183,8 @@ pub struct App {
     pending_kills: Vec<(String, Instant)>,
     /// Targets whose `ready.output` already matched.
     ready_marked: HashSet<String>,
+    /// Running connection panes whose connection is down (their supervisor reconnects).
+    link_down: HashSet<String>,
     last_ready_check: Instant,
     /// `--start <target>` from the command line, run after autostart.
     start_arg: Option<(String, bool)>,
@@ -383,6 +385,7 @@ impl App {
             tabs: std::collections::HashMap::new(),
             pending_kills: Vec::new(),
             ready_marked: HashSet::new(),
+            link_down: HashSet::new(),
             last_ready_check: Instant::now(),
             start_arg: None,
             sidebar_slim: false,
@@ -1619,6 +1622,8 @@ impl App {
                             let sess = self.sessions.get(t);
                             let (word, col) = if self.attention.contains_key(t) {
                                 ("needs you".to_string(), theme::waiting())
+                            } else if self.link_down.contains(t) {
+                                ("reconnecting".to_string(), theme::waiting())
                             } else if sess.is_some_and(|s| s.exited()) {
                                 ("ended".to_string(), theme::muted())
                             } else {
@@ -3089,6 +3094,16 @@ impl App {
                         let c = draw.left_center() + Vec2::new(21.0, -5.0);
                         ui.painter().circle_filled(c, 4.5, theme::chrome());
                         ui.painter().circle_filled(c, 3.5, theme::attention());
+                    } else if self
+                        .link_down
+                        .iter()
+                        .any(|t| t.split_once('/').is_some_and(|(sp, _)| sp == s.id))
+                    {
+                        // a connection of this space is down: a ring until it is back
+                        let c = draw.left_center() + Vec2::new(21.0, -5.0);
+                        ui.painter().circle_filled(c, 4.5, theme::chrome());
+                        ui.painter()
+                            .circle_stroke(c, 3.0, egui::Stroke::new(1.5, theme::waiting()));
                     }
                     if hot && selected && dragging.is_none() {
                         let g = ui.interact(gear, rid.with("gear"), Sense::click());
@@ -4003,7 +4018,9 @@ impl App {
                                 .unwrap_or(theme::accent());
                             let dot = if sess.exited() {
                                 theme::stopped()
-                            } else if self.state_of(t) == Some(State::Running) {
+                            } else if self.state_of(t) == Some(State::Running)
+                                && !self.link_down.contains(t)
+                            {
                                 theme::running()
                             } else {
                                 theme::waiting()
@@ -4972,6 +4989,12 @@ impl App {
         self.adopt_at = Instant::now();
         self.save_open();
         let Some(h) = self.home.clone() else { return };
+        self.link_down = self
+            .running
+            .keys()
+            .filter(|t| h.link_down_marker(t).is_some_and(|m| m.exists()))
+            .cloned()
+            .collect();
         let listed = host::list(&h.dir);
         for c in &listed {
             if let Some(at) = SystemTime::now().checked_sub(Duration::from_millis(c.age_ms)) {
@@ -6360,7 +6383,12 @@ impl App {
                 l.supervisor_pid, l.child_pids
             )
         });
+        let reconnecting = self.link_down.contains(&target);
         let (dot, tip) = match state {
+            Some(State::Running) if reconnecting => (
+                theme::waiting(),
+                "reconnecting: the connection dropped and AgentDeck is getting it back",
+            ),
             Some(State::Running) => (theme::running(), "running"),
             Some(State::Waiting) => (
                 theme::waiting(),
@@ -6410,7 +6438,7 @@ impl App {
                         resp.on_hover_text(tip);
                         fit_label(
                             ui,
-                            RichText::new(tip.split(' ').next().unwrap_or(tip))
+                            RichText::new(tip.split([' ', ':']).next().unwrap_or(tip))
                                 .small()
                                 .color(dot),
                         );

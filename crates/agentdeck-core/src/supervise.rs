@@ -22,6 +22,35 @@ const SSH_LINK_LOST: i32 = 255;
 const LINK_UP: Duration = Duration::from_secs(20);
 /// The longest wait between tries to get a lost connection back.
 const LINK_RETRY_MAX: Duration = Duration::from_secs(30);
+/// A connection back up for this long counts as reconnected (the "reconnecting" marker goes).
+const LINK_HELD: Duration = Duration::from_secs(5);
+
+/// The marker file (in the ready folder) of a connection pane whose connection is down.
+pub fn link_down_name(space: &str, pane: &str) -> String {
+    format!("{space}__{pane}.link-down")
+}
+
+/// The "reconnecting" marker: set while waiting to reconnect, gone when the pane stops.
+struct LinkDown(Option<std::path::PathBuf>);
+
+impl LinkDown {
+    fn set(&self) {
+        if let Some(m) = &self.0 {
+            if let Some(d) = m.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            let _ = std::fs::write(m, "reconnecting\n");
+        }
+    }
+}
+
+impl Drop for LinkDown {
+    fn drop(&mut self) {
+        if let Some(m) = &self.0 {
+            let _ = std::fs::remove_file(m);
+        }
+    }
+}
 
 /// A pane that is a connection (a port forward, or ssh that keeps its program alive with tmux):
 /// after a run of it ended with `code` after `ran`, is that a lost connection to get back?
@@ -84,9 +113,29 @@ impl Supervisor<'_> {
                 .as_ref()
                 .is_some_and(|r| r.persist && r.ssh.is_some());
         let mut waiting_for_link = false;
+        // while the connection is down, a marker the window shows as "reconnecting"
+        let down = LinkDown(
+            self.ready_dir
+                .as_ref()
+                .filter(|_| link)
+                .map(|d| d.join(link_down_name(&self.space, &self.pane))),
+        );
+        let attempt = Arc::new(std::sync::atomic::AtomicU64::new(0));
         loop {
             let started = Instant::now();
+            // a new try: the marker goes once the connection has held for a few seconds
+            let n = attempt.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Some(m) = down.0.clone().filter(|m| m.exists()) {
+                let attempt = attempt.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(LINK_HELD);
+                    if attempt.load(Ordering::SeqCst) == n {
+                        let _ = std::fs::remove_file(m);
+                    }
+                });
+            }
             let code = self.spawn_wait(&spec, &spec.argv)?;
+            attempt.fetch_add(1, Ordering::SeqCst);
             if self.interrupted.load(Ordering::SeqCst) {
                 (self.log)("stopped by user");
                 return Ok(code);
@@ -104,6 +153,7 @@ impl Supervisor<'_> {
                         "connection lost; reconnecting in {:.0}s",
                         wait.as_secs_f64()
                     ));
+                    down.set();
                     self.sleep(wait)?;
                     wait = wait
                         .mul_f64(st.restart_backoff.max(1.0))
@@ -294,6 +344,17 @@ mod tests {
             Some("127.0.0.1:80")
         );
         assert_eq!(host_port("nope"), None);
+    }
+
+    #[test]
+    fn the_reconnecting_marker_goes_with_the_supervisor() {
+        let m = std::env::temp_dir().join(format!("adk-link-{}", std::process::id()));
+        let d = LinkDown(Some(m.clone()));
+        d.set();
+        assert!(m.exists());
+        drop(d);
+        assert!(!m.exists());
+        assert_eq!(link_down_name("web", "box"), "web__box.link-down");
     }
 
     #[test]

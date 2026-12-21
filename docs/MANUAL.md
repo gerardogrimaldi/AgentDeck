@@ -63,7 +63,10 @@ bar) to read it, and **Ctrl+K** finds any section by name.
   the Wi-Fi changes, the program keeps running on the server and AgentDeck reconnects by itself and
   attaches to the same session (it keeps trying for as long as it takes; `⋯` on the card or Stop
   ends it). Ending the program on the server ends the pane. Scrollback is tmux's (Ctrl+B then `[`).
-  From the command line: `agentdeck set web/box remote.persist=true`.
+  From the command line: `agentdeck set web/box remote.persist=true`. While it is reconnecting
+  (port forwards too) its card and the bottom bar say **reconnecting** in yellow, its tab's dot
+  turns yellow and its space in the sidebar gets a yellow ring, until the connection has held for
+  a few seconds.
 - **Port forwards.** *Edit space → Port forwards* keeps a port of this PC pointed at a port on
   another machine over ssh: the dev server of a VPS as `localhost:5173` here. Each row is the ssh
   host (`user@host` or a name from your ssh config), the local port and what it reaches

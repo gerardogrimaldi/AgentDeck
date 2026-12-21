@@ -44,7 +44,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Answer agents from the phone**: done, see "Phone page" below.
 - **Come back after a reboot**: done (Claude panes resume their session; Codex panes start fresh).
 - **Worktree per task**: done (nested under the space; merge, PR or discard from its menu).
-- **Remote agents that outlive the connection**: done (an ssh pane with *Survive drops* / `remote.persist` runs in tmux on the server and AgentDeck reattaches). Not done: their status in the sidebar.
+- **Remote agents that outlive the connection**: done (an ssh pane with *Survive drops* / `remote.persist` runs in tmux on the server and AgentDeck reattaches). Their status: done (*reconnecting* on the card, tab, bottom bar and a ring on the space).
 - **Board view**: done (Ctrl+Shift+B, or the inbox button if you choose so in Settings: needs you / working / done).
 - **Status signal from any program**: done (OSC 7501 `state=working|blocked|done|idle`; blocked = needs you).
 - **Watch: herdr's docs (https://herdr.dev/tui/docs/, v0.9.5 when noted)**: a mouse-first terminal workspace for agents. Worth re-reading for ideas we don't have: a scripting API over a local socket, plugins with manifest actions and event hooks (a marketplace is announced), live handoff of a running session, pane history replay on restore, and saved SSH machines shown in one combined agent list.

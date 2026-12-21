@@ -183,6 +183,16 @@ impl Home {
         self.ready_dir().join(target.replace('/', "__"))
     }
 
+    /// Present while the connection of `space/pane` (ssh that survives drops, a port forward)
+    /// is down and its supervisor is getting it back.
+    pub fn link_down_marker(&self, target: &str) -> Option<PathBuf> {
+        let (space, pane) = target.split_once('/')?;
+        Some(
+            self.ready_dir()
+                .join(crate::supervise::link_down_name(space, pane)),
+        )
+    }
+
     /// Where the window answers a Snapshot request.
     pub fn output_snapshot(&self, target: &str) -> PathBuf {
         self.dir
