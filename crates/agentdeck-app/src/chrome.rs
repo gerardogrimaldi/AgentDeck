@@ -1178,7 +1178,8 @@ pub fn tab(
             ui.painter()
                 .line_segment([c + Vec2::new(-3.5, 3.5), c + Vec2::new(3.5, -3.5)], s);
         }
-        if resp.clicked() && hover_x {
+        // the × or a middle click (like a browser tab)
+        if (resp.clicked() && hover_x) || resp.middle_clicked() {
             close = true;
         }
     }
