@@ -91,7 +91,8 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 ## Tabs
 
 - Every running pane has a **tab**. Click to show it, **×** or a **middle click** to close it (a running program
-  gets Ctrl+C first). **Drag** a tab to reorder it, or drop it on the console to show two
+  gets Ctrl+C first; until it ends, the tab says *closing…* with a spinner and its console is
+  greyed out). **Drag** a tab to reorder it, or drop it on the console to show two
   side by side.
 - **Ctrl+Tab / Ctrl+Shift+Tab** go to the next / previous tab; **Ctrl+Shift+PageUp /
   PageDown** move the tab you are on.
