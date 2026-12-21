@@ -5,7 +5,7 @@
 use crate::theme;
 use agentdeck_core::repos::{self, Repo, RepoStatus};
 use agentdeck_core::Space;
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, text::LayoutJob, Color32, RichText, TextFormat};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -64,6 +64,7 @@ impl ReposUi {
 }
 
 /// Git's colors: green for what is new or added, red for what is deleted, yellow for what changed.
+/// Git's colors: green for what is new or added, red for what is deleted, yellow for what changed.
 fn status_color(status: &str) -> Color32 {
     match status {
         "new" | "added" => theme::running(),
@@ -72,7 +73,7 @@ fn status_color(status: &str) -> Color32 {
     }
 }
 
-/// "3 changed +40 −12", or "no changes".
+/// "3 changed +40 −12", or "clean".
 pub fn counts_text(st: &RepoStatus) -> String {
     if st.files.is_empty() {
         return "no changes".into();
@@ -87,14 +88,6 @@ pub fn counts_text(st: &RepoStatus) -> String {
     s
 }
 
-/// How the repositories are shown: as cards, or on a board by state.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub enum ReposView {
-    #[default]
-    Cards,
-    Board,
-}
-
 /// A small rounded count: "6", "4 with changes".
 fn tag(ui: &mut egui::Ui, text: &str, color: Color32) {
     egui::Frame::new()
@@ -106,190 +99,137 @@ fn tag(ui: &mut egui::Ui, text: &str, color: Color32) {
         });
 }
 
-/// The "Repositories" tab of a space: its repos as cards, or on a board (with changes / clean).
-pub fn tab_view(ui: &mut egui::Ui, space: &SpaceRepos, view: &mut ReposView) {
-    let dirty = space
-        .repos
-        .iter()
-        .filter(|(_, s)| s.as_ref().is_some_and(|s| !s.files.is_empty()))
-        .count();
+/// The "Repositories" section of a space's Overview: one row per repo (name, branch, counts); a
+/// row opens to the files not committed yet. `collapsed` is the whole section folded.
+pub fn section(ui: &mut egui::Ui, space: &SpaceRepos, collapsed: &mut bool) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        ui.label(RichText::new("View").small().color(theme::muted()));
-        crate::kit::segmented_small(
-            ui,
-            view,
-            &[(ReposView::Cards, "Cards"), (ReposView::Board, "Board")],
-        );
-        ui.add_space(8.0);
-        tag(
-            ui,
-            &format!("{} repositories", space.repos.len()),
-            theme::muted(),
-        );
+        // quiet, like the "View" row: a small label with an arrow, then small count tags
+        let arrow = if *collapsed { "▸" } else { "▾" };
+        if ui
+            .add(
+                egui::Label::new(
+                    RichText::new(format!("{arrow} Repositories"))
+                        .small()
+                        .color(theme::muted()),
+                )
+                .sense(egui::Sense::click()),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            *collapsed = !*collapsed;
+        }
+        tag(ui, &space.repos.len().to_string(), theme::muted());
+        let dirty = space
+            .repos
+            .iter()
+            .filter(|(_, s)| s.as_ref().is_some_and(|s| !s.files.is_empty()))
+            .count();
         if dirty > 0 {
             tag(ui, &format!("{dirty} with changes"), theme::waiting());
         }
     });
-    ui.add_space(8.0);
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| match *view {
-            ReposView::Cards => cards(ui, space),
-            ReposView::Board => board(ui, space),
-        });
-}
-
-/// Cards in as many columns as fit.
-fn cards(ui: &mut egui::Ui, space: &SpaceRepos) {
-    let n = ((ui.available_width() / 380.0).floor() as usize).clamp(1, 4);
-    ui.columns(n, |cols| {
-        for (i, (repo, st)) in space.repos.iter().enumerate() {
-            let ui = &mut cols[i % n];
-            repo_card(ui, repo, st.as_ref(), true);
-            ui.add_space(8.0);
-        }
-    });
-}
-
-/// Three columns: with changes, clean, and the ones git could not read.
-fn board(ui: &mut egui::Ui, space: &SpaceRepos) {
-    let heads = [
-        ("With changes", theme::waiting()),
-        ("Clean", theme::running()),
-        ("Can't read", theme::muted()),
-    ];
-    let col_of = |st: &Option<RepoStatus>| match st {
-        Some(s) if !s.files.is_empty() => 0,
-        Some(_) => 1,
-        None => 2,
-    };
-    let has_unread = space.repos.iter().any(|(_, s)| s.is_none());
-    let cols = if has_unread { 3 } else { 2 };
-    ui.columns(cols, |uis| {
-        for (c, ui) in uis.iter_mut().enumerate() {
-            let (title, color) = heads[c];
-            let mine: Vec<&(Repo, Option<RepoStatus>)> =
-                space.repos.iter().filter(|(_, s)| col_of(s) == c).collect();
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(title).strong().color(color));
-                tag(ui, &mine.len().to_string(), color);
-            });
-            ui.add_space(6.0);
-            if mine.is_empty() {
-                ui.label(RichText::new("Nothing here").small().color(theme::muted()));
-            }
-            for (repo, st) in mine {
-                repo_card(ui, repo, st.as_ref(), false);
-                ui.add_space(6.0);
-            }
-        }
-    });
-}
-
-/// One repo as a card: its name and branch, what changed (git's colors), and, when `files`, the
-/// files not committed yet on demand.
-fn repo_card(ui: &mut egui::Ui, repo: &Repo, st: Option<&RepoStatus>, files: bool) {
-    let stripe = match st {
-        Some(s) if !s.files.is_empty() => theme::waiting(),
-        Some(_) => theme::running().gamma_multiply(0.6),
-        None => theme::muted(),
-    };
-    let r = egui::Frame::new()
+    if *collapsed {
+        return;
+    }
+    ui.add_space(4.0);
+    egui::Frame::new()
         .fill(theme::card())
         .corner_radius(theme::panel_radius().min(12.0))
-        .inner_margin(egui::Margin {
-            left: 16,
-            right: 12,
-            top: 10,
-            bottom: 10,
-        })
+        .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&repo.name).size(theme::fs(15.0)).strong());
-                if let Some(st) = st {
-                    ui.label(RichText::new(&st.branch).small().color(theme::accent()));
-                }
-            });
-            match st {
-                Some(st) if st.files.is_empty() => {
-                    ui.label(RichText::new("no changes").small().color(theme::muted()));
-                }
-                Some(st) => {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.label(
-                            RichText::new(format!("{} changed", st.files.len()))
-                                .small()
-                                .color(theme::waiting()),
-                        );
-                        if st.added > 0 {
-                            ui.label(
-                                RichText::new(format!("+{}", st.added))
-                                    .small()
-                                    .color(theme::running()),
-                            );
-                        }
-                        if st.removed > 0 {
-                            ui.label(
-                                RichText::new(format!("−{}", st.removed))
-                                    .small()
-                                    .color(theme::failed()),
-                            );
-                        }
-                    });
-                    if files {
-                        egui::CollapsingHeader::new(
-                            RichText::new("Files").small().color(theme::muted()),
-                        )
-                        .id_salt(("repo-files", repo.path.display().to_string()))
-                        .default_open(false)
-                        .show(ui, |ui| file_list(ui, st));
+            egui::ScrollArea::vertical()
+                .max_height(240.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.spacing_mut().interact_size.y = 20.0;
+                    for (repo, st) in &space.repos {
+                        row(ui, repo, st.as_ref());
                     }
-                }
-                None => {
-                    ui.label(RichText::new("can't read it").small().color(theme::muted()));
-                }
-            }
+                });
         });
-    // the state, as a stripe down the card's left edge
-    let rect = r.response.rect;
-    ui.painter().rect_filled(
-        egui::Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height())),
-        4.0,
-        stripe,
-    );
-    r.response.on_hover_text(repo.path.display().to_string());
 }
 
-fn file_list(ui: &mut egui::Ui, st: &RepoStatus) {
-    for fc in st.files.iter().take(40) {
-        ui.horizontal(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(64.0, 16.0),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.label(
-                        RichText::new(&fc.status)
-                            .small()
-                            .color(status_color(&fc.status)),
+fn row(ui: &mut egui::Ui, repo: &Repo, st: Option<&RepoStatus>) {
+    let mut job = LayoutJob::default();
+    let f = |color: Color32| TextFormat {
+        font_id: egui::FontId::proportional(theme::fs(14.0)),
+        color,
+        ..Default::default()
+    };
+    let small = |color: Color32| TextFormat {
+        font_id: egui::FontId::proportional(theme::fs(12.5)),
+        color,
+        ..Default::default()
+    };
+    job.append(&repo.name, 0.0, f(theme::text()));
+    match st {
+        Some(st) => {
+            job.append(&format!("   {}", st.branch), 0.0, small(theme::accent()));
+            // git's colors: yellow for what changed, green for added lines, red for removed ones
+            if st.files.is_empty() {
+                job.append("   no changes", 0.0, small(theme::muted()));
+            } else {
+                job.append(
+                    &format!("   {} changed", st.files.len()),
+                    0.0,
+                    small(theme::waiting()),
+                );
+                if st.added > 0 {
+                    job.append(&format!("  +{}", st.added), 0.0, small(theme::running()));
+                }
+                if st.removed > 0 {
+                    job.append(&format!("  −{}", st.removed), 0.0, small(theme::failed()));
+                }
+            }
+        }
+        None => job.append("   can't read it", 0.0, small(theme::muted())),
+    }
+    let body = egui::CollapsingHeader::new(job)
+        .id_salt(("repo-row", repo.path.display().to_string()))
+        .default_open(false)
+        .show(ui, |ui| {
+            let Some(st) = st else { return };
+            if st.files.is_empty() {
+                ui.label(
+                    RichText::new("Nothing to commit.")
+                        .small()
+                        .color(theme::muted()),
+                );
+                return;
+            }
+            for fc in st.files.iter().take(40) {
+                ui.horizontal(|ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(64.0, 16.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.label(
+                                RichText::new(&fc.status)
+                                    .small()
+                                    .color(status_color(&fc.status)),
+                            );
+                        },
                     );
-                },
-            );
-            ui.label(
-                RichText::new(&fc.path)
-                    .monospace()
-                    .small()
-                    .color(theme::text()),
-            );
+                    ui.label(
+                        RichText::new(&fc.path)
+                            .monospace()
+                            .small()
+                            .color(theme::text()),
+                    );
+                });
+            }
+            if st.files.len() > 40 {
+                ui.label(
+                    RichText::new(format!("… and {} more", st.files.len() - 40))
+                        .small()
+                        .color(theme::muted()),
+                );
+            }
         });
-    }
-    if st.files.len() > 40 {
-        ui.label(
-            RichText::new(format!("… and {} more", st.files.len() - 40))
-                .small()
-                .color(theme::muted()),
-        );
-    }
+    body.header_response
+        .on_hover_text(repo.path.display().to_string());
 }
