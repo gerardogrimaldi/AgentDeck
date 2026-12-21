@@ -2236,12 +2236,12 @@ impl App {
 
     /// Make a pane in a click and start it: a terminal, Claude Code, Codex, or an SSH connection
     /// to `host`.
-    fn quick_pane(&mut self, space_id: &str, kind: QuickKind, host: &str) {
+    fn quick_pane(&mut self, space_id: &str, item: &agentdeck_core::model::QuickItem, host: &str) {
         let mut c = self.cfg.clone();
         let Some(space) = c.space_mut(space_id) else {
             return;
         };
-        let id = space.add_quick_pane(kind, host);
+        let id = space.add_quick_pane(item, host);
         if self.save_config(c).is_ok() {
             let target = format!("{space_id}/{id}");
             self.start(&target, false);
@@ -3921,7 +3921,7 @@ impl App {
                 }
                 // "+": open a pane of this space, or make a new one in a click
                 let plus = chrome::plus_button(ui, "New pane");
-                let mut quick: Option<(QuickKind, String)> = None;
+                let mut quick: Option<(agentdeck_core::model::QuickItem, String)> = None;
                 egui::Popup::menu(&plus).show(|ui| {
                     if let Some(space) = &space {
                         let mut listed = false;
@@ -3932,8 +3932,9 @@ impl App {
                                     ui.label(RichText::new("Open").small().color(theme::muted()));
                                 }
                                 listed = true;
-                                if ui.button(p.display_name()).clicked() {
+                                if menu_item(ui, chrome::Glyph::of(p), p.display_name()).clicked() {
                                     act = Some((t, 2));
+                                    ui.close();
                                 }
                             }
                         }
@@ -3942,45 +3943,45 @@ impl App {
                         }
                     }
                     ui.label(RichText::new("New").small().color(theme::muted()));
-                    for (kind, label) in [
-                        (QuickKind::Terminal, "Terminal"),
-                        (QuickKind::Claude, "Claude Code"),
-                        (QuickKind::Codex, "Codex"),
-                    ] {
-                        if ui.button(label).clicked() {
-                            quick = Some((kind, String::new()));
+                    for item in agentdeck_core::model::quick_items(&self.cfg.settings) {
+                        let glyph = chrome::Glyph::named(item.icon_name());
+                        if item.kind == QuickKind::AskSsh {
+                            // an icon, a box for user@host, and Connect
+                            ui.horizontal(|ui| {
+                                let (r, _) =
+                                    ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                                chrome::paint_glyph(ui.painter(), r.center(), 18.0, glyph);
+                                let box_ = ui.add(
+                                    egui::TextEdit::singleline(&mut self.quick_ssh)
+                                        .hint_text(item.label.as_str())
+                                        .desired_width(120.0),
+                                );
+                                let ready = !self.quick_ssh.trim().is_empty();
+                                let go = ui
+                                    .add_enabled(ready, egui::Button::new("Connect"))
+                                    .clicked()
+                                    || (box_.lost_focus()
+                                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                        && ready);
+                                if go {
+                                    quick =
+                                        Some((item.clone(), std::mem::take(&mut self.quick_ssh)));
+                                    ui.close();
+                                }
+                            });
+                        } else if menu_item(ui, glyph, &item.label).clicked() {
+                            quick = Some((item.clone(), String::new()));
                             ui.close();
                         }
                     }
-                    // SSH: type user@host (or a name from ~/.ssh/config) and press Enter
-                    ui.horizontal(|ui| {
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut self.quick_ssh)
-                                .hint_text("SSH: user@host")
-                                .desired_width(130.0),
-                        );
-                        let go = ui
-                            .add_enabled(
-                                !self.quick_ssh.trim().is_empty(),
-                                egui::Button::new("Connect"),
-                            )
-                            .clicked()
-                            || (r.lost_focus()
-                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                                && !self.quick_ssh.trim().is_empty());
-                        if go {
-                            quick = Some((QuickKind::Ssh, std::mem::take(&mut self.quick_ssh)));
-                            ui.close();
-                        }
-                    });
                     ui.separator();
                     if ui.button("More options…").clicked() {
                         add_pane = true;
                         ui.close();
                     }
                 });
-                if let (Some((kind, host)), Some(space)) = (quick, &space) {
-                    self.quick_pane(&space.id, kind, &host);
+                if let (Some((item, host)), Some(space)) = (quick, &space) {
+                    self.quick_pane(&space.id, &item, &host);
                 }
             }
             // the rest: drag area + window buttons
@@ -6571,6 +6572,32 @@ struct AskDraft {
     /// (target "space/pane", label, on)
     rows: Vec<(String, String, bool)>,
     focus: bool,
+}
+
+/// A menu entry with an icon at its left: the whole row is the button.
+fn menu_item(ui: &mut egui::Ui, glyph: chrome::Glyph, label: &str) -> egui::Response {
+    let h = 28.0;
+    // a fixed width: a menu is offered much more room than its entries need
+    let w = 210.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, theme::radius().min(8.0), theme::hover());
+    }
+    chrome::paint_glyph(
+        ui.painter(),
+        rect.left_center() + egui::vec2(14.0, 0.0),
+        18.0,
+        glyph,
+    );
+    ui.painter().text(
+        rect.left_center() + egui::vec2(32.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(theme::fs(14.0)),
+        theme::text(),
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// An account label and the repo-owner note, when a space or pane has either.

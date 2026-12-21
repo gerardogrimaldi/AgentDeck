@@ -69,6 +69,39 @@ pub fn validate(cfg: &Config) -> Vec<Problem> {
     for (path, msg) in crate::shortcuts::problems(&cfg.settings.shortcuts) {
         v.err(path, msg);
     }
+    if cfg.settings.quick_add.len() > 12 {
+        v.err("settings.quick_add", "at most 12 entries");
+    }
+    for (i, q) in cfg.settings.quick_add.iter().enumerate() {
+        let at = |f: &str| format!("settings.quick_add[{i}].{f}");
+        if q.label.trim().is_empty() {
+            v.err(at("label"), "give the entry a name");
+        }
+        if let Some(icon) = q.icon.as_deref().filter(|s| !s.is_empty()) {
+            if !crate::model::QUICK_ICONS.contains(&icon) {
+                v.err(
+                    at("icon"),
+                    format!(
+                        "unknown icon '{icon}' (use {})",
+                        crate::model::QUICK_ICONS.join(", ")
+                    ),
+                );
+            }
+        }
+        match q.kind {
+            crate::model::QuickKind::Command if q.command.is_empty() => {
+                v.err(at("command"), "a command entry needs a program to run");
+            }
+            crate::model::QuickKind::Ssh => match q.ssh.as_deref().map(str::trim) {
+                None | Some("") => v.err(at("ssh"), "an ssh entry needs the machine"),
+                Some(h) if h.starts_with('-') => {
+                    v.err(at("ssh"), "the machine cannot start with -")
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
 
     let ph = &cfg.settings.phone;
     if ph.port < 1024 {

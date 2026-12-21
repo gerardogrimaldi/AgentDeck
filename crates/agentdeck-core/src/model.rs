@@ -72,6 +72,10 @@ pub struct Settings {
     /// list. The board is also on Ctrl+Shift+B.
     #[serde(skip_serializing_if = "is_default")]
     pub inbox_as_board: bool,
+    /// The entries of the "+" menu that make a pane in one click (a label, an icon and what it
+    /// makes). Empty = the usual four: Terminal, Claude Code, Codex and SSH.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quick_add: Vec<QuickItem>,
     /// Run the window's consoles in a small background process, so they can keep running
     /// while AgentDeck restarts for an update (it asks first).
     #[serde(skip_serializing_if = "is_true")]
@@ -173,6 +177,7 @@ impl Default for Settings {
             phone: Phone::default(),
             hotkey: DEFAULT_HOTKEY.into(),
             shortcuts: BTreeMap::new(),
+            quick_add: Vec::new(),
             inbox_as_board: false,
         }
     }
@@ -745,35 +750,119 @@ pub struct Ready {
 
 // ---------------------------------------------------------------- lookup helpers
 
-/// What can be added to a space in one click.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What an entry of the "+" menu makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
 pub enum QuickKind {
+    /// A plain terminal (the default shell).
+    #[default]
     Terminal,
     Claude,
     Codex,
-    /// A shell on another machine over ssh.
+    /// A program run in a pane: `command`.
+    Command,
+    /// A shell on the machine `ssh`.
     Ssh,
+    /// A box to type the machine (`user@host`) in, then a shell on it.
+    AskSsh,
+}
+
+/// The icons an entry can use.
+pub const QUICK_ICONS: &[&str] = &[
+    "claude", "codex", "ollama", "agent", "server", "shell", "terminal", "ssh", "git", "play",
+];
+
+/// One entry of the "+" menu of a space (the tab bar's "+"): it makes a pane in one click.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QuickItem {
+    /// The name in the menu (and the new pane's name).
+    pub label: String,
+    /// What it makes.
+    #[serde(default)]
+    pub kind: QuickKind,
+    /// An icon: claude, codex, ollama, agent, server, shell (or terminal), ssh, git, play.
+    /// Default: the one that fits `kind`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// For `kind = "command"`: the program and its arguments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
+    /// For `kind = "ssh"`: the machine, like `dev@box` or a name from ~/.ssh/config.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<String>,
+}
+
+impl QuickItem {
+    /// The icon to draw: the chosen one, else the one for what it makes.
+    pub fn icon_name(&self) -> &str {
+        match self.icon.as_deref().filter(|i| !i.is_empty()) {
+            Some(i) => i,
+            None => match self.kind {
+                QuickKind::Terminal => "shell",
+                QuickKind::Claude => "claude",
+                QuickKind::Codex => "codex",
+                QuickKind::Command => "play",
+                QuickKind::Ssh | QuickKind::AskSsh => "ssh",
+            },
+        }
+    }
+}
+
+/// The entries of the "+" menu: the ones in `settings.quick_add`, or the usual four.
+pub fn quick_items(s: &Settings) -> Vec<QuickItem> {
+    if !s.quick_add.is_empty() {
+        return s.quick_add.clone();
+    }
+    let item = |label: &str, kind: QuickKind| QuickItem {
+        label: label.into(),
+        kind,
+        ..Default::default()
+    };
+    vec![
+        item("Terminal", QuickKind::Terminal),
+        item("Claude Code", QuickKind::Claude),
+        item("Codex", QuickKind::Codex),
+        item("SSH…", QuickKind::AskSsh),
+    ]
 }
 
 impl Space {
-    /// Add a pane of `kind` (for `Ssh`, a shell on `host`: `user@host` or a name from
-    /// ~/.ssh/config) with an id that is free in the space. Returns the pane's id. The space's
-    /// account and folder apply to it as they do to every pane.
-    pub fn add_quick_pane(&mut self, kind: QuickKind, host: &str) -> String {
-        let host = host.trim();
-        let (base, name) = match kind {
-            QuickKind::Terminal => ("terminal".to_string(), "Terminal".to_string()),
-            QuickKind::Claude => ("claude".to_string(), "Claude Code".to_string()),
-            QuickKind::Codex => ("codex".to_string(), "Codex".to_string()),
-            QuickKind::Ssh => {
-                let slug: String = host
-                    .chars()
-                    .map(|ch| if ch.is_alphanumeric() { ch } else { '-' })
-                    .collect::<String>()
-                    .trim_matches('-')
-                    .to_string();
-                (format!("ssh-{slug}"), host.to_string())
+    /// Add the pane an entry of the "+" menu makes, with an id that is free in the space. `host` is
+    /// the machine typed for an `ask-ssh` entry. Returns the pane's id. The space's account and
+    /// folder apply to it as they do to every pane.
+    pub fn add_quick_pane(&mut self, item: &QuickItem, host: &str) -> String {
+        let host = match item.kind {
+            QuickKind::Ssh => item.ssh.clone().unwrap_or_default(),
+            _ => host.to_string(),
+        };
+        let host = host.trim().to_string();
+        let slug = |s: &str| -> String {
+            s.chars()
+                .map(|ch| if ch.is_alphanumeric() { ch } else { '-' })
+                .collect::<String>()
+                .trim_matches('-')
+                .to_lowercase()
+        };
+        let base = match item.kind {
+            QuickKind::Terminal => "terminal".to_string(),
+            QuickKind::Claude => "claude".to_string(),
+            QuickKind::Codex => "codex".to_string(),
+            QuickKind::Ssh | QuickKind::AskSsh => format!("ssh-{}", slug(&host)),
+            QuickKind::Command => {
+                let s = slug(&item.label);
+                if s.is_empty() {
+                    "command".to_string()
+                } else {
+                    s
+                }
             }
+        };
+        let name = match item.kind {
+            QuickKind::Ssh | QuickKind::AskSsh => host.clone(),
+            QuickKind::Terminal | QuickKind::Command => item.label.clone(),
+            QuickKind::Claude => "Claude Code".to_string(),
+            QuickKind::Codex => "Codex".to_string(),
         };
         let mut id = base.clone();
         let mut n = 1;
@@ -786,12 +875,12 @@ impl Space {
             name: Some(name),
             ..Default::default()
         };
-        match kind {
+        match item.kind {
             QuickKind::Terminal => pane.kind = PaneKind::Console,
             QuickKind::Claude | QuickKind::Codex => {
                 pane.kind = PaneKind::Agent;
                 pane.agent = Some(Agent {
-                    kind: if kind == QuickKind::Claude {
+                    kind: if item.kind == QuickKind::Claude {
                         AgentKind::Claude
                     } else {
                         AgentKind::Codex
@@ -799,10 +888,14 @@ impl Space {
                     ..Default::default()
                 });
             }
-            QuickKind::Ssh => {
+            QuickKind::Command => {
+                pane.kind = PaneKind::Server;
+                pane.command = Some(item.command.clone());
+            }
+            QuickKind::Ssh | QuickKind::AskSsh => {
                 pane.kind = PaneKind::Console;
                 pane.remote = Some(Remote {
-                    ssh: Some(host.to_string()),
+                    ssh: Some(host),
                     ..Default::default()
                 });
             }
@@ -864,6 +957,14 @@ impl Config {
 mod quick_tests {
     use super::*;
 
+    fn item(label: &str, kind: QuickKind) -> QuickItem {
+        QuickItem {
+            label: label.into(),
+            kind,
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn quick_panes_are_valid_and_get_free_ids() {
         let mut cfg = Config::default();
@@ -872,12 +973,21 @@ mod quick_tests {
             ..Default::default()
         });
         let s = cfg.space_mut("s").unwrap();
-        assert_eq!(s.add_quick_pane(QuickKind::Terminal, ""), "terminal");
-        assert_eq!(s.add_quick_pane(QuickKind::Terminal, ""), "terminal-2");
-        assert_eq!(s.add_quick_pane(QuickKind::Claude, ""), "claude");
-        assert_eq!(s.add_quick_pane(QuickKind::Codex, ""), "codex");
         assert_eq!(
-            s.add_quick_pane(QuickKind::Ssh, " dev@my-box.example.com "),
+            s.add_quick_pane(&item("T", QuickKind::Terminal), ""),
+            "terminal"
+        );
+        assert_eq!(
+            s.add_quick_pane(&item("T", QuickKind::Terminal), ""),
+            "terminal-2"
+        );
+        assert_eq!(
+            s.add_quick_pane(&item("C", QuickKind::Claude), ""),
+            "claude"
+        );
+        assert_eq!(s.add_quick_pane(&item("X", QuickKind::Codex), ""), "codex");
+        assert_eq!(
+            s.add_quick_pane(&item("SSH…", QuickKind::AskSsh), " dev@my-box.example.com "),
             "ssh-dev-my-box-example-com"
         );
         let ssh = s.panes.last().unwrap();
@@ -886,16 +996,83 @@ mod quick_tests {
             ssh.remote.as_ref().and_then(|r| r.ssh.as_deref()),
             Some("dev@my-box.example.com")
         );
-        assert_eq!(ssh.name.as_deref(), Some("dev@my-box.example.com"));
-        let claude = &s.panes[2];
-        assert_eq!(claude.kind, PaneKind::Agent);
+        // a fixed machine, and a program
+        let fixed = QuickItem {
+            ssh: Some("prod".into()),
+            ..item("Prod", QuickKind::Ssh)
+        };
+        assert_eq!(s.add_quick_pane(&fixed, "ignored"), "ssh-prod");
+        let dev = QuickItem {
+            command: vec!["npm".into(), "run".into(), "dev".into()],
+            ..item("Dev server", QuickKind::Command)
+        };
+        assert_eq!(s.add_quick_pane(&dev, ""), "dev-server");
+        let p = s.panes.last().unwrap();
         assert_eq!(
-            claude.agent.as_ref().map(|a| a.kind),
+            p.command.as_deref(),
+            Some(&["npm".to_string(), "run".into(), "dev".into()][..])
+        );
+        assert_eq!(
+            s.panes[2].agent.as_ref().map(|a| a.kind),
             Some(AgentKind::Claude)
         );
         // the whole config still validates
         let problems = crate::validate::validate(&cfg);
         assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn bad_entries_are_reported() {
+        let mut cfg = Config::default();
+        cfg.settings.quick_add = vec![
+            item("", QuickKind::Terminal),
+            QuickItem {
+                icon: Some("nope".into()),
+                ..item("Icon", QuickKind::Terminal)
+            },
+            item("Cmd", QuickKind::Command),
+            item("Ssh", QuickKind::Ssh),
+            QuickItem {
+                ssh: Some("-oProxyCommand=x".into()),
+                ..item("Ssh2", QuickKind::Ssh)
+            },
+        ];
+        let paths: Vec<String> = crate::validate::validate(&cfg)
+            .into_iter()
+            .map(|p| p.path)
+            .collect();
+        for want in [
+            "settings.quick_add[0].label",
+            "settings.quick_add[1].icon",
+            "settings.quick_add[2].command",
+            "settings.quick_add[3].ssh",
+            "settings.quick_add[4].ssh",
+        ] {
+            assert!(
+                paths.iter().any(|p| p == want),
+                "{want} missing in {paths:?}"
+            );
+        }
+        cfg.settings.quick_add = vec![QuickItem {
+            command: vec!["x".into()],
+            ..item("Ok", QuickKind::Command)
+        }];
+        assert!(crate::validate::validate(&cfg).is_empty());
+    }
+
+    #[test]
+    fn the_menu_has_the_usual_four_unless_configured() {
+        let mut st = Settings::default();
+        let v = quick_items(&st);
+        assert_eq!(v.len(), 4);
+        assert_eq!(v[0].icon_name(), "shell");
+        assert_eq!(v[3].icon_name(), "ssh");
+        st.quick_add = vec![QuickItem {
+            icon: Some("git".into()),
+            ..item("Mine", QuickKind::Terminal)
+        }];
+        let v = quick_items(&st);
+        assert_eq!((v.len(), v[0].icon_name()), (1, "git"));
     }
 }
 

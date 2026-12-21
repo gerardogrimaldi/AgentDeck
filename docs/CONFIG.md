@@ -196,6 +196,37 @@ order, delay, day/hour window, skip-if-folder-missing). App-wide defaults are in
 (e.g. `program = '%LOCALAPPDATA%\Programs\Ollama\ollama.exe'`).
 | `custom` | `command` as given, marked as an agent for status/attention |
 
+## The "+" menu
+
+The **+** at the end of the tabs lists the panes you can open and, under *New*, makes a pane in
+one click and starts it. Without any setting it offers Terminal, Claude Code, Codex and an SSH box.
+`[[settings.quick_add]]` replaces that list (at most 12 entries):
+
+```toml
+[[settings.quick_add]]
+label = "Terminal"
+kind = "terminal"                 # terminal | claude | codex | command | ssh | ask-ssh
+
+[[settings.quick_add]]
+label = "Dev server"
+kind = "command"                  # a program run in a pane
+command = ["npm", "run", "dev"]
+
+[[settings.quick_add]]
+label = "Prod box"
+kind = "ssh"                      # a shell on this machine (user@host, or a name from ~/.ssh/config)
+ssh = "deploy@prod.example.com"
+
+[[settings.quick_add]]
+label = "SSH to…"
+kind = "ask-ssh"                  # a box to type the machine in
+icon = "ssh"                      # optional; see below
+```
+
+`icon` is one of `claude`, `codex`, `ollama`, `agent`, `server`, `shell` (or `terminal`), `ssh`,
+`git`, `play`; left out, the one that fits `kind` is used. The new pane gets an id that is free in the
+space (`terminal`, `terminal-2`…) and runs as the space does (its folder, its account).
+
 ## Port forwards
 
 A pane with a `forward` keeps `ssh -N -L` running: a port of this PC reaches a port on another

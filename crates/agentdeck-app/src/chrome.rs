@@ -700,9 +700,30 @@ pub enum Glyph {
     Agent,
     Server,
     Shell,
+    /// A machine over ssh.
+    Ssh,
+    /// A git branch.
+    Git,
+    /// A program to run.
+    Play,
 }
 
 impl Glyph {
+    /// The icon an entry of the "+" menu names (see `agentdeck_core::model::QUICK_ICONS`).
+    pub fn named(name: &str) -> Glyph {
+        match name {
+            "claude" => Glyph::Claude,
+            "codex" => Glyph::Codex,
+            "ollama" => Glyph::Ollama,
+            "agent" => Glyph::Agent,
+            "server" => Glyph::Server,
+            "ssh" => Glyph::Ssh,
+            "git" => Glyph::Git,
+            "play" => Glyph::Play,
+            _ => Glyph::Shell,
+        }
+    }
+
     pub fn of(p: &agentdeck_core::Pane) -> Glyph {
         use agentdeck_core::{AgentKind, PaneKind};
         match (&p.agent, p.kind) {
@@ -780,6 +801,39 @@ pub fn paint_glyph(p: &egui::Painter, c: Pos2, size: f32, g: Glyph) {
                 p.rect_stroke(r, 2.0 * k, line(1.8, col), egui::StrokeKind::Middle);
                 p.circle_filled(at(7.0, y + 3.5), 1.1 * k, col);
             }
+        }
+        Glyph::Ssh => {
+            // a screen on a stand, with a small link mark
+            let col = Color32::from_rgb(0xA8, 0x55, 0xF7);
+            let r = Rect::from_min_max(at(2.5, 3.5), at(21.5, 15.5));
+            p.rect_stroke(r, 2.5 * k, line(1.8, col), egui::StrokeKind::Middle);
+            p.line_segment([at(12.0, 15.5), at(12.0, 19.5)], line(1.8, col));
+            p.line_segment([at(7.5, 20.0), at(16.5, 20.0)], line(1.8, col));
+            p.line_segment([at(7.0, 9.5), at(17.0, 9.5)], line(1.8, col));
+            p.add(egui::Shape::line(
+                vec![at(14.0, 7.0), at(17.0, 9.5), at(14.0, 12.0)],
+                line(1.8, col),
+            ));
+        }
+        Glyph::Git => {
+            // a branch: a line with a side line and three dots
+            let col = Color32::from_rgb(0xF0, 0x50, 0x32);
+            p.line_segment([at(7.0, 6.5), at(7.0, 17.5)], line(1.8, col));
+            p.add(egui::Shape::line(
+                vec![at(7.0, 14.5), at(10.0, 11.5), at(16.5, 10.5)],
+                line(1.8, col),
+            ));
+            for (x, y) in [(7.0, 5.5), (7.0, 18.5), (17.0, 10.5)] {
+                p.circle_filled(at(x, y), 2.1 * k, col);
+            }
+        }
+        Glyph::Play => {
+            let col = Color32::from_rgb(0x14, 0xB8, 0xA6);
+            p.add(egui::Shape::convex_polygon(
+                vec![at(8.0, 5.0), at(8.0, 19.0), at(19.0, 12.0)],
+                col.gamma_multiply(0.25),
+                line(1.8, col),
+            ));
         }
         Glyph::Shell => {
             let col = Color32::from_rgb(0x3B, 0x82, 0xF6);
