@@ -746,7 +746,16 @@ impl App {
         }
         let mut changed = false;
         for (t, w) in &self.claude_watch {
-            if let Some(id) = w.session() {
+            // what Claude itself told its status line in this console wins over the guess
+            // from the newest file in the folder (two Claudes in one folder, /clear, /resume)
+            let told = self.console_started.get(t).and_then(|started| {
+                let since = started.checked_sub(Duration::from_secs(5))?;
+                h.console_session(t).filter(|(_, at)| *at >= since)
+            });
+            if let Some((id, _)) = &told {
+                w.prefer(id);
+            }
+            if let Some(id) = told.map(|(id, _)| id).or_else(|| w.session()) {
                 if self.claude_ids.get(t) != Some(&id) {
                     self.claude_ids.insert(t.clone(), id);
                     changed = true;
@@ -4952,6 +4961,37 @@ impl App {
                 let e = self.console_started.entry(c.target.clone()).or_insert(at);
                 if c.age_ms < 5_000 {
                     *e = at; // started again
+                }
+            }
+        }
+        // tabs whose connection broke: back to the console if it still runs, else ended
+        let lost: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.lost())
+            .map(|(t, _)| t.clone())
+            .collect();
+        for t in lost {
+            match listed.iter().find(|c| c.target == t) {
+                // another window watches it now: wait until it lets go
+                Some(c) if c.exit.is_none() && c.shown => {}
+                Some(c) if c.exit.is_none() => {
+                    match terminal::Session::hosted(&self.ctx, &h.dir, &t, None) {
+                        Ok(mut sess) => {
+                            sess.want_focus = false;
+                            if let Some(old) = self.sessions.get(&t) {
+                                sess.cwd = old.cwd.clone();
+                            }
+                            self.sessions.insert(t.clone(), sess);
+                            self.note(format!("{t}: lost its console, connected again"), false);
+                        }
+                        Err(e) => self.note(format!("{t}: {e:#}"), true),
+                    }
+                }
+                _ => {
+                    if let Some(s) = self.sessions.get(&t) {
+                        s.mark_ended();
+                    }
                 }
             }
         }

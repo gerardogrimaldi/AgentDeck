@@ -103,6 +103,8 @@ struct Shared {
     usage: Mutex<crate::usage::Tally>,
     /// Plan limits Claude handed its status line for this session (see `set_limits_dir`).
     limits: Mutex<Vec<crate::usage::Limit>>,
+    /// The session Claude says the console has (its status line): followed over any other.
+    prefer: Mutex<Option<String>>,
     stop: AtomicBool,
 }
 
@@ -153,6 +155,14 @@ impl Watch {
         Some(sum)
     }
     /// The id of the session followed now (its file's name), to resume it later.
+    /// Follow session `id` (Claude's own word for what the console runs).
+    pub fn prefer(&self, id: &str) {
+        if let Ok(mut p) = self.0.prefer.lock() {
+            if p.as_deref() != Some(id) {
+                *p = Some(id.to_string());
+            }
+        }
+    }
     pub fn session(&self) -> Option<String> {
         self.0
             .file
@@ -240,7 +250,14 @@ fn follow(s: &Shared, cwd: &Path, resume: Option<&str>, since: SystemTime) {
         // find the session's file; a newer one (after /clear) takes over
         if looked.elapsed() >= Duration::from_secs(2) {
             looked = std::time::Instant::now();
+            let wanted = s.prefer.lock().ok().and_then(|p| p.clone());
+            let stem = file
+                .as_deref()
+                .and_then(|f| f.file_stem())
+                .and_then(|n| n.to_str())
+                .map(String::from);
             let next = match (&file, resume) {
+                _ if wanted.is_some() && wanted != stem => wanted.as_deref().and_then(resumed_file),
                 (None, Some(id)) => resumed_file(id).or_else(|| {
                     if named_looked.elapsed() < Duration::from_secs(10) {
                         return None;

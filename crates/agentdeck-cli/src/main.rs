@@ -1336,7 +1336,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::ExecPane { target, resume } => return exec_pane(&home, &target, resume),
         Cmd::Statusline { dir } => {
             // never fail loudly: Claude would show the error in its status line
-            let _ = save_claude_limits(&dir, std::io::stdin());
+            let console = std::env::var("AGENTDECK_CONSOLE").ok();
+            let _ = save_claude_limits(&dir, std::io::stdin(), console.as_deref());
         }
         Cmd::Discover { add, space } => {
             let mut cfg = home.load()?;
@@ -1661,13 +1662,27 @@ fn prune_old(dir: &std::path::Path, age: std::time::Duration) {
     }
 }
 
-/// Save the `rate_limits` of what Claude handed its status line as `<dir>/<session id>.json`.
-fn save_claude_limits(dir: &std::path::Path, input: impl std::io::Read) -> Result<()> {
+/// Save the `rate_limits` of what Claude handed its status line as `<dir>/<session id>.json`,
+/// and, run in a console of AgentDeck (`console`), which session that console has now as
+/// `<dir>/console~<space>~<pane>.txt`: the window resumes that one, whatever else (`/clear`,
+/// `/resume`, another Claude in the same folder) happened.
+fn save_claude_limits(
+    dir: &std::path::Path,
+    input: impl std::io::Read,
+    console: Option<&str>,
+) -> Result<()> {
     let v: serde_json::Value = serde_json::from_reader(input)?;
     let id = v["session_id"].as_str().unwrap_or_default();
     // a session id names a file: nothing else gets through
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Ok(());
+    }
+    if let Some(file) = console.and_then(agentdeck_core::store::console_session_file) {
+        let file = dir.join(file);
+        if std::fs::read_to_string(&file).ok().as_deref() != Some(id) {
+            std::fs::create_dir_all(dir)?;
+            std::fs::write(&file, id)?;
+        }
     }
     let limits = &v["rate_limits"];
     if !limits.is_object() {
@@ -2165,15 +2180,20 @@ mod tests {
     fn statusline_saves_limits() {
         let dir = std::env::temp_dir().join(format!("agentdeck-limits-{}", std::process::id()));
         let input = r#"{"session_id":"abc-123","rate_limits":{"five_hour":{"used_percentage":30,"resets_at":5}}}"#;
-        save_claude_limits(&dir, input.as_bytes()).unwrap();
+        save_claude_limits(&dir, input.as_bytes(), Some("space-1/claude")).unwrap();
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(dir.join("abc-123.json")).unwrap()).unwrap();
         assert_eq!(saved["five_hour"]["used_percentage"], 30);
+        let id = std::fs::read_to_string(dir.join("console~space-1~claude.txt")).unwrap();
+        assert_eq!(id, "abc-123");
         // a session id that isn't one, or no limits: nothing written
-        save_claude_limits(&dir, r#"{"session_id":"../x","rate_limits":{}}"#.as_bytes()).unwrap();
-        save_claude_limits(&dir, r#"{"session_id":"def"}"#.as_bytes()).unwrap();
+        let bad = r#"{"session_id":"../x","rate_limits":{}}"#;
+        save_claude_limits(&dir, bad.as_bytes(), Some("space-1/claude")).unwrap();
+        save_claude_limits(&dir, r#"{"session_id":"def"}"#.as_bytes(), None).unwrap();
         assert!(!dir.join("def.json").exists());
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        // a console name that isn't one: no file
+        save_claude_limits(&dir, input.as_bytes(), Some("../../x")).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

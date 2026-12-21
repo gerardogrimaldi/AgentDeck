@@ -72,6 +72,9 @@ pub struct Activity {
     /// Exit code of the program, once it ended (i32::MIN = unknown).
     exit_code: std::sync::atomic::AtomicI64,
     start: std::sync::OnceLock<std::time::Instant>,
+    /// The connection to the console host broke while the program still ran (see
+    /// `Session::lost`).
+    lost: AtomicBool,
 }
 
 impl Activity {
@@ -497,8 +500,13 @@ impl Session {
                 let (kind, data) = match frame {
                     Ok(f) => f,
                     Err(_) => {
-                        // the host went away
-                        ex2.store(true, Ordering::SeqCst);
+                        // the connection broke, not the program: close it for good (so the
+                        // host stops counting this window as watching) and let the window
+                        // reconnect, or call it ended if the console is gone
+                        let _ = reader.shutdown(std::net::Shutdown::Both);
+                        if !ex2.load(Ordering::SeqCst) {
+                            act2.lost.store(true, Ordering::SeqCst);
+                        }
                         ctx2.request_repaint();
                         break;
                     }
@@ -581,6 +589,16 @@ impl Session {
 
     pub fn exited(&self) -> bool {
         self.exited.load(Ordering::SeqCst)
+    }
+
+    /// The connection to the console host broke, but the program may still run there: the
+    /// window reconnects (or calls it ended with `mark_ended` if the console is gone).
+    pub fn lost(&self) -> bool {
+        self.activity.lost.load(Ordering::SeqCst) && !self.exited()
+    }
+
+    pub fn mark_ended(&self) {
+        self.exited.store(true, Ordering::SeqCst);
     }
 
     pub fn title(&self) -> Option<String> {

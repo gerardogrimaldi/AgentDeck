@@ -169,6 +169,16 @@ impl Home {
         self.dir.join("state").join("claude-limits")
     }
 
+    /// The session `agentdeck statusline` last saw in console `target` (see
+    /// `console_session_file`), if it saved one.
+    pub fn console_session(&self, target: &str) -> Option<(String, std::time::SystemTime)> {
+        let f = self.claude_limits_dir().join(console_session_file(target)?);
+        let when = std::fs::metadata(&f).and_then(|m| m.modified()).ok()?;
+        let id = std::fs::read_to_string(f).ok()?.trim().to_string();
+        let ok = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        ok.then_some((id, when))
+    }
+
     pub fn ready_marker(&self, target: &str) -> PathBuf {
         self.ready_dir().join(target.replace('/', "__"))
     }
@@ -325,6 +335,19 @@ impl std::fmt::Display for ProblemsError {
 }
 
 impl std::error::Error for ProblemsError {}
+
+/// File name (in the Claude limits folder) for the session of console `space/pane`; None for
+/// a name that isn't a console's.
+pub fn console_session_file(target: &str) -> Option<String> {
+    let (space, pane) = target.split_once('/')?;
+    let part = |p: &str| {
+        !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+            && !p.starts_with('.')
+    };
+    (part(space) && part(pane)).then(|| format!("console~{space}~{pane}.txt"))
+}
 
 #[cfg(test)]
 mod tests {
