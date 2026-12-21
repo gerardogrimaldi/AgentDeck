@@ -239,7 +239,9 @@ pub struct App {
     panes_view: PanesView,
     /// The repos of the space in front, found in the background; and the section folded or not.
     repos: repos_ui::ReposUi,
-    repos_collapsed: bool,
+    /// Spaces whose "Repositories" tab is in front, and how it shows them.
+    repos_front: HashSet<String>,
+    repos_view: repos_ui::ReposView,
     /// "Ask several agents": the prompt and which agent consoles get it.
     ask: Option<AskDraft>,
     /// Consoles shown in a window of their own (not in their tab).
@@ -393,7 +395,8 @@ impl App {
             board_agents_only: true,
             panes_view: PanesView::Cards,
             repos: Default::default(),
-            repos_collapsed: false,
+            repos_front: Default::default(),
+            repos_view: Default::default(),
             ask: None,
             popped: Default::default(),
             acct_cache: Default::default(),
@@ -3523,6 +3526,7 @@ impl App {
                     .map(|s| (s.id.clone(), s.display_name().to_string()))
                     .collect();
                 let mut move_pick: Option<(String, String)> = None;
+                let mut repos_open = false;
                 // where each tab is, to count the ones scrolled out of sight
                 let mut tab_rects: Vec<egui::Rect> = Vec::new();
                 // the mouse wheel over the tabs scrolls them sideways
@@ -3557,12 +3561,29 @@ impl App {
                             None,
                             None,
                             None,
-                            current.is_none(),
+                            current.is_none() && !self.repos_front.contains(&sid),
                             false,
                         );
                         tab_rects.push(over_resp.rect);
                         if over {
                             act = Some((sid.clone(), 3));
+                        }
+                        // the repositories this space works in, as a tab of their own
+                        if self.repos.get(&sid).is_some_and(|r| !r.repos.is_empty()) {
+                            let (open, _, r) = chrome::tab(
+                                ui,
+                                egui::Id::unique(("tab-repos", &sid)),
+                                "Repositories",
+                                None,
+                                None,
+                                None,
+                                current.is_none() && self.repos_front.contains(&sid),
+                                false,
+                            );
+                            tab_rects.push(r.rect);
+                            if open {
+                                repos_open = true;
+                            }
                         }
                         // tabs follow the order of the panes (drag a tab to move it)
                         let order = |t: &str| {
@@ -3866,6 +3887,10 @@ impl App {
                 if let Some((t, to)) = move_pick {
                     self.move_console(&t, &to);
                 }
+                if repos_open {
+                    self.repos_front.insert(sid.clone());
+                    self.tabs.insert(sid.clone(), None);
+                }
                 if let Some((t, m)) = tab_menu {
                     self.tab_menu(&sid, &t, m);
                     if m == TabMenu::Find {
@@ -4016,6 +4041,13 @@ impl App {
                 self.editor = Some(editor::Editor::Pane(Box::new(editor::PaneDraft::new_pane(
                     &space,
                 ))));
+            }
+        }
+        // choosing the Overview or a console leaves the Repositories tab
+        if let Some((x, k)) = &act {
+            if matches!(k, 0 | 3) {
+                self.repos_front
+                    .remove(x.split('/').next().unwrap_or_default());
             }
         }
         match act {
@@ -5589,6 +5621,18 @@ impl App {
             return;
         }
 
+        // the Repositories tab: the repos of this space, as cards or on a board
+        if self.repos_front.contains(&space.id) {
+            match self.repos.get(&space.id).filter(|r| !r.repos.is_empty()) {
+                Some(r) => {
+                    repos_ui::tab_view(ui, &r, &mut self.repos_view);
+                    return;
+                }
+                None => {
+                    self.repos_front.remove(&space.id);
+                }
+            }
+        }
         // how to see the panes: the cards (as always) or a board by state
         if !space.panes.is_empty() {
             ui.horizontal(|ui| {
@@ -5604,11 +5648,6 @@ impl App {
                 }
             });
             ui.add_space(4.0);
-        }
-        // the repositories this space works in, with what is not committed yet
-        if let Some(r) = self.repos.get(&space.id).filter(|r| !r.repos.is_empty()) {
-            repos_ui::section(ui, &r, &mut self.repos_collapsed);
-            ui.add_space(8.0);
         }
         if self.panes_view == PanesView::Board && !space.panes.is_empty() {
             self.space_board(ui, &space, color);
