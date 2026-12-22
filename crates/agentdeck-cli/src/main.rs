@@ -1678,11 +1678,10 @@ fn save_claude_limits(
         return Ok(());
     }
     if let Some(file) = console.and_then(agentdeck_core::store::console_session_file) {
-        let file = dir.join(file);
-        if std::fs::read_to_string(&file).ok().as_deref() != Some(id) {
-            std::fs::create_dir_all(dir)?;
-            std::fs::write(&file, id)?;
-        }
+        // written every time, not only when the id changes: the window trusts it only when it
+        // is newer than the console's start, and a restarted pane resumes the same session
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(dir.join(file), id)?;
     }
     let limits = &v["rate_limits"];
     if !limits.is_object() {

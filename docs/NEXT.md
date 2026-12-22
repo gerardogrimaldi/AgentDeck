@@ -7,8 +7,9 @@ Short handover for continuing work.
 
 ## Where things stand
 
-- Released: v0.1.47 (narrow-window fixes, *reconnecting* status for SSH panes and port
-  forwards, drag a tab out into its own window, phone live stream, phone picture paste).
+- Released: v0.1.48 (plan numbers and cost come back for Claude tabs kept running over an
+  update); v0.1.47 (narrow-window fixes, *reconnecting* status, drag a tab out, phone live
+  stream, phone picture paste).
 - Open branch: `console-images` (pictures in the console; needs the ConPTY test in `tools/dev/images/README.md`).
 - New work goes on a branch; release only when the owner says so.
 

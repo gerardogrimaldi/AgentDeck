@@ -295,6 +295,9 @@ pub struct App {
     /// Start these panes resuming this session (once), and the session each one resumed.
     resume_next: std::collections::HashMap<String, String>,
     resumed: std::collections::HashMap<String, String>,
+    /// When this window opened: a console that started before it (kept by the background host
+    /// over an update) is in the session saved for it in `claude_ids`.
+    opened: SystemTime,
     /// Quit was picked in the tray menu: close even with "close to tray".
     quitting: bool,
     /// The tray (and its hidden window) exists; the hotkey last registered.
@@ -445,6 +448,7 @@ impl App {
             claude_ids: Default::default(),
             resume_next: Default::default(),
             resumed: Default::default(),
+            opened: SystemTime::now(),
             quitting: false,
             tray_ready: false,
             switcher: Default::default(),
@@ -5178,7 +5182,13 @@ impl App {
                         agent
                             .resume
                             .clone()
-                            .or_else(|| self.resumed.get(t).cloned()),
+                            .or_else(|| self.resumed.get(t).cloned())
+                            .or_else(|| {
+                                // kept over a restart of this window: the session it had then
+                                (since < self.opened)
+                                    .then(|| self.claude_ids.get(t).cloned())
+                                    .flatten()
+                            }),
                         since,
                     ),
                 );
