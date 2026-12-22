@@ -7,9 +7,8 @@ Short handover for continuing work.
 
 ## Where things stand
 
-- Released: v0.1.46 (tabs reconnect when they lose their console; Restart resumes the conversation Claude reports).
-- Branch `next-smalls` (not released): narrow-window fixes, *reconnecting* status for SSH panes and
-  port forwards, drag a tab out into its own window, phone live stream, phone picture paste.
+- Released: v0.1.47 (narrow-window fixes, *reconnecting* status for SSH panes and port
+  forwards, drag a tab out into its own window, phone live stream, phone picture paste).
 - Open branch: `console-images` (pictures in the console; needs the ConPTY test in `tools/dev/images/README.md`).
 - New work goes on a branch; release only when the owner says so.
 
