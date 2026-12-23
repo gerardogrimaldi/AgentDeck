@@ -81,6 +81,8 @@ pub struct GitView {
     log_n: usize,
     /// History lanes: one per branch for its whole life (else compact, as they free up).
     per_branch: bool,
+    /// Diffs side by side (old on the left, new on the right), else in one column.
+    split: bool,
     logins: LoginsWin,
     edit: Option<GitEdit>,
     tab: Tab,
@@ -145,6 +147,25 @@ impl GitView {
     }
     pub fn set_per_branch(&mut self, on: bool) {
         self.per_branch = on;
+    }
+    pub fn split(&self) -> bool {
+        self.split
+    }
+    pub fn set_split(&mut self, on: bool) {
+        self.split = on;
+    }
+    /// Unified | Side by side, saved like the tab.
+    fn split_switch(&mut self, ui: &mut egui::Ui) {
+        let before = self.split;
+        crate::kit::segmented_small(
+            ui,
+            &mut self.split,
+            // listed backwards: the row it sits in runs right to left
+            &[(true, "Side by side"), (false, "Unified")],
+        );
+        if before != self.split {
+            self.tab_changed = true;
+        }
     }
     /// The tab was changed this frame (the window saves it).
     pub fn take_tab_changed(&mut self) -> bool {
@@ -534,6 +555,17 @@ impl GitView {
                 self.sel = None;
             }
         }
+        // nothing picked: the first changed file shows (a conflict first, then the changes)
+        if self.sel.is_none() {
+            let conflict = st.unstaged.iter().find(|c| c.kind == "conflict");
+            self.sel = conflict
+                .or(st.unstaged.first())
+                .map(|c| (c.clone(), false))
+                .or_else(|| st.staged.first().map(|c| (c.clone(), true)));
+            if let Some((c, staged)) = self.sel.clone() {
+                self.load_diff(&ctx, repo.to_path_buf(), c, staged);
+            }
+        }
 
         // a merge stopped for conflicts: say so, and how to get out
         if self.merging.load(Ordering::Relaxed) {
@@ -845,6 +877,7 @@ impl GitView {
                 {
                     ui.ctx().copy_text(diff_text(&c.path, &lines));
                 }
+                self.split_switch(ui);
                 if c.kind != "untracked"
                     && c.kind != "new"
                     && ui
@@ -860,7 +893,7 @@ impl GitView {
             });
         });
         ui.add_space(2.0);
-        draw_lines(ui, ("git-diff", &c.path, staged), &lines);
+        draw_lines(ui, ("git-diff", &c.path, staged), &lines, self.split);
     }
 }
 
@@ -1245,11 +1278,14 @@ impl GitView {
                     ui.label(RichText::new(&path).strong());
                     ui.label(RichText::new(format!("+{a}")).color(theme::running()));
                     ui.label(RichText::new(format!("−{r}")).color(theme::failed()));
-                    if ui.small_button("Copy").clicked() {
-                        ui.ctx().copy_text(diff_text(&path, &lines));
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Copy").clicked() {
+                            ui.ctx().copy_text(diff_text(&path, &lines));
+                        }
+                        self.split_switch(ui);
+                    });
                 });
-                draw_lines(ui, ("git-commit-diff", &c.hash, &path), &lines);
+                draw_lines(ui, ("git-commit-diff", &c.hash, &path), &lines, self.split);
             }
         }
     }
@@ -1988,116 +2024,286 @@ fn put_left(ui: &mut egui::Ui, rect: egui::Rect, w: impl egui::Widget) {
         egui::UiBuilder::new()
             .max_rect(rect)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        |ui| ui.add(w),
+        |ui| {
+            ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+            ui.add(w)
+        },
     );
 }
 
-/// Lines of a diff as one block: a gutter with the line numbers, the text selectable.
-fn draw_lines(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, lines: &[Line]) {
+/// What a diff's lines need beyond their text, worked out once per diff: the changed words
+/// in each line, and the rows side by side.
+#[derive(Clone)]
+struct DiffExtra {
+    key: u64,
+    marks: std::sync::Arc<Vec<Vec<std::ops::Range<usize>>>>,
+    rows: std::sync::Arc<Vec<gitview::Side>>,
+}
+
+/// A diff as an editor shows it: line numbers in a gutter, added lines green, removed red, the
+/// words that changed in them brighter; one column, or old and new side by side. The text can
+/// be selected and copied.
+fn draw_lines(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    lines: &[Line],
+    split: bool,
+) {
+    use std::hash::{Hash, Hasher};
+    let id = egui::Id::unique(("diff-extra", &salt));
+    let key = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        lines.hash(&mut h);
+        h.finish()
+    };
+    let extra = match ui.data(|d| d.get_temp::<DiffExtra>(id)) {
+        Some(e) if e.key == key => e,
+        _ => {
+            let e = DiffExtra {
+                key,
+                marks: std::sync::Arc::new(gitview::word_marks(lines)),
+                rows: std::sync::Arc::new(gitview::side_rows(lines)),
+            };
+            ui.data_mut(|d| d.insert_temp(id, e.clone()));
+            e
+        }
+    };
     let font = egui::FontId::monospace(theme::fs(12.5));
     let row_h = (ui.fonts_mut(|f| f.row_height(&font)) + 3.0).round();
-    let green = Color32::from_rgba_unmultiplied(46, 160, 67, 40);
-    let red = Color32::from_rgba_unmultiplied(248, 81, 73, 40);
-    let gutter = Color32::from_rgba_unmultiplied(0, 0, 0, 40);
+    let st = DiffStyle {
+        font,
+        green: Color32::from_rgba_unmultiplied(46, 160, 67, 40),
+        red: Color32::from_rgba_unmultiplied(248, 81, 73, 40),
+        green_word: Color32::from_rgba_unmultiplied(46, 160, 67, 110),
+        red_word: Color32::from_rgba_unmultiplied(248, 81, 73, 110),
+        gutter: Color32::from_rgba_unmultiplied(0, 0, 0, 40),
+    };
     // the list counts its rows with this spacing: none, or it shows too few
     ui.spacing_mut().item_spacing.y = 0.0;
-    egui::ScrollArea::both()
-        .id_salt(salt)
-        .auto_shrink([false, false])
-        .show_rows(ui, row_h, lines.len(), |ui, range| {
-            // one block, like an editor: no gaps between the lines
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for l in &lines[range] {
-                let (old, new, mark, text, bg, fg) = match l {
-                    Line::Hunk(h) => (
-                        String::new(),
-                        String::new(),
-                        " ",
-                        h.as_str(),
-                        Color32::TRANSPARENT,
-                        theme::accent(),
-                    ),
-                    Line::Same { old, new, text } => (
-                        old.to_string(),
-                        new.to_string(),
-                        " ",
-                        text.as_str(),
-                        Color32::TRANSPARENT,
-                        theme::text(),
-                    ),
-                    Line::Added { new, text } => (
-                        String::new(),
-                        new.to_string(),
-                        "+",
-                        text.as_str(),
-                        green,
-                        theme::text(),
-                    ),
-                    Line::Removed { old, text } => (
-                        old.to_string(),
-                        String::new(),
-                        "−",
-                        text.as_str(),
-                        red,
-                        theme::text(),
-                    ),
-                    Line::Note(n) => (
-                        String::new(),
-                        String::new(),
-                        " ",
-                        n.as_str(),
-                        Color32::TRANSPARENT,
-                        theme::muted(),
-                    ),
-                };
-                let w = ui.available_width().max(600.0);
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
-                let p = ui.painter();
-                if bg != Color32::TRANSPARENT {
-                    p.rect_filled(rect, 0.0, bg);
+    // the width the panel gives, fixed for the frame (long lines must not widen later rows)
+    let panel_w = ui.available_width();
+    if split {
+        let rows = extra.rows.clone();
+        egui::ScrollArea::vertical()
+            .id_salt((&salt, "split"))
+            .auto_shrink([false, false])
+            .show_rows(ui, row_h, rows.len(), |ui, range| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for r in &rows[range] {
+                    let w = (panel_w - 14.0).max(500.0);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
+                    match *r {
+                        gitview::Side::Across(k) => {
+                            draw_line(ui, &st, rect, &lines[k], &extra.marks[k], Half::Both);
+                        }
+                        gitview::Side::Pair(l, rr) => {
+                            let mid = rect.center().x;
+                            let left = egui::Rect::from_min_max(
+                                rect.min,
+                                egui::pos2(mid - 1.0, rect.max.y),
+                            );
+                            let right = egui::Rect::from_min_max(
+                                egui::pos2(mid + 1.0, rect.min.y),
+                                rect.max,
+                            );
+                            for (side, half, at) in [(l, Half::Old, left), (rr, Half::New, right)] {
+                                match side {
+                                    Some(k) => {
+                                        draw_line(ui, &st, at, &lines[k], &extra.marks[k], half)
+                                    }
+                                    // nothing on this side: a hatched blank, like editors show
+                                    None => {
+                                        ui.painter().rect_filled(
+                                            at,
+                                            0.0,
+                                            Color32::from_rgba_unmultiplied(0, 0, 0, 55),
+                                        );
+                                    }
+                                }
+                            }
+                            ui.painter().vline(
+                                mid,
+                                rect.y_range(),
+                                egui::Stroke::new(1.0, theme::muted().gamma_multiply(0.35)),
+                            );
+                        }
+                    }
                 }
-                // the gutter: line numbers and the mark, drawn (not part of what is copied)
-                let y = rect.center().y;
-                let at = |x: f32| egui::pos2(rect.left() + x, y);
-                p.rect_filled(
-                    egui::Rect::from_min_max(
-                        rect.min,
-                        egui::pos2(rect.left() + 84.0, rect.bottom()),
-                    ),
-                    0.0,
-                    gutter,
-                );
-                p.text(
-                    at(34.0),
-                    egui::Align2::RIGHT_CENTER,
-                    &old,
-                    font.clone(),
-                    theme::muted(),
-                );
-                p.text(
-                    at(72.0),
-                    egui::Align2::RIGHT_CENTER,
-                    &new,
-                    font.clone(),
-                    theme::muted(),
-                );
-                p.text(at(90.0), egui::Align2::LEFT_CENTER, mark, font.clone(), fg);
-                // the text itself: real text, so it can be selected and copied
-                let text_rect =
-                    egui::Rect::from_min_max(egui::pos2(rect.left() + 106.0, rect.top()), rect.max);
-                put_left(
-                    ui,
-                    text_rect,
-                    egui::Label::new(
-                        RichText::new(text.replace('\t', "    "))
-                            .font(font.clone())
-                            .color(fg),
-                    )
-                    .selectable(true)
-                    .extend(),
-                );
-            }
-        });
+            });
+    } else {
+        egui::ScrollArea::both()
+            .id_salt(salt)
+            .auto_shrink([false, false])
+            .show_rows(ui, row_h, lines.len(), |ui, range| {
+                // one block, like an editor: no gaps between the lines
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for k in range {
+                    let w = ui.available_width().max(600.0);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
+                    draw_line(ui, &st, rect, &lines[k], &extra.marks[k], Half::Both);
+                }
+            });
+    }
+}
+
+struct DiffStyle {
+    font: egui::FontId,
+    green: Color32,
+    red: Color32,
+    green_word: Color32,
+    red_word: Color32,
+    gutter: Color32,
+}
+
+/// Which numbers a line shows: both (one column), or the old or new side of a split diff.
+#[derive(Clone, Copy, PartialEq)]
+enum Half {
+    Both,
+    Old,
+    New,
+}
+
+fn draw_line(
+    ui: &mut egui::Ui,
+    st: &DiffStyle,
+    rect: egui::Rect,
+    l: &Line,
+    marks: &[std::ops::Range<usize>],
+    half: Half,
+) {
+    let (old, new, mark, text, bg, word_bg, fg) = match l {
+        Line::Hunk(h) => (
+            String::new(),
+            String::new(),
+            " ",
+            h.as_str(),
+            Color32::TRANSPARENT,
+            Color32::TRANSPARENT,
+            theme::accent(),
+        ),
+        Line::Same { old, new, text } => (
+            old.to_string(),
+            new.to_string(),
+            " ",
+            text.as_str(),
+            Color32::TRANSPARENT,
+            Color32::TRANSPARENT,
+            theme::text(),
+        ),
+        Line::Added { new, text } => (
+            String::new(),
+            new.to_string(),
+            "+",
+            text.as_str(),
+            st.green,
+            st.green_word,
+            theme::text(),
+        ),
+        Line::Removed { old, text } => (
+            old.to_string(),
+            String::new(),
+            "−",
+            text.as_str(),
+            st.red,
+            st.red_word,
+            theme::text(),
+        ),
+        Line::Note(n) => (
+            String::new(),
+            String::new(),
+            " ",
+            n.as_str(),
+            Color32::TRANSPARENT,
+            Color32::TRANSPARENT,
+            theme::muted(),
+        ),
+    };
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    if bg != Color32::TRANSPARENT {
+        p.rect_filled(rect, 0.0, bg);
+    }
+    // the gutter: line numbers and the mark, drawn (not part of what is copied)
+    let gw = if half == Half::Both { 84.0 } else { 46.0 };
+    let y = rect.center().y;
+    let at = |x: f32| egui::pos2(rect.left() + x, y);
+    p.rect_filled(
+        egui::Rect::from_min_max(rect.min, egui::pos2(rect.left() + gw, rect.bottom())),
+        0.0,
+        st.gutter,
+    );
+    match half {
+        Half::Both => {
+            p.text(
+                at(34.0),
+                egui::Align2::RIGHT_CENTER,
+                &old,
+                st.font.clone(),
+                theme::muted(),
+            );
+            p.text(
+                at(72.0),
+                egui::Align2::RIGHT_CENTER,
+                &new,
+                st.font.clone(),
+                theme::muted(),
+            );
+        }
+        Half::Old => {
+            p.text(
+                at(38.0),
+                egui::Align2::RIGHT_CENTER,
+                &old,
+                st.font.clone(),
+                theme::muted(),
+            );
+        }
+        Half::New => {
+            p.text(
+                at(38.0),
+                egui::Align2::RIGHT_CENTER,
+                &new,
+                st.font.clone(),
+                theme::muted(),
+            );
+        }
+    }
+    p.text(
+        at(gw + 6.0),
+        egui::Align2::LEFT_CENTER,
+        mark,
+        st.font.clone(),
+        fg,
+    );
+    // the text itself: real text, so it can be selected and copied; changed words brighter
+    let mut job = egui::text::LayoutJob::default();
+    let fmt = |bg: Color32| egui::TextFormat {
+        font_id: st.font.clone(),
+        color: fg,
+        background: bg,
+        ..Default::default()
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let mut at_c = 0;
+    let push = |job: &mut egui::text::LayoutJob, from: usize, to: usize, bg: Color32| {
+        if from < to {
+            let piece: String = chars[from..to].iter().collect();
+            job.append(&piece.replace('\t', "    "), 0.0, fmt(bg));
+        }
+    };
+    for m in marks {
+        let (from, to) = (m.start.min(chars.len()), m.end.min(chars.len()));
+        push(&mut job, at_c, from.max(at_c), Color32::TRANSPARENT);
+        push(&mut job, from.max(at_c), to, word_bg);
+        at_c = at_c.max(to);
+    }
+    push(&mut job, at_c, chars.len(), Color32::TRANSPARENT);
+    let text_rect =
+        egui::Rect::from_min_max(egui::pos2(rect.left() + gw + 22.0, rect.top()), rect.max);
+    put_left(
+        ui,
+        text_rect,
+        egui::Label::new(job).selectable(true).extend(),
+    );
 }
 
 /// A diff as text again (for copying): "+ added", "- removed", "  same".

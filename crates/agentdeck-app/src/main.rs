@@ -589,6 +589,15 @@ impl App {
         {
             app.git.set_per_branch(l == "branch");
         }
+        if let Some(v) = app
+            .home
+            .as_ref()
+            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v["git_split"].as_bool())
+        {
+            app.git.set_split(v);
+        }
         app.tasks_hidden = app
             .home
             .as_ref()
@@ -2906,6 +2915,7 @@ impl App {
                     "panes_view": match self.panes_view { PanesView::Board => "board", PanesView::Git => "git", PanesView::Cards => "cards" },
                     "git_tab": self.git.tab_name(),
                     "git_lanes": if self.git.per_branch() { "branch" } else { "compact" },
+                    "git_split": self.git.split(),
                     "seen_version": agentdeck_core::update::CURRENT,
                     "notifications_paused": notify::paused(),
                     "tasks_hidden": self.tasks_hidden,

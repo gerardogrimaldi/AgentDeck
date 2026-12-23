@@ -217,7 +217,7 @@ fn push_xy(st: &mut State, xy: &str, path: &str, from: Option<String>) {
 }
 
 /// One line of a diff.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Line {
     /// "@@ -10,7 +10,8 @@ fn main" (where the next lines are)
     Hunk(String),
@@ -236,6 +236,148 @@ pub enum Line {
     },
     /// "\ No newline at end of file", binary files…
     Note(String),
+}
+
+/// The changed parts inside each changed line, in chars of its text (VS Code's diff, run on each
+/// block of removed lines and the added lines right after them). Empty for other lines, and for
+/// lines that changed whole (their colour already says it).
+pub fn word_marks(lines: &[Line]) -> Vec<Vec<std::ops::Range<usize>>> {
+    let mut marks = vec![Vec::new(); lines.len()];
+    let mut i = 0;
+    while i < lines.len() {
+        let r0 = i;
+        while i < lines.len() && matches!(lines[i], Line::Removed { .. }) {
+            i += 1;
+        }
+        let a0 = i;
+        while i < lines.len() && matches!(lines[i], Line::Added { .. }) {
+            i += 1;
+        }
+        let (removed, added) = (a0 - r0, i - a0);
+        if removed == 0 && added == 0 {
+            i += 1;
+            continue;
+        }
+        // only a block both removes and adds, and not a huge one (it would take long)
+        if removed == 0 || added == 0 || removed > 300 || added > 300 {
+            continue;
+        }
+        let text = |k: usize| match &lines[k] {
+            Line::Removed { text, .. } | Line::Added { text, .. } => text.clone(),
+            _ => String::new(),
+        };
+        let old: Vec<String> = (r0..a0).map(text).collect();
+        let new: Vec<String> = (a0..i).map(text).collect();
+        let d = vscode_diff::compute_diff(
+            &old,
+            &new,
+            vscode_diff::DiffOptions {
+                algorithm: vscode_diff::DiffAlgorithm::Advanced,
+                ignore_trim_whitespace: false,
+                max_computation_time_ms: 200,
+                compute_moves: false,
+                extend_to_subwords: false,
+            },
+        );
+        for ch in &d.changes {
+            for m in ch.inner_changes.iter().flatten() {
+                mark_range(&mut marks, &old, r0, &m.original);
+                mark_range(&mut marks, &new, a0, &m.modified);
+            }
+        }
+    }
+    // a line marked from end to end changed whole: no marks
+    for (k, m) in marks.iter_mut().enumerate() {
+        let len = match &lines[k] {
+            Line::Removed { text, .. } | Line::Added { text, .. } => text.chars().count(),
+            _ => 0,
+        };
+        m.sort_by_key(|r| r.start);
+        let mut joined: Vec<std::ops::Range<usize>> = Vec::new();
+        for r in m.drain(..) {
+            match joined.last_mut() {
+                Some(l) if r.start <= l.end => l.end = l.end.max(r.end),
+                _ => joined.push(r),
+            }
+        }
+        if joined.len() == 1 && joined[0].start == 0 && joined[0].end >= len {
+            joined.clear();
+        }
+        *m = joined;
+    }
+    marks
+}
+
+/// A range of VS Code's diff (1-based lines and columns, end not included) as char ranges on
+/// the lines it covers.
+fn mark_range(
+    marks: &mut [Vec<std::ops::Range<usize>>],
+    text: &[String],
+    first: usize,
+    r: &vscode_diff::Range,
+) {
+    for line in r.start.line..=r.end.line {
+        let Some(t) = line.checked_sub(1).and_then(|l| text.get(l)) else {
+            continue;
+        };
+        let len = t.chars().count();
+        let from = if line == r.start.line {
+            r.start.column - 1
+        } else {
+            0
+        };
+        let to = if line == r.end.line {
+            r.end.column - 1
+        } else {
+            len
+        };
+        let (from, to) = (from.min(len), to.min(len));
+        if from < to {
+            marks[first + line - 1].push(from..to);
+        }
+    }
+}
+
+/// One row of a side by side diff: the old line on the left, the new on the right (indexes in
+/// the diff's lines), or a hunk or note across both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Across(usize),
+    Pair(Option<usize>, Option<usize>),
+}
+
+/// The rows of a side by side diff: a block of removed lines faces the added lines after it.
+pub fn side_rows(lines: &[Line]) -> Vec<Side> {
+    let mut rows = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        match lines[i] {
+            Line::Hunk(_) | Line::Note(_) => {
+                rows.push(Side::Across(i));
+                i += 1;
+            }
+            Line::Same { .. } => {
+                rows.push(Side::Pair(Some(i), Some(i)));
+                i += 1;
+            }
+            Line::Removed { .. } | Line::Added { .. } => {
+                let r0 = i;
+                while i < lines.len() && matches!(lines[i], Line::Removed { .. }) {
+                    i += 1;
+                }
+                let a0 = i;
+                while i < lines.len() && matches!(lines[i], Line::Added { .. }) {
+                    i += 1;
+                }
+                for k in 0..(a0 - r0).max(i - a0) {
+                    let l = (r0 + k < a0).then_some(r0 + k);
+                    let r = (a0 + k < i).then_some(a0 + k);
+                    rows.push(Side::Pair(l, r));
+                }
+            }
+        }
+    }
+    rows
 }
 
 /// A diff this long is cut (a huge generated file would freeze the view).
@@ -1390,5 +1532,58 @@ mod tests {
         let e = stage(&d, "b.txt").unwrap_err().to_string();
         assert!(e.contains("another git program"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn marks_changed_words_and_pairs_sides() {
+        let l = |s: &str| s.to_string();
+        let lines = vec![
+            Line::Hunk(l("@@ -1,3 +1,3 @@")),
+            Line::Same {
+                old: 1,
+                new: 1,
+                text: l("fn main() {"),
+            },
+            Line::Removed {
+                old: 2,
+                text: l("    println!(\"hello from feature\");"),
+            },
+            Line::Added {
+                new: 2,
+                text: l("    println!(\"hello from main\");"),
+            },
+            Line::Added {
+                new: 3,
+                text: l("    run();"),
+            },
+            Line::Same {
+                old: 3,
+                new: 4,
+                text: l("}"),
+            },
+        ];
+        let m = word_marks(&lines);
+        let word = |k: usize| match &lines[k] {
+            Line::Removed { text, .. } | Line::Added { text, .. } => m[k]
+                .iter()
+                .map(|r| text.chars().skip(r.start).take(r.len()).collect::<String>())
+                .collect::<Vec<_>>(),
+            _ => vec![],
+        };
+        assert_eq!(word(2), vec!["feature"]);
+        assert_eq!(word(3).concat(), "main");
+        // a line that is new whole: no marks
+        assert!(m[4].is_empty());
+        assert!(m[0].is_empty() && m[1].is_empty() && m[5].is_empty());
+        assert_eq!(
+            side_rows(&lines),
+            vec![
+                Side::Across(0),
+                Side::Pair(Some(1), Some(1)),
+                Side::Pair(Some(2), Some(3)),
+                Side::Pair(None, Some(4)),
+                Side::Pair(Some(5), Some(5)),
+            ]
+        );
     }
 }
