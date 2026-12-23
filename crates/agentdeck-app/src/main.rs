@@ -181,6 +181,9 @@ pub struct App {
     tabs: std::collections::HashMap<String, Option<String>>,
     /// Embedded panes asked to stop with Ctrl+C: force-kill after this time.
     pending_kills: Vec<(String, Instant)>,
+    /// Agents asked to stop get a second Ctrl+C at this time: Claude Code takes the first one
+    /// as "stop the reply" or "clear the line" and quits on the second.
+    pending_nudges: Vec<(String, Instant)>,
     /// Targets whose `ready.output` already matched.
     ready_marked: HashSet<String>,
     /// Running connection panes whose connection is down (their supervisor reconnects).
@@ -215,6 +218,8 @@ pub struct App {
     attention: std::collections::HashMap<String, String>,
     /// Agent consoles busy printing since this time (finished = quiet again).
     agent_busy: std::collections::HashMap<String, Instant>,
+    /// Agents that ring the bell when done: printing since this time (how long a reply took).
+    bell_busy: std::collections::HashMap<String, Instant>,
     /// When an agent console was last reported as waiting (its own clock): it isn't again
     /// until something is typed into it.
     agent_notified: std::collections::HashMap<String, u64>,
@@ -392,6 +397,7 @@ impl App {
             sessions: BTreeMap::new(),
             tabs: std::collections::HashMap::new(),
             pending_kills: Vec::new(),
+            pending_nudges: Vec::new(),
             ready_marked: HashSet::new(),
             link_down: HashSet::new(),
             last_ready_check: Instant::now(),
@@ -410,6 +416,7 @@ impl App {
             splits: Default::default(),
             attention: Default::default(),
             agent_busy: Default::default(),
+            bell_busy: Default::default(),
             agent_notified: Default::default(),
             exit_seen: HashSet::new(),
             ready_seen: HashSet::new(),
@@ -1246,13 +1253,19 @@ impl App {
                 .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)).cloned());
             let gentle = pane
                 .as_ref()
-                .is_some_and(|p| p.startup.stop_signal != StopSignal::Kill);
+                // a plain shell ignores Ctrl+C at its prompt: no point waiting for it
+                .is_some_and(|p| p.startup.stop_signal != StopSignal::Kill && !p.is_plain_shell());
             match self.sessions.get(&t) {
                 Some(sess) if !sess.exited() && gentle => {
                     sess.write(vec![0x03]);
+                    let agent = pane.as_ref().is_some_and(|p| p.agent.is_some());
                     let wait = pane
                         .and_then(|p| util::parse_duration(&p.startup.stop_timeout).ok())
                         .unwrap_or(Duration::from_secs(10));
+                    if agent {
+                        self.pending_nudges
+                            .push((t.clone(), Instant::now() + Duration::from_secs(1)));
+                    }
                     self.pending_kills.push((t, Instant::now() + wait));
                     asked += 1;
                 }
@@ -1289,6 +1302,19 @@ impl App {
                 if let Some(l) = &mut self.live {
                     l.stop(&t);
                 }
+                self.note(format!("{t} didn't stop after Ctrl+C: closed it"), false);
+            }
+        }
+        let nudge: Vec<String> = self
+            .pending_nudges
+            .iter()
+            .filter(|(_, at)| *at <= now)
+            .map(|(t, _)| t.clone())
+            .collect();
+        self.pending_nudges.retain(|(_, at)| *at > now);
+        for t in nudge {
+            if let Some(s) = self.sessions.get(&t).filter(|s| !s.exited()) {
+                s.write(vec![0x03]);
             }
         }
         if self.last_ready_check.elapsed() < Duration::from_secs(1) {
@@ -2032,8 +2058,24 @@ impl App {
                     ));
                 }
             }
+            // how long the agent has been at it, for its bell (Claude Code rings it after
+            // every reply)
+            if is_agent && act.idle_for() < Duration::from_millis(1500) {
+                self.bell_busy.entry(t.clone()).or_insert(now);
+            }
             if bell {
-                raised.push((t.clone(), "needs you".into(), true));
+                if is_agent {
+                    // a reply is done: worth a Windows notification only after a long one,
+                    // a short one gets the badge and the taskbar flash
+                    let worked = self
+                        .bell_busy
+                        .remove(t)
+                        .map(|since| now.saturating_duration_since(since));
+                    let long = worked.is_some_and(|w| w >= AGENT_TOAST_AFTER);
+                    raised.push((t.clone(), "is done".into(), long));
+                } else {
+                    raised.push((t.clone(), "needs you".into(), true));
+                }
             }
             // the program says it itself (OSC 7501): blocked = needs you
             if act
@@ -2074,7 +2116,11 @@ impl App {
                     if let Some(since) = self.agent_busy.remove(t) {
                         let worked = now.saturating_duration_since(since).saturating_sub(idle);
                         if worked >= Duration::from_secs(3) && !bell {
-                            raised.push((t.clone(), "is waiting for you".into(), true));
+                            raised.push((
+                                t.clone(),
+                                "is waiting for you".into(),
+                                worked >= AGENT_TOAST_AFTER,
+                            ));
                             self.agent_notified.insert(t.clone(), act.now());
                         }
                     }
@@ -2094,9 +2140,15 @@ impl App {
                 self.attention.remove(t);
             }
         }
+        self.bell_busy.retain(|t, _| self.sessions.contains_key(t));
         for (t, what, toast) in raised {
             if focused && visible.contains(&t) {
                 continue; // they are looking at it
+            }
+            // being closed or stopped by the user: its end is no news
+            if self.close_when_done.contains(&t) || self.pending_kills.iter().any(|(k, _)| *k == t)
+            {
+                continue;
             }
             // for the inbox's "Recent": the last 30 things consoles wanted
             let name = t
@@ -3850,8 +3902,18 @@ impl App {
                 Vec2::new(left_w - theme::m(18.0) as f32, 30.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
+                    // the whole width, so the tabs start at the same place after the sidebar
+                    // whatever is in this block
+                    ui.set_min_width(left_w - theme::m(18.0) as f32);
                     if self.sidebar_slim {
-                        toggle = sidebar_toggle(ui, true).clicked();
+                        // centered over the slim rail's icons, not after the bar's margin
+                        let r = egui::Rect::from_center_size(
+                            egui::pos2(screen.left() + 26.0, ui.max_rect().center().y),
+                            Vec2::new(28.0, 24.0),
+                        );
+                        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                        c.set_clip_rect(r);
+                        toggle = sidebar_toggle(&mut c, true).clicked();
                     } else {
                         let w = (left_w - theme::m(18.0) as f32 - 46.0).max(60.0);
                         open_palette = chrome::search_button(ui, w).clicked();
@@ -6864,6 +6926,10 @@ fn closing_veil(ui: &mut egui::Ui, area: egui::Rect) {
         theme::text(),
     );
 }
+
+/// An agent's reply must take this long for its end to show a Windows notification; shorter
+/// ones only badge the tab and flash the taskbar.
+const AGENT_TOAST_AFTER: Duration = Duration::from_secs(60);
 
 /// The exit code in a supervised console's last "exited with N. Press Enter to close this
 /// tab." line, if its screen ends on one.

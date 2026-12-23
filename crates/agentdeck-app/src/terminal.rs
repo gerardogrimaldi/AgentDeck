@@ -182,6 +182,9 @@ pub struct Session {
     pub activity: Arc<Activity>,
     cols: usize,
     lines: usize,
+    /// A new size waiting to settle (see `fit`), and whether the first size was given yet.
+    size_wait: Option<(usize, usize, std::time::Instant)>,
+    sized: bool,
     scroll_acc: f32,
     selecting: bool,
     /// Button held down while the program has the mouse (for drag reports).
@@ -427,6 +430,8 @@ impl Session {
             activity,
             cols,
             lines,
+            size_wait: None,
+            sized: false,
             scroll_acc: 0.0,
             selecting: false,
             mouse_down: None,
@@ -559,6 +564,8 @@ impl Session {
             activity,
             cols,
             lines,
+            size_wait: None,
+            sized: false,
             scroll_acc: 0.0,
             selecting: false,
             mouse_down: None,
@@ -737,6 +744,38 @@ impl Session {
         self.show_line(l);
     }
 
+    /// Take the size the console has room for, once it stops changing: a window or panel
+    /// being dragged changes it every frame, and each change makes a full-screen program
+    /// (Claude Code) redraw, which leaves stray copies of its screen in the history.
+    fn fit(&mut self, ctx: &egui::Context, cols: usize, lines: usize, cell: Vec2) {
+        const SETTLE: std::time::Duration = std::time::Duration::from_millis(200);
+        if cols == self.cols && lines == self.lines {
+            self.size_wait = None;
+            self.sized = true;
+            return;
+        }
+        if !self.sized {
+            self.sized = true;
+            self.resize(cols, lines, cell);
+            return;
+        }
+        let now = std::time::Instant::now();
+        match self.size_wait {
+            Some((c, l, since)) if c == cols && l == lines => {
+                if now.duration_since(since) >= SETTLE {
+                    self.size_wait = None;
+                    self.resize(cols, lines, cell);
+                } else {
+                    ctx.request_repaint_after(SETTLE - now.duration_since(since));
+                }
+            }
+            _ => {
+                self.size_wait = Some((cols, lines, now));
+                ctx.request_repaint_after(SETTLE);
+            }
+        }
+    }
+
     fn resize(&mut self, cols: usize, lines: usize, cell: Vec2) {
         if cols == self.cols && lines == self.lines {
             return;
@@ -788,7 +827,7 @@ impl Session {
             egui::Rect::from_min_max(inner.min, egui::pos2(inner.max.x - bar_w, inner.max.y));
         let cols = ((inner.width() / cell.x).floor() as usize).max(10);
         let lines = ((inner.height() / cell.y).floor() as usize).max(3);
-        self.resize(cols, lines, cell);
+        self.fit(ui.ctx(), cols, lines, cell);
 
         let id = resp.id;
         if resp.clicked() || resp.drag_started() || self.want_focus {

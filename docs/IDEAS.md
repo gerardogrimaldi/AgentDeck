@@ -63,6 +63,8 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Custom keyboard shortcuts** in Settings: done (Settings → Keyboard shortcuts; `[settings.shortcuts]`).
 - **Move tabs with the keyboard**: done (Ctrl+Shift+PageUp / PageDown).
 - **More in a tab's right-click menu**: done (Rename, Restart, Close others).
+- **A web browser tab**: a tab that shows a web page (a dev server's localhost, docs, a PR) next to the consoles, using [Servo](https://github.com/servo/servo), the Rust web engine that can be embedded (MPL-2.0 license). To find out first: how it draws into an egui window (Servo renders with OpenGL/WebRender into its own surface; an egui texture or a child window), size of the build, Windows support. Fallback if Servo is too heavy: WebView2 (Edge, already on Windows) in a child window.
+- **A file viewer tab**: open a file of the space's folder in a tab (read it, maybe light edits) with syntax colors, using parts of [RSCode](https://github.com/rokartur/rscode) (VS Code rebuilt in Rust, Apache-2.0, very active). To find out first: which of its crates can be used on their own (editor view, syntax highlighting, themes) without the whole workbench, whether they draw with something that fits egui, and how much they add to the build. Fallback: a small viewer of our own with `syntect` for colors, or opening the file in RSCode/VS Code.
 
 ## Phone page
 

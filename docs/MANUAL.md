@@ -94,8 +94,9 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 ## Tabs
 
 - Every running pane has a **tab**. Click to show it, **×** or a **middle click** to close it (a running program
-  gets Ctrl+C first; until it ends, the tab says *closing…* with a spinner and its console is
-  greyed out). **Drag** a tab to reorder it, or drop it on the console to show two
+  gets Ctrl+C first, an agent a second one a moment later; until it ends, the tab says
+  *closing…* with a spinner and its console is greyed out; after the pane's stop timeout,
+  10 seconds unless set, it is closed anyway. A plain terminal tab closes at once). **Drag** a tab to reorder it, or drop it on the console to show two
   side by side.
 - **Ctrl+Tab / Ctrl+Shift+Tab** go to the next / previous tab; **Ctrl+Shift+PageUp /
   PageDown** move the tab you are on.
@@ -197,8 +198,10 @@ The bar under the consoles tells you about the tab in front and about this PC:
   (see *Program status* below), or when a pane ended or crashed.
 - **Notifications.** With AgentDeck in the background, a Windows notification shows up and
   the taskbar button flashes; click the notification to go straight to that console. A tab
-  that already has its orange dot doesn't notify again until you look. Pause them all from
-  the tray menu.
+  that already has its orange dot doesn't notify again until you look. An agent that is
+  done with a reply gets a Windows notification only when the reply took a minute or more;
+  after a short one the tab gets its dot and the taskbar flashes. A tab you close or stop
+  yourself doesn't notify. Pause them all from the tray menu.
 - **Program status (for tool makers).** A program can say how it is with OSC 7501:
   `ESC ] 7501 ; state=working|blocked|done|idle ESC \`. `blocked` = needs you; the others
   drive the spinner and the check on its tab.

@@ -559,6 +559,53 @@ impl Pane {
     pub fn display_name(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.id)
     }
+
+    /// A console that is just an interactive shell on this PC (no command, or a shell with
+    /// only options, like `powershell -NoLogo`). Ctrl+C at its prompt doesn't end it, so
+    /// closing it shouldn't wait for that: it closes at once, like a Windows Terminal tab.
+    pub fn is_plain_shell(&self) -> bool {
+        if self.kind != PaneKind::Console
+            || self.agent.is_some()
+            || self.remote.is_some()
+            || self.forward.is_some()
+        {
+            return false;
+        }
+        let Some(cmd) = self.command.as_ref().filter(|c| !c.is_empty()) else {
+            return true;
+        };
+        let prog = std::path::Path::new(&cmd[0])
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        const SHELLS: [&str; 9] = [
+            "powershell",
+            "pwsh",
+            "cmd",
+            "bash",
+            "zsh",
+            "sh",
+            "fish",
+            "nu",
+            "wsl",
+        ];
+        // options only: a script or command to run makes it a program, not a shell
+        const RUNS: [&str; 7] = [
+            "-file",
+            "-f",
+            "-command",
+            "-c",
+            "-encodedcommand",
+            "/c",
+            "/k",
+        ];
+        SHELLS.contains(&prog.as_str())
+            && cmd[1..].iter().all(|a| {
+                (a.starts_with('-') || a.starts_with('/'))
+                    && !RUNS.contains(&a.to_ascii_lowercase().as_str())
+            })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -1018,6 +1065,24 @@ impl Config {
 
 #[cfg(test)]
 mod quick_tests {
+    #[test]
+    fn plain_shells() {
+        let pane = |cmd: Option<&[&str]>| Pane {
+            id: "t".into(),
+            command: cmd.map(|c| c.iter().map(|s| s.to_string()).collect()),
+            ..Default::default()
+        };
+        assert!(pane(None).is_plain_shell());
+        assert!(pane(Some(&["powershell", "-NoLogo"])).is_plain_shell());
+        assert!(pane(Some(&[r"C:\Windows\System32\cmd.exe"])).is_plain_shell());
+        assert!(!pane(Some(&["powershell", "-File", "x.ps1"])).is_plain_shell());
+        assert!(!pane(Some(&["cmd", "/c", "npm", "run", "dev"])).is_plain_shell());
+        assert!(!pane(Some(&["npm", "run", "dev"])).is_plain_shell());
+        let mut server = pane(None);
+        server.kind = PaneKind::Server;
+        assert!(!server.is_plain_shell());
+    }
+
     use super::*;
 
     fn item(label: &str, kind: QuickKind) -> QuickItem {

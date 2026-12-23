@@ -7,8 +7,9 @@ Short handover for continuing work.
 
 ## Where things stand
 
-- Released: v0.1.48 (plan numbers and cost come back for Claude tabs kept running over an
-  update); v0.1.47 (narrow-window fixes, *reconnecting* status, drag a tab out, phone live
+- Released: v0.1.49 (fewer notifications, quick close of terminals and agents, steadier
+  resizes, slim sidebar alignment); v0.1.48 (plan numbers and cost back for Claude tabs kept
+  running over an update); v0.1.47 (narrow-window fixes, *reconnecting* status, drag a tab out, phone live
   stream, phone picture paste).
 - Open branch: `console-images` (pictures in the console; needs the ConPTY test in `tools/dev/images/README.md`).
 - New work goes on a branch; release only when the owner says so.
@@ -23,6 +24,8 @@ Everything from the first list is done except these (details in `docs/IDEAS.md`)
 | 17 | Linux/macOS builds | L |
 | 20 | Phone: HTTPS through Tailscale (then push notifications become possible) | L |
 | 21 | Phone: one address with no VPN (a public tunnel; needs much stricter protection) | L |
+| 22 | A web browser tab (Servo, the embeddable Rust engine; WebView2 as fallback) | L |
+| 23 | A file viewer tab (parts of RSCode, VS Code rebuilt in Rust; syntect as fallback) | L |
 | — | Code signing: skip (paid) | — |
 
 ## Plan
