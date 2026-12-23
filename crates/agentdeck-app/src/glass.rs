@@ -106,54 +106,55 @@ impl Glass {
         } else {
             0.0
         };
-        let colors = [
-            Color32::from_rgb(255, 175, 45),
-            Color32::from_rgb(255, 44, 77),
-            Color32::from_rgb(34, 246, 162),
-            Color32::from_rgb(255, 217, 121),
-            Color32::from_rgb(57, 157, 255),
-            Color32::from_rgb(239, 90, 210),
-        ];
-        let (offset, period, height, sag, step) = (28.0, 354.0, 64.0, 124.0, 24.0);
-        let cord = Color32::from_rgb(85, 128, 113).gamma_multiply(self.brightness);
-        let anchor = |x: f32| {
-            let t = (x + offset).rem_euclid(period) / period;
-            pos2(r.left() + x, r.top() + height + 4.0 * t * (1.0 - t) * sag)
+        // A thin canopy with uneven strings of warm pin lights. Each
+        // shimmer travels down one drop at a slightly different speed.
+        let gold = Color32::from_rgb(255, 166, 58);
+        let ivory = Color32::from_rgb(255, 242, 197);
+        let wire = Color32::from_rgb(213, 185, 134).gamma_multiply(self.brightness * 0.32);
+        let pitch = 34.0;
+        let count = (r.width() / pitch).ceil() as usize + 2;
+        let anchor = |i: usize| {
+            let x = i as f32 * pitch - 14.;
+            let u = (x + 46.).rem_euclid(408.) / 408.;
+            pos2(r.left() + x, r.top() + 55. + 88. * u * (1. - u))
         };
-        let count = (r.width() / step).ceil() as usize + 2;
         p.add(egui::Shape::line(
-            (0..=count * 4)
-                .map(|i| anchor((i as f32 * 0.25 - 1.0) * step))
-                .collect(),
-            Stroke::new(1.65, cord),
+            (0..count).map(anchor).collect(),
+            Stroke::new(1.2, wire),
         ));
         for i in 0..count {
-            let top = anchor((i as f32 - 0.5) * step);
-            let socket = top + vec2(0., [9., 22., 12., 32., 16.][i % 5]);
-            let bulb = socket + vec2(0., 7.);
-            let color = colors[(i + offset as usize) % colors.len()];
-            let phase = i as f32 * 2.4 + offset;
-            let pulse = (time * (2.4 + (i % 7) as f32 * 0.31) + phase).sin();
-            let light = self.brightness
-                * if self.blink {
-                    0.22 + 0.78 * ((pulse + 0.4) * 1.6).clamp(0., 1.)
-                } else {
-                    1.
-                };
-            glow(bulb, 65. + 135. * spread, color, light * 0.48);
-            glow(bulb, 21. + 32. * spread, color, light);
-            p.line_segment([top, socket], Stroke::new(1.2, cord));
-            p.line_segment([socket - vec2(0., 4.), socket], Stroke::new(5., cord));
+            let top = anchor(i);
+            let n = [3, 5, 2, 4, 7, 3, 2, 5, 3, 6, 4, 2][i % 12];
+            let spacing = 19. + (i % 3) as f32 * 2.;
             p.line_segment(
-                [socket + vec2(0., 4.), bulb],
-                Stroke::new(9., color.gamma_multiply(light)),
+                [top, top + vec2(0., spacing * n as f32)],
+                Stroke::new(0.85, wire),
             );
-            p.circle_filled(bulb, 4.5, color.gamma_multiply(light));
-            p.circle_filled(
-                bulb - vec2(0.7, 1.0),
-                2.8,
-                Color32::WHITE.gamma_multiply(light),
-            );
+            let phase = i as f32 * 2.39996 + time * (1.6 + (i % 5) as f32 * 0.18);
+            for j in 1..=n {
+                let bulb = top + vec2(0., j as f32 * spacing);
+                let tip = j == n;
+                let peak = if self.blink {
+                    (0.5 + 0.5 * (phase - j as f32 * 0.84).cos()).powi(6)
+                } else {
+                    0.55
+                };
+                let light = self.brightness * (0.42 + peak * 0.58);
+                let color = if (i + j) % 4 == 0 { ivory } else { gold };
+                if tip {
+                    glow(bulb, 75. + 115. * spread, gold, light * 0.44);
+                }
+                glow(bulb, 16. + 38. * spread, color, light * 0.88);
+                let size = if tip { 3.5 } else { 2.1 };
+                p.circle_filled(bulb, size + 0.9, color.gamma_multiply(light));
+                p.circle_filled(bulb, size, ivory.gamma_multiply(light));
+                if tip && peak > 0.35 {
+                    let glint = ivory.gamma_multiply((peak - 0.35) * self.brightness);
+                    for axis in [vec2(7., 0.), vec2(0., 11.)] {
+                        p.line_segment([bulb - axis, bulb + axis], Stroke::new(1., glint));
+                    }
+                }
+            }
         }
     }
 }

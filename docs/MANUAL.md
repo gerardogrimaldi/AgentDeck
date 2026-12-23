@@ -461,7 +461,7 @@ file it is `[settings.shortcuts]` (only the ones you change), or from the comman
   are files in `Documents\AgentDeck\themes` and reload when changed. **Density** (compact,
   comfortable, spacious) sizes the whole window.
 - **Liquid glass.** Open the theme editor, enable translucent panes and turn on
-  **Hanging Christmas lights** for a garland behind Spaces and the consoles.
+  **Hanging Christmas lights** for warm white icicle lights behind Spaces and the consoles.
   Turn off **Twinkle lights** to keep the bulbs steady.
   Glass opacity controls how much background shows through. Diffusion spreads
   the glow and light brightness adjusts the bulbs. Save to keep these settings
