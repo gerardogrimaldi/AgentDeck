@@ -88,10 +88,14 @@ pub struct Settings {
     /// Ctrl + mouse wheel over a console makes its text bigger or smaller.
     #[serde(skip_serializing_if = "is_true")]
     pub ctrl_wheel_zoom: bool,
-    /// Ctrl+click on a file in a console opens it in VS Code at its line (when installed);
-    /// false = the Windows default app.
+    /// Ctrl+click on a file in a console opens it in the editor (below) at its line (when
+    /// installed); false = the Windows default app.
     #[serde(skip_serializing_if = "is_true")]
     pub open_files_in_vscode: bool,
+    /// The code editor files and folders open in: "code" (VS Code), "cursor", "windsurf",
+    /// "zed", or your own command with {file}, {line} and {folder} ("rscode {file}").
+    #[serde(skip_serializing_if = "is_vscode")]
+    pub editor: String,
     /// The phone page: a web page AgentDeck serves so a phone can watch and answer the consoles.
     #[serde(skip_serializing_if = "is_default")]
     pub phone: Phone,
@@ -176,6 +180,10 @@ impl Default for Updates {
     }
 }
 
+fn is_vscode(s: &String) -> bool {
+    s == "code" || s.is_empty()
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -187,6 +195,7 @@ impl Default for Settings {
             background_consoles: true,
             ctrl_wheel_zoom: true,
             open_files_in_vscode: true,
+            editor: "code".into(),
             bottom_bar: true,
             hover_delay_ms: 300,
             bar: BarParts::default(),

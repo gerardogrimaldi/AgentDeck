@@ -94,6 +94,8 @@ pub struct GitView {
     /// How many commits the history shows (300, more on asking).
     log_n: usize,
     lanes: Lanes,
+    /// The editor files open in (Settings → Editor).
+    editor: String,
     /// Diffs side by side (old on the left, new on the right), else in one column.
     split: bool,
     logins: LoginsWin,
@@ -199,6 +201,37 @@ impl GitView {
     /// The tab was changed this frame (the window saves it).
     pub fn take_tab_changed(&mut self) -> bool {
         std::mem::take(&mut self.tab_changed)
+    }
+
+    /// An "Open in editor" button: the file of the repo in the editor, at `line`.
+    fn editor_button(
+        &self,
+        ui: &mut egui::Ui,
+        repo: &std::path::Path,
+        path: &str,
+        line: Option<u32>,
+    ) {
+        let name = agentdeck_core::editors::name_of(&self.editor);
+        if crate::kit::small_button(ui, "Open in editor")
+            .on_hover_text(match line {
+                Some(l) => format!("Open {path} in {name}, at line {l}"),
+                None => format!("Open {path} in {name}"),
+            })
+            .clicked()
+        {
+            self.open_in_editor(repo, path, line);
+        }
+    }
+
+    fn open_in_editor(&self, repo: &std::path::Path, path: &str, line: Option<u32>) {
+        let r =
+            agentdeck_core::editors::open(&self.editor, Some(repo), Some(&repo.join(path)), line);
+        if let Ok(mut n) = self.note.lock() {
+            *n = Some(match r {
+                Ok(said) => (said, false, Instant::now()),
+                Err(e) => (format!("{e:#}"), true, Instant::now()),
+            });
+        }
     }
 
     /// Look at the repository again soon (after an action, or when the view opens).
@@ -356,6 +389,9 @@ impl GitView {
 
     /// Draw the view; a config change it asks for comes back to the window.
     pub fn show(&mut self, ui: &mut egui::Ui, space: &Space, cfg: &Config) -> Option<GitEdit> {
+        if self.editor != cfg.settings.editor {
+            self.editor = cfg.settings.editor.clone();
+        }
         self.show_inner(ui, space, cfg);
         self.logins_window(ui.ctx(), cfg);
         self.edit.take()
@@ -1024,6 +1060,9 @@ impl GitView {
                 {
                     ui.ctx().copy_text(diff_text(&c.path, &lines));
                 }
+                if c.kind != "deleted" {
+                    self.editor_button(ui, repo, &c.path, first_line(&lines));
+                }
                 self.split_switch(ui);
                 if c.kind != "untracked"
                     && c.kind != "new"
@@ -1445,6 +1484,9 @@ impl GitView {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if crate::kit::small_button(ui, "Copy").clicked() {
                             ui.ctx().copy_text(diff_text(&path, &lines));
+                        }
+                        if repo.join(&path).is_file() {
+                            self.editor_button(ui, repo, &path, first_line(&lines));
                         }
                         self.split_switch(ui);
                     });
@@ -1967,6 +2009,7 @@ impl GitView {
             .count();
         let mut save = false;
         let mut simple = false;
+        let mut open_ed = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new(m3.path.as_str()).strong());
             ui.label(
@@ -1988,6 +2031,12 @@ impl GitView {
                     .clicked()
                 {
                     simple = true;
+                }
+                if crate::kit::small_button(ui, "Open in editor")
+                    .on_hover_text("The file as it is now (with git's conflict markers), at the first conflict")
+                    .clicked()
+                {
+                    open_ed = true;
                 }
             });
         });
@@ -2181,6 +2230,17 @@ impl GitView {
             }
         });
         let path = m3.path.clone();
+        if open_ed {
+            // at the first conflict marker of the file as it is now
+            let line = std::fs::read_to_string(repo.join(&path))
+                .ok()
+                .and_then(|t| {
+                    t.lines()
+                        .position(|l| l.starts_with("<<<<<<<"))
+                        .map(|i| i as u32 + 1)
+                });
+            self.open_in_editor(repo, &path, line);
+        }
         if simple {
             self.simple_merge = true;
             return;
@@ -2807,6 +2867,26 @@ fn draw_line(
     );
 }
 
+/// Where to open a file of a diff: its first added or changed line (in the new file), or where
+/// lines were taken out.
+fn first_line(lines: &[Line]) -> Option<u32> {
+    let mut removed = false;
+    let mut first_same = None;
+    for l in lines {
+        match l {
+            Line::Added { new, .. } => return Some(*new),
+            Line::Removed { .. } => removed = true,
+            // only lines taken out: where they were
+            Line::Same { new, .. } if removed => return Some(*new),
+            Line::Same { new, .. } => {
+                first_same.get_or_insert(*new);
+            }
+            _ => {}
+        }
+    }
+    first_same
+}
+
 /// A diff as text again (for copying): "+ added", "- removed", "  same".
 fn diff_text(path: &str, lines: &[Line]) -> String {
     let mut out = format!("--- {path}\n");
@@ -2892,5 +2972,33 @@ mod tests {
         ];
         assert_eq!(shared_prefix(names.into_iter()), "acme-shop-dev-");
         assert_eq!(shared_prefix(["a-x", "a-y", "b"].into_iter()), "");
+    }
+
+    #[test]
+    fn opens_a_diff_at_its_first_change() {
+        let same = |n: u32| Line::Same {
+            old: n,
+            new: n,
+            text: String::new(),
+        };
+        let lines = vec![
+            same(1),
+            same(2),
+            Line::Added {
+                new: 3,
+                text: String::new(),
+            },
+        ];
+        assert_eq!(first_line(&lines), Some(3));
+        // only taken out: the line after
+        let lines = vec![
+            same(1),
+            Line::Removed {
+                old: 2,
+                text: String::new(),
+            },
+            same(2),
+        ];
+        assert_eq!(first_line(&lines), Some(2));
     }
 }

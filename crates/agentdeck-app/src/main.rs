@@ -4840,17 +4840,13 @@ impl App {
         let folder = agentdeck_core::task::folder_of(&s).unwrap_or_default();
         match a {
             TaskAct::Code => {
-                let mut c = std::process::Command::new("cmd");
-                c.args(["/c", "code"]).arg(&folder);
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    c.creation_flags(0x0800_0000);
-                }
-                let ok = c.status().is_ok_and(|st| st.success());
-                if !ok {
-                    let _ = std::process::Command::new("explorer").arg(&folder).spawn();
-                    self.note("VS Code wasn't found: opened the folder instead", false);
+                let ed = self.cfg.settings.editor.clone();
+                match agentdeck_core::editors::open(&ed, Some(&folder), None, None) {
+                    Ok(said) => self.note(said, false),
+                    Err(e) => {
+                        let _ = std::process::Command::new("explorer").arg(&folder).spawn();
+                        self.note(format!("{e:#}: opened the folder instead"), false);
+                    }
                 }
             }
             TaskAct::Merge => {
@@ -5791,6 +5787,9 @@ impl App {
         let area = ui.available_rect_before_wrap();
         if let Some(sess) = self.sessions.get_mut(t) {
             sess.files_in_editor = self.cfg.settings.open_files_in_vscode;
+            if sess.editor != self.cfg.settings.editor {
+                sess.editor = self.cfg.settings.editor.clone();
+            }
             // relative paths in its output (for Ctrl+click) are from the pane's folder
             if sess.cwd.is_none() {
                 if let Some(p) = pane.as_ref() {
@@ -6989,7 +6988,7 @@ enum TaskAct {
 /// A task's right-click menu.
 fn task_menu(ui: &mut egui::Ui) -> Option<TaskAct> {
     let mut a = None;
-    if ui.button("Open in VS Code").clicked() {
+    if ui.button("Open in editor").clicked() {
         a = Some(TaskAct::Code);
     }
     if ui.button("Merge into its branch…").clicked() {

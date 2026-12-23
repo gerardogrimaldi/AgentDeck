@@ -203,8 +203,8 @@ The bar under the consoles tells you about the tab in front and about this PC:
   - **Changes:** the files staged and not, with + (stage), − (unstage), ↶ (throw the changes away;
     it asks first) and *Stage all*. The first changed file opens by itself; click another for its
     diff: line numbers, the words that changed inside a line brighter, the text selectable,
-    *Unified* or *Side by side* (old on the left, new on the right), *Copy* for the whole diff, and
-    *Who changed each line* (blame). Write a message and *Commit*:
+    *Unified* or *Side by side* (old on the left, new on the right), *Copy* for the whole diff,
+    *Open in editor* (at its first change), and *Who changed each line* (blame). Write a message and *Commit*:
     it is made as the space's identity. The branch menu switches branches, makes a new one, or
     merges another branch in; *Fetch*, *Pull* (only when nothing needs merging) and *Push* use the
     space's login.
@@ -213,7 +213,8 @@ The bar under the consoles tells you about the tab in front and about this PC:
     the two side by side with *Take …* boxes and the result under them. What only one side changed
     is already taken; where both changed, tick one, both (*Put … first* sets the order, and changes
     that don't overlap can be merged into the same lines) or *Keep neither*. Then *Save and mark
-    resolved*, and commit. *Simple* picks per conflict from the markers in the file instead.
+    resolved*, and commit. *Open in editor* opens the file as it is, at its first conflict.
+    *Simple* picks per conflict from the markers in the file instead.
   - **History:** the commits of every branch with a graph; click one for its files and their diffs.
     *Lanes: Compact* gives lanes as they free up (narrow); *Per branch* keeps one lane per branch for
     its whole life, main far left and develop next (steadier with git-flow); *VS Code* draws it as
@@ -445,7 +446,10 @@ file it is `[settings.shortcuts]` (only the ones you change), or from the comman
 - **Settings** (the gear at the bottom of the sidebar): launch with Windows, start
   minimized, close to the tray, what happens when AgentDeck opens (nothing, autostart,
   restore what was running) and closes, the show/hide key, background consoles, Ctrl+wheel
-  text size, updates, and the default shell.
+  text size, updates, the default shell, and the **editor** files open in (VS Code, Cursor,
+  Windsurf, Zed, or your own command such as `rscode {file}`, with {file}, {line} and {folder}):
+  the Git view's *Open in editor*, a task's *Open in editor*, and Ctrl+click on a file in a
+  console use it.
 - **Themes.** Built in: midnight (default), daylight, ember, forest, neon and
   high-contrast. The theme editor changes any color, font, corner and spacing live; themes
   are files in `Documents\AgentDeck\themes` and reload when changed. **Density** (compact,

@@ -223,8 +223,10 @@ pub struct Session {
     /// Something was typed on the current line (not yet sent with Enter or dropped with
     /// Ctrl+C): the window doesn't type its own commands into it then.
     pub line_dirty: bool,
-    /// Ctrl+click on a file opens it in VS Code at its line (Settings); set by the window.
+    /// Ctrl+click on a file opens it in the editor at its line (Settings); set by the window.
     pub files_in_editor: bool,
+    /// Which editor (Settings → Editor); set by the window.
+    pub editor: String,
     /// A file was just opened from it (what to say in the status line).
     pub opened: Option<String>,
     /// Last path checked for Ctrl+click, and where it is (stat once, not every frame).
@@ -254,72 +256,17 @@ enum Target {
     File(PathBuf, Option<u32>),
 }
 
-/// VS Code's command (code.cmd), if it is installed: on PATH, or where its installer puts it.
-pub fn vscode() -> Option<PathBuf> {
-    static FOUND: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    FOUND
-        .get_or_init(|| {
-            let on_path = std::env::var_os("PATH").and_then(|p| {
-                std::env::split_paths(&p)
-                    .map(|d| d.join("code.cmd"))
-                    .find(|f| f.is_file())
-            });
-            on_path.or_else(|| {
-                [
-                    std::env::var_os("LOCALAPPDATA")
-                        .map(|d| PathBuf::from(d).join(r"Programs\Microsoft VS Code\bin\code.cmd")),
-                    std::env::var_os("ProgramFiles")
-                        .map(|d| PathBuf::from(d).join(r"Microsoft VS Code\bin\code.cmd")),
-                ]
-                .into_iter()
-                .flatten()
-                .find(|f| f.is_file())
-            })
-        })
-        .clone()
-}
-
-/// Open a file Ctrl+clicked in a console: in VS Code at its line when wanted and
-/// installed, else with Windows' default app (a folder opens in Explorer). Says what it did,
-/// for the status line.
-fn open_file(f: &Path, line: Option<u32>, editor: bool) -> String {
+/// Open a file Ctrl+clicked in a console: in the editor (Settings → Editor) at its line when
+/// wanted and installed, else with Windows' default app (a folder opens in Explorer). Says
+/// what it did, for the status line.
+fn open_file(f: &Path, line: Option<u32>, editor: Option<&str>) -> String {
     let name = f
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| f.display().to_string());
-    if editor && f.is_file() {
-        if let Some(code) = vscode() {
-            let at = match line {
-                Some(l) => format!("{}:{l}", f.display()),
-                None => f.display().to_string(),
-            };
-            // Code.exe itself (beside bin\code.cmd) starts much faster than the script,
-            // which runs a Node.js helper first
-            let exe = code
-                .parent()
-                .and_then(|b| b.parent())
-                .map(|d| d.join("Code.exe"))
-                .filter(|e| e.is_file());
-            let mut c = match &exe {
-                Some(e) => std::process::Command::new(e),
-                None => {
-                    let mut c = std::process::Command::new("cmd");
-                    c.arg("/c").arg(&code);
-                    c
-                }
-            };
-            c.arg("-g").arg(at);
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                c.creation_flags(0x0800_0000); // no console window
-            }
-            if c.spawn().is_ok() {
-                return match line {
-                    Some(l) => format!("Opening {name} at line {l} in VS Code…"),
-                    None => format!("Opening {name} in VS Code…"),
-                };
-            }
+    if let Some(ed) = editor.filter(|_| f.is_file()) {
+        if let Ok(said) = agentdeck_core::editors::open(ed, None, Some(f), line) {
+            return said;
         }
     }
     let _ = std::process::Command::new("explorer").arg(f).spawn();
@@ -466,6 +413,7 @@ impl Session {
             typed: Vec::new(),
             line_dirty: false,
             files_in_editor: true,
+            editor: "code".into(),
             opened: None,
             link_cache: None,
         })
@@ -604,6 +552,7 @@ impl Session {
             typed: Vec::new(),
             line_dirty: false,
             files_in_editor: true,
+            editor: "code".into(),
             opened: None,
             link_cache: None,
         })
@@ -914,7 +863,11 @@ impl Session {
                 match target {
                     Target::Url(u) => ui.ctx().open_url(egui::OpenUrl::new_tab(u)),
                     Target::File(f, line) => {
-                        self.opened = Some(open_file(f, *line, self.files_in_editor));
+                        self.opened = Some(open_file(
+                            f,
+                            *line,
+                            self.files_in_editor.then_some(self.editor.as_str()),
+                        ));
                     }
                 }
             }

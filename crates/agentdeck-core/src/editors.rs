@@ -1,0 +1,257 @@
+//! The code editor AgentDeck opens files and folders in (Settings → Editor): VS Code, Cursor,
+//! Windsurf, Zed, or your own command (`rscode {file}`, `notepad++ -n{line} {file}`…).
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Result};
+
+/// The editors AgentDeck knows: (setting value, name shown).
+pub const KNOWN: [(&str, &str); 4] = [
+    ("code", "VS Code"),
+    ("cursor", "Cursor"),
+    ("windsurf", "Windsurf"),
+    ("zed", "Zed"),
+];
+
+/// The name to show for a setting value ("VS Code", or the command's first word).
+pub fn name_of(spec: &str) -> String {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return "VS Code".into();
+    }
+    KNOWN
+        .iter()
+        .find(|(id, _)| *id == spec)
+        .map(|(_, n)| n.to_string())
+        .unwrap_or_else(|| words(spec).first().cloned().unwrap_or_default())
+}
+
+/// Is the editor there to run?
+pub fn found(spec: &str) -> bool {
+    program(spec).is_some()
+}
+
+/// What to run: the program and its arguments, to open `file` (at `line`) and/or `folder`.
+/// `None` when the editor isn't installed.
+pub fn command(
+    spec: &str,
+    folder: Option<&Path>,
+    file: Option<&Path>,
+    line: Option<u32>,
+) -> Option<(PathBuf, Vec<OsString>)> {
+    let spec = spec.trim();
+    let id = if spec.is_empty() { "code" } else { spec };
+    let at = |f: &Path| -> OsString {
+        let mut s = f.as_os_str().to_os_string();
+        if let Some(l) = line {
+            s.push(format!(":{l}"));
+        }
+        s
+    };
+    let prog = program(id)?;
+    let mut args: Vec<OsString> = Vec::new();
+    match id {
+        // VS Code and its kin: the folder as the window, -g file:line to go to the line
+        "code" | "cursor" | "windsurf" => {
+            if let Some(d) = folder {
+                args.push(d.into());
+            }
+            if let Some(f) = file {
+                args.push("-g".into());
+                args.push(at(f));
+            }
+        }
+        "zed" => {
+            if let Some(d) = folder {
+                args.push(d.into());
+            }
+            if let Some(f) = file {
+                args.push(at(f));
+            }
+        }
+        _ => {
+            // your own command: {file} {line} {folder} put in, else the file (or folder) last
+            let w = words(id);
+            let mut used = false;
+            for a in w.iter().skip(1) {
+                let has = a.contains("{file}") || a.contains("{folder}");
+                used |= has;
+                let a = a
+                    .replace(
+                        "{file}",
+                        &file.map(|f| f.display().to_string()).unwrap_or_default(),
+                    )
+                    .replace(
+                        "{folder}",
+                        &folder.map(|f| f.display().to_string()).unwrap_or_default(),
+                    )
+                    .replace("{line}", &line.unwrap_or(1).to_string());
+                if !a.is_empty() {
+                    args.push(a.into());
+                }
+            }
+            if !used {
+                if let Some(p) = file.or(folder) {
+                    args.push(p.into());
+                }
+            }
+        }
+    }
+    Some((prog, args))
+}
+
+/// Open `file` (at `line`) and/or `folder` in the editor. Says what it did (for a note).
+pub fn open(
+    spec: &str,
+    folder: Option<&Path>,
+    file: Option<&Path>,
+    line: Option<u32>,
+) -> Result<String> {
+    let name = name_of(spec);
+    let Some((prog, args)) = command(spec, folder, file, line) else {
+        bail!("{name} wasn't found on this PC (Settings → Editor picks another)");
+    };
+    let ext = prog
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    // a .cmd / .bat runs through cmd; an .exe directly (faster)
+    let mut c = if ext == "cmd" || ext == "bat" {
+        let mut c = std::process::Command::new("cmd");
+        c.arg("/c").arg(&prog);
+        c
+    } else {
+        std::process::Command::new(&prog)
+    };
+    c.args(&args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // no console window
+    }
+    c.spawn()
+        .map_err(|e| anyhow::anyhow!("couldn't start {name}: {e}"))?;
+    let what = file
+        .or(folder)
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    Ok(match line {
+        Some(l) if file.is_some() => format!("Opening {what} at line {l} in {name}…"),
+        _ => format!("Opening {what} in {name}…"),
+    })
+}
+
+/// The program to run for an editor: found on PATH or where its installer puts it.
+fn program(spec: &str) -> Option<PathBuf> {
+    let spec = spec.trim();
+    let id = if spec.is_empty() { "code" } else { spec };
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let pf = std::env::var_os("ProgramFiles").map(PathBuf::from);
+    let first = |c: Vec<Option<PathBuf>>| c.into_iter().flatten().find(|p| p.is_file());
+    match id {
+        // the editor's own .exe starts much faster than its bin\*.cmd (a Node.js helper)
+        "code" => first(vec![
+            local
+                .as_ref()
+                .map(|d| d.join(r"Programs\Microsoft VS Code\Code.exe")),
+            pf.as_ref().map(|d| d.join(r"Microsoft VS Code\Code.exe")),
+            on_path("code"),
+        ]),
+        "cursor" => first(vec![
+            local
+                .as_ref()
+                .map(|d| d.join(r"Programs\cursor\Cursor.exe")),
+            on_path("cursor"),
+        ]),
+        "windsurf" => first(vec![
+            local
+                .as_ref()
+                .map(|d| d.join(r"Programs\Windsurf\Windsurf.exe")),
+            on_path("windsurf"),
+        ]),
+        "zed" => first(vec![
+            local.as_ref().map(|d| d.join(r"Programs\Zed\Zed.exe")),
+            on_path("zed"),
+        ]),
+        _ => {
+            let w = words(id);
+            let p = PathBuf::from(w.first()?);
+            if p.is_file() {
+                Some(p)
+            } else {
+                on_path(w.first()?)
+            }
+        }
+    }
+}
+
+/// `name` (or name.exe / .cmd / .bat) in a folder of PATH.
+fn on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for d in std::env::split_paths(&path) {
+        for ext in ["exe", "cmd", "bat"] {
+            let f = d.join(format!("{name}.{ext}"));
+            if f.is_file() {
+                return Some(f);
+            }
+        }
+    }
+    None
+}
+
+/// A command split into words, "quoted parts" kept whole.
+fn words(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    for ch in s.chars() {
+        match ch {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_the_commands() {
+        assert_eq!(name_of(""), "VS Code");
+        assert_eq!(name_of("zed"), "Zed");
+        assert_eq!(
+            name_of("\"C:\\Tools\\My Editor\\ed.exe\" {file}"),
+            "C:\\Tools\\My Editor\\ed.exe"
+        );
+        // your own command: a program that is there (cmd), placeholders put in
+        let (p, a) = command(
+            "cmd /c echo {file}:{line}",
+            None,
+            Some(Path::new("src/main.rs")),
+            Some(12),
+        )
+        .expect("cmd is on PATH");
+        assert!(p.to_string_lossy().to_lowercase().ends_with("cmd.exe"));
+        assert_eq!(
+            a,
+            vec![OsString::from("/c"), "echo".into(), "src/main.rs:12".into()]
+        );
+        // no placeholder: the file goes last
+        let (_, a) = command("cmd /k", None, Some(Path::new("a.txt")), None).unwrap();
+        assert_eq!(a, vec![OsString::from("/k"), "a.txt".into()]);
+        // not installed: None
+        assert!(command("no-such-editor-xyz {file}", None, None, None).is_none());
+    }
+}

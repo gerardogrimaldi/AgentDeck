@@ -635,11 +635,15 @@ impl SettingsWindow {
             });
             ui.checkbox(
                 &mut d.open_files_in_vscode,
-                if crate::terminal::vscode().is_some() {
-                    "Ctrl+click on a file opens it in VS Code, at its line"
-                } else {
-                    "Ctrl+click on a file opens it in VS Code, at its line (VS Code not found: the default app is used)"
-                },
+                format!(
+                    "Ctrl+click on a file opens it in {}, at its line{}",
+                    agentdeck_core::editors::name_of(&d.editor),
+                    if agentdeck_core::editors::found(&d.editor) {
+                        ""
+                    } else {
+                        " (not found: the default app is used)"
+                    }
+                ),
             );
 
             ui.add_space(6.0);
@@ -1196,6 +1200,44 @@ impl SettingsWindow {
                                 ui.selectable_value(&mut d.default_shell, s.to_string(), s);
                             }
                         });
+                    ui.end_row();
+                    ui.label("Editor")
+                        .on_hover_text("Where Open in editor and Ctrl+click on a file in a console open files");
+                    ui.horizontal(|ui| {
+                        let known = agentdeck_core::editors::KNOWN
+                            .iter()
+                            .any(|(id, _)| *id == d.editor);
+                        egui::ComboBox::from_id_salt("editor")
+                            .selected_text(if known {
+                                agentdeck_core::editors::name_of(&d.editor)
+                            } else {
+                                "Your own command".into()
+                            })
+                            .show_ui(ui, |ui| {
+                                for (id, name) in agentdeck_core::editors::KNOWN {
+                                    let label = if agentdeck_core::editors::found(id) {
+                                        name.to_string()
+                                    } else {
+                                        format!("{name} (not found)")
+                                    };
+                                    ui.selectable_value(&mut d.editor, id.to_string(), label);
+                                }
+                                if ui.selectable_label(!known, "Your own command…").clicked() && known {
+                                    d.editor = "rscode {file}".into();
+                                }
+                            });
+                        if !known {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut d.editor)
+                                    .desired_width(260.0)
+                                    .hint_text("rscode {file}"),
+                            )
+                            .on_hover_text("The program and its arguments: {file}, {line} and {folder} are put in (else the file goes last)");
+                            if !agentdeck_core::editors::found(&d.editor) {
+                                ui.label(RichText::new("not found").small().color(theme::failed()));
+                            }
+                        }
+                    });
                     ui.end_row();
                 });
                 });

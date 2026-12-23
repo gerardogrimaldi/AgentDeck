@@ -57,7 +57,8 @@ background_consoles = true        # consoles live in a background process: they 
                                   # update, a close that keeps them, and reopen after a reboot
 inbox_as_board = false            # true: the top bar's inbox button opens the board, not the list
 ctrl_wheel_zoom = true            # Ctrl + mouse wheel sizes a console's text (Ctrl+= / - / 0 too)
-open_files_in_vscode = true       # Ctrl+click on a file: VS Code at its line (if installed)
+open_files_in_vscode = true       # Ctrl+click on a file: the editor below, at its line (if installed)
+editor = "code"                   # code | cursor | windsurf | zed, or your own: "rscode {file}" ({file} {line} {folder})
 bottom_bar = true                 # the bar under the consoles
 hover_delay_ms = 300              # how long the mouse rests before a hover card opens
 
