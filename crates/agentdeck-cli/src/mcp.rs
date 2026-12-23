@@ -209,6 +209,93 @@ pub struct RepoArg {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct GitFilesArg {
+    /// The space id.
+    pub space: String,
+    /// Which of its repos (folder name or path); can be left out when it has only one.
+    pub repo: Option<String>,
+    /// The files, as git_status gives them.
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// Every changed file (git_stage only).
+    #[serde(default)]
+    pub all: bool,
+    /// Required by git_discard: the changes can't be brought back. Ask the person first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct GitCommitArg {
+    pub space: String,
+    pub repo: Option<String>,
+    /// The commit message.
+    pub message: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct GitSyncArg {
+    pub space: String,
+    pub repo: Option<String>,
+    /// "fetch", "pull" (fast-forward only) or "push" (sets the upstream the first time).
+    pub action: String,
+    /// Required for push (it publishes the commits). Ask the person first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct GitBranchArg {
+    pub space: String,
+    pub repo: Option<String>,
+    /// Switch to this existing branch…
+    pub switch_to: Option<String>,
+    /// …or make this new branch and switch to it.
+    pub create: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct GitMergeArg {
+    pub space: String,
+    pub repo: Option<String>,
+    /// The branch to merge into the current one. Conflicts are left to resolve (git_status
+    /// lists them; git_resolve settles each file).
+    pub branch: Option<String>,
+    /// Abort the merge that is stopped instead (needs confirm: the merge's progress is lost).
+    #[serde(default)]
+    pub abort: bool,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct GitStashArg {
+    pub space: String,
+    pub repo: Option<String>,
+    /// "push" (put the changes aside, new files too), "apply", "pop" or "drop" (needs confirm).
+    pub action: String,
+    /// For push: what it is.
+    pub message: Option<String>,
+    /// For apply, pop and drop: the entry as git_status gives it ("stash@{0}").
+    pub entry: Option<String>,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct GitResolveArg {
+    pub space: String,
+    pub repo: Option<String>,
+    /// The file in conflict.
+    pub path: String,
+    /// Where both sides changed: "ours" (the current branch), "theirs" (the branch merged in) or
+    /// "both" (ours first, their changed words merged in when they don't overlap). What only one
+    /// side changed is kept either way. For a file one side deleted: "delete", or the side that
+    /// kept it. The file is written and staged.
+    pub take: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct RepoDiffArg {
     /// The space id.
     pub space: String,
@@ -334,6 +421,26 @@ pub struct AgentDeckMcp {
 impl AgentDeckMcp {
     fn load(&self) -> Result<Config, String> {
         self.home.load().map_err(|e| format!("{e:#}"))
+    }
+
+    /// A repo of a space and the space's git identity (commits and pushes act as it).
+    fn repo_and_id(
+        &self,
+        space: &str,
+        repo: Option<&str>,
+    ) -> Result<
+        (
+            std::path::PathBuf,
+            Option<agentdeck_core::model::GitIdentity>,
+        ),
+        String,
+    > {
+        let r = self.pick_repo(space, repo)?;
+        let id = self
+            .load()?
+            .space(space)
+            .and_then(|s| s.git_identity.clone());
+        Ok((r, id))
     }
 
     /// A repo of a space, by its folder name or path (or the only one).
@@ -983,6 +1090,277 @@ impl AgentDeckMcp {
         };
         match agentdeck_core::editors::open(&cfg.settings.editor, folder, file, a.line) {
             Ok(said) => ok(json!({ "ok": true, "message": said })),
+            Err(e) => fail(format!("{e:#}")),
+        }
+    }
+
+    #[tool(
+        description = "Stage files of a space's repo for the next commit (paths as git_status gives them), or all: true for every change."
+    )]
+    async fn git_stage(&self, Parameters(a): Parameters<GitFilesArg>) -> Out {
+        use agentdeck_core::gitview;
+        let (repo, _) = match self.repo_and_id(&a.space, a.repo.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return fail(e),
+        };
+        if a.all {
+            return match gitview::stage_all(&repo) {
+                Ok(()) => ok(json!({ "ok": true, "staged": "everything" })),
+                Err(e) => fail(format!("{e:#}")),
+            };
+        }
+        if a.paths.is_empty() {
+            return fail("give paths, or all: true");
+        }
+        for p in &a.paths {
+            if let Err(e) = gitview::stage(&repo, p) {
+                return fail(format!("{p}: {e:#}"));
+            }
+        }
+        ok(json!({ "ok": true, "staged": a.paths }))
+    }
+
+    #[tool(
+        description = "Take staged files of a space's repo out of the next commit (a rename as a whole)."
+    )]
+    async fn git_unstage(&self, Parameters(a): Parameters<GitFilesArg>) -> Out {
+        use agentdeck_core::gitview;
+        let (repo, _) = match self.repo_and_id(&a.space, a.repo.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return fail(e),
+        };
+        let st = match gitview::state(&repo) {
+            Ok(s) => s,
+            Err(e) => return fail(format!("{e:#}")),
+        };
+        for p in &a.paths {
+            let Some(c) = st.staged.iter().find(|c| &c.path == p) else {
+                return fail(format!("{p} isn't staged"));
+            };
+            if let Err(e) = gitview::unstage(&repo, c) {
+                return fail(format!("{p}: {e:#}"));
+            }
+        }
+        ok(json!({ "ok": true, "unstaged": a.paths }))
+    }
+
+    #[tool(
+        description = "Throw away the changes to files of a space's repo that aren't staged (a new, untracked file is deleted). They can't be brought back: needs confirm: true, ask the person first."
+    )]
+    async fn git_discard(&self, Parameters(a): Parameters<GitFilesArg>) -> Out {
+        use agentdeck_core::gitview;
+        if !a.confirm {
+            return fail("set confirm: true to throw changes away (ask the person first)");
+        }
+        let (repo, _) = match self.repo_and_id(&a.space, a.repo.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return fail(e),
+        };
+        let st = match gitview::state(&repo) {
+            Ok(s) => s,
+            Err(e) => return fail(format!("{e:#}")),
+        };
+        for p in &a.paths {
+            let Some(c) = st.unstaged.iter().find(|c| &c.path == p) else {
+                return fail(format!("{p} has no unstaged changes"));
+            };
+            if let Err(e) = gitview::discard(&repo, c) {
+                return fail(format!("{p}: {e:#}"));
+            }
+        }
+        ok(json!({ "ok": true, "thrown_away": a.paths }))
+    }
+
+    #[tool(
+        description = "Commit what is staged in a space's repo, as the space's git identity (the name and email its Git view shows)."
+    )]
+    async fn git_commit(&self, Parameters(a): Parameters<GitCommitArg>) -> Out {
+        let (repo, id) = match self.repo_and_id(&a.space, a.repo.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return fail(e),
+        };
+        if a.message.trim().is_empty() {
+            return fail("a commit needs a message");
+        }
+        match agentdeck_core::gitview::commit(&repo, id.as_ref(), &a.message) {
+            Ok(t) => ok(json!({ "ok": true, "result": t })),
+            Err(e) => fail(format!("{e:#}")),
+        }
+    }
+
+    #[tool(
+        description = "fetch, pull (fast-forward only) or push a space's repo with the space's login. push publishes the commits: needs confirm: true, ask the person first."
+    )]
+    async fn git_sync(&self, Parameters(a): Parameters<GitSyncArg>) -> Out {
+        use agentdeck_core::gitview;
+        if !matches!(a.action.as_str(), "fetch" | "pull" | "push") {
+            return fail("action is fetch, pull or push");
+        }
+        if a.action == "push" && !a.confirm {
+            return fail(
+                "set confirm: true to push (it publishes the commits; ask the person first)",
+            );
+        }
+        let (repo, id) = match self.repo_and_id(&a.space, a.repo.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return fail(e),
+        };
+        let has_up = gitview::state(&repo).is_ok_and(|s| s.upstream.is_some());
+        let action = a.action.clone();
+        let r =
+            tokio::task::spawn_blocking(move || gitview::sync(&repo, id.as_ref(), &action, has_up))
+                .await;
+        match r {
+            Ok(Ok(t)) => ok(json!({ "ok": true, "result": t })),
+            Ok(Err(e)) => fail(format!("{e:#}")),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Switch a space's repo to another branch (switch_to), or make a new branch and switch to it (create)."
+    )]
+    async fn git_branch(&self, Parameters(a): Parameters<GitBranchArg>) -> Out {
+        use agentdeck_core::gitview;
+        let (repo, _) = match self.repo_and_id(&a.space, a.repo.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return fail(e),
+        };
+        let r = match (&a.switch_to, &a.create) {
+            (_, Some(b)) => {
+                gitview::create_branch(&repo, b).map(|_| format!("on the new branch {b}"))
+            }
+            (Some(b), None) => gitview::switch(&repo, b).map(|_| format!("on {b}")),
+            (None, None) => return fail("give switch_to or create"),
+        };
+        match r {
+            Ok(t) => ok(json!({ "ok": true, "result": t })),
+            Err(e) => fail(format!("{e:#}")),
+        }
+    }
+
+    #[tool(
+        description = "Merge a branch into the current one of a space's repo, as the space's identity; conflicts are left to resolve (git_status lists them, git_resolve settles each file, then git_commit). abort: true (with confirm) gives up a stopped merge."
+    )]
+    async fn git_merge(&self, Parameters(a): Parameters<GitMergeArg>) -> Out {
+        use agentdeck_core::gitview;
+        let (repo, id) = match self.repo_and_id(&a.space, a.repo.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return fail(e),
+        };
+        if a.abort {
+            if !a.confirm {
+                return fail("set confirm: true to abort the merge (its progress is lost; ask the person first)");
+            }
+            return match gitview::merge_abort(&repo) {
+                Ok(()) => ok(json!({ "ok": true, "result": "merge aborted" })),
+                Err(e) => fail(format!("{e:#}")),
+            };
+        }
+        let Some(b) = a.branch.as_deref() else {
+            return fail("give the branch to merge (or abort: true)");
+        };
+        match gitview::merge(&repo, id.as_ref(), b) {
+            Ok(t) => ok(json!({ "ok": true, "result": t, "merging": gitview::merging(&repo) })),
+            Err(e) => fail(format!("{e:#}")),
+        }
+    }
+
+    #[tool(
+        description = "Stash in a space's repo: push (put the changes aside, new files too, with an optional message), or apply / pop / drop an entry (\"stash@{0}\", as git_status lists them; drop needs confirm)."
+    )]
+    async fn git_stash(&self, Parameters(a): Parameters<GitStashArg>) -> Out {
+        use agentdeck_core::gitview;
+        let (repo, id) = match self.repo_and_id(&a.space, a.repo.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return fail(e),
+        };
+        let r = match a.action.as_str() {
+            "push" => gitview::stash_push(&repo, id.as_ref(), a.message.as_deref().unwrap_or("")),
+            "apply" | "pop" | "drop" => {
+                if a.action == "drop" && !a.confirm {
+                    return fail("set confirm: true to drop it (it can't be brought back; ask the person first)");
+                }
+                let Some(e) = a.entry.as_deref() else {
+                    return fail("give the entry (stash@{n}, from git_status)");
+                };
+                // by its commit: the name moves when another stash comes or goes
+                let Some(s) = gitview::stashes(&repo)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|s| s.entry == e)
+                else {
+                    return fail(format!("no stash {e}"));
+                };
+                gitview::stash_do(&repo, &a.action, &s.hash).map(|e| format!("{} {e}", a.action))
+            }
+            _ => return fail("action is push, apply, pop or drop"),
+        };
+        match r {
+            Ok(t) => ok(json!({ "ok": true, "result": t })),
+            Err(e) => fail(format!("{e:#}")),
+        }
+    }
+
+    #[tool(
+        description = "Settle a file in conflict in a space's repo, as the Git view's three-way merge does: where both sides changed, take ours, theirs or both; what only one side changed is kept. For a file one side deleted, delete or keep it. The file is written and staged; commit when no conflict is left."
+    )]
+    async fn git_resolve(&self, Parameters(a): Parameters<GitResolveArg>) -> Out {
+        use agentdeck_core::gitview;
+        use agentdeck_core::merge3::{Input, Merge, State};
+        let (repo, _) = match self.repo_and_id(&a.space, a.repo.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return fail(e),
+        };
+        let m = match Merge::of_conflict(&repo, &a.path) {
+            Ok(m) => m,
+            Err(e) => return fail(format!("{e:#}")),
+        };
+        if let Some(gone) = m.deleted {
+            let gone_name = if gone == Input::Ours {
+                "ours"
+            } else {
+                "theirs"
+            };
+            let r = match a.take.as_str() {
+                "delete" => {
+                    gitview::resolve_by_deleting(&repo, &a.path).map(|_| "deleted".to_string())
+                }
+                t if t == gone_name => {
+                    gitview::resolve_by_deleting(&repo, &a.path).map(|_| "deleted".to_string())
+                }
+                "ours" | "theirs" | "both" => {
+                    gitview::save_resolved(&repo, &a.path, &m.lines(gone.other()).join("\n"))
+                        .map(|_| "kept with the other side's changes, staged".to_string())
+                }
+                _ => return fail("take is ours, theirs, both or delete"),
+            };
+            return match r {
+                Ok(t) => ok(json!({ "ok": true, "result": t })),
+                Err(e) => fail(format!("{e:#}")),
+            };
+        }
+        let pick = match a.take.as_str() {
+            "ours" => State::Ours,
+            "theirs" => State::Theirs,
+            "both" => State::Both {
+                first: Input::Ours,
+                smart: true,
+            },
+            _ => return fail("take is ours, theirs or both"),
+        };
+        let states: Vec<State> = m
+            .ranges
+            .iter()
+            .zip(m.initial_states())
+            .map(|(r, s)| if r.is_conflicting() { pick } else { s })
+            .collect();
+        let text = m.result(&states).join("\n");
+        match gitview::save_resolved(&repo, &a.path, &text) {
+            Ok(done) => ok(
+                json!({ "ok": true, "staged": done, "conflicts_taken": a.take,
+                "conflicting_places": m.ranges.iter().filter(|r| r.is_conflicting()).count() }),
+            ),
             Err(e) => fail(format!("{e:#}")),
         }
     }

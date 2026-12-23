@@ -93,11 +93,9 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Accounts list, login, shown in the header and bar, repo-owner hint, per-task account**: done
   (Settings → Accounts; `agentdeck account list | add | login`; `task new --account`).
 
-- **Git actions in the MCP** (25): stage, unstage, commit, push, pull, fetch, switch or make a
-  branch, merge, stash and resolve conflicts, as the space's identity and login, using the Git
-  view's own code (`gitview.rs`, `merge3.rs`), so an agent can do through AgentDeck what the Git
-  view does. For now agents use `git` in their own shell (with the space's identity); the MCP has
-  list_repos, git_status and git_diff.
+- **Git actions in the MCP**: done (git_stage, git_unstage, git_discard, git_commit, git_sync,
+  git_branch, git_merge, git_stash, git_resolve, as the space's identity and login, with the Git
+  view's own code; discard, push, aborting a merge and dropping a stash need confirm).
 
 ## Setup and sharing
 

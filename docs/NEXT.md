@@ -25,7 +25,6 @@ Everything from the first list is done except these (details in `docs/IDEAS.md`)
 | 17 | Linux/macOS builds | L |
 | 22 | A web browser tab (Servo, the embeddable Rust engine; WebView2 as fallback) | L |
 | 23 | A file viewer tab (parts of RSCode, VS Code rebuilt in Rust; syntect as fallback) | L |
-| 25 | Git actions in the MCP: stage, unstage, commit, push, pull, fetch, branch, merge, stash and resolve, as the space's identity and login (the same code as the Git view), so agents can do through AgentDeck what the Git view does | M |
 | — | Code signing: skip (paid) | — |
 
 ## Plan

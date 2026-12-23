@@ -521,7 +521,10 @@ programs in its own shell (where you wouldn't see them). Settings: *Agents get A
 **MCP server.** AgentDeck gives it to its agent panes (above); to have it elsewhere, register it
 (`claude mcp add agentdeck -- agentdeck mcp`). Agents can read and change spaces, panes and themes, start and stop panes, create tasks, read
 output, and drive other consoles (`start_in_background`, `send_to_pane`, `wait_for_pane`),
-see a space's repos (`list_repos`, `git_status`, `git_diff`), open a file in your editor
+see a space's repos (`list_repos`, `git_status`, `git_diff`) and work in them as the space's
+identity and login (`git_stage`, `git_unstage`, `git_commit`, `git_sync` for fetch, pull and push,
+`git_branch`, `git_merge`, `git_stash`, `git_resolve` for a file in conflict; throwing changes
+away, pushing, aborting a merge and dropping a stash need `confirm`), open a file in your editor
 (`open_in_editor`), run any other AgentDeck command (`agentdeck`: templates, sync, port
 forwards, accounts, tasks, doctor…; what removes or replaces something needs `confirm`, and
 pairing a phone is left to you), plus `get_manual` to read this manual.
