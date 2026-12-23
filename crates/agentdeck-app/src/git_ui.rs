@@ -1464,7 +1464,8 @@ impl GitView {
                         egui::pos2(rect.left() + 352.0, rect.top()),
                         rect.max,
                     );
-                    ui.put(
+                    put_left(
+                        ui,
                         tr,
                         egui::Label::new(
                             RichText::new(b.text.replace('\t', "    "))
@@ -1980,6 +1981,17 @@ fn age(secs: u64) -> String {
     }
 }
 
+/// A widget in `rect`, from its left edge and centred up and down (`ui.put` centres it both
+/// ways, which put the lines of a diff in the middle of their rows).
+fn put_left(ui: &mut egui::Ui, rect: egui::Rect, w: impl egui::Widget) {
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        |ui| ui.add(w),
+    );
+}
+
 /// Lines of a diff as one block: a gutter with the line numbers, the text selectable.
 fn draw_lines(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, lines: &[Line]) {
     let font = egui::FontId::monospace(theme::fs(12.5));
@@ -2073,7 +2085,8 @@ fn draw_lines(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, l
                 // the text itself: real text, so it can be selected and copied
                 let text_rect =
                     egui::Rect::from_min_max(egui::pos2(rect.left() + 106.0, rect.top()), rect.max);
-                ui.put(
+                put_left(
+                    ui,
                     text_rect,
                     egui::Label::new(
                         RichText::new(text.replace('\t', "    "))

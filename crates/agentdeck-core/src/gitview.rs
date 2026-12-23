@@ -44,6 +44,9 @@ fn command(repo: &Path, id: Option<&GitIdentity>) -> Command {
     c.arg("-C").arg(repo);
     // never stop for a question nobody can answer from the window
     c.env("GIT_TERMINAL_PROMPT", "0");
+    // looking (status every few seconds) never takes the index lock: otherwise an action at the
+    // same moment, here or in a console, fails with "index.lock: File exists"
+    c.env("GIT_OPTIONAL_LOCKS", "0");
     if let Some(i) = id {
         let env: BTreeMap<String, String> = crate::launch::git_env(i);
         if env.contains_key("GH_CONFIG_DIR") {
@@ -65,11 +68,28 @@ fn command(repo: &Path, id: Option<&GitIdentity>) -> Command {
 }
 
 fn run(repo: &Path, id: Option<&GitIdentity>, args: &[&str]) -> Result<String> {
-    let out = command(repo, id)
-        .args(args)
-        .output()
-        .context("running git (is Git installed?)")?;
+    // another git holding the index lock (a console, an editor) for a moment: wait and try again
+    let mut tries = 0;
+    let out = loop {
+        let out = command(repo, id)
+            .args(args)
+            .output()
+            .context("running git (is Git installed?)")?;
+        let locked = !out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains(".lock': File exists");
+        if !locked || tries >= 4 {
+            break out;
+        }
+        tries += 1;
+        std::thread::sleep(std::time::Duration::from_millis(300 * tries));
+    };
     if !out.status.success() {
+        let raw = String::from_utf8_lossy(&out.stderr);
+        if raw.contains(".lock': File exists") {
+            bail!(
+                "another git program is working in this repository (a console, an editor). Try again in a moment; if it keeps saying this and nothing else uses the repo, a crashed git left .git\\index.lock behind: delete that file"
+            );
+        }
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         let err = if err.is_empty() {
             String::from_utf8_lossy(&out.stdout).trim().to_string()
@@ -1344,5 +1364,31 @@ mod tests {
         assert!(col("f2") >= 2);
         // the merge into main reaches develop's lane at once
         assert!(g[1].edges.contains(&(0, 1)));
+    }
+
+    #[test]
+    fn waits_for_another_gits_lock() {
+        let d = std::env::temp_dir().join(format!("agentdeck-gitlock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        run(&d, None, &["init", "-q", "-b", "main"]).unwrap();
+        std::fs::write(d.join("a.txt"), "x\n").unwrap();
+        // another git holds the lock for a moment
+        let lock = d.join(".git").join("index.lock");
+        std::fs::write(&lock, "").unwrap();
+        let l2 = lock.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let _ = std::fs::remove_file(l2);
+        });
+        stage(&d, "a.txt").expect("it waits and goes on");
+        t.join().unwrap();
+        assert_eq!(state(&d).unwrap().staged.len(), 1);
+        // a lock left behind for good: said plainly
+        std::fs::write(&lock, "").unwrap();
+        std::fs::write(d.join("b.txt"), "y\n").unwrap();
+        let e = stage(&d, "b.txt").unwrap_err().to_string();
+        assert!(e.contains("another git program"), "{e}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
