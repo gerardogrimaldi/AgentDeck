@@ -233,6 +233,9 @@ pub struct Session {
     link_cache: Option<(String, Option<PathBuf>)>,
     /// The last look for a path with spaces: (the text looked in, the column, what was found).
     spaced_cache: Option<(String, usize, Option<SpacedHit>)>,
+    /// Whether paths exist, as asked while looking for paths with spaces (the text around the
+    /// pointer changes as a console prints: the disk isn't asked again each frame).
+    exists_cache: std::collections::HashMap<String, bool>,
 }
 
 /// Search in the console's text, scrollback included.
@@ -287,13 +290,28 @@ fn spaced_text(grid: &Grid<Cell>, p: Point) -> Option<(Vec<char>, Vec<Option<Poi
         text.extend_from_slice(&chars[a..b]);
         pts.extend(points[a..b].iter().copied().map(Some));
     };
-    if first > top {
-        let (c, q) = logical_line(grid, Line(first - 1));
-        push(&c, &q, false);
+    // two lines before and three after: a long path in a narrow pane wraps over several
+    let mut before = Vec::new();
+    let mut l = first;
+    for _ in 0..2 {
+        if l <= top {
+            break;
+        }
+        let (c, q) = logical_line(grid, Line(l - 1));
+        l = q.first().map_or(l - 1, |x| x.line.0);
+        before.push((c, q));
+    }
+    for (k, (c, q)) in before.iter().rev().enumerate() {
+        push(c, q, k > 0);
     }
     push(&cur, &cur_p, true);
-    if last < bottom {
-        let (c, q) = logical_line(grid, Line(last + 1));
+    let mut l = last;
+    for _ in 0..3 {
+        if l >= bottom {
+            break;
+        }
+        let (c, q) = logical_line(grid, Line(l + 1));
+        l = q.last().map_or(l + 1, |x| x.line.0);
         push(&c, &q, true);
     }
     let col = pts.iter().position(|q| *q == Some(p))?;
@@ -307,62 +325,50 @@ fn opens_in_its_app(f: &Path) -> bool {
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    matches!(
-        ext.as_str(),
-        "png"
-            | "jpg"
-            | "jpeg"
-            | "gif"
-            | "bmp"
-            | "webp"
-            | "ico"
-            | "tif"
-            | "tiff"
-            | "heic"
-            | "avif"
-            | "svg"
-            | "psd"
-            | "pdf"
-            | "doc"
-            | "docx"
-            | "xls"
-            | "xlsx"
-            | "ppt"
-            | "pptx"
-            | "odt"
-            | "ods"
-            | "odp"
-            | "rtf"
-            | "epub"
-            | "mp4"
-            | "mov"
-            | "mkv"
-            | "avi"
-            | "webm"
-            | "wmv"
-            | "mp3"
-            | "wav"
-            | "flac"
-            | "ogg"
-            | "m4a"
-            | "aac"
-            | "zip"
-            | "7z"
-            | "rar"
-            | "gz"
-            | "tar"
-            | "iso"
-            | "exe"
-            | "msi"
-            | "lnk"
-            | "url"
-            | "html"
-            | "htm"
-    )
+    // (not html or svg: those are source, for the editor; not programs: see runs_something)
+    const APP: &[&str] = &[
+        "png", "jpg", "jpeg", "gif", "bmp", "webp", "ico", "tif", "tiff", "heic", "avif", "psd",
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "epub",
+        "mp4", "mov", "mkv", "avi", "webm", "wmv", "mp3", "wav", "flac", "ogg", "m4a", "aac",
+        "zip", "7z", "rar", "gz", "tar", "iso",
+    ];
+    APP.contains(&ext.as_str())
 }
 
-/// A path with spaces found in console text: (start, end, the path).
-type SpacedHit = (usize, usize, String);
+/// A file Windows would run (a program, script or shortcut) instead of showing.
+fn runs_something(f: &Path) -> bool {
+    let ext = f
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    const RUNS: &[&str] = &[
+        "exe",
+        "msi",
+        "com",
+        "scr",
+        "bat",
+        "cmd",
+        "ps1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "wsf",
+        "wsh",
+        "hta",
+        "lnk",
+        "url",
+        "jar",
+        "reg",
+        "cpl",
+        "msc",
+        "appref-ms",
+    ];
+    RUNS.contains(&ext.as_str())
+}
+
+/// A path with spaces found in console text: (start, end, the path, its line).
+type SpacedHit = (usize, usize, String, Option<u32>);
 
 /// Open a file Ctrl+clicked in a console: in the editor (Settings → Editor) at its line when
 /// wanted and installed, else with Windows' default app (a folder opens in Explorer). Says
@@ -374,10 +380,28 @@ fn open_file(f: &Path, line: Option<u32>, editor: Option<&str>) -> String {
         .unwrap_or_else(|| f.display().to_string());
     // code and text go to the editor; pictures, PDFs, media, Office files… open with their own
     // app (the editor would show a picture as a file to edit)
-    if let Some(ed) = editor.filter(|_| f.is_file() && !opens_in_its_app(f)) {
+    // a program or shortcut (not a script: that's text, for the editor) goes to its folder
+    let ext = f
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let script = matches!(
+        ext.as_str(),
+        "bat" | "cmd" | "ps1" | "vbs" | "vbe" | "js" | "jse" | "wsf" | "wsh" | "hta" | "reg"
+    );
+    let program = runs_something(f) && !script;
+    if let Some(ed) = editor.filter(|_| f.is_file() && !opens_in_its_app(f) && !program) {
         if let Ok(said) = agentdeck_core::editors::open(ed, None, Some(f), line) {
             return said;
         }
+    }
+    // a program, script or shortcut is never run from a click on text a console printed:
+    // shown selected in its folder instead
+    if f.is_file() && runs_something(f) {
+        let _ = std::process::Command::new("explorer")
+            .arg(format!("/select,{}", f.display()))
+            .spawn();
+        return format!("Showing {name} in its folder (a program isn't run from a click)");
     }
     let _ = std::process::Command::new("explorer").arg(f).spawn();
     format!("Opening {name}…")
@@ -527,6 +551,7 @@ impl Session {
             opened: None,
             link_cache: None,
             spaced_cache: None,
+            exists_cache: Default::default(),
         })
     }
 
@@ -667,6 +692,7 @@ impl Session {
             opened: None,
             link_cache: None,
             spaced_cache: None,
+            exists_cache: Default::default(),
         })
     }
 
@@ -782,16 +808,26 @@ impl Session {
         let found = match &self.spaced_cache {
             Some((k, c, v)) if *k == key && *c == col => v.clone(),
             _ => {
+                if self.exists_cache.len() > 512 {
+                    self.exists_cache.clear();
+                }
+                let memo = std::cell::RefCell::new(std::mem::take(&mut self.exists_cache));
                 let v = crate::console_text::spaced_path_at(&text, col, |s| {
-                    std::path::Path::new(s).exists()
+                    if let Some(&e) = memo.borrow().get(s) {
+                        return e;
+                    }
+                    let e = std::path::Path::new(s).exists();
+                    memo.borrow_mut().insert(s.to_string(), e);
+                    e
                 });
+                self.exists_cache = memo.into_inner();
                 self.spaced_cache = Some((key, col, v.clone()));
                 v
             }
         };
-        let (a, b, path) = found?;
+        let (a, b, path, line) = found?;
         let cells: Vec<Point> = pts[a..b].iter().flatten().copied().collect();
-        Some((cells, Target::File(PathBuf::from(path), None)))
+        Some((cells, Target::File(PathBuf::from(path), line)))
     }
 
     /// Scroll so grid line `l` is on screen (about in the middle), if it isn't.
@@ -2344,6 +2380,13 @@ mod tests {
         assert!(!opens_in_its_app(Path::new("src/main.rs")));
         assert!(!opens_in_its_app(Path::new("notes.md")));
         assert!(!opens_in_its_app(Path::new("Makefile")));
+        // web pages and SVG are source: the editor; programs are never opened by their app
+        assert!(!opens_in_its_app(Path::new("index.html")));
+        assert!(!opens_in_its_app(Path::new("logo.svg")));
+        assert!(!opens_in_its_app(Path::new("setup.exe")));
+        assert!(runs_something(Path::new(r"C:\tmp\setup.EXE")));
+        assert!(runs_something(Path::new("x.lnk")));
+        assert!(!runs_something(Path::new("shot.png")));
     }
 
     #[test]

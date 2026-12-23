@@ -134,56 +134,86 @@ pub fn resolve(path: &str, cwd: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// A full Windows path with spaces in it ("C:\Users\me\My Project\notes.txt"), around `col`:
-/// from a drive (`C:\`) or share (`\\`) start before it to the longest stretch that `exists`,
-/// ending at a space or the end and reaching past `col`. Gives (start, end, path). For text whose
-/// path words alone don't exist (a path word stops at a space).
+/// from a drive (`C:\`) or share (`\\server\`) start before it to the longest stretch that
+/// `exists`, ending at a space or the end and reaching past `col`, with a `:line[:col]` or
+/// `(line[,col])` after it taken off (and given back). A stretch the path visibly goes on from
+/// (the next word has a `\`) isn't taken: that would open a parent folder instead. Gives
+/// (start, end, path, line).
 pub fn spaced_path_at(
     text: &[char],
     col: usize,
     exists: impl Fn(&str) -> bool,
-) -> Option<(usize, usize, String)> {
-    let bad = |c: char| matches!(c, '"' | '<' | '>' | '|' | '*' | '?' | '\n') || c == '`';
-    // starts: `X:\` or `X:/`, or `\\`, at or before col, with nothing a path can't hold between
+) -> Option<(usize, usize, String, Option<u32>)> {
+    let bad = |c: char| matches!(c, '"' | '<' | '>' | '|' | '*' | '?' | '\n' | '\'' | '`');
+    let sep = |c: char| c == '\\' || c == '/';
+    // starts: `X:\` or `X:/`, or `\\server` where a word starts (not the `\\` of escaped
+    // text like JSON's "C:\\Users": that would look for a server named Users on the network)
     let mut starts = Vec::new();
     for i in (0..=col.min(text.len().saturating_sub(1))).rev() {
         if bad(text[i]) {
             break;
         }
+        let word_start =
+            i == 0 || text[i - 1].is_whitespace() || matches!(text[i - 1], '(' | '[' | '=');
         let drive = i + 2 < text.len()
             && text[i].is_ascii_alphabetic()
             && text[i + 1] == ':'
-            && matches!(text[i + 2], '\\' | '/')
+            && sep(text[i + 2])
             && (i == 0 || !text[i - 1].is_alphanumeric());
-        let share = i + 1 < text.len()
+        let share = word_start
+            && i + 2 < text.len()
             && text[i] == '\\'
             && text[i + 1] == '\\'
-            && (i == 0 || text[i - 1] != '\\');
+            && text[i + 2].is_alphanumeric();
         if drive || share {
             starts.push(i);
         }
     }
     for start in starts {
-        // ends: before a space or at the text's end (or a bad character), past col
-        let mut stop = text.len();
-        if let Some(b) = (start..text.len()).find(|&j| bad(text[j])) {
-            stop = b;
-        }
+        let stop = (start..text.len())
+            .find(|&j| bad(text[j]))
+            .unwrap_or(text.len());
         let mut ends: Vec<usize> = (start + 3..stop)
             .filter(|&j| text[j].is_whitespace() && !text[j - 1].is_whitespace())
             .collect();
         ends.push(stop);
         for &end in ends.iter().rev() {
             let raw: String = text[start..end].iter().collect();
-            let p = raw
-                .trim_end()
-                .trim_end_matches(['.', ',', ';', ':', ')', ']']);
+            let (p, line) = split_line(raw.trim_end());
             let e = start + p.chars().count();
-            if e > col && exists(p) {
-                return Some((start, e, p.to_string()));
+            if e <= col {
+                continue;
+            }
+            // the path goes on in the next word ("My Project" then "other sites\x"): not here
+            let next: String = text[end..stop]
+                .iter()
+                .skip_while(|c| c.is_whitespace())
+                .take_while(|c| !c.is_whitespace())
+                .collect();
+            if end < stop && next.contains(sep) {
+                continue;
+            }
+            if exists(&p) {
+                return Some((start, e, p, line));
             }
         }
     }
     None
+}
+
+/// A path with `:line[:col]` or `(line[,col])` after it, and sentence punctuation: the path and
+/// the line.
+fn split_line(raw: &str) -> (String, Option<u32>) {
+    let t = raw.trim_end_matches(['.', ',', ';']);
+    static AFTER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(.*?)(?::(\d+)(?::\d+)?:?|\((\d+)(?:,\d+)?\):?)$").unwrap());
+    if let Some(c) = AFTER.captures(t) {
+        let line = c.get(2).or(c.get(3)).and_then(|m| m.as_str().parse().ok());
+        if let (Some(p), Some(_)) = (c.get(1), line) {
+            return (p.as_str().to_string(), line);
+        }
+    }
+    (t.trim_end_matches([':', ')', ']']).to_string(), None)
 }
 
 /// Where `query` appears in `row`, ignoring case; non-overlapping, left to right.
@@ -212,6 +242,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn spaced_paths_carry_lines_and_skip_parents_and_escapes() {
+        let on_disk = ["C:\\My Project\\src\\main.rs", "C:\\My Project"];
+        let exists = |p: &str| on_disk.contains(&p);
+        let text: Vec<char> = "error: C:\\My Project\\src\\main.rs:42:5: bad"
+            .chars()
+            .collect();
+        let col = 12;
+        let f = spaced_path_at(&text, col, exists).unwrap();
+        assert_eq!((f.2.as_str(), f.3), (on_disk[0], Some(42)));
+        // MSVC's (line,col)
+        let text: Vec<char> = "C:\\My Project\\src\\main.rs(7,3): warning"
+            .chars()
+            .collect();
+        assert_eq!(spaced_path_at(&text, 4, exists).unwrap().3, Some(7));
+        // the path goes on past an existing parent ("My Project" then "other\\x"): no hit
+        let text: Vec<char> = "C:\\My Project other\\x".chars().collect();
+        assert!(spaced_path_at(&text, 4, exists).is_none());
+        // JSON's escaped backslashes: no share start, so no network lookups
+        let asked = std::cell::RefCell::new(Vec::new());
+        let text: Vec<char> = "\"C:\\\\Users\\\\me x\"".chars().collect();
+        let _ = spaced_path_at(&text, 5, |p| {
+            asked.borrow_mut().push(p.to_string());
+            false
+        });
+        assert!(
+            asked.borrow().iter().all(|p| !p.starts_with("\\\\")),
+            "{:?}",
+            asked.borrow()
+        );
+    }
+
+    #[test]
     fn paths_with_spaces() {
         let on_disk = ["C:\\Users\\me\\My Project\\other sites\\reddit pictures"];
         let exists = |p: &str| on_disk.contains(&p);
@@ -221,7 +283,7 @@ mod tests {
                 .collect();
         let s: String = text.iter().collect();
         let col = s.find("Project").unwrap();
-        let (a, b, p) = spaced_path_at(&text, col, exists).expect("found");
+        let (a, b, p, _) = spaced_path_at(&text, col, exists).expect("found");
         assert_eq!(p, on_disk[0]);
         assert_eq!(text[a..b].iter().collect::<String>(), on_disk[0]);
         // clicked on the last word too
