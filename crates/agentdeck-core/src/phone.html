@@ -153,6 +153,8 @@
   var token = localStorage.getItem(KEY) || "";
   // the address the page was started from, before it tidies it (an icon's saved address)
   var START = location.href.split("#")[0];
+  // on HTTPS the page can keep itself, so it starts with no connection at all
+  if (location.protocol === "https:" && navigator.serviceWorker) navigator.serviceWorker.register("/sw.js").catch(function () {});
   // A copy on the iPhone's Home Screen has its own storage and starts with no login. So the page,
   // while it is open in Safari, keeps a one-time transfer code in its address (?t=… and #t=…, never
   // its own login): whatever way the icon is added, it saves that address, and the copy trades the
@@ -229,6 +231,9 @@
     var list = addrs(), want = pcId(), m = connMode(), mine = ++chooseSeq;
     if (!list.length) { base = ""; via = ""; return Promise.resolve(); }
     var cand = list.slice().sort(function (a, b) { return (a.kind === "lan" ? 0 : 1) - (b.kind === "lan" ? 0 : 1); });
+    // a page loaded over HTTPS may not call a plain HTTP address (the browser blocks it)
+    if (location.protocol === "https:") cand = cand.filter(function (a) { return a.url.indexOf("https:") === 0 || a.url === location.origin; });
+    if (!cand.length) { base = ""; via = originKind(); return Promise.resolve(); }
     if (m !== "auto") { var only = cand.filter(function (a) { return a.kind === m; }); if (only.length) cand = only; }
     var p = Promise.all(cand.map(function (a) {
       return ping(a.url, 1500).then(function (id) { return !want || id === want; }, function () { return false; });
@@ -324,7 +329,7 @@
   function netDown() {
     if (!token || nolink) return;
     var tried = addrs().map(function (a) {
-      return el("li", {}, [el("b", { text: NAMES[a.kind] || a.kind }), el("small", { text: a.url.replace("http://", "") })]);
+      return el("li", {}, [el("b", { text: NAMES[a.kind] || a.kind }), el("small", { text: a.url.replace(/^https?:\/\//, "") })]);
     });
     nolinkStatus = el("p", { text: "Trying again every few seconds." });
     var kids = [
@@ -928,10 +933,10 @@
         [el("b", { text: name }), el("small", { text: sub })]);
     }
     var kids = [el("h3", { text: "Connection" })];
-    kids.push(el("p", { class: "cur", text: via ? "Connected via " + (NAMES[via] || via) + (base ? " (" + base.replace("http://", "") + ")" : "") : "Connected" }));
+    kids.push(el("p", { class: "cur", text: via ? "Connected via " + (NAMES[via] || via) + (base ? " (" + base.replace(/^https?:\/\//, "") + ")" : "") : "Connected" }));
     kids.push(opt("auto", "Automatic", "Wi-Fi when you are home, Tailscale when you are away"));
     list.slice().sort(function (a, b) { return (a.kind === "lan" ? 0 : 1) - (b.kind === "lan" ? 0 : 1); }).forEach(function (a) {
-      if (a.kind === "lan" || a.kind === "tailscale") kids.push(opt(a.kind, (NAMES[a.kind] || a.kind) + " only", a.url.replace("http://", "")));
+      if (a.kind === "lan" || a.kind === "tailscale") kids.push(opt(a.kind, (NAMES[a.kind] || a.kind) + " only", a.url.replace(/^https?:\/\//, "")));
     });
     if (!list.length) kids.push(el("p", { class: "cur", text: "This phone has not been told the PC's addresses yet. Open the list once." }));
     kids.push(el("button", { text: "Reload", onclick: function () { close(); reloadApp(); } }));

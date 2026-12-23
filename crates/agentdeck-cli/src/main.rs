@@ -1952,7 +1952,8 @@ fn phone_cmd(home: &Home, json: bool, c: PhoneCmd) -> Result<ExitCode> {
             let code = np.code;
             // the 6 digits, for the Home Screen copy of the page (it can't scan a QR code)
             let short = format!("{} {}", &np.short[..3], &np.short[3..]);
-            let urls = phone::pairing_urls(&cfg.settings.phone, &code);
+            let https = phone::https_name(&home.dir);
+            let urls = phone::pairing_urls(&cfg.settings.phone, &code, https.as_deref());
             let note = if !cfg.settings.phone.enabled {
                 "the phone page is off: turn it on in Settings → Phone, or with \
                  `agentdeck set settings phone.enabled=true`"

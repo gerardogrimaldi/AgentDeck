@@ -200,6 +200,33 @@ fn address_row(ui: &mut egui::Ui, name: &str, addr: Option<String>, missing: &st
     });
 }
 
+/// Whether the Tailscale address also serves HTTPS (the phone page's host says so in
+/// `state/phone-https.json`), or what is missing.
+fn https_row(ui: &mut egui::Ui, port: u16) {
+    let st = Home::locate()
+        .map(|h| agentdeck_core::phone_tls::status(&h.dir))
+        .unwrap_or_default();
+    if st.on {
+        address_row(ui, "HTTPS", Some(format!("{}:{port}", st.name)), "");
+        return;
+    }
+    let why = if st.why.is_empty() {
+        "checking…".to_string()
+    } else {
+        st.why
+    };
+    address_row(ui, "HTTPS", None, &why);
+    if why.contains("admin console") {
+        ui.hyperlink_to(
+            "Open the Tailscale admin console (DNS)",
+            "https://login.tailscale.com/admin/dns",
+        )
+        .on_hover_text(
+            "Turn on HTTPS Certificates there; AgentDeck picks it up within 10 minutes.",
+        );
+    }
+}
+
 /// This PC's Tailscale and local-network addresses right now.
 fn detect_addrs() -> Addrs {
     Addrs {
@@ -272,7 +299,8 @@ pub enum Outcome {
 fn make_pairing(saved: &Phone) -> Result<Pairing, String> {
     let h = Home::locate().map_err(|e| format!("{e:#}"))?;
     let np = agentdeck_core::phone::new_pairing(&h.dir).map_err(|e| format!("{e:#}"))?;
-    let urls = agentdeck_core::phone::pairing_urls(saved, &np.code);
+    let https = agentdeck_core::phone::https_name(&h.dir);
+    let urls = agentdeck_core::phone::pairing_urls(saved, &np.code, https.as_deref());
     let qrs = urls
         .iter()
         .filter_map(|u| agentdeck_core::phone::qr(u))
@@ -621,6 +649,9 @@ impl SettingsWindow {
                             tailscale.map(|a| format!("{a}:{port}")),
                             "not found: install Tailscale and sign in",
                         );
+                        if d.phone.enabled && tailscale.is_some() {
+                            https_row(ui, port);
+                        }
                     }
                     if wifi {
                         address_row(

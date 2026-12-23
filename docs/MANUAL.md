@@ -267,6 +267,15 @@ serves a small web page, and the phone opens it in its browser.
   needs Tailscale on the PC and the phone), *Local Wi-Fi* (plain HTTP: anyone on that network
   could read what the phone sends, including its login) or *Both* (Wi-Fi at home with no VPN to
   turn on, Tailscale away from home). Settings asks you to confirm before it turns Wi-Fi on.
+- **HTTPS over Tailscale.** Tailscale can give this PC a real certificate for its Tailscale name
+  (like `my-pc.tail1234.ts.net`). Turn on **HTTPS Certificates** once on the DNS page of the
+  Tailscale admin console (Settings → Phone has a link when it's off); AgentDeck asks Tailscale
+  for the certificate by itself (within 10 minutes) and renews it. Settings → Phone then shows an
+  **HTTPS** row with the name, and new pairing QR codes open `https://<name>:<port>`. On HTTPS the
+  phone shows no *Not Secure* label, offers its own install, and the page keeps itself so it
+  opens even with no connection. The plain address keeps working on the same port, so icons added
+  before still open; pair once more from the HTTPS code to move a phone over. An HTTPS page only
+  uses Tailscale: a phone browser won't let a secure page talk to the plain Wi-Fi address.
 - **Pair a phone once:** Settings → Phone → **Pair a phone**, scan the QR code with the phone's
   camera, or type the **6-digit code** shown under it (the Home Screen copy of the page can't scan: a
   scan opens Safari). The code works once, for five minutes, and five wrong tries throw it away. The phone keeps a long random token; only a
@@ -283,8 +292,8 @@ serves a small web page, and the phone opens it in its browser.
   was copied there before is replaced) and the console gets Alt+V.
 - **Put it on the Home Screen.** The page offers it at the top of the list: *Show me how* names the
   buttons (on an iPhone: Share, then *Add to Home Screen*). It then opens full screen, like an app.
-  A phone only shows its own install question for secure (HTTPS) pages, which this is not, so
-  the page asks in its own words. *Not now* hides it for good.
+  A phone only shows its own install question for secure (HTTPS) pages, so on a plain address
+  the page asks in its own words (with HTTPS over Tailscale the phone asks itself). *Not now* hides it for good.
   On an iPhone a Home Screen copy has its own storage, so it needs its own login. Add it from a
   Safari that is already paired, whichever way you add it (Share → *Add to Home Screen*, with or
   without *Show me how*): while the page is open the PC gives it a **one-time code** (good for half an
@@ -307,7 +316,8 @@ serves a small web page, and the phone opens it in its browser.
   Pulling the open page down to reload checks that its address still answers; if not, and another
   one does, it goes there with the login instead of ending on Safari's error page, and if nothing
   answers it shows the *Can't reach your PC* screen. Safari labels every `http://` page *Not
-  Secure*: over Tailscale the traffic is encrypted by Tailscale itself anyway, over Wi-Fi it is not.
+  Secure*: over Tailscale the traffic is encrypted by Tailscale itself anyway, over Wi-Fi it is not
+  (HTTPS over Tailscale, above, removes the label).
 - **Which address the phone uses.** The PC tells a paired phone all its addresses (Tailscale and
   Wi-Fi) and its own id. On opening, the phone asks each one "are you there?" and uses the Wi-Fi one when it
   answers (at home, no VPN needed) and Tailscale otherwise; if the connection drops later (you left home) it switches

@@ -65,6 +65,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **More in a tab's right-click menu**: done (Rename, Restart, Close others).
 - **A web browser tab**: a tab that shows a web page (a dev server's localhost, docs, a PR) next to the consoles, using [Servo](https://github.com/servo/servo), the Rust web engine that can be embedded (MPL-2.0 license). To find out first: how it draws into an egui window (Servo renders with OpenGL/WebRender into its own surface; an egui texture or a child window), size of the build, Windows support. Fallback if Servo is too heavy: WebView2 (Edge, already on Windows) in a child window.
 - **A file viewer tab**: open a file of the space's folder in a tab (read it, maybe light edits) with syntax colors, using parts of [RSCode](https://github.com/rokartur/rscode) (VS Code rebuilt in Rust, Apache-2.0, very active). To find out first: which of its crates can be used on their own (editor view, syntax highlighting, themes) without the whole workbench, whether they draw with something that fits egui, and how much they add to the build. Fallback: a small viewer of our own with `syntect` for colors, or opening the file in RSCode/VS Code.
+- **Full git in a tab**: everything VS Code's Source Control does, for the space's repo (and each task's worktree): changed files with their diffs side by side, stage and unstage files or single lines, commit (message box, amend), push and pull with the space's git identity, branches (switch, create, merge, delete), stash, history with a graph, blame, and conflicts shown as ours/theirs with a pick per block. Today the space only shows its branch and how many files changed. To find out first: `gix` (gitoxide, pure Rust) or `git2` (libgit2) versus running `git` itself (simplest, always matches what the user's git does, uses their credential helpers); the diff view could share the file viewer's code (#23). Agents keep their own commits; this is for the user to see and steer them.
 
 ## Phone page
 
@@ -78,8 +79,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Paste a screenshot** from the phone into a console: done (the keys panel → *picture or screenshot…*; the PC's clipboard, then Alt+V).
 - **Push notifications** to the phone, so it tells you when a console needs you.
 - **A live stream** of a console instead of polling every second or so: done (`/api/stream`, a line of JSON per change; polling stays as the fallback).
-- **HTTPS through Tailscale** (a certificate for the PC's Tailscale name): no "Not Secure" label,
-  a real install prompt, and a page that can start with no connection at all.
+- **HTTPS through Tailscale**: done (`tailscale cert` for the PC's Tailscale name, served on the same port as plain HTTP; a service worker keeps the page). Push notifications are next: they need it.
 - **One address with no VPN**: an opt-in public tunnel (Tailscale Funnel, Cloudflare). The page can
   type into consoles, so it would need much stricter protection (long codes only, hard guess limits).
 - **A native iPhone app**, which could try both addresses on launch (needs an Apple developer account).

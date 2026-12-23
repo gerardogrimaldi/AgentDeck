@@ -36,6 +36,33 @@ const ICON_180: &[u8] = include_bytes!("../../../assets/phone-icon-180.png");
 const ICON_192: &[u8] = include_bytes!("../../../assets/phone-icon-192.png");
 const ICON_512: &[u8] = include_bytes!("../../../assets/phone-icon-512.png");
 
+/// The page's service worker (HTTPS only): the page and its icons come from the network when
+/// it answers within a few seconds, else from the copy kept the last time. Nothing of the API
+/// is ever kept.
+const SERVICE_WORKER: &str = r#"var CACHE = "agentdeck-page";
+self.addEventListener("install", function () { self.skipWaiting(); });
+self.addEventListener("activate", function (e) { e.waitUntil(self.clients.claim()); });
+self.addEventListener("fetch", function (e) {
+  var r = e.request, u = new URL(r.url);
+  if (r.method !== "GET" || u.origin !== location.origin || u.pathname.indexOf("/api/") === 0) return;
+  var key = r.mode === "navigate" ? "/" : u.pathname;
+  e.respondWith(new Promise(function (done) {
+    var settled = false;
+    function fromCache() {
+      caches.open(CACHE).then(function (c) { return c.match(key); }).then(function (m) {
+        if (!settled) { settled = true; done(m || Response.error()); }
+      });
+    }
+    var slow = setTimeout(fromCache, 4000);
+    fetch(r).then(function (resp) {
+      clearTimeout(slow);
+      if (resp.ok) { var copy = resp.clone(); caches.open(CACHE).then(function (c) { c.put(key, copy); }); }
+      if (!settled) { settled = true; done(resp); }
+    }, function () { clearTimeout(slow); fromCache(); });
+  }));
+});
+"#;
+
 /// What lets a phone add the page to its Home Screen and open it like an app.
 fn manifest() -> serde_json::Value {
     serde_json::json!({
@@ -454,6 +481,9 @@ pub struct Ctx {
     pub addrs: Mutex<Vec<SocketAddr>>,
     /// This PC's identity for phones (see [`pc_id`]).
     pub id: String,
+    /// The certificate for this PC's Tailscale name, when Tailscale gives one: the Tailscale
+    /// address then also answers HTTPS (see [`crate::phone_tls`]).
+    pub tls: Mutex<Option<crate::phone_tls::Tls>>,
 }
 
 impl Ctx {
@@ -466,15 +496,31 @@ impl Ctx {
             pair_fails: AtomicU32::new(0),
             addrs: Mutex::new(Vec::new()),
             id,
+            tls: Mutex::new(None),
         }
     }
 
     /// The origins of this PC's own addresses ("http://100.64.0.1:7899").
     fn origins(&self) -> Vec<String> {
-        self.addrs
-            .lock()
-            .map(|a| a.iter().map(|a| format!("http://{a}")).collect())
-            .unwrap_or_default()
+        let addrs = self.addrs.lock().map(|a| a.clone()).unwrap_or_default();
+        let mut v: Vec<String> = addrs.iter().map(|a| format!("http://{a}")).collect();
+        v.extend(addrs.iter().filter_map(|a| self.https_url(*a)));
+        v
+    }
+
+    /// `https://<tailscale name>:<port>` for the Tailscale address, when there is a certificate.
+    fn https_url(&self, a: SocketAddr) -> Option<String> {
+        if kind_of(a.ip()) != "tailscale" {
+            return None;
+        }
+        let tls = self.tls.lock().ok()?;
+        tls.as_ref()
+            .map(|t| format!("https://{}:{}", t.name, a.port()))
+    }
+
+    /// The address a phone should use: HTTPS for Tailscale when there is a certificate.
+    fn url_of(&self, a: SocketAddr) -> String {
+        self.https_url(a).unwrap_or_else(|| format!("http://{a}"))
     }
 
     /// Whether a page loaded from `origin` may call this server: only one loaded from one of
@@ -556,7 +602,7 @@ fn parse_query(q: &str) -> HashMap<String, String> {
 /// `big`: may this request (its path and headers) send a body up to `PICTURE_MAX`? Asked before
 /// the body is read, so only a paired phone can send that much.
 fn read_request(
-    s: &mut TcpStream,
+    s: &mut impl Read,
     big: impl Fn(&str, &HashMap<String, String>) -> bool,
 ) -> Result<Req, &'static str> {
     let mut buf = Vec::new();
@@ -629,7 +675,7 @@ fn cache_control(r: &Resp) -> &'static str {
     }
 }
 
-fn write_response(s: &mut TcpStream, r: &Resp, cors: Option<&str>, origins: &[String]) {
+fn write_response(s: &mut impl Write, r: &Resp, cors: Option<&str>, origins: &[String]) {
     let reason = match r.0 {
         200 => "OK",
         204 => "No Content",
@@ -669,7 +715,7 @@ fn write_response(s: &mut TcpStream, r: &Resp, cors: Option<&str>, origins: &[St
         "HTTP/1.1 {} {reason}\r\nContent-Type: {content_type}\r\n{length}\
          Cache-Control: {cache}\r\nVary: User-Agent\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
          {cors_headers}\
-         Content-Security-Policy: default-src 'self'; img-src 'self' blob:; connect-src 'self'{connect}; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\n\
+         Content-Security-Policy: default-src 'self'; img-src 'self' blob:; connect-src 'self'{connect}; script-src 'unsafe-inline'; worker-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\n\
          Connection: close\r\n\r\n",
         r.0,
         cache = cache_control(r)
@@ -754,6 +800,8 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
             "/apple-touch-icon.png" => return Resp(200, "image/png", ICON_180.to_vec()),
             "/icon-192.png" => return Resp(200, "image/png", ICON_192.to_vec()),
             "/icon-512.png" => return Resp(200, "image/png", ICON_512.to_vec()),
+            // keeps the page so it starts with no connection (browsers allow it on HTTPS only)
+            "/sw.js" => return Resp(200, "text/javascript", SERVICE_WORKER.as_bytes().to_vec()),
             _ => {}
         }
     }
@@ -940,7 +988,7 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
                 .map(|a| {
                     serde_json::json!({
                         "kind": kind_of(a.ip()),
-                        "url": format!("http://{a}"),
+                        "url": ctx.url_of(*a),
                     })
                 })
                 .collect();
@@ -975,13 +1023,65 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
     }
 }
 
-fn serve_conn(ctx: &Ctx, mut s: TcpStream) {
+/// A phone's connection: plain HTTP, or HTTPS with the Tailscale certificate.
+enum Conn {
+    Plain(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ServerConnection, TcpStream>>),
+}
+
+impl Read for Conn {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Conn::Plain(s) => s.read(b),
+            Conn::Tls(s) => s.read(b),
+        }
+    }
+}
+
+impl Write for Conn {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Conn::Plain(s) => s.write(b),
+            Conn::Tls(s) => s.write(b),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Conn::Plain(s) => s.flush(),
+            Conn::Tls(s) => s.flush(),
+        }
+    }
+}
+
+/// A TLS connection starts with a handshake record (0x16); a plain request with a letter.
+fn looks_like_tls(first: u8) -> bool {
+    first == 0x16
+}
+
+fn serve_conn(ctx: &Ctx, s: TcpStream) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(10)));
     let ip = s
         .peer_addr()
         .map(|a| a.ip())
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    // HTTPS on the same port: only when there is a certificate and the phone starts a handshake
+    let mut first = [0u8; 1];
+    let tls = match s.peek(&mut first) {
+        Ok(1) if looks_like_tls(first[0]) => ctx
+            .tls
+            .lock()
+            .ok()
+            .and_then(|t| t.as_ref().map(|t| t.config.clone())),
+        _ => None,
+    };
+    let mut s = match tls {
+        Some(config) => match rustls::ServerConnection::new(config) {
+            Ok(c) => Conn::Tls(Box::new(rustls::StreamOwned::new(c, s))),
+            Err(_) => return,
+        },
+        None => Conn::Plain(s),
+    };
     let mut cors: Option<String> = None;
     let mut token = String::new();
     let paired = |path: &str, h: &HashMap<String, String>| {
@@ -1027,7 +1127,7 @@ fn serve_conn(ctx: &Ctx, mut s: TcpStream) {
 /// of JSON each; `{}` every 10 s when nothing changed, so a connection that died is noticed on
 /// both ends. Ends when the console is gone, the phone went away or was unpaired (checked every
 /// 10 s), or after `STREAM_MAX`.
-fn stream(ctx: &Ctx, s: &mut TcpStream, target: &str, token: &str) {
+fn stream(ctx: &Ctx, s: &mut impl Write, target: &str, token: &str) {
     let started = std::time::Instant::now();
     let mut beat = std::time::Instant::now();
     let mut last = String::new();
@@ -1144,18 +1244,28 @@ pub fn addresses(p: &Phone) -> Vec<IpAddr> {
     v
 }
 
-/// The links a phone opens to pair with `code`, one per address.
-pub fn pairing_urls(p: &Phone, code: &str) -> Vec<String> {
+/// The links a phone opens to pair with `code`, one per address. `https_name`: this PC's
+/// Tailscale name when the page has a certificate for it (the Tailscale link is HTTPS then).
+pub fn pairing_urls(p: &Phone, code: &str, https_name: Option<&str>) -> Vec<String> {
     addresses(p)
         .iter()
-        .map(|ip| {
-            format!(
+        .map(|ip| match https_name {
+            Some(name) if kind_of(*ip) == "tailscale" => {
+                format!("https://{name}:{}/#pair={code}", p.port)
+            }
+            _ => format!(
                 "http://{}:{}/#pair={code}",
                 SocketAddr::new(*ip, 0).ip(),
                 p.port
-            )
+            ),
         })
         .collect()
+}
+
+/// This PC's Tailscale name if the phone page serves HTTPS for it now (for pairing links).
+pub fn https_name(home: &Path) -> Option<String> {
+    let st = crate::phone_tls::status(home);
+    st.on.then_some(st.name)
 }
 
 /// A QR code for `text`: rows of dark (true) and light modules.
@@ -1212,6 +1322,8 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
         let ctx = Arc::new(Ctx::new(home.clone(), api));
         // what is being served now: its address and the flag that stops it
         let mut active: HashMap<SocketAddr, Arc<AtomicBool>> = HashMap::new();
+        // when the Tailscale certificate was last asked for
+        let mut tls_checked: Option<Instant> = None;
         loop {
             let phone = crate::store::Home::at(&home)
                 .load()
@@ -1227,6 +1339,44 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
             };
             if let Ok(mut a) = ctx.addrs.lock() {
                 *a = want.clone();
+            }
+            // HTTPS for the Tailscale address: ask for the certificate at start, then twice a day
+            // (Tailscale renews it when it gets old), and every 10 minutes while there is none
+            let on_tailscale = want.iter().any(|a| kind_of(a.ip()) == "tailscale");
+            let have = ctx.tls.lock().map(|t| t.is_some()).unwrap_or(false);
+            let every = if have {
+                Duration::from_secs(12 * 3600)
+            } else {
+                Duration::from_secs(600)
+            };
+            if !on_tailscale {
+                if have {
+                    if let Ok(mut t) = ctx.tls.lock() {
+                        *t = None;
+                    }
+                }
+                tls_checked = None;
+            } else if tls_checked.is_none_or(|at| at.elapsed() >= every) {
+                tls_checked = Some(Instant::now());
+                let got = crate::phone_tls::refresh(&home);
+                match (&got, have) {
+                    (Some(t), false) => crate::log::write(
+                        &home,
+                        "phone",
+                        &format!("HTTPS on for https://{}:{}", t.name, phone.port),
+                    ),
+                    (None, _) => {
+                        let why = crate::phone_tls::status(&home).why;
+                        crate::log::write(&home, "phone", &format!("no HTTPS: {why}"));
+                    }
+                    _ => {}
+                }
+                // a failed renewal keeps the certificate there is, while it lasts
+                if got.is_some() || !have {
+                    if let Ok(mut t) = ctx.tls.lock() {
+                        *t = got;
+                    }
+                }
             }
             active.retain(|a, stop| {
                 let keep = want.contains(a);
@@ -2147,5 +2297,38 @@ mod tests {
         let m = qr("http://100.64.0.1:7878/#pair=abc").unwrap();
         assert!(m.len() >= 21);
         assert!(m.iter().all(|r| r.len() == m.len()));
+    }
+
+    #[test]
+    fn https_on_the_tailscale_link_only() {
+        let p = Phone {
+            bind: vec!["100.64.0.1".into(), "192.168.1.10".into()],
+            port: 7899,
+            ..Default::default()
+        };
+        assert_eq!(
+            pairing_urls(&p, "abc", Some("pc.tail1.ts.net")),
+            vec![
+                "https://pc.tail1.ts.net:7899/#pair=abc".to_string(),
+                "http://192.168.1.10:7899/#pair=abc".to_string(),
+            ]
+        );
+        assert_eq!(
+            pairing_urls(&p, "abc", None)[0],
+            "http://100.64.0.1:7899/#pair=abc"
+        );
+        assert!(looks_like_tls(0x16));
+        assert!(!looks_like_tls(b'G'));
+    }
+
+    #[test]
+    fn service_worker_is_served_and_allowed() {
+        let (_home, _fake, ctx) = setup("sw");
+        let r = handle(&ctx, &req("GET", "/sw.js", None, ""), IP);
+        assert_eq!((r.0, r.1), (200, "text/javascript"));
+        assert_eq!(cache_control(&r), "no-store");
+        let mut out = Vec::new();
+        write_response(&mut out, &r, None, &[]);
+        assert!(String::from_utf8_lossy(&out).contains("worker-src 'self'"));
     }
 }
