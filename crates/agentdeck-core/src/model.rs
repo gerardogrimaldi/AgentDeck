@@ -96,6 +96,11 @@ pub struct Settings {
     /// "zed", or your own command with {file}, {line} and {folder} ("rscode {file}").
     #[serde(skip_serializing_if = "is_vscode")]
     pub editor: String,
+    /// Claude Code and Codex panes AgentDeck starts get AgentDeck's tools (its MCP server,
+    /// unless already set up) and a note on the other consoles of their space, to read and
+    /// restart them instead of running servers in their own shell.
+    #[serde(skip_serializing_if = "is_true")]
+    pub agents_know_space: bool,
     /// The phone page: a web page AgentDeck serves so a phone can watch and answer the consoles.
     #[serde(skip_serializing_if = "is_default")]
     pub phone: Phone,
@@ -196,6 +201,7 @@ impl Default for Settings {
             ctrl_wheel_zoom: true,
             open_files_in_vscode: true,
             editor: "code".into(),
+            agents_know_space: true,
             bottom_bar: true,
             hover_delay_ms: 300,
             bar: BarParts::default(),

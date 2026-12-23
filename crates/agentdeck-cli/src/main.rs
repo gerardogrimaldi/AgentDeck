@@ -1554,8 +1554,32 @@ fn exec_pane(home: &Home, target: &Target, resume: Option<String>) -> Result<Exi
                     .extend(["--settings".into(), file.to_string_lossy().into_owned()]);
             }
         }
+        let extra = agent_knows_space(home, &cfg, &target.space, &pane);
+        if !extra.is_empty() {
+            if let Some(a) = cfg
+                .spaces
+                .iter_mut()
+                .find(|s| s.id == target.space)
+                .and_then(|s| s.panes.iter_mut().find(|p| p.id == pane))
+                .and_then(|p| p.agent.as_mut())
+            {
+                a.flags.extend(extra);
+            }
+        }
         let spec = resolve(&cfg, &target.space, &pane)?;
-        log(&format!("{} → {}", target, spec.argv.join(" ")));
+        // the note given to the agent is long: the log shows that one was, not its text
+        let shown: Vec<String> = spec
+            .argv
+            .iter()
+            .map(|a| {
+                if a.starts_with(NOTE_START) {
+                    "<note on its space>".to_string()
+                } else {
+                    a.clone()
+                }
+            })
+            .collect();
+        log(&format!("{} → {}", target, shown.join(" ")));
         Supervisor {
             cfg: &cfg,
             space: target.space.clone(),
@@ -1586,6 +1610,188 @@ fn exec_pane(home: &Home, target: &Target, resume: Option<String>) -> Result<Exi
     } else {
         ExitCode::from(code.clamp(1, 255) as u8)
     })
+}
+
+/// How the note given to an agent starts (the log shows it shortened).
+const NOTE_START: &str = "You are running inside AgentDeck";
+
+/// What a Claude Code or Codex pane started here gets on top of its own flags: AgentDeck's
+/// tools (its MCP server, for this session only, unless it is already set up for it) and, for
+/// Claude, a note on the space it is in and its other consoles, so it reads and restarts them
+/// instead of starting servers in its own shell. Nothing for other panes, remote ones, or
+/// with Settings → agents_know_space off.
+fn agent_knows_space(home: &Home, cfg: &Config, space: &str, pane: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if !cfg.settings.agents_know_space {
+        return out;
+    }
+    let (Some(s), Some(p)) = (
+        cfg.space(space),
+        cfg.space(space).and_then(|s| s.pane(pane)),
+    ) else {
+        return out;
+    };
+    let Some(a) = p.agent.as_ref() else {
+        return out;
+    };
+    if p.remote.is_some()
+        || !matches!(
+            a.kind,
+            AgentKind::Claude | AgentKind::Codex | AgentKind::OllamaClaude
+        )
+    {
+        return out;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return out;
+    };
+    let cwd = resolve(cfg, space, pane).map(|r| r.cwd).ok();
+    match a.kind {
+        // Ollama's Claude is Claude Code too (its flags go after `--`)
+        AgentKind::Claude | AgentKind::OllamaClaude => {
+            let account = resolve(cfg, space, pane)
+                .ok()
+                .and_then(|r| r.env.get("CLAUDE_CONFIG_DIR").map(PathBuf::from));
+            if !a.flags.iter().any(|f| f == "--mcp-config")
+                && !claude_has_agentdeck(account.as_deref(), cwd.as_deref())
+            {
+                let file = home.dir.join("state").join("agentdeck-mcp.json");
+                let body = json!({ "mcpServers": { "agentdeck": {
+                    "type": "stdio",
+                    "command": exe.to_string_lossy(),
+                    "args": ["mcp"],
+                } } });
+                if serde_json::to_vec_pretty(&body)
+                    .ok()
+                    .and_then(|b| std::fs::write(&file, b).ok())
+                    .is_some()
+                {
+                    out.extend(["--mcp-config".into(), file.to_string_lossy().into_owned()]);
+                }
+            }
+            if !a
+                .flags
+                .iter()
+                .any(|f| f.starts_with("--append-system-prompt"))
+            {
+                out.extend(["--append-system-prompt".into(), space_note(s, pane, &exe)]);
+            }
+        }
+        AgentKind::Codex
+            if !codex_has_agentdeck()
+                && !a.flags.iter().any(|f| f.contains("mcp_servers.agentdeck")) =>
+        {
+            // TOML strings: the path's backslashes doubled
+            let path = exe.to_string_lossy().replace('\\', "\\\\");
+            out.extend([
+                "-c".into(),
+                format!("mcp_servers.agentdeck.command=\"{path}\""),
+                "-c".into(),
+                "mcp_servers.agentdeck.args=[\"mcp\"]".into(),
+            ]);
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The note for an agent pane: where it runs, the other consoles of its space and how to use
+/// them.
+fn space_note(s: &Space, pane: &str, exe: &std::path::Path) -> String {
+    let cli = {
+        let e = exe.to_string_lossy();
+        if e.contains(' ') {
+            format!("& \"{e}\"")
+        } else {
+            e.into_owned()
+        }
+    };
+    let others: Vec<String> = s
+        .panes
+        .iter()
+        .filter(|p| p.id != pane)
+        .map(|p| {
+            let what = match (&p.agent, &p.command) {
+                (Some(a), _) => format!("{:?} agent", a.kind).to_lowercase(),
+                (None, Some(c)) => format!("runs `{}`", c.join(" ")),
+                (None, None) => "a shell".into(),
+            };
+            let kind = match p.kind {
+                PaneKind::Server => "server",
+                PaneKind::Agent => "agent",
+                PaneKind::Console => "console",
+            };
+            format!("- {}/{} ({kind}, {what})", s.id, p.id)
+        })
+        .collect();
+    let mut t = format!(
+        "{NOTE_START} (a launcher of consoles), as pane {}/{pane} of the space \"{}\".",
+        s.id,
+        s.display_name()
+    );
+    if others.is_empty() {
+        t.push_str(" It has no other consoles.");
+        return t;
+    }
+    t.push_str(
+        " The other consoles of this space, also inside AgentDeck, where the person sees them:\n",
+    );
+    t.push_str(&others.join("\n"));
+    t.push_str(&format!(
+        "\nUse them instead of starting their programs yourself (a server you start in your own shell is hidden from the person and dies with your tool call):\n\
+         - see what one shows: the agentdeck MCP tool read_pane_output, or `{cli} console read <space>/<pane> --lines 80` (a console that ended gives its last screen and exit code)\n\
+         - start or restart one (it replaces the old run): `{cli} console start <space>/<pane>`\n\
+         - type into one: `{cli} console send <space>/<pane> \"text\"`; wait until it goes quiet: `{cli} console wait <space>/<pane>`\n\
+         - which are running: `{cli} console list`"
+    ));
+    t
+}
+
+/// AgentDeck's MCP server is already set up for Claude Code here: in the account's
+/// `.claude.json` (for everything, or for this folder) or the folder's `.mcp.json`.
+fn claude_has_agentdeck(account: Option<&std::path::Path>, cwd: Option<&std::path::Path>) -> bool {
+    let read = |p: PathBuf| {
+        std::fs::read(p)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+    };
+    let has = |v: &serde_json::Value| v.get("agentdeck").is_some();
+    let home_json = match account {
+        Some(d) => d.join(".claude.json"),
+        None => PathBuf::from(util::expand("~/.claude.json")),
+    };
+    if let Some(v) = read(home_json) {
+        if has(&v["mcpServers"]) {
+            return true;
+        }
+        if let (Some(cwd), Some(projects)) = (cwd, v["projects"].as_object()) {
+            let norm = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_lowercase();
+            let here = norm(&cwd.to_string_lossy());
+            if projects
+                .iter()
+                .any(|(k, p)| norm(k) == here && has(&p["mcpServers"]))
+            {
+                return true;
+            }
+        }
+    }
+    cwd.and_then(|d| read(d.join(".mcp.json")))
+        .is_some_and(|v| has(&v["mcpServers"]))
+}
+
+/// AgentDeck's MCP server is already in Codex's config.
+fn codex_has_agentdeck() -> bool {
+    let dir = std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(util::expand("~/.codex")));
+    std::fs::read_to_string(dir.join("config.toml"))
+        .ok()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .is_some_and(|t| {
+            t.get("mcp_servers")
+                .and_then(|m| m.get("agentdeck"))
+                .is_some()
+        })
 }
 
 /// A Claude pane started here hands its plan limits to `agentdeck statusline`: the settings
@@ -2175,6 +2381,58 @@ fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_agents_about_their_space() {
+        let cfg: Config = toml::from_str(
+            r#"
+            [[spaces]]
+            id = "shop"
+            name = "Shop"
+            folder = '.'
+            [[spaces.panes]]
+            id = "claude"
+            kind = "agent"
+            agent = { kind = "claude" }
+            [[spaces.panes]]
+            id = "api"
+            kind = "server"
+            command = ["npm", "start"]
+            "#,
+        )
+        .unwrap();
+        let s = cfg.space("shop").unwrap();
+        let note = space_note(
+            s,
+            "claude",
+            std::path::Path::new(r"C:\Program Files\AgentDeck\agentdeck.exe"),
+        );
+        assert!(note.starts_with(NOTE_START), "{note}");
+        assert!(
+            note.contains("- shop/api (server, runs `npm start`)"),
+            "{note}"
+        );
+        assert!(!note.contains("shop/claude ("), "{note}");
+        assert!(
+            note.contains(r#"& "C:\Program Files\AgentDeck\agentdeck.exe" console start"#),
+            "{note}"
+        );
+        // already set up for Claude: in the account's .claude.json, for all or this folder
+        let d = std::env::temp_dir().join(format!("agentdeck-mcp-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(!claude_has_agentdeck(Some(&d), Some(&d)));
+        let here = d.to_string_lossy().replace('\\', "/");
+        std::fs::write(
+            d.join(".claude.json"),
+            serde_json::to_vec(
+                &json!({ "projects": { here: { "mcpServers": { "agentdeck": {} } } } }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(claude_has_agentdeck(Some(&d), Some(&d)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn statusline_saves_limits() {

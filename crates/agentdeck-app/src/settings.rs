@@ -634,6 +634,11 @@ impl SettingsWindow {
                 .on_hover_text("How long the mouse rests on something before its card opens (the bottom bar's cards, tips)");
             });
             ui.checkbox(
+                &mut d.agents_know_space,
+                "Agents get AgentDeck's tools and know the other consoles of their space",
+            )
+            .on_hover_text("Claude Code and Codex panes AgentDeck starts get its MCP server (to manage the deck: spaces, panes, consoles…) unless you set it up already, and a note on the other consoles of their space, so they read and restart them instead of running servers in their own shell. Takes effect when a pane starts.");
+            ui.checkbox(
                 &mut d.open_files_in_vscode,
                 format!(
                     "Ctrl+click on a file opens it in {}, at its line{}",

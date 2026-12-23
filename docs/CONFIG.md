@@ -59,6 +59,7 @@ inbox_as_board = false            # true: the top bar's inbox button opens the b
 ctrl_wheel_zoom = true            # Ctrl + mouse wheel sizes a console's text (Ctrl+= / - / 0 too)
 open_files_in_vscode = true       # Ctrl+click on a file: the editor below, at its line (if installed)
 editor = "code"                   # code | cursor | windsurf | zed, or your own: "rscode {file}" ({file} {line} {folder})
+agents_know_space = true          # agent panes get AgentDeck's MCP tools and a note on their space
 bottom_bar = true                 # the bar under the consoles
 hover_delay_ms = 300              # how long the mouse rests before a hover card opens
 
