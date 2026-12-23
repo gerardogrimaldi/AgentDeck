@@ -1070,8 +1070,27 @@
     return box;
   }
 
+  // the console a tapped notification asked for (noted by the service worker less than a
+  // minute ago), taken once
+  function tappedTarget() {
+    if (!window.caches) return Promise.resolve("");
+    return caches.open("agentdeck-open").then(function (c) {
+      return c.match("/__open").then(function (r) {
+        if (!r) return "";
+        return r.json().then(function (j) {
+          return c.delete("/__open").then(function () { return Date.now() - (j.at || 0) < 60000 ? (j.target || "") : ""; });
+        });
+      });
+    }).catch(function () { return ""; });
+  }
   // start: the list, or the console that was open before a reload
   function boot() {
+    tappedTarget().then(function (t) {
+      if (t) { try { sessionStorage.setItem(KEYC, t); } catch (e) {} }
+      bootNow();
+    });
+  }
+  function bootNow() {
     if (!token) { showPair(""); return; }
     var saved = null; try { saved = sessionStorage.getItem(KEYC); } catch (e) {}
     // a tapped notification opens its console
@@ -1098,7 +1117,9 @@
       if (c) showConsole(c);
     }).catch(function () {});
   }
-  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", function (e) { if (e.data && e.data.open !== undefined) openTarget(e.data.open); });
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", function (e) {
+    if (e.data && e.data.open !== undefined) { tappedTarget(); openTarget(e.data.open); }
+  });
   window.addEventListener("hashchange", function () {
     var m = /^#open=(.+)$/.exec(location.hash);
     if (m) { try { history.replaceState(null, "", location.pathname); } catch (e) {} openTarget(decodeURIComponent(m[1])); }

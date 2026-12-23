@@ -84,7 +84,12 @@ self.addEventListener("notificationclick", function (e) {
   e.notification.close();
   var t = (e.notification.data || {}).target || "";
   var url = "/" + (t ? "#open=" + encodeURIComponent(t) : "");
-  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
+  // noted first where the page finds it however it comes up (an iPhone restarts a Home Screen
+  // page on a tap, losing any message or address)
+  var note = caches.open("agentdeck-open").then(function (c) {
+    return c.put("/__open", new Response(JSON.stringify({ target: t, at: Date.now() })));
+  }).catch(function () {});
+  e.waitUntil(note.then(function () { return self.clients.matchAll({ type: "window", includeUncontrolled: true }); }).then(function (list) {
     // the page is open (in the background): tell it which console, and bring it up
     if (list.length) {
       list[0].postMessage({ open: t });
