@@ -588,6 +588,181 @@ pub fn graph(commits: &[Commit]) -> Vec<Row> {
     rows
 }
 
+/// How important a branch name is for its lane: main lines first (leftmost), then the
+/// development line, releases and hotfixes, then everything else.
+fn branch_rank(name: &str) -> u8 {
+    let n = name
+        .rsplit_once('/')
+        .map(|(a, b)| {
+            if a == "origin" || a == "upstream" {
+                b
+            } else {
+                name
+            }
+        })
+        .unwrap_or(name);
+    match n {
+        "main" | "master" | "trunk" => 0,
+        "develop" | "development" | "dev" => 1,
+        _ if n.starts_with("release") => 2,
+        _ if n.starts_with("hotfix") => 3,
+        _ => 4,
+    }
+}
+
+/// The branch names on a commit's refs ("HEAD -> main, origin/main, tag: v1"): local first.
+fn branch_names(refs: &str) -> Vec<String> {
+    let mut v: Vec<String> = refs
+        .split(", ")
+        .map(|r| r.trim().trim_start_matches("HEAD -> ").to_string())
+        .filter(|r| {
+            !r.is_empty() && r != "HEAD" && !r.starts_with("tag: ") && !r.ends_with("/HEAD")
+        })
+        .collect();
+    v.sort_by_key(|r| r.contains('/') as u8);
+    v
+}
+
+/// Lay the commits out with one lane per branch, kept for the branch's whole life (like
+/// git-flow tools): every commit belongs to the branch whose first-parent line reaches it first,
+/// main lines take the left lanes, and branches whose times don't overlap share a lane.
+pub fn graph_by_branch(commits: &[Commit]) -> Vec<Row> {
+    let n = commits.len();
+    let index: std::collections::HashMap<&str, usize> = commits
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.hash.as_str(), i))
+        .collect();
+    // the branch tips, most important first, then the newest
+    let mut tips: Vec<(u8, usize)> = Vec::new();
+    for (i, c) in commits.iter().enumerate() {
+        if let Some(name) = branch_names(&c.refs).first() {
+            tips.push((branch_rank(name), i));
+        }
+    }
+    tips.sort();
+    // which branch (by number) each commit is on: walk each tip's first parents
+    let mut owner: Vec<Option<usize>> = vec![None; n];
+    let mut chains: Vec<Vec<usize>> = Vec::new();
+    let mut ranks: Vec<u8> = Vec::new();
+    let mut walk = |start: usize, rank: u8, owner: &mut Vec<Option<usize>>| {
+        let b = chains.len();
+        let mut chain = Vec::new();
+        let mut at = Some(start);
+        while let Some(i) = at {
+            if owner[i].is_some() {
+                break;
+            }
+            owner[i] = Some(b);
+            chain.push(i);
+            at = commits[i]
+                .parents
+                .first()
+                .and_then(|p| index.get(p.as_str()).copied());
+        }
+        if !chain.is_empty() {
+            chains.push(chain);
+            ranks.push(rank);
+        }
+    };
+    for (rank, i) in tips {
+        walk(i, rank, &mut owner);
+    }
+    // commits no branch reaches (merged branches since deleted): their own lines, newest first
+    for i in 0..n {
+        if owner[i].is_none() {
+            walk(i, 5, &mut owner);
+        }
+    }
+    // each branch's rows: from its newest commit to the commit it starts from (its last
+    // commit's first parent, on another branch), so its lane stays free until then
+    let span = |b: usize| -> (usize, usize) {
+        let ch = &chains[b];
+        let top = *ch.iter().min().unwrap_or(&0);
+        let last = *ch.iter().max().unwrap_or(&0);
+        let bottom = commits[last]
+            .parents
+            .first()
+            .and_then(|p| index.get(p.as_str()).copied())
+            .unwrap_or(last);
+        (top, bottom.max(last))
+    };
+    // lanes: the main lines keep the leftmost ones; the rest take the first lane free over
+    // their rows (also the rows their merges come in at)
+    let mut order: Vec<usize> = (0..chains.len()).collect();
+    order.sort_by_key(|&b| (ranks[b], span(b).0));
+    let mut lane_of = vec![0usize; chains.len()];
+    let mut taken: Vec<Vec<(usize, usize)>> = Vec::new();
+    for b in order {
+        let (top, bottom) = span(b);
+        // merges into this branch's commits from other branches come in above their commit:
+        // reserve from the newest merge child too
+        let top = chains[b]
+            .iter()
+            .flat_map(|&i| {
+                commits[..i]
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, c)| c.parents.iter().skip(1).any(|p| *p == commits[i].hash))
+                    .map(|(j, _)| j)
+            })
+            .min()
+            .unwrap_or(top)
+            .min(top);
+        let free = |l: &Vec<(usize, usize)>| l.iter().all(|&(a, z)| bottom < a || top > z);
+        let lane = match taken.iter().position(free) {
+            Some(l) if ranks[b] > 1 || l == ranks[b] as usize => l,
+            _ => {
+                taken.push(Vec::new());
+                taken.len() - 1
+            }
+        };
+        taken[lane].push((top, bottom));
+        lane_of[b] = lane;
+    }
+    let col = |i: usize| lane_of[owner[i].unwrap_or(0)];
+    let width = taken.len().max(1);
+    let mut rows: Vec<Row> = (0..n)
+        .map(|i| Row {
+            col: col(i),
+            edges: Vec::new(),
+            width,
+        })
+        .collect();
+    // the lines: to the first parent down the commit's lane, then over to the parent; to another
+    // parent (a merge) over to that branch's lane at once, then down it
+    for (i, c) in commits.iter().enumerate() {
+        for (k, p) in c.parents.iter().enumerate() {
+            let Some(&j) = index.get(p.as_str()) else {
+                // the parent is older than what is shown: a line down to the edge
+                if i + 1 < n {
+                    rows[i].edges.push((col(i), col(i)));
+                }
+                continue;
+            };
+            let (a, b) = (col(i), col(j));
+            if j == i + 1 {
+                rows[i].edges.push((a, b));
+            } else if k == 0 {
+                for r in rows.iter_mut().take(j - 1).skip(i) {
+                    r.edges.push((a, a));
+                }
+                rows[j - 1].edges.push((a, b));
+            } else {
+                rows[i].edges.push((a, b));
+                for r in rows.iter_mut().take(j).skip(i + 1) {
+                    r.edges.push((b, b));
+                }
+            }
+        }
+    }
+    for r in rows.iter_mut() {
+        r.edges.sort_unstable();
+        r.edges.dedup();
+    }
+    rows
+}
+
 /// The files a commit changed: (kind, path).
 pub fn commit_files(repo: &Path, hash: &str) -> Result<Vec<Change>> {
     let out = run(
@@ -1137,5 +1312,37 @@ mod tests {
             "two"
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn one_lane_per_branch() {
+        let c = |h: &str, p: &[&str], refs: &str| Commit {
+            hash: h.into(),
+            parents: p.iter().map(|x| x.to_string()).collect(),
+            author: String::new(),
+            email: String::new(),
+            when: String::new(),
+            refs: refs.into(),
+            subject: String::new(),
+        };
+        // feature (newest) comes from develop, which comes from main; main got a merge of develop
+        let commits = vec![
+            c("f2", &["f1"], "feature/x"),
+            c("m2", &["m1", "d2"], "HEAD -> main"),
+            c("d2", &["d1"], "develop"),
+            c("f1", &["d1"], ""),
+            c("d1", &["m1"], ""),
+            c("m1", &[], ""),
+        ];
+        let g = graph_by_branch(&commits);
+        let col = |h: &str| g[commits.iter().position(|x| x.hash == h).unwrap()].col;
+        assert_eq!(col("m2"), 0, "main keeps the leftmost lane");
+        assert_eq!(col("m1"), 0);
+        assert_eq!(col("d2"), 1, "develop the next one");
+        assert_eq!(col("d1"), 1);
+        assert_eq!(col("f2"), col("f1"), "a branch keeps its lane");
+        assert!(col("f2") >= 2);
+        // the merge into main reaches develop's lane at once
+        assert!(g[1].edges.contains(&(0, 1)));
     }
 }

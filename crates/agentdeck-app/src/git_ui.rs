@@ -69,13 +69,16 @@ enum Tab {
     Stash,
 }
 
-type LogSlot = Shared<Option<(PathBuf, Result<(Vec<Commit>, Vec<Row>), String>)>>;
+/// The history: its commits and both layouts (compact lanes, one lane per branch).
+type LogSlot = Shared<Option<(PathBuf, Result<(Vec<Commit>, Vec<Row>, Vec<Row>), String>)>>;
 type FilesSlot = Shared<Option<(String, Result<Vec<Change>, String>)>>;
 type CommitDiffSlot = Shared<Option<((String, String), Result<Vec<Line>, String>)>>;
 type BlameSlot = Shared<Option<(String, Result<Vec<Blamed>, String>)>>;
 
 #[derive(Default)]
 pub struct GitView {
+    /// History lanes: one per branch for its whole life (else compact, as they free up).
+    per_branch: bool,
     logins: LoginsWin,
     edit: Option<GitEdit>,
     tab: Tab,
@@ -134,6 +137,12 @@ impl GitView {
             "stash" => Tab::Stash,
             _ => Tab::Changes,
         };
+    }
+    pub fn per_branch(&self) -> bool {
+        self.per_branch
+    }
+    pub fn set_per_branch(&mut self, on: bool) {
+        self.per_branch = on;
     }
     /// The tab was changed this frame (the window saves it).
     pub fn take_tab_changed(&mut self) -> bool {
@@ -873,7 +882,8 @@ impl GitView {
                 let v = gitview::log(&r, 300)
                     .map(|c| {
                         let g = gitview::graph(&c);
-                        (c, g)
+                        let b = gitview::graph_by_branch(&c);
+                        (c, g, b)
                     })
                     .map_err(|e| format!("{e:#}"));
                 if let Ok(mut o) = out.lock() {
@@ -889,7 +899,7 @@ impl GitView {
             .and_then(|l| l.clone())
             .filter(|(p, _)| p == repo)
             .map(|(_, v)| v);
-        let (commits, rows) = match log {
+        let (commits, compact, by_branch) = match log {
             None => {
                 ui.spinner();
                 return;
@@ -900,6 +910,20 @@ impl GitView {
             }
             Some(Ok(v)) => v,
         };
+        // how the lanes are given: as they free up (compact), or one per branch for its life
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Lanes").small().color(theme::muted()));
+            let before = self.per_branch;
+            crate::kit::segmented_small(
+                ui,
+                &mut self.per_branch,
+                &[(false, "Compact"), (true, "Per branch")],
+            );
+            if before != self.per_branch {
+                self.tab_changed = true;
+            }
+        });
+        let rows = if self.per_branch { by_branch } else { compact };
         if commits.is_empty() {
             ui.label(RichText::new("No commits yet.").color(theme::muted()));
             return;

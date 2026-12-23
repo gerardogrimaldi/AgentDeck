@@ -205,6 +205,8 @@ The bar under the consoles tells you about the tab in front and about this PC:
     opens each conflict with *Keep mine*, *Keep theirs* or *Keep both*; once all are picked,
     *Save and mark resolved*, then commit.
   - **History:** the commits of every branch with a graph; click one for its files and their diffs.
+    *Lanes: Compact* gives lanes as they free up (narrow); *Per branch* keeps one lane per branch for
+    its whole life, main far left and develop next (steadier with git-flow).
   - **Stash:** put your changes aside (new files too) and *Pop*, *Apply* or *Drop* them later.
 - **Git logins.** One window for every login spaces commit and push as: this PC's own, the saved
   ones, and the ones a space has. Each shows who it commits as, what it pushes with, and which
