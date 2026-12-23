@@ -898,7 +898,6 @@ impl SettingsWindow {
                             if notified {
                                 ui.label("🔔").on_hover_text("Notifications are on on this phone");
                             }
-                            ui.label(RichText::new(seen_ago(ph.last_seen)).small().color(theme::muted()));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui.small_button("Revoke").on_hover_text("This phone can't get in any more").clicked() {
                                     revoke = Some(ph.id.clone());
@@ -913,6 +912,12 @@ impl SettingsWindow {
                                 }
                             });
                         });
+                        // on its own line: next to the buttons it was cut off
+                        ui.label(
+                            RichText::new(format!("    {}", seen_ago(ph.last_seen)))
+                                .small()
+                                .color(theme::muted()),
+                        );
                     }
                     if let Some((id, name)) = test {
                         if let Ok(h) = Home::locate() {
