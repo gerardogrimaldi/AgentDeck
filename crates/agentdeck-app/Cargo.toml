@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-agentdeck-core = { version = "0.1.50", path = "../agentdeck-core" }
+agentdeck-core = { version = "0.1.51", path = "../agentdeck-core" }
 alacritty_terminal = "0.26.0"
 anyhow = "1.0.105"
 arboard = "3.7.0"
