@@ -307,10 +307,23 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
             (&mut v.widgets.active, p.accent.gamma_multiply(0.6)),
             (&mut v.widgets.open, btn_h),
         ] {
-            w.weak_bg_fill = fill;
+            w.weak_bg_fill = if p.glass.enabled {
+                fill.gamma_multiply(0.78)
+            } else {
+                fill
+            };
             w.bg_fill = fill;
             w.corner_radius = cr(t.shape.radius_button);
             w.fg_stroke.color = p.text;
+        }
+        if p.glass.enabled {
+            let edge = if dark {
+                Color32::from_white_alpha(54)
+            } else {
+                Color32::from_black_alpha(50)
+            };
+            v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, edge);
+            v.widgets.hovered.bg_stroke.width = 1.0;
         }
         v.widgets.noninteractive.bg_stroke.color = p.border;
         v.widgets.noninteractive.bg_stroke.width = t.shape.border_width;

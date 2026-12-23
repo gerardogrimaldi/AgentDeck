@@ -6761,6 +6761,22 @@ impl App {
                     });
                 }
             });
+        if theme::pal().glass.enabled {
+            let rect = card.response.rect;
+            let rim = if card.response.contains_pointer() {
+                theme::accent().gamma_multiply(0.66)
+            } else if ui.visuals().dark_mode {
+                Color32::from_white_alpha(45)
+            } else {
+                Color32::from_black_alpha(45)
+            };
+            ui.painter().rect_stroke(
+                rect,
+                theme::panel_radius().min(12.0),
+                egui::Stroke::new(1., rim),
+                egui::StrokeKind::Inside,
+            );
+        }
         ui.data_mut(|d| d.insert_temp(card_id, card.response.rect));
         if has_tab && act.is_none() && card_hit.is_some_and(|r| r.double_clicked()) {
             act = Some(CardAct::Open);
@@ -8990,24 +9006,27 @@ fn card_controls(
 ) {
     chrome::flat_buttons(ui);
     ui.spacing_mut().button_padding = Vec2::new(9.0, 5.0);
-    ui.menu_button(RichText::new("⋯").size(crate::theme::fs(15.0)), |ui| {
-        if ui.button("Edit pane").clicked() {
-            *act = Some(CardAct::Edit);
-        }
-        let mut auto = autostart;
-        if ui.checkbox(&mut auto, "Start with its space").changed() {
-            *act = Some(CardAct::Autostart(auto));
-        }
-        ui.separator();
-        if ui.button("Duplicate").clicked() {
-            *act = Some(CardAct::Duplicate);
-        }
-        if ui
-            .button(RichText::new("Delete pane…").color(theme::failed()))
-            .clicked()
-        {
-            *act = Some(CardAct::Delete);
-        }
+    glass::button(ui, None, |ui| {
+        ui.menu_button(RichText::new("⋯").size(crate::theme::fs(15.0)), |ui| {
+            if ui.button("Edit pane").clicked() {
+                *act = Some(CardAct::Edit);
+            }
+            let mut auto = autostart;
+            if ui.checkbox(&mut auto, "Start with its space").changed() {
+                *act = Some(CardAct::Autostart(auto));
+            }
+            ui.separator();
+            if ui.button("Duplicate").clicked() {
+                *act = Some(CardAct::Duplicate);
+            }
+            if ui
+                .button(RichText::new("Delete pane…").color(theme::failed()))
+                .clicked()
+            {
+                *act = Some(CardAct::Delete);
+            }
+        })
+        .response
     });
     // always there: shows the terminal, or starts the pane first when it has none
     let tip = if has_tab {
@@ -9015,7 +9034,10 @@ fn card_controls(
     } else {
         "Start it and show its terminal"
     };
-    if ui.button(">_").on_hover_text(tip).clicked() {
+    if glass::button(ui, None, |ui| ui.button(">_"))
+        .on_hover_text(tip)
+        .clicked()
+    {
         *act = Some(if has_tab {
             CardAct::Open
         } else {
@@ -9024,29 +9046,33 @@ fn card_controls(
     }
     if local {
         // right to left: the folder ends up first, then the temporary terminal
-        if ui
-            .button("+_")
+        if glass::button(ui, None, |ui| ui.button("+_"))
             .on_hover_text("A temporary terminal in its folder (ends with its tab or the program)")
             .clicked()
         {
             *act = Some(CardAct::TempTerminal);
         }
-        if ui.button("📁").on_hover_text("Open its folder").clicked() {
+        if glass::button(ui, None, |ui| ui.button("📁"))
+            .on_hover_text("Open its folder")
+            .clicked()
+        {
             *act = Some(CardAct::Folder);
         }
     }
     if running {
-        if ui
-            .button(RichText::new("■").size(crate::theme::fs(12.0)))
-            .on_hover_text("Stop (and its programs)")
-            .clicked()
+        if glass::button(ui, Some(theme::failed()), |ui| {
+            ui.button(RichText::new("■").size(crate::theme::fs(12.0)))
+        })
+        .on_hover_text("Stop (and its programs)")
+        .clicked()
         {
             *act = Some(CardAct::Stop);
         }
-    } else if ui
-        .button(RichText::new("▶").size(crate::theme::fs(12.0)))
-        .on_hover_text("Start (with what it depends on)")
-        .clicked()
+    } else if glass::button(ui, Some(theme::running()), |ui| {
+        ui.button(RichText::new("▶").size(crate::theme::fs(12.0)))
+    })
+    .on_hover_text("Start (with what it depends on)")
+    .clicked()
     {
         *act = Some(CardAct::Start);
     }

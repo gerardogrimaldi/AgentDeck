@@ -510,3 +510,83 @@ impl Glass {
         }
     }
 }
+
+/// Reserve a background before laying out the control so the reflection
+/// never washes over its label, icon or keyboard focus ring.
+pub fn button(
+    ui: &mut egui::Ui,
+    tint: Option<Color32>,
+    draw: impl FnOnce(&mut egui::Ui) -> egui::Response,
+) -> egui::Response {
+    if !crate::theme::pal().glass.enabled {
+        return draw(ui);
+    }
+    let painter = ui.painter().clone();
+    let slot = painter.add(egui::Shape::Noop);
+    let response = draw(ui);
+    let r = response.rect;
+    if r.width() < 4. || r.height() < 4. || !painter.is_visible() {
+        return response;
+    }
+    let down = response.is_pointer_button_down_on();
+    let hot = response.hovered() || response.has_focus();
+    let dark = ui.visuals().dark_mode;
+    let accent = tint.unwrap_or_else(crate::theme::accent);
+    let radius = 9.0_f32.min(r.height() * 0.5).min(r.width() * 0.5);
+    let edge = if hot {
+        accent.gamma_multiply(0.86)
+    } else if tint.is_some() {
+        accent.gamma_multiply(0.62)
+    } else if dark {
+        Color32::from_white_alpha(63)
+    } else {
+        Color32::from_black_alpha(53)
+    };
+    let body = if tint.is_some() {
+        accent.gamma_multiply(if hot { 0.48 } else { 0.30 })
+    } else if hot {
+        accent.gamma_multiply(0.25)
+    } else if dark {
+        Color32::from_white_alpha(18)
+    } else {
+        Color32::from_black_alpha(14)
+    };
+    let mut layers = vec![
+        egui::Shape::rect_filled(
+            r.translate(vec2(0., 1.5)),
+            radius,
+            Color32::from_black_alpha(if down { 0 } else { 34 }),
+        ),
+        egui::Shape::rect_filled(r, radius, body),
+    ];
+    let mut mesh = egui::Mesh::default();
+    let strength = if down {
+        0.06
+    } else if hot {
+        0.39
+    } else {
+        0.24
+    };
+    for i in 0..=12 {
+        let t = i as f32 / 12.;
+        let y = t * r.height() * 0.6;
+        let inset = radius - (radius * radius - (radius - y).max(0.).powi(2)).sqrt();
+        let col = Color32::WHITE.gamma_multiply(strength * (1. - t).powi(2));
+        mesh.colored_vertex(pos2(r.left() + inset, r.top() + y), col);
+        mesh.colored_vertex(pos2(r.right() - inset, r.top() + y), col);
+        if i > 0 {
+            let k = i * 2;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k, k + 1);
+        }
+    }
+    layers.push(egui::Shape::mesh(mesh));
+    layers.push(egui::Shape::rect_stroke(
+        r,
+        radius,
+        Stroke::new(1., edge),
+        egui::StrokeKind::Inside,
+    ));
+    painter.set(slot, egui::Shape::Vec(layers));
+    response
+}

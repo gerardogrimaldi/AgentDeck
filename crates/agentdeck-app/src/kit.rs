@@ -122,12 +122,13 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &
         ui.spacing_mut().item_spacing.x = 4.0;
         for (v, label) in items {
             let on = *value == *v;
-            let b = egui::Button::new(RichText::new(*label).color(if on {
+            let glass = theme::pal().glass.enabled;
+            let b = egui::Button::new(RichText::new(*label).color(if on || glass {
                 theme::text()
             } else {
                 theme::muted()
             }))
-            .fill(if on {
+            .fill(if on && !glass {
                 theme::accent().gamma_multiply(0.4)
             } else {
                 egui::Color32::TRANSPARENT
@@ -142,8 +143,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &
             ))
             .corner_radius(8.0)
             .min_size(egui::vec2(96.0, 30.0));
-            if ui
-                .add(b)
+            if crate::glass::button(ui, on.then(theme::accent), |ui| ui.add(b))
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
@@ -174,12 +174,13 @@ pub fn segmented_small<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, it
         ui.spacing_mut().item_spacing.x = 2.0;
         for (v, label) in items {
             let on = *value == *v;
-            let b = egui::Button::new(RichText::new(*label).small().color(if on {
+            let glass = theme::pal().glass.enabled;
+            let b = egui::Button::new(RichText::new(*label).small().color(if on || glass {
                 theme::text()
             } else {
                 theme::muted()
             }))
-            .fill(if on {
+            .fill(if on && !glass {
                 theme::accent().gamma_multiply(0.3)
             } else {
                 egui::Color32::TRANSPARENT
@@ -187,8 +188,7 @@ pub fn segmented_small<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, it
             .stroke(egui::Stroke::NONE)
             .corner_radius(6.0)
             .min_size(egui::vec2(0.0, 20.0));
-            if ui
-                .add(b)
+            if crate::glass::button(ui, on.then(theme::accent), |ui| ui.add(b))
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
