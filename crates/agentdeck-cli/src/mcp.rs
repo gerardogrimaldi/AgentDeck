@@ -1624,7 +1624,22 @@ impl AgentDeckMcp {
     }
 
     #[tool(
-        description = "Change theme tokens (colors, fonts, sizes…). Built-in themes are read-only: to change one, this creates '<name>-custom' from it and switches to it. Token list: schema/theme.schema.json."
+        description = "Read all resolved theme tokens for the active saved theme, including window glass, hover, shadows, borders and Christmas decoration settings. Unsaved editor previews are excluded."
+    )]
+    async fn get_theme_tokens(&self) -> Out {
+        let cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        let name = cfg.settings.theme;
+        match theme::load(self.home.shared_dir(), &name) {
+            Ok(tokens) => ok(json!({"theme": name, "tokens": tokens})),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Edit theme tokens using key=value strings. Built-ins are copied to <name>-custom. For lights set window.glass=true, window.christmas_lights=true and window.decoration=garland|icicles|stars|baubles|snowflakes|lanterns|bells. window.blink_lights is boolean. These window fields use 0-100: glass_opacity, diffusion, light_brightness, hover_opacity, button_opacity, glass_reflection, button_shadow, card_shadow, button_border, card_border, card_glow. See get_theme_tokens and schema/theme.schema.json."
     )]
     async fn set_theme_tokens(&self, Parameters(a): Parameters<ThemeTokensArg>) -> Out {
         let cfg = match self.load() {
@@ -1632,7 +1647,7 @@ impl AgentDeckMcp {
             Err(e) => return fail(e),
         };
         let mut name = a.theme.unwrap_or(cfg.settings.theme.clone());
-        if name == "default" {
+        if name == "default" && !theme::file_path(self.home.shared_dir(), &name).exists() {
             name = "midnight".into();
         }
         let base = match theme::load(self.home.shared_dir(), &name) {

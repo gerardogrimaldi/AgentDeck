@@ -202,6 +202,14 @@ pub struct WindowOpts {
     pub blink_lights: bool,
     pub glass_opacity: f32,
     pub light_brightness: f32,
+    pub hover_opacity: f32,
+    pub button_opacity: f32,
+    pub card_shadow: f32,
+    pub button_shadow: f32,
+    pub glass_reflection: f32,
+    pub card_border: f32,
+    pub button_border: f32,
+    pub card_glow: f32,
     pub diffusion: f32,
     /// UI zoom (1.0 = 100%).
     pub zoom: f32,
@@ -354,6 +362,14 @@ impl Default for WindowOpts {
             blink_lights: true,
             glass_opacity: 68.0,
             light_brightness: 80.0,
+            hover_opacity: 16.0,
+            button_opacity: 50.0,
+            card_shadow: 50.0,
+            button_shadow: 50.0,
+            glass_reflection: 50.0,
+            card_border: 0.0,
+            button_border: 0.0,
+            card_glow: 0.0,
             diffusion: 45.0,
             zoom: 1.0,
         }
@@ -747,6 +763,14 @@ pub fn validate(t: &Theme) -> Vec<String> {
     for (key, value) in [
         ("window.glass_opacity", t.window.glass_opacity),
         ("window.light_brightness", t.window.light_brightness),
+        ("window.hover_opacity", t.window.hover_opacity),
+        ("window.button_opacity", t.window.button_opacity),
+        ("window.card_shadow", t.window.card_shadow),
+        ("window.button_shadow", t.window.button_shadow),
+        ("window.glass_reflection", t.window.glass_reflection),
+        ("window.card_border", t.window.card_border),
+        ("window.button_border", t.window.button_border),
+        ("window.card_glow", t.window.card_glow),
         ("window.diffusion", t.window.diffusion),
     ] {
         range(&mut p, key, value, 0.0, 100.0);
@@ -903,6 +927,33 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("colors.bg"));
+    }
+
+    #[test]
+    fn glass_settings_are_validated_and_backwards_compatible() {
+        let t: Theme = toml::from_str("[window]\nglass = true").unwrap();
+        assert_eq!(t.window.button_border, 0.0);
+        assert_eq!(t.window.card_glow, 0.0);
+        for key in [
+            "window.hover_opacity",
+            "window.button_opacity",
+            "window.card_shadow",
+            "window.button_shadow",
+            "window.glass_reflection",
+            "window.card_border",
+            "window.button_border",
+            "window.card_glow",
+        ] {
+            for value in [-1, 0, 100, 101] {
+                let op = crate::edit::parse_op(&format!("{key}={value}")).unwrap();
+                let changed = crate::edit::apply(&t, &[op]).unwrap();
+                assert_eq!(
+                    validate(&changed).is_empty(),
+                    (0..=100).contains(&value),
+                    "{key}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -58,7 +58,18 @@ opacity = 0.92               # see-through; applies after restarting the app
 Set both `window.glass` and `window.christmas_lights` to true for holiday lights.
 Choose `garland` (default), `icicles`, `stars`, `baubles`, `snowflakes`, `lanterns`
 or `bells` for `window.decoration`. Glass opacity, diffusion and brightness use
-percentages from 0 to 100. Set `window.blink_lights` to false for steady lights.
+percentages from 0 to 100. The same range applies to these `window` fields.
+
+| Setting | Effect |
+| --- | --- |
+| `hover_opacity` | Toolbar icon hover tint |
+| `button_opacity` | Glass button tint strength |
+| `glass_reflection` | Top highlights on cards and buttons |
+| `button_shadow`, `card_shadow` | Shadow strength |
+| `button_border`, `card_border` | Outline strength, off at zero |
+| `card_glow` | Accent on card hover, off at zero |
+
+Set `window.blink_lights` to false for steady lights.
 
 Colors are `#RRGGBB` or `#RRGGBBAA`. Sizes are checked against sensible ranges; an invalid theme
 is not applied and the window says why.

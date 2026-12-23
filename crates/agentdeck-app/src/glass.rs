@@ -10,6 +10,14 @@ pub struct Glass {
     pub blink: bool,
     pub opacity: f32,
     pub brightness: f32,
+    pub hover_opacity: f32,
+    pub button_opacity: f32,
+    pub card_shadow: f32,
+    pub button_shadow: f32,
+    pub glass_reflection: f32,
+    pub card_border: f32,
+    pub button_border: f32,
+    pub card_glow: f32,
     pub diffusion: f32,
 }
 
@@ -532,61 +540,83 @@ pub fn button(
     let hot = response.hovered() || response.has_focus();
     let dark = ui.visuals().dark_mode;
     let accent = tint.unwrap_or_else(crate::theme::accent);
-    let radius = 9.0_f32.min(r.height() * 0.5).min(r.width() * 0.5);
-    let edge = if hot {
-        accent.gamma_multiply(0.86)
-    } else if tint.is_some() {
-        accent.gamma_multiply(0.62)
-    } else if dark {
-        Color32::from_white_alpha(63)
-    } else {
-        Color32::from_black_alpha(53)
-    };
     let body = if tint.is_some() {
         accent.gamma_multiply(if hot { 0.48 } else { 0.30 })
     } else if hot {
         accent.gamma_multiply(0.25)
     } else if dark {
-        Color32::from_white_alpha(18)
+        Color32::from_white_alpha(35)
     } else {
-        Color32::from_black_alpha(14)
+        Color32::from_black_alpha(24)
     };
-    let mut layers = vec![
-        egui::Shape::rect_filled(
-            r.translate(vec2(0., 1.5)),
-            radius,
-            Color32::from_black_alpha(if down { 0 } else { 34 }),
-        ),
-        egui::Shape::rect_filled(r, radius, body),
-    ];
-    let mut mesh = egui::Mesh::default();
-    let strength = if down {
-        0.06
-    } else if hot {
-        0.39
+    painter.set(slot, button_surface(r, body, hot, down));
+    response
+}
+
+fn button_surface(r: egui::Rect, body: Color32, hot: bool, down: bool) -> egui::Shape {
+    let radius = 9.0_f32.min(r.height() * 0.5).min(r.width() * 0.5);
+    let glass = crate::theme::pal().glass;
+    let mut frame = egui::Frame::new()
+        .corner_radius(radius)
+        .fill(body.gamma_multiply(glass.button_opacity * 2.0));
+    if glass.button_border > 0.0 {
+        frame = frame.stroke(Stroke::new(
+            1.0,
+            crate::theme::text().gamma_multiply(glass.button_border),
+        ));
+    }
+    let surface = if down {
+        frame
     } else {
-        0.24
+        frame.shadow(egui::Shadow {
+            offset: [0, 2],
+            blur: 6,
+            spread: 0,
+            color: Color32::from_black_alpha(
+                ((if hot { 140.0 } else { 108.0 }) * glass.button_shadow) as u8,
+            ),
+        })
     };
-    for i in 0..=12 {
-        let t = i as f32 / 12.;
-        let y = t * r.height() * 0.6;
-        let inset = radius - (radius * radius - (radius - y).max(0.).powi(2)).sqrt();
-        let col = Color32::WHITE.gamma_multiply(strength * (1. - t).powi(2));
-        mesh.colored_vertex(pos2(r.left() + inset, r.top() + y), col);
-        mesh.colored_vertex(pos2(r.right() - inset, r.top() + y), col);
+    egui::Shape::Vec(vec![surface.paint(r), reflection(r, radius)])
+}
+
+pub fn reflection(r: egui::Rect, radius: f32) -> egui::Shape {
+    let strength = crate::theme::pal().glass.glass_reflection;
+    let rect = r.shrink2(egui::vec2(radius, 0.0));
+    let mut sheen = egui::Mesh::default();
+    for (i, (t, alpha)) in [(0.0, 0), (0.22, 48), (0.65, 18), (1.0, 0)]
+        .into_iter()
+        .enumerate()
+    {
+        let x = rect.left() + t * rect.width();
+        for dy in [0.0, 1.0] {
+            sheen.colored_vertex(
+                egui::pos2(x, rect.top() + dy),
+                Color32::from_white_alpha((alpha as f32 * 2.0 * strength) as u8),
+            );
+        }
         if i > 0 {
-            let k = i * 2;
-            mesh.add_triangle(k - 2, k - 1, k);
-            mesh.add_triangle(k - 1, k, k + 1);
+            let k = i as u32 * 2;
+            sheen.add_triangle(k - 2, k - 1, k);
+            sheen.add_triangle(k - 1, k, k + 1);
         }
     }
-    layers.push(egui::Shape::mesh(mesh));
-    layers.push(egui::Shape::rect_stroke(
-        r,
-        radius,
-        Stroke::new(1., edge),
-        egui::StrokeKind::Inside,
-    ));
-    painter.set(slot, egui::Shape::Vec(layers));
-    response
+    egui::Shape::mesh(sheen)
+}
+
+pub fn header_action(
+    ui: &mut egui::Ui,
+    label: &str,
+    tint: Color32,
+    primary: bool,
+) -> egui::Response {
+    button(ui, Some(tint), |ui| {
+        let mut action = egui::Button::new(egui::RichText::new(label).strong());
+        if crate::theme::pal().glass.enabled {
+            action = action.fill(Color32::TRANSPARENT).stroke(Stroke::NONE);
+        } else if primary {
+            action = action.fill(crate::theme::darken(crate::theme::accent()));
+        }
+        ui.add(action)
+    })
 }

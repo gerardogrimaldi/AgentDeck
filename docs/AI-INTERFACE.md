@@ -149,7 +149,7 @@ args = ["mcp"]
 | `send_to_pane` | type text (+ Enter, or keys like esc) into a console |
 | `wait_for_pane` | wait until a console goes quiet or ends; returns how, and its last lines |
 | `show_editor` | open an editor in the window so the person can review/fill it in |
-| `list_themes` / `use_theme` / `set_theme_tokens` | look (built-ins are copied to `<name>-custom` before changing) |
+| `list_themes` / `use_theme` / `get_theme_tokens` / `set_theme_tokens` | look (built-ins are copied to `<name>-custom` before changing) |
 | `discover_sessions` | Claude Code / Codex sessions and Ollama models on this PC, newest first, with folder and panes using them |
 | `add_discovered` | add one as a pane of a space (resumes in its folder, with the right Claude account profile) |
 | `validate` | check a whole config (TOML) without saving |
@@ -169,3 +169,16 @@ Safety rules built into the server:
 - what deletes or can't be undone (`delete`, `git_discard`, pushing, aborting a merge, dropping a
   stash, the CLI's removing commands) requires `confirm: true`;
 - every write is validated and backed up; the result returns the saved item.
+
+### Glass and holiday lights over MCP
+
+Call `get_theme_tokens` with `{}` for the active saved theme. Read `tokens.window`.
+Send only the changes to `set_theme_tokens`. The first edit of a built-in theme
+activates a custom copy. Close any unsaved theme preview to see external edits.
+
+```json
+{"tokens":["window.glass=true","window.christmas_lights=true","window.decoration=snowflakes","window.blink_lights=true","window.hover_opacity=15","window.card_glow=0","window.button_border=0"]}
+```
+
+Read back with `get_theme_tokens` to confirm. See [theme settings](THEMING.md)
+for all seven styles and percentage controls.

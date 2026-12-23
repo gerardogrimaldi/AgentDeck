@@ -134,7 +134,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &
                 egui::Color32::TRANSPARENT
             })
             .stroke(egui::Stroke::new(
-                1.0,
+                if glass { 0.0 } else { 1.0 },
                 if on {
                     theme::accent()
                 } else {

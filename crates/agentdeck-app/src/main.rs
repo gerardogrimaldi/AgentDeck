@@ -2963,7 +2963,7 @@ impl App {
         ui.vertical_centered(|ui| {
             let (rect, plus) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
             if plus.hovered() {
-                ui.painter().rect_filled(rect, 6.0, theme::hover());
+                ui.painter().rect_filled(rect, 6.0, theme::icon_hover());
             }
             let col = if plus.hovered() {
                 theme::text()
@@ -5917,7 +5917,7 @@ impl App {
             let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, 32.0), Sense::hover());
             square = Some(r);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let keep = ui.visuals().widgets.inactive;
+                let keep = ui.visuals().widgets.clone();
                 chrome::flat_buttons(ui);
                 ui.menu_button(RichText::new("⋯").size(crate::theme::fs(15.0)), |ui| {
                     // in a console tab the menu starts with that pane, then the space
@@ -5974,7 +5974,7 @@ impl App {
                         act = Some("autostart");
                     }
                 });
-                ui.visuals_mut().widgets.inactive = keep;
+                ui.visuals_mut().widgets = keep;
                 // a terminal tab is open: the button acts on that pane
                 // (Stop while it runs, Restart once it ended); the tab's × closes it.
                 let open_tab = self
@@ -5986,18 +5986,13 @@ impl App {
                 if let Some(t) = &open_tab {
                     let ended = self.sessions.get(t).is_some_and(|s| s.exited());
                     if ended {
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new("↻ Restart").strong())
-                                    .fill(theme::darken(theme::accent())),
-                            )
+                        if glass::header_action(ui, "↻ Restart", theme::accent(), true)
                             .on_hover_text("It ended. Run it again")
                             .clicked()
                         {
                             act = Some("pane-restart");
                         }
-                    } else if ui
-                        .button(RichText::new("■ Stop").strong())
+                    } else if glass::header_action(ui, "■ Stop", theme::failed(), false)
                         .on_hover_text("Stop this pane")
                         .clicked()
                     {
@@ -6009,18 +6004,13 @@ impl App {
                         .iter()
                         .any(|p| self.running.contains_key(&format!("{sid}/{}", p.id)));
                     if any_running {
-                        if ui
-                            .button(RichText::new("■ Stop").strong())
+                        if glass::header_action(ui, "■ Stop", theme::failed(), false)
                             .on_hover_text("Stop all its panes")
                             .clicked()
                         {
                             act = Some("stop");
                         }
-                    } else if ui
-                        .add(
-                            egui::Button::new(RichText::new("▸ Start").strong())
-                                .fill(theme::darken(theme::accent())),
-                        )
+                    } else if glass::header_action(ui, "▸ Start", theme::running(), true)
                         .on_hover_text("Start the whole space")
                         .clicked()
                     {
@@ -6664,9 +6654,7 @@ impl App {
         let card_hit = ui
             .data(|d| d.get_temp::<egui::Rect>(card_id))
             .map(|r| ui.interact(r, card_id.with("hit"), Sense::click()));
-        let card = egui::Frame::new()
-            .fill(theme::pal().glass.tint(theme::card(), 1.0))
-            .corner_radius(theme::panel_radius().min(12.0))
+        let card = pane_surface(ui, card_hit.as_ref().is_some_and(|r| r.contains_pointer()))
             .inner_margin(egui::Margin::symmetric(theme::m(20.0), theme::m(16.0)))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -6761,22 +6749,7 @@ impl App {
                     });
                 }
             });
-        if theme::pal().glass.enabled {
-            let rect = card.response.rect;
-            let rim = if card.response.contains_pointer() {
-                theme::accent().gamma_multiply(0.66)
-            } else if ui.visuals().dark_mode {
-                Color32::from_white_alpha(45)
-            } else {
-                Color32::from_black_alpha(45)
-            };
-            ui.painter().rect_stroke(
-                rect,
-                theme::panel_radius().min(12.0),
-                egui::Stroke::new(1., rim),
-                egui::StrokeKind::Inside,
-            );
-        }
+        pane_reflection(ui.painter(), card.response.rect);
         ui.data_mut(|d| d.insert_temp(card_id, card.response.rect));
         if has_tab && act.is_none() && card_hit.is_some_and(|r| r.double_clicked()) {
             act = Some(CardAct::Open);
@@ -7727,7 +7700,7 @@ fn menu_item(ui: &mut egui::Ui, glyph: chrome::Glyph, label: &str) -> egui::Resp
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     if resp.hovered() {
         ui.painter()
-            .rect_filled(rect, theme::radius().min(8.0), theme::hover());
+            .rect_filled(rect, theme::radius().min(8.0), theme::icon_hover());
     }
     chrome::paint_glyph(
         ui.painter(),
@@ -9083,7 +9056,7 @@ fn card_controls(
 fn sidebar_toggle(ui: &mut egui::Ui, collapsed: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(28.0, 24.0), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 5.0, theme::hover());
+        ui.painter().rect_filled(rect, 5.0, theme::icon_hover());
     }
     let col = if resp.hovered() {
         theme::text()
@@ -9109,6 +9082,42 @@ fn sidebar_toggle(ui: &mut egui::Ui, collapsed: bool) -> egui::Response {
     })
 }
 
+/// Shared by Overview cards and the active space.
+fn pane_surface(ui: &egui::Ui, hot: bool) -> egui::Frame {
+    let glass = theme::pal().glass;
+    let radius = theme::panel_radius().min(12.0);
+    let mut frame = egui::Frame::new()
+        .fill(glass.tint(theme::card(), 1.0))
+        .corner_radius(radius);
+    if glass.enabled {
+        let opacity = (if ui.visuals().dark_mode { 156.0 } else { 76.0 }) * glass.card_shadow;
+        let mut color = Color32::from_black_alpha(opacity as u8);
+        if hot && glass.card_glow > 0.0 {
+            color = color.lerp_to_gamma(theme::accent(), glass.card_glow);
+        }
+        if glass.card_border > 0.0 {
+            frame = frame.stroke(egui::Stroke::new(
+                1.,
+                theme::text().gamma_multiply(glass.card_border),
+            ));
+        }
+        frame = frame.shadow(egui::Shadow {
+            offset: [0, 4],
+            blur: 16,
+            spread: 0,
+            color,
+        });
+    }
+    frame
+}
+
+fn pane_reflection(p: &egui::Painter, r: egui::Rect) {
+    if theme::pal().glass.enabled {
+        // A tapered reflection along the upper edge leaves the sides open.
+        p.add(glass::reflection(r, theme::panel_radius().min(12.0)));
+    }
+}
+
 /// One space row of the sidebar painted at `r` (also used for the row being dragged).
 /// Returns where the edit gear goes.
 #[allow(clippy::too_many_arguments)]
@@ -9123,15 +9132,21 @@ fn paint_space_row(
     folded: usize,
 ) -> egui::Rect {
     if selected || hot {
-        p.rect_filled(
-            r,
-            theme::radius(),
-            if selected {
-                theme::selected()
-            } else {
-                theme::hover()
-            },
-        );
+        let fill = if selected {
+            theme::selected()
+        } else {
+            theme::hover()
+        };
+        if theme::pal().glass.enabled {
+            let mut surface = pane_surface(ui, hot);
+            if !selected {
+                surface = surface.fill(theme::pal().glass.tint(fill, 0.8));
+            }
+            p.add(surface.paint(r));
+            pane_reflection(p, r);
+        } else {
+            p.rect_filled(r, theme::radius(), fill);
+        }
     }
     let color = theme::hex(s.color.as_deref()).unwrap_or(theme::accent());
     p.rect_filled(

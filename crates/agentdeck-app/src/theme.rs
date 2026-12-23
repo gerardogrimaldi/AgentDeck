@@ -125,6 +125,16 @@ pub fn panel_radius() -> f32 {
 pub fn card() -> Color32 {
     pal().card
 }
+/// Let toolbar icons brighten the glass without covering the decoration.
+pub fn icon_hover() -> Color32 {
+    let p = pal();
+    if p.glass.enabled {
+        p.text.gamma_multiply(p.glass.hover_opacity)
+    } else {
+        p.hover
+    }
+}
+
 pub fn hover() -> Color32 {
     pal().hover
 }
@@ -223,6 +233,14 @@ fn palette_of(t: &Theme) -> Pal {
             blink: t.window.blink_lights,
             opacity: t.window.glass_opacity / 100.0,
             brightness: t.window.light_brightness / 100.0,
+            hover_opacity: t.window.hover_opacity / 100.0,
+            button_opacity: t.window.button_opacity / 100.0,
+            card_shadow: t.window.card_shadow / 100.0,
+            button_shadow: t.window.button_shadow / 100.0,
+            glass_reflection: t.window.glass_reflection / 100.0,
+            card_border: t.window.card_border / 100.0,
+            button_border: t.window.button_border / 100.0,
+            card_glow: t.window.card_glow / 100.0,
             diffusion: t.window.diffusion / 100.0,
         },
         bg: with_opacity(c(&k.bg), o),
@@ -317,13 +335,10 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
             w.fg_stroke.color = p.text;
         }
         if p.glass.enabled {
-            let edge = if dark {
-                Color32::from_white_alpha(54)
-            } else {
-                Color32::from_black_alpha(50)
-            };
-            v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, edge);
-            v.widgets.hovered.bg_stroke.width = 1.0;
+            v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+            v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+            v.widgets.active.bg_stroke = egui::Stroke::NONE;
+            v.widgets.open.bg_stroke = egui::Stroke::NONE;
         }
         v.widgets.noninteractive.bg_stroke.color = p.border;
         v.widgets.noninteractive.bg_stroke.width = t.shape.border_width;

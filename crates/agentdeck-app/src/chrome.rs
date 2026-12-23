@@ -224,7 +224,7 @@ pub fn window_buttons(ui: &mut egui::Ui) {
     let (r, resp) = bar_slot(ui, size);
     if resp.hovered() {
         ui.painter()
-            .rect_filled(r, theme::radius().min(8.0), theme::hover());
+            .rect_filled(r, theme::radius().min(8.0), theme::icon_hover());
     }
     let s = Stroke::new(1.2, ink(resp.hovered()));
     let c = r.center();
@@ -256,7 +256,7 @@ pub fn window_buttons(ui: &mut egui::Ui) {
     let (r, resp) = bar_slot(ui, size);
     if resp.hovered() {
         ui.painter()
-            .rect_filled(r, theme::radius().min(8.0), theme::hover());
+            .rect_filled(r, theme::radius().min(8.0), theme::icon_hover());
     }
     let c = r.center();
     ui.painter().line_segment(
@@ -482,7 +482,7 @@ pub fn plus_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
     let (slot, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
     let r = slot.translate(Vec2::new(0.0, -BAR_LIFT));
     if resp.hovered() {
-        ui.painter().rect_filled(r, 6.0, theme::hover());
+        ui.painter().rect_filled(r, 6.0, theme::icon_hover());
     }
     let c = r.center();
     let s = Stroke::new(
@@ -506,7 +506,7 @@ pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
     let (r, resp) = bar_slot(ui, Vec2::new(36.0, 30.0));
     if resp.hovered() {
         ui.painter()
-            .rect_filled(r, theme::radius().min(8.0), theme::hover());
+            .rect_filled(r, theme::radius().min(8.0), theme::icon_hover());
     }
     let ink = if resp.hovered() || waiting > 0 {
         theme::text()
@@ -565,7 +565,7 @@ pub fn help_button(ui: &mut egui::Ui) -> egui::Response {
     let (r, resp) = bar_slot(ui, Vec2::new(36.0, 30.0));
     if resp.hovered() {
         ui.painter()
-            .rect_filled(r, theme::radius().min(8.0), theme::hover());
+            .rect_filled(r, theme::radius().min(8.0), theme::icon_hover());
     }
     let ink = if resp.hovered() {
         theme::text()
@@ -588,7 +588,7 @@ pub fn gear_button(ui: &mut egui::Ui) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
     let hot = resp.hovered();
     if hot {
-        ui.painter().rect_filled(r, 6.0, theme::hover());
+        ui.painter().rect_filled(r, 6.0, theme::icon_hover());
     }
     paint_cog(
         ui.painter(),
@@ -655,7 +655,7 @@ fn paint_cog(p: &egui::Painter, c: egui::Pos2, color: egui::Color32) {
 /// A small gear icon (hover background when `hot`), the same cog as the settings button.
 pub fn paint_gear(p: &egui::Painter, r: Rect, hot: bool) {
     if hot {
-        p.rect_filled(r, 6.0, theme::hover());
+        p.rect_filled(r, 6.0, theme::icon_hover());
     }
     paint_cog(
         p,
@@ -1230,7 +1230,7 @@ pub fn tab(
         let hover_x = ui.rect_contains_pointer(cr);
         if active || resp.hovered() || hover_x {
             if hover_x {
-                ui.painter().rect_filled(cr, 4.0, theme::hover());
+                ui.painter().rect_filled(cr, 4.0, theme::icon_hover());
             }
             let c = cr.center();
             let s = Stroke::new(
@@ -1298,13 +1298,20 @@ pub fn flat_buttons(ui: &mut egui::Ui) {
     w.inactive.weak_bg_fill = Color32::TRANSPARENT;
     w.inactive.bg_fill = Color32::TRANSPARENT;
     w.inactive.bg_stroke = Stroke::NONE;
+    if theme::pal().glass.enabled {
+        for state in [&mut w.hovered, &mut w.open, &mut w.active] {
+            state.weak_bg_fill = theme::icon_hover();
+            state.bg_fill = state.weak_bg_fill;
+            state.expansion = 0.0;
+        }
+    }
 }
 
 /// The × used at the top right of panels and dialogs.
 pub fn close_x(ui: &mut egui::Ui) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(r, 6.0, theme::hover());
+        ui.painter().rect_filled(r, 6.0, theme::icon_hover());
     }
     let col = if resp.hovered() {
         theme::text()

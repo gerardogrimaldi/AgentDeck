@@ -155,6 +155,14 @@ impl ThemeDraft {
             }
             egui::Grid::new("glass_settings").show(ui, |ui| {
                 slider(ui, "Glass opacity %", &mut w.glass_opacity, 0.0..=100.0);
+                slider(ui, "Icon hover %", &mut w.hover_opacity, 0.0..=100.0);
+                slider(ui, "Button tint %", &mut w.button_opacity, 0.0..=100.0);
+                slider(ui, "Card shadow %", &mut w.card_shadow, 0.0..=100.0);
+                slider(ui, "Button shadow %", &mut w.button_shadow, 0.0..=100.0);
+                slider(ui, "Reflection %", &mut w.glass_reflection, 0.0..=100.0);
+                slider(ui, "Card border %", &mut w.card_border, 0.0..=100.0);
+                slider(ui, "Button border %", &mut w.button_border, 0.0..=100.0);
+                slider(ui, "Card hover glow %", &mut w.card_glow, 0.0..=100.0);
                 slider(ui, "Diffusion %", &mut w.diffusion, 0.0..=100.0);
             });
         });

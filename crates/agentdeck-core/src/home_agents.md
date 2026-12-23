@@ -79,6 +79,8 @@ Editing `agentdeck.toml` by hand is fine too; run `agentdeck validate` afterward
 
 ## MCP
 
+Use `get_theme_tokens` to read the active saved theme and `set_theme_tokens` to change it. Glass and holiday controls are under `tokens.window`, for example `window.glass=true`, `window.christmas_lights=true`, `window.decoration=stars`.
+
 AI agents can also use the MCP server: `claude mcp add agentdeck -- agentdeck mcp`.
 Tools: get_config, list_spaces, upsert_space, upsert_pane, set, set_startup, set_profile,
 delete (confirm: true), start, stop, status, read_pane_output, show_editor, themes, validate,
