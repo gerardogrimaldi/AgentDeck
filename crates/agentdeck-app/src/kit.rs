@@ -105,9 +105,20 @@ pub fn status_pill(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
         });
 }
 
+/// Buttons that keep their size when hovered or pressed: egui grows them by a pixel, which in a
+/// row of joined buttons looks like they wobble.
+fn steady(ui: &mut egui::Ui) {
+    let w = &mut ui.visuals_mut().widgets;
+    w.hovered.expansion = 0.0;
+    w.active.expansion = 0.0;
+    w.inactive.expansion = 0.0;
+    w.hovered.bg_stroke = egui::Stroke::NONE;
+}
+
 /// Choose one of a few options, drawn as joined buttons.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &[(T, &str)]) {
     ui.horizontal(|ui| {
+        steady(ui);
         ui.spacing_mut().item_spacing.x = 4.0;
         for (v, label) in items {
             let on = *value == *v;
@@ -146,6 +157,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &
 /// the chosen one lightly filled.
 pub fn segmented_small<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &[(T, &str)]) {
     ui.horizontal(|ui| {
+        steady(ui);
         ui.spacing_mut().item_spacing.x = 2.0;
         for (v, label) in items {
             let on = *value == *v;

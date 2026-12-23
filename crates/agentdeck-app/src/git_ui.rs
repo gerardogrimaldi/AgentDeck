@@ -640,16 +640,28 @@ impl GitView {
             );
             ui.label(RichText::new(format!("+{added}")).color(theme::running()));
             ui.label(RichText::new(format!("−{removed}")).color(theme::failed()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("Copy")
+                    .on_hover_text("Copy this diff (select lines to copy only some)")
+                    .clicked()
+                {
+                    ui.ctx().copy_text(diff_text(&c.path, &lines));
+                }
+            });
         });
         ui.add_space(2.0);
         let font = egui::FontId::monospace(theme::fs(12.5));
-        let row_h = ui.fonts_mut(|f| f.row_height(&font)) + 2.0;
-        let green = Color32::from_rgba_unmultiplied(46, 160, 67, 46);
-        let red = Color32::from_rgba_unmultiplied(248, 81, 73, 46);
+        let row_h = (ui.fonts_mut(|f| f.row_height(&font)) + 3.0).round();
+        let green = Color32::from_rgba_unmultiplied(46, 160, 67, 40);
+        let red = Color32::from_rgba_unmultiplied(248, 81, 73, 40);
+        let gutter = Color32::from_rgba_unmultiplied(0, 0, 0, 40);
         egui::ScrollArea::both()
             .id_salt(("git-diff", &c.path, staged))
             .auto_shrink([false, false])
             .show_rows(ui, row_h, lines.len(), |ui, range| {
+                // one block, like an editor: no gaps between the lines
+                ui.spacing_mut().item_spacing.y = 0.0;
                 for l in &lines[range] {
                     let (old, new, mark, text, bg, fg) = match l {
                         Line::Hunk(h) => (
@@ -699,33 +711,78 @@ impl GitView {
                     if bg != Color32::TRANSPARENT {
                         p.rect_filled(rect, 0.0, bg);
                     }
+                    // the gutter: line numbers and the mark, drawn (not part of what is copied)
                     let y = rect.center().y;
                     let at = |x: f32| egui::pos2(rect.left() + x, y);
+                    p.rect_filled(
+                        egui::Rect::from_min_max(
+                            rect.min,
+                            egui::pos2(rect.left() + 84.0, rect.bottom()),
+                        ),
+                        0.0,
+                        gutter,
+                    );
                     p.text(
-                        at(36.0),
+                        at(34.0),
                         egui::Align2::RIGHT_CENTER,
                         &old,
                         font.clone(),
                         theme::muted(),
                     );
                     p.text(
-                        at(76.0),
+                        at(72.0),
                         egui::Align2::RIGHT_CENTER,
                         &new,
                         font.clone(),
                         theme::muted(),
                     );
-                    p.text(at(86.0), egui::Align2::LEFT_CENTER, mark, font.clone(), fg);
-                    p.text(
-                        at(102.0),
-                        egui::Align2::LEFT_CENTER,
-                        text.replace('\t', "    "),
-                        font.clone(),
-                        fg,
+                    p.text(at(90.0), egui::Align2::LEFT_CENTER, mark, font.clone(), fg);
+                    // the text itself: real text, so it can be selected and copied
+                    let text_rect = egui::Rect::from_min_max(
+                        egui::pos2(rect.left() + 106.0, rect.top()),
+                        rect.max,
+                    );
+                    ui.put(
+                        text_rect,
+                        egui::Label::new(
+                            RichText::new(text.replace('\t', "    "))
+                                .font(font.clone())
+                                .color(fg),
+                        )
+                        .selectable(true)
+                        .extend(),
                     );
                 }
             });
     }
+}
+
+/// A diff as text again (for copying): "+ added", "- removed", "  same".
+fn diff_text(path: &str, lines: &[Line]) -> String {
+    let mut out = format!("--- {path}\n");
+    for l in lines {
+        match l {
+            Line::Hunk(h) => out.push_str(h),
+            Line::Same { text, .. } => {
+                out.push(' ');
+                out.push_str(text);
+            }
+            Line::Added { text, .. } => {
+                out.push('+');
+                out.push_str(text);
+            }
+            Line::Removed { text, .. } => {
+                out.push('-');
+                out.push_str(text);
+            }
+            Line::Note(n) => {
+                out.push_str("\\ ");
+                out.push_str(n);
+            }
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// Who `space` acts as: its git identity, its GitHub login, the account of each agent pane.
