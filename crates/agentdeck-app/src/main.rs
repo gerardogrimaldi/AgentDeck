@@ -5884,17 +5884,12 @@ impl App {
             .and_then(|t| t.split_once('/').and_then(|(_, p)| space.pane(p)).cloned())
             .and_then(|p| theme::hex(p.color.as_deref()))
             .unwrap_or(color);
+        // the colour square is drawn once the name is placed: centred on the name, not on the row
+        let mut name_y: Option<f32> = None;
+        let mut square: Option<egui::Rect> = None;
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, 32.0), Sense::hover());
-            ui.painter().rect_filled(
-                egui::Rect::from_center_size(r.center(), Vec2::splat(10.0)),
-                3.0,
-                if pane_head.is_some() {
-                    head_color
-                } else {
-                    color
-                },
-            );
+            square = Some(r);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let keep = ui.visuals().widgets.inactive;
                 chrome::flat_buttons(ui);
@@ -6015,12 +6010,13 @@ impl App {
                         let status_w = if show_word { 90.0 } else { 22.0 };
                         ui.scope(|ui| {
                             ui.set_max_width((room - status_w).max(40.0));
-                            ui.add(
+                            let r = ui.add(
                                 egui::Label::new(
                                     RichText::new(name).size(crate::theme::fs(15.0)).strong(),
                                 )
                                 .truncate(),
                             );
+                            name_y = Some(r.rect.center().y);
                         });
                         let (r, resp) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                         ui.painter().circle_filled(r.center(), 4.0, *col);
@@ -6039,7 +6035,7 @@ impl App {
                         ui.set_clip_rect(room.intersect(ui.clip_rect()));
                         ui.scope(|ui| {
                             ui.set_max_width((room.width() * 0.6).max(90.0).min(room.width()));
-                            ui.add(
+                            let r = ui.add(
                                 egui::Label::new(
                                     RichText::new(space.display_name())
                                         .size(crate::theme::fs(15.0))
@@ -6047,6 +6043,7 @@ impl App {
                                 )
                                 .truncate(),
                             );
+                            name_y = Some(r.rect.center().y);
                         });
                         // the account it runs as, and a note when the repo is another account's
                         if let Some((l, mismatch)) = &acct {
@@ -6099,6 +6096,18 @@ impl App {
                 });
             });
         });
+        if let Some(r) = square {
+            let y = name_y.unwrap_or(r.center().y);
+            ui.painter().rect_filled(
+                egui::Rect::from_center_size(egui::pos2(r.center().x, y), Vec2::splat(10.0)),
+                3.0,
+                if pane_head.is_some() {
+                    head_color
+                } else {
+                    color
+                },
+            );
+        }
         if let (Some((t, side)), Some(cur)) = (split_act, cur_tab.clone()) {
             match side {
                 Some(side) => {

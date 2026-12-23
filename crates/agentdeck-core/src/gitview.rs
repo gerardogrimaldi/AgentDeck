@@ -488,16 +488,18 @@ pub struct Row {
 }
 
 /// Lay the commits (newest first) out in lanes, like `git log --graph`.
+///
+/// Each row's edges go from that commit's row down to the next row: the commit's own lines to its
+/// parents, and every other lane passing by. A lane that ends at the next commit (it was waiting
+/// for it too) bends into that commit's dot.
 pub fn graph(commits: &[Commit]) -> Vec<Row> {
     // each lane waits for a commit: the hash it continues to
     let mut lanes: Vec<Option<String>> = Vec::new();
-    let mut rows = Vec::with_capacity(commits.len());
+    let mut rows: Vec<Row> = Vec::with_capacity(commits.len());
     for c in commits {
+        let here = Some(c.hash.as_str());
         // the commit's column: the lane waiting for it, else a free or new one
-        let col = match lanes
-            .iter()
-            .position(|l| l.as_deref() == Some(c.hash.as_str()))
-        {
+        let col = match lanes.iter().position(|l| l.as_deref() == here) {
             Some(i) => i,
             None => match lanes.iter().position(|l| l.is_none()) {
                 Some(i) => i,
@@ -507,31 +509,46 @@ pub fn graph(commits: &[Commit]) -> Vec<Row> {
                 }
             },
         };
-        // other lanes waiting for this same commit join it here
+        // other lanes waiting for this commit end in it: in the row above, they bend into its dot
         let joining: Vec<usize> = lanes
             .iter()
             .enumerate()
-            .filter(|(i, l)| *i != col && l.as_deref() == Some(c.hash.as_str()))
+            .filter(|(i, l)| *i != col && l.as_deref() == here)
             .map(|(i, _)| i)
             .collect();
-        for &i in &joining {
-            lanes[i] = None;
+        if let Some(prev) = rows.last_mut() {
+            for e in prev.edges.iter_mut() {
+                if e.0 == e.1 && joining.contains(&e.1) {
+                    e.1 = col;
+                }
+            }
+        }
+        for &j in &joining {
+            lanes[j] = None;
         }
         lanes[col] = None;
-        // its parents: the first goes on in its column, the others in free or new lanes
-        let mut targets = Vec::new();
-        // lanes that end here by moving over to another (the main line keeps left)
-        let mut moved: Vec<(usize, usize)> = Vec::new();
+        // the lanes that go on past this commit, whatever it does
+        let passing: Vec<usize> = lanes
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.is_some())
+            .map(|(i, _)| i)
+            .collect();
+        // its parents: the first goes on in its column, the others in their own lanes; a parent
+        // already waited for elsewhere is joined there (the main line keeps left: a lane further
+        // right waiting for the first parent comes over to this column)
+        let mut edges: Vec<(usize, usize)> = Vec::new();
+        let mut moved: Vec<usize> = Vec::new();
         for (k, p) in c.parents.iter().enumerate() {
             if let Some(i) = lanes.iter().position(|l| l.as_deref() == Some(p.as_str())) {
                 if k == 0 && col < i {
-                    // the first parent is waited for further right: that lane comes over here
                     lanes[i] = None;
                     lanes[col] = Some(p.clone());
-                    moved.push((i, col));
-                    targets.push(col);
+                    moved.push(i);
+                    edges.push((i, col));
+                    edges.push((col, col));
                 } else {
-                    targets.push(i);
+                    edges.push((col, i));
                 }
                 continue;
             }
@@ -547,26 +564,25 @@ pub fn graph(commits: &[Commit]) -> Vec<Row> {
                 }
             };
             lanes[i] = Some(p.clone());
-            targets.push(i);
+            edges.push((col, i));
         }
-        let mut edges: Vec<(usize, usize)> = targets.iter().map(|&t| (col, t)).collect();
-        edges.extend(moved.iter().copied());
-        // lanes passing by go straight down
-        for (i, l) in lanes.iter().enumerate() {
-            if l.is_some() && !targets.contains(&i) && !moved.iter().any(|(a, _)| *a == i) {
+        for i in passing {
+            if !moved.contains(&i) {
                 edges.push((i, i));
             }
         }
+        edges.sort_unstable();
+        edges.dedup();
         while lanes.last().is_some_and(|l| l.is_none()) {
             lanes.pop();
         }
         let width = edges
             .iter()
             .map(|(a, b)| a.max(b) + 1)
+            .chain([col + 1])
+            .chain(joining.iter().map(|j| j + 1))
             .max()
-            .unwrap_or(1)
-            .max(col + 1)
-            .max(joining.iter().map(|j| j + 1).max().unwrap_or(0));
+            .unwrap_or(1);
         rows.push(Row { col, edges, width });
     }
     rows
@@ -1008,6 +1024,10 @@ mod tests {
             "the merge opens a second lane"
         );
         assert_eq!(g[1].col, 1, "the branch is in its own lane");
+        assert!(
+            g[1].edges.contains(&(0, 0)),
+            "the main lane goes on past the branch's commit"
+        );
         assert_eq!(g[2].col, 0);
         assert!(
             g[2].edges.contains(&(1, 0)),
@@ -1015,6 +1035,24 @@ mod tests {
         );
         assert_eq!(g[3].col, 0, "the lanes meet at the root");
         assert!(g.iter().all(|r| r.width <= 2));
+
+        // a branch tip above a commit that also continues to the same parent (the case on screen:
+        // `other` and `main` both come from `merge`): the lane from `other` must go on to it
+        let commits = vec![
+            c("other", &["merge"]),
+            c("main", &["merge"]),
+            c("merge", &["x"]),
+            c("x", &[]),
+        ];
+        let g = graph(&commits);
+        assert_eq!(g[0].col, 0);
+        assert_eq!(g[1].col, 1);
+        assert!(
+            g[1].edges.contains(&(0, 0)),
+            "other's lane passes main's row"
+        );
+        assert!(g[1].edges.contains(&(1, 0)), "main joins the same parent");
+        assert_eq!(g[2].col, 0);
     }
 
     #[test]

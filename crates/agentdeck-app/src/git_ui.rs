@@ -908,15 +908,19 @@ impl GitView {
         let left_w = (avail.x * 0.5).clamp(360.0, 760.0);
         let lane_w = 14.0;
         let row_h = 26.0;
-        // the graph's width: the widest row's (at most 8 lanes), so every subject starts in line
-        let lanes = rows.iter().map(|r| r.width).max().unwrap_or(1).clamp(1, 8);
-        let graph_w = 10.0 + lanes as f32 * lane_w;
+        // ten lane colours, far enough apart that neighbours never look alike (the first is
+        // the theme's accent: the main line)
         let colors = [
             theme::accent(),
-            theme::running(),
-            theme::waiting(),
-            theme::failed(),
-            theme::attention(),
+            Color32::from_rgb(52, 211, 153),
+            Color32::from_rgb(251, 191, 36),
+            Color32::from_rgb(244, 114, 182),
+            Color32::from_rgb(56, 189, 248),
+            Color32::from_rgb(251, 146, 60),
+            Color32::from_rgb(163, 230, 53),
+            Color32::from_rgb(192, 132, 252),
+            Color32::from_rgb(248, 113, 113),
+            Color32::from_rgb(45, 212, 191),
         ];
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
@@ -928,6 +932,15 @@ impl GitView {
                         .auto_shrink([false, false])
                         .show_rows(ui, row_h, commits.len(), |ui, range| {
                             ui.spacing_mut().item_spacing.y = 0.0;
+                            // as wide as the rows on screen need (at most 10 lanes): the subjects
+                            // start in line, with no wide gap where the history is one line
+                            let lanes = rows[range.clone()]
+                                .iter()
+                                .map(|r| r.width)
+                                .max()
+                                .unwrap_or(1)
+                                .clamp(1, 10);
+                            let graph_w = 14.0 + lanes as f32 * lane_w;
                             for i in range {
                                 let (c, r) = (&commits[i], &rows[i]);
                                 let picked = self.commit.as_ref().is_some_and(|x| x.hash == c.hash);
