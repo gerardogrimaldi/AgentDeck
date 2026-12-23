@@ -120,7 +120,8 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 - **Pictures for Claude Code.** Copy a screenshot (Win+Shift+S) and press **Ctrl+V** or
   **Alt+V** in a Claude console.
 - **Links and files.** **Ctrl+click** a web link to open it, or a file path
-  (`src/main.rs:42`) to open the file: in your editor (Settings → Editor: VS Code, Cursor,
+  (`src/main.rs:42`, also a full path with spaces, even wrapped onto the next line) to open
+  the file: in your editor (Settings → Editor: VS Code, Cursor,
   Zed…) at that line when it's installed, else with its Windows app (Settings → Consoles).
 - **Find.** **Ctrl+Shift+F** searches everything the console printed. **Enter** goes to
   older matches, **Shift+Enter** to newer ones, **Esc** closes it.
