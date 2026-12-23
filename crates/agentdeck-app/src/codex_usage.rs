@@ -56,9 +56,12 @@ impl CodexTally {
             let total = &info["total_token_usage"];
             let n = |o: &serde_json::Value, k: &str| o[k].as_u64().unwrap_or(0);
             let before = self.tokens;
-            self.tokens = n(total, "total_tokens");
             self.input = n(total, "input_tokens");
             self.cached = n(total, "cached_input_tokens");
+            // what Codex itself counts: input not served from the cache, plus output. Its
+            // total_tokens counts the whole cached context again with every request (hundreds of
+            // millions over a long session)
+            self.tokens = self.input.saturating_sub(self.cached) + n(total, "output_tokens");
             let last = &info["last_token_usage"];
             self.context = n(last, "total_tokens");
             self.window = n(info, "model_context_window");
@@ -441,11 +444,12 @@ mod tests {
         t.feed(COUNT.as_bytes(), "2026-12-19");
         let s = t.summary().unwrap();
         assert_eq!(s.model, "gpt-x");
-        assert_eq!(s.tokens, 1050);
+        // 1000 in, 800 of them from the cache, 50 out: 250, as Codex counts
+        assert_eq!(s.tokens, 250);
         assert_eq!(s.context, 420);
         assert_eq!(s.window, 475_000);
         assert!((s.cached - 0.8).abs() < 1e-6);
-        assert_eq!(s.today_tokens, 1050);
+        assert_eq!(s.today_tokens, 250);
         assert_eq!(s.cost, None);
         assert!(!s.local);
         assert_eq!(
@@ -473,7 +477,8 @@ mod tests {
         };
         t.feed(COUNT.as_bytes(), "2026-12-19");
         let s = t.summary().unwrap();
-        assert_eq!(s.tokens, 1050);
+        // 1000 in, 800 of them from the cache, 50 out: 250, as Codex counts
+        assert_eq!(s.tokens, 250);
         assert_eq!(s.today_tokens, 0);
     }
 

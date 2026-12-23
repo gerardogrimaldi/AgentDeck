@@ -7323,7 +7323,9 @@ fn meter_card(ui: &mut egui::Ui, items: &[MeterItem], price: &[(&str, String)]) 
     let muted = |s: String| RichText::new(s).small().color(theme::muted());
     ui.label(muted("Plan and context".into()));
     let now_used = |it: &MeterItem| {
-        RichText::new(format!("{}  {:.0}%", it.name, it.share * 100.0)).color(meter_color(it.share))
+        // "used": Codex's own /status shows what is left, which reads like the opposite
+        RichText::new(format!("{}  {:.0}% used", it.name, it.share * 100.0))
+            .color(meter_color(it.share))
     };
     for it in items {
         ui.add_space(4.0);
