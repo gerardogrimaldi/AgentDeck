@@ -10,6 +10,7 @@ mod console_text;
 mod discover_panel;
 mod drop_import;
 mod editor;
+mod git_ui;
 mod help;
 mod host;
 mod kit;
@@ -257,6 +258,8 @@ pub struct App {
     quick_ssh: String,
     /// The repos of the space in front, found in the background; and the section folded or not.
     repos: repos_ui::ReposUi,
+    /// The Git view of the space in front (View: Git).
+    git: git_ui::GitView,
     /// "Ask several agents": the prompt and which agent consoles get it.
     ask: Option<AskDraft>,
     /// A space with no git repository, waiting for the yes of "create one?" (space id, name).
@@ -437,6 +440,7 @@ impl App {
             board_open: false,
             board_agents_only: true,
             panes_view: PanesView::Cards,
+            git: Default::default(),
             quick_ssh: String::new(),
             repos: Default::default(),
             ask: None,
@@ -564,6 +568,7 @@ impl App {
             .as_deref()
         {
             Some("board") => PanesView::Board,
+            Some("git") => PanesView::Git,
             _ => PanesView::Cards,
         };
         app.tasks_hidden = app
@@ -2880,7 +2885,7 @@ impl App {
                 dir.join("ui.json"),
                 serde_json::json!({
                     "sidebar_slim": self.sidebar_slim,
-                    "panes_view": if self.panes_view == PanesView::Board { "board" } else { "cards" },
+                    "panes_view": match self.panes_view { PanesView::Board => "board", PanesView::Git => "git", PanesView::Cards => "cards" },
                     "seen_version": agentdeck_core::update::CURRENT,
                     "notifications_paused": notify::paused(),
                     "tasks_hidden": self.tasks_hidden,
@@ -5036,7 +5041,7 @@ impl App {
     pub fn toggle_panes_view(&mut self) {
         self.panes_view = match self.panes_view {
             PanesView::Cards => PanesView::Board,
-            PanesView::Board => PanesView::Cards,
+            PanesView::Board | PanesView::Git => PanesView::Cards,
         };
         self.save_ui_state();
     }
@@ -6310,7 +6315,11 @@ impl App {
                 crate::kit::segmented_small(
                     ui,
                     &mut self.panes_view,
-                    &[(PanesView::Cards, "Cards"), (PanesView::Board, "Board")],
+                    &[
+                        (PanesView::Cards, "Cards"),
+                        (PanesView::Board, "Board"),
+                        (PanesView::Git, "Git"),
+                    ],
                 );
                 if before != self.panes_view {
                     self.save_ui_state();
@@ -6320,6 +6329,11 @@ impl App {
         }
         if self.panes_view == PanesView::Board && !space.panes.is_empty() {
             self.space_board(ui, &space, color);
+            return;
+        }
+        if self.panes_view == PanesView::Git && !space.panes.is_empty() {
+            let cfg = self.cfg.clone();
+            self.git.show(ui, &space, &cfg);
             return;
         }
         egui::ScrollArea::vertical()
@@ -7393,6 +7407,8 @@ enum PanesView {
     #[default]
     Cards,
     Board,
+    /// The space's repository: who it acts as, changed files, diffs, commit, push.
+    Git,
 }
 
 /// A pane that is not running, for the board's last column.
