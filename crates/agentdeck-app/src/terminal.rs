@@ -18,7 +18,7 @@ use alacritty_terminal::vte::ansi::{Color as AColor, CursorShape, NamedColor, Rg
 use eframe::egui::{self, text::LayoutJob, Color32, FontId, Rect, Sense, TextFormat, Vec2};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
@@ -32,6 +32,24 @@ struct Listener {
     /// Replaying what a hosted console printed before: answers to the terminal queries in
     /// there are stale and must not reach the program.
     replaying: Arc<AtomicBool>,
+    /// The window frame this console was last drawn in (see [`nudge`]).
+    drawn: Arc<AtomicU64>,
+}
+
+/// The console has something new: redraw the window at once if the console is on screen
+/// (drawn in the last frame or so), else only in a second, for its tab's badge. A console
+/// printing in a tab nobody looks at (a dev server's log) would otherwise keep the whole
+/// window redrawing all the time.
+fn nudge(ctx: &egui::Context, drawn: &AtomicU64) {
+    let shown = ctx
+        .cumulative_frame_nr()
+        .saturating_sub(drawn.load(Ordering::Relaxed))
+        <= 1;
+    if shown {
+        ctx.request_repaint();
+    } else {
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+    }
 }
 
 /// Where keys and terminal answers go: the in-window ConPTY, or a console in the host.
@@ -166,11 +184,13 @@ impl EventListener for Listener {
             Event::Exit => self.exited.store(true, Ordering::SeqCst),
             _ => {}
         }
-        self.ctx.request_repaint();
+        nudge(&self.ctx, &self.drawn);
     }
 }
 
 pub struct Session {
+    /// The window frame it was last drawn in: output from a console off screen redraws less.
+    drawn: Arc<AtomicU64>,
     /// Take keyboard focus on the next frame (new tab, tab switch).
     pub want_focus: bool,
     term: Arc<FairMutex<Term<Listener>>>,
@@ -375,8 +395,10 @@ impl Session {
         let activity = Arc::new(Activity::default());
         activity.exit_code.store(i64::MIN, Ordering::Relaxed);
         activity.touch();
+        let drawn = Arc::new(AtomicU64::new(0));
         let listener = Listener {
             replaying: Arc::new(AtomicBool::new(false)),
+            drawn: drawn.clone(),
             activity: activity.clone(),
             ctx: ctx.clone(),
             exited: exited.clone(),
@@ -421,6 +443,7 @@ impl Session {
         }
         let _ = event_loop.spawn();
         Ok(Session {
+            drawn,
             want_focus: true,
             term,
             out: Out::Local(sender),
@@ -467,7 +490,9 @@ impl Session {
         activity.exit_code.store(i64::MIN, Ordering::Relaxed);
         activity.touch();
         let replaying = Arc::new(AtomicBool::new(true));
+        let drawn = Arc::new(AtomicU64::new(0));
         let listener = Listener {
+            drawn: drawn.clone(),
             ctx: ctx.clone(),
             exited: exited.clone(),
             title: title.clone(),
@@ -496,6 +521,7 @@ impl Session {
         }
         reader.set_read_timeout(None).ok();
         let (t2, ctx2, ex2, act2) = (term.clone(), ctx.clone(), exited.clone(), activity.clone());
+        let drawn2 = drawn.clone();
         std::thread::spawn(move || {
             let mut parser: alacritty_terminal::vte::ansi::Processor =
                 alacritty_terminal::vte::ansi::Processor::new();
@@ -550,11 +576,12 @@ impl Session {
                     }
                     _ => {}
                 }
-                ctx2.request_repaint();
+                nudge(&ctx2, &drawn2);
                 frame = crate::host::read_frame(&mut reader);
             }
         });
         Ok(Session {
+            drawn,
             want_focus: true,
             term,
             out: Out::Hosted(conn),
@@ -810,6 +837,7 @@ impl Session {
         // egui may run the same frame twice (a "discarded" pass) with the same input; only
         // the first pass may send keys, pastes and mouse reports, or they arrive twice
         let frame = ui.ctx().cumulative_frame_nr();
+        self.drawn.store(frame, Ordering::Relaxed);
         let fresh = self.input_frame != Some(frame);
         self.input_frame = Some(frame);
         let cell = {

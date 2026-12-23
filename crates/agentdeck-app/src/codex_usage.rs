@@ -333,9 +333,7 @@ fn follow(s: &Shared, root: Option<PathBuf>, cwd: &Path, resume: Option<&str>, s
                 (Some(cur), _) => active_sessions(&root, cwd, since)
                     .into_iter()
                     .find(|p| p != cur)
-                    .filter(|p| {
-                        should_switch(modified(cur), modified(p), SystemTime::now())
-                    }),
+                    .filter(|p| should_switch(modified(cur), modified(p), SystemTime::now())),
             };
             if let Some(n) = next.filter(|n| claim(n)) {
                 if let Some(old) = file.take() {
@@ -355,7 +353,13 @@ fn follow(s: &Shared, root: Option<PathBuf>, cwd: &Path, resume: Option<&str>, s
                 skip_line = tail;
             }
         }
-        read_more(s, file.as_deref(), &mut offset, &mut partial, &mut skip_line);
+        read_more(
+            s,
+            file.as_deref(),
+            &mut offset,
+            &mut partial,
+            &mut skip_line,
+        );
         std::thread::sleep(Duration::from_millis(900));
     }
     if let Some(f) = file {
