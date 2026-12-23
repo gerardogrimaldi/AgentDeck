@@ -26,6 +26,9 @@ pub struct CodexTally {
     day: String,
     day_tokens: u64,
     seen: bool,
+    /// Reading started partway into a long file: the first count only sets the starting
+    /// point, so today's tokens don't take the whole session's total at once.
+    from_tail: bool,
 }
 
 impl CodexTally {
@@ -63,7 +66,9 @@ impl CodexTally {
                 self.day = today.to_string();
                 self.day_tokens = 0;
             }
-            if v["timestamp"]
+            if std::mem::take(&mut self.from_tail) {
+                // where reading started: count from here on
+            } else if v["timestamp"]
                 .as_str()
                 .is_some_and(|t| t.starts_with(today))
             {
@@ -218,11 +223,6 @@ fn day_dirs(root: &Path, keep: usize) -> Vec<PathBuf> {
     out
 }
 
-fn created(p: &Path) -> Option<SystemTime> {
-    let m = std::fs::metadata(p).ok()?;
-    m.created().or_else(|_| m.modified()).ok()
-}
-
 /// The folder a session file was started in (its first line).
 fn file_cwd(p: &Path) -> Option<String> {
     let f = File::open(p).ok()?;
@@ -241,13 +241,19 @@ fn same_dir(a: &str, b: &Path) -> bool {
     n(a) == n(&b.to_string_lossy())
 }
 
-/// Session files started in `cwd` after `after`, not followed by another pane: oldest first.
-fn new_sessions(root: &Option<PathBuf>, cwd: &Path, after: SystemTime) -> Vec<PathBuf> {
+fn modified(p: &Path) -> Option<SystemTime> {
+    std::fs::metadata(p).ok()?.modified().ok()
+}
+
+/// Session files of `cwd` written since `after`, not followed by another pane: the most
+/// recently written first. A resumed session keeps writing to its old file, in the folder of
+/// the day it began, so every day folder is looked at, not only the newest.
+fn active_sessions(root: &Option<PathBuf>, cwd: &Path, after: SystemTime) -> Vec<PathBuf> {
     let Some(root) = root else {
         return vec![];
     };
     let mut v: Vec<(SystemTime, PathBuf)> = Vec::new();
-    for d in day_dirs(root, 2) {
+    for d in day_dirs(root, usize::MAX) {
         let Ok(rd) = std::fs::read_dir(&d) else {
             continue;
         };
@@ -256,12 +262,13 @@ fn new_sessions(root: &Option<PathBuf>, cwd: &Path, after: SystemTime) -> Vec<Pa
             if p.extension().and_then(|x| x.to_str()) != Some("jsonl") {
                 continue;
             }
-            if let Some(c) = created(&p).filter(|c| *c >= after) {
-                v.push((c, p));
+            if let Some(m) = modified(&p).filter(|m| *m >= after) {
+                v.push((m, p));
             }
         }
     }
     v.sort();
+    v.reverse();
     let claimed = CLAIMED.lock().map(|c| c.clone()).unwrap_or_default();
     v.into_iter()
         .map(|(_, p)| p)
@@ -269,6 +276,22 @@ fn new_sessions(root: &Option<PathBuf>, cwd: &Path, after: SystemTime) -> Vec<Pa
         .filter(|p| file_cwd(p).is_some_and(|c| same_dir(&c, cwd)))
         .collect()
 }
+
+/// Whether to move from the followed file to `cand`: `cand` was written later, and the
+/// followed one has been quiet a while (so two live sessions in one folder don't swap back
+/// and forth).
+fn should_switch(cur: Option<SystemTime>, cand: Option<SystemTime>, now: SystemTime) -> bool {
+    match (cur, cand) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(c), Some(n)) => {
+            n > c && now.duration_since(c).unwrap_or_default() >= Duration::from_secs(10)
+        }
+    }
+}
+
+/// Past this size, a file taken up is read from its last part only.
+const TAIL: u64 = 8 << 20;
 
 /// A resumed session's file: its name ends with the session id.
 fn resumed_file(root: &Option<PathBuf>, id: &str) -> Option<PathBuf> {
@@ -297,33 +320,42 @@ fn follow(s: &Shared, root: Option<PathBuf>, cwd: &Path, resume: Option<&str>, s
     let mut file: Option<PathBuf> = None;
     let mut offset = 0u64;
     let mut partial: Vec<u8> = Vec::new();
+    // reading began mid-line (from a file's last part): drop up to the first line end
+    let mut skip_line = false;
     let mut looked = std::time::Instant::now() - Duration::from_secs(60);
     while !s.stop.load(Ordering::Relaxed) {
         if looked.elapsed() >= Duration::from_secs(3) {
             looked = std::time::Instant::now();
             let next = match (&file, resume) {
-                (None, Some(id)) => resumed_file(&root, id),
-                (None, None) => new_sessions(&root, cwd, since).into_iter().next(),
-                (Some(cur), _) => {
-                    let after = created(cur).unwrap_or(since);
-                    new_sessions(&root, cwd, after + Duration::from_millis(1))
-                        .into_iter()
-                        .find(|p| p != cur)
-                }
+                (None, Some(id)) => resumed_file(&root, id)
+                    .or_else(|| active_sessions(&root, cwd, since).into_iter().next()),
+                (None, None) => active_sessions(&root, cwd, since).into_iter().next(),
+                (Some(cur), _) => active_sessions(&root, cwd, since)
+                    .into_iter()
+                    .find(|p| p != cur)
+                    .filter(|p| {
+                        should_switch(modified(cur), modified(p), SystemTime::now())
+                    }),
             };
             if let Some(n) = next.filter(|n| claim(n)) {
                 if let Some(old) = file.take() {
                     release(&old);
                 }
+                let len = std::fs::metadata(&n).map(|m| m.len()).unwrap_or(0);
+                let tail = len > 2 * TAIL;
                 if let Ok(mut t) = s.tally.lock() {
-                    *t = Default::default();
+                    *t = CodexTally {
+                        from_tail: tail,
+                        ..Default::default()
+                    };
                 }
                 file = Some(n);
-                offset = 0;
+                offset = if tail { len - TAIL } else { 0 };
                 partial.clear();
+                skip_line = tail;
             }
         }
-        read_more(s, file.as_deref(), &mut offset, &mut partial);
+        read_more(s, file.as_deref(), &mut offset, &mut partial, &mut skip_line);
         std::thread::sleep(Duration::from_millis(900));
     }
     if let Some(f) = file {
@@ -331,7 +363,13 @@ fn follow(s: &Shared, root: Option<PathBuf>, cwd: &Path, resume: Option<&str>, s
     }
 }
 
-fn read_more(s: &Shared, file: Option<&Path>, offset: &mut u64, partial: &mut Vec<u8>) {
+fn read_more(
+    s: &Shared,
+    file: Option<&Path>,
+    offset: &mut u64,
+    partial: &mut Vec<u8>,
+    skip_line: &mut bool,
+) {
     let Some(path) = file else {
         return;
     };
@@ -355,6 +393,18 @@ fn read_more(s: &Shared, file: Option<&Path>, offset: &mut u64, partial: &mut Ve
         };
         *offset += n as u64;
         partial.extend_from_slice(&buf[..n]);
+        if *skip_line {
+            match partial.iter().position(|b| *b == b'\n') {
+                Some(i) => {
+                    partial.drain(..=i);
+                    *skip_line = false;
+                }
+                None => {
+                    partial.clear();
+                    continue;
+                }
+            }
+        }
         if let Some(end) = partial.iter().rposition(|b| *b == b'\n') {
             if let Ok(mut t) = s.tally.lock() {
                 for line in partial[..end].split(|b| *b == b'\n') {
@@ -409,6 +459,32 @@ mod tests {
                 }
             ]
         );
+    }
+
+    #[test]
+    fn tail_start_does_not_count_today() {
+        let mut t = CodexTally {
+            from_tail: true,
+            ..Default::default()
+        };
+        t.feed(COUNT.as_bytes(), "2026-12-19");
+        let s = t.summary().unwrap();
+        assert_eq!(s.tokens, 1050);
+        assert_eq!(s.today_tokens, 0);
+    }
+
+    #[test]
+    fn switches_only_when_the_old_file_is_quiet() {
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let s = Duration::from_secs;
+        assert!(should_switch(None, Some(t0), t0));
+        assert!(!should_switch(Some(t0), None, t0));
+        // newer, old one quiet for 30s
+        assert!(should_switch(Some(t0), Some(t0 + s(25)), t0 + s(30)));
+        // newer, but the old one wrote 3s ago
+        assert!(!should_switch(Some(t0), Some(t0 + s(1)), t0 + s(3)));
+        // older than the followed one
+        assert!(!should_switch(Some(t0 + s(5)), Some(t0), t0 + s(60)));
     }
 
     #[test]
