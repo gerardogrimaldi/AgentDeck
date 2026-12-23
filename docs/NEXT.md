@@ -7,7 +7,7 @@ Short handover for continuing work.
 
 ## Where things stand
 
-- Released: v0.1.52 (push notifications to the phone; much less CPU with consoles printing in background tabs); v0.1.50 (phone page: HTTPS over Tailscale, an internet address through Tailscale
+- Released: v0.1.53 (the Git view: changes, history graph, three-way merge, stash, logins per space; consoles drawn on the grid; agents get AgentDeck's tools and know their space); v0.1.52 (push notifications to the phone; much less CPU with consoles printing in background tabs); v0.1.50 (phone page: HTTPS over Tailscale, an internet address through Tailscale
   Funnel, live screen with cursor; bottom bar no longer flips between sessions); v0.1.49 (fewer notifications, quick close of terminals and agents, steadier
   resizes, slim sidebar alignment); v0.1.48 (plan numbers and cost back for Claude tabs kept
   running over an update); v0.1.47 (narrow-window fixes, *reconnecting* status, drag a tab out, phone live
@@ -25,6 +25,7 @@ Everything from the first list is done except these (details in `docs/IDEAS.md`)
 | 17 | Linux/macOS builds | L |
 | 22 | A web browser tab (Servo, the embeddable Rust engine; WebView2 as fallback) | L |
 | 23 | A file viewer tab (parts of RSCode, VS Code rebuilt in Rust; syntect as fallback) | L |
+| 25 | Git actions in the MCP: stage, unstage, commit, push, pull, fetch, branch, merge, stash and resolve, as the space's identity and login (the same code as the Git view), so agents can do through AgentDeck what the Git view does | M |
 | — | Code signing: skip (paid) | — |
 
 ## Plan
