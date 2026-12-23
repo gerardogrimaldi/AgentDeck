@@ -1112,10 +1112,24 @@ impl AgentDeckMcp {
         if a.paths.is_empty() {
             return fail("give paths, or all: true");
         }
+        // every path checked before anything is staged: no half-done call
+        let st = match gitview::state(&repo) {
+            Ok(s) => s,
+            Err(e) => return fail(format!("{e:#}")),
+        };
+        if let Some(p) = a
+            .paths
+            .iter()
+            .find(|p| !st.unstaged.iter().any(|c| &&c.path == p))
+        {
+            return fail(format!("{p} has no changes to stage (nothing was staged)"));
+        }
+        let mut done = Vec::new();
         for p in &a.paths {
             if let Err(e) = gitview::stage(&repo, p) {
-                return fail(format!("{p}: {e:#}"));
+                return fail(format!("{p}: {e:#} (staged before it: {done:?})"));
             }
+            done.push(p.clone());
         }
         ok(json!({ "ok": true, "staged": a.paths }))
     }
@@ -1133,13 +1147,22 @@ impl AgentDeckMcp {
             Ok(s) => s,
             Err(e) => return fail(format!("{e:#}")),
         };
+        if let Some(p) = a
+            .paths
+            .iter()
+            .find(|p| !st.staged.iter().any(|c| &&c.path == p))
+        {
+            return fail(format!("{p} isn't staged (nothing was unstaged)"));
+        }
+        let mut done = Vec::new();
         for p in &a.paths {
             let Some(c) = st.staged.iter().find(|c| &c.path == p) else {
-                return fail(format!("{p} isn't staged"));
+                continue;
             };
             if let Err(e) = gitview::unstage(&repo, c) {
-                return fail(format!("{p}: {e:#}"));
+                return fail(format!("{p}: {e:#} (unstaged before it: {done:?})"));
             }
+            done.push(p.clone());
         }
         ok(json!({ "ok": true, "unstaged": a.paths }))
     }
@@ -1160,13 +1183,24 @@ impl AgentDeckMcp {
             Ok(s) => s,
             Err(e) => return fail(format!("{e:#}")),
         };
+        if let Some(p) = a
+            .paths
+            .iter()
+            .find(|p| !st.unstaged.iter().any(|c| &&c.path == p))
+        {
+            return fail(format!(
+                "{p} has no unstaged changes (nothing was thrown away)"
+            ));
+        }
+        let mut done = Vec::new();
         for p in &a.paths {
             let Some(c) = st.unstaged.iter().find(|c| &c.path == p) else {
-                return fail(format!("{p} has no unstaged changes"));
+                continue;
             };
             if let Err(e) = gitview::discard(&repo, c) {
-                return fail(format!("{p}: {e:#}"));
+                return fail(format!("{p}: {e:#} (thrown away before it: {done:?})"));
             }
+            done.push(p.clone());
         }
         ok(json!({ "ok": true, "thrown_away": a.paths }))
     }
@@ -1205,7 +1239,11 @@ impl AgentDeckMcp {
             Ok(r) => r,
             Err(e) => return fail(e),
         };
-        let has_up = gitview::state(&repo).is_ok_and(|s| s.upstream.is_some());
+        // a status that fails isn't "no upstream" (push would then set origin as the upstream)
+        let has_up = match gitview::state(&repo) {
+            Ok(s) => s.upstream.is_some(),
+            Err(e) => return fail(format!("{e:#}")),
+        };
         let action = a.action.clone();
         let r =
             tokio::task::spawn_blocking(move || gitview::sync(&repo, id.as_ref(), &action, has_up))
@@ -1312,6 +1350,21 @@ impl AgentDeckMcp {
             Ok(r) => r,
             Err(e) => return fail(e),
         };
+        // only a file git lists as in conflict (not a settled one, a typo, or a path outside)
+        match gitview::state(&repo) {
+            Ok(st)
+                if st
+                    .unstaged
+                    .iter()
+                    .any(|c| c.kind == "conflict" && c.path == a.path) => {}
+            Ok(_) => {
+                return fail(format!(
+                    "{} isn't in conflict (git_status lists the files that are)",
+                    a.path
+                ))
+            }
+            Err(e) => return fail(format!("{e:#}")),
+        }
         let m = match Merge::of_conflict(&repo, &a.path) {
             Ok(m) => m,
             Err(e) => return fail(format!("{e:#}")),

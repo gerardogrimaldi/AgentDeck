@@ -559,8 +559,17 @@ pub fn branches(repo: &Path) -> Result<Vec<String>> {
     Ok(cur)
 }
 
+/// A branch name, not an option git would act on ("--abort", "-Xtheirs").
+fn branch_name(b: &str) -> Result<&str> {
+    let b = b.trim();
+    if b.is_empty() || b.starts_with('-') || b.contains(char::is_whitespace) {
+        bail!("{b:?} isn't a branch name");
+    }
+    Ok(b)
+}
+
 pub fn switch(repo: &Path, branch: &str) -> Result<()> {
-    run(repo, None, &["switch", branch]).map(|_| ())
+    run(repo, None, &["switch", branch_name(branch)?]).map(|_| ())
 }
 
 pub fn create_branch(repo: &Path, branch: &str) -> Result<()> {
@@ -1246,7 +1255,7 @@ pub fn stash_do(repo: &Path, what: &str, hash: &str) -> Result<String> {
 /// Merge `branch` into the current one, as the space's identity. A conflict isn't an error
 /// here: the files in conflict show in the state, to resolve.
 pub fn merge(repo: &Path, id: Option<&GitIdentity>, branch: &str) -> Result<String> {
-    match run(repo, id, &["merge", "--no-edit", branch]) {
+    match run(repo, id, &["merge", "--no-edit", branch_name(branch)?]) {
         Ok(out) => Ok(out.trim().lines().last().unwrap_or("merged").to_string()),
         Err(e) if merging(repo) => Ok(format!(
             "conflicts to resolve: {}",
@@ -1379,10 +1388,19 @@ pub fn resolve_by_deleting(repo: &Path, path: &str) -> Result<()> {
 
 /// Write the resolved file and, when no conflict is left in it, mark it resolved (stage it).
 pub fn save_resolved(repo: &Path, path: &str, text: &str) -> Result<bool> {
-    let p = repo.join(path);
-    if !p.starts_with(repo) {
-        bail!("not inside the repository");
+    // a path of the repo: relative, no `..` (starts_with alone doesn't see through `..`)
+    let rel = Path::new(path);
+    if rel.is_absolute()
+        || rel.components().any(|c| {
+            !matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
+    {
+        bail!("{path} isn't a path inside the repository");
     }
+    let p = repo.join(path);
     // written back the way the file was: its line ends (CRLF or LF) and whether it ended with
     // one (else every line shows as changed)
     let before = std::fs::read(&p).unwrap_or_default();
@@ -1897,6 +1915,32 @@ mod tests {
             std::fs::read_to_string(d.join("a.txt")).unwrap(),
             "x\r\nm\r\ny"
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn refuses_options_as_branches_and_paths_outside() {
+        let d = std::env::temp_dir().join(format!("agentdeck-guards-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("repo")).unwrap();
+        let r = d.join("repo");
+        run(&r, None, &["init", "-q", "-b", "main"]).unwrap();
+        assert!(merge(&r, None, "--abort").is_err());
+        assert!(merge(&r, None, "-Xtheirs").is_err());
+        assert!(switch(&r, "--orphan").is_err());
+        // a file beside the repo: not reachable with ..
+        std::fs::write(d.join("outside.txt"), "keep\n").unwrap();
+        assert!(save_resolved(&r, "../outside.txt", "").is_err());
+        assert_eq!(
+            std::fs::read_to_string(d.join("outside.txt")).unwrap(),
+            "keep\n"
+        );
+        // not in conflict: of_conflict says so instead of an empty merge
+        std::fs::write(r.join("a.txt"), "x\n").unwrap();
+        let e = crate::merge3::Merge::of_conflict(&r, "a.txt")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("isn't in conflict"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

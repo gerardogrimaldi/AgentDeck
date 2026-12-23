@@ -220,6 +220,11 @@ impl Merge {
             }
         };
         let (base, ours, theirs) = (stage(1)?, stage(2)?, stage(3)?);
+        // no side in the index: the file isn't in conflict (settled already, or a wrong path);
+        // merging nothing would empty it
+        if ours.is_none() && theirs.is_none() {
+            bail!("{path} isn't in conflict");
+        }
         let deleted = match (&ours, &theirs) {
             (None, Some(_)) => Some(Input::Ours),
             (Some(_), None) => Some(Input::Theirs),

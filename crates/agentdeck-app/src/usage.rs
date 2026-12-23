@@ -180,7 +180,10 @@ impl Tally {
         let (mut prompt, mut read) = (0u64, 0u64);
         let mut cost = Some(0.0);
         for r in self.replies.values() {
-            s.tokens += r.prompt() + r.output;
+            // tokens as Codex counts them too: without cache reads (the context sent again with
+            // every request), so the panes' totals add up to one measure; the cost still has them
+            let fresh = r.prompt().saturating_sub(r.cache_read) + r.output;
+            s.tokens += fresh;
             prompt += r.prompt();
             read += r.cache_read;
             match (cost, r.cost()) {
@@ -189,7 +192,7 @@ impl Tally {
             }
             if r.at.starts_with(today) {
                 s.today += r.cost().unwrap_or(0.0);
-                s.today_tokens += r.prompt() + r.output;
+                s.today_tokens += fresh;
             }
         }
         s.cached = if prompt > 0 {
@@ -399,14 +402,15 @@ mod tests {
         t.feed(br#"{"type":"user","message":{"content":"hi"}}"#);
         let s = t.summary("2026-12-19");
         assert_eq!(s.model, "Opus 5.5");
-        assert_eq!(s.tokens, 103_500);
+        // 100000 of the prompt came from the cache: 3500 fresh tokens
+        assert_eq!(s.tokens, 3_500);
         assert_eq!(s.context, 103_500);
         assert_eq!(s.window, 1_000_000);
         // 1000*4 + 2000*8 + 100000*0.2 + 500*20 = 50000 per million
         let c = s.cost.unwrap();
         assert!((c - 0.05).abs() < 1e-9, "{c}");
         assert!((s.today - 0.05).abs() < 1e-9);
-        assert_eq!(s.today_tokens, 103_500);
+        assert_eq!(s.today_tokens, 3_500);
         assert!(!s.local);
         assert_eq!(t.summary("2026-12-20").today, 0.0);
     }
