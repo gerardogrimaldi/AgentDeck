@@ -25,7 +25,6 @@ Everything from the first list is done except these (details in `docs/IDEAS.md`)
 | 17 | Linux/macOS builds | L |
 | 22 | A web browser tab (Servo, the embeddable Rust engine; WebView2 as fallback) | L |
 | 23 | A file viewer tab (parts of RSCode, VS Code rebuilt in Rust; syntect as fallback) | L |
-| 24 | Full git in a tab: diffs, stage, commit, push/pull, branches, stash, history, blame, conflicts | L |
 | — | Code signing: skip (paid) | — |
 
 ## Plan

@@ -31,6 +31,35 @@ struct Who {
     panes: Vec<(String, String, String, Option<String>)>,
 }
 
+/// A change to the config the Git view asks the window to make.
+pub enum GitEdit {
+    /// Give a space this login (None: back to this PC's own).
+    SetSpace(String, Option<agentdeck_core::model::GitIdentity>),
+    /// Save a login under a name.
+    Save(String, agentdeck_core::model::GitIdentity),
+    /// Forget a saved login (spaces keep their copy).
+    Remove(String),
+}
+
+/// The Logins window: every git login, who uses it, and adding one.
+#[derive(Default)]
+struct LoginsWin {
+    open: bool,
+    list: Vec<agentdeck_core::logins::Login>,
+    pc: (Option<String>, Option<String>, Option<String>),
+    at: Option<Instant>,
+    name: String,
+    user_name: String,
+    email: String,
+    ssh: bool,
+    ssh_key: String,
+    /// The GitHub CLI folder a sign-in was started for, and who is signed in there.
+    gh_dir: Option<String>,
+    gh_user: Option<String>,
+    gh_at: Option<Instant>,
+    save_as: Option<(usize, String)>,
+}
+
 /// Which part of the Git view is shown.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 enum Tab {
@@ -47,6 +76,8 @@ type BlameSlot = Shared<Option<(String, Result<Vec<Blamed>, String>)>>;
 
 #[derive(Default)]
 pub struct GitView {
+    logins: LoginsWin,
+    edit: Option<GitEdit>,
     tab: Tab,
     tab_changed: bool,
     log: LogSlot,
@@ -241,7 +272,14 @@ impl GitView {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, space: &Space, cfg: &Config) {
+    /// Draw the view; a config change it asks for comes back to the window.
+    pub fn show(&mut self, ui: &mut egui::Ui, space: &Space, cfg: &Config) -> Option<GitEdit> {
+        self.show_inner(ui, space, cfg);
+        self.logins_window(ui.ctx(), cfg);
+        self.edit.take()
+    }
+
+    fn show_inner(&mut self, ui: &mut egui::Ui, space: &Space, cfg: &Config) {
         let ctx = ui.ctx().clone();
         self.refresh(&ctx, space, cfg);
         let id = space.git_identity.clone();
@@ -285,6 +323,14 @@ impl GitView {
                                 (None, None) => "this PC's git login".into(),
                             };
                             ui.label(RichText::new(push).strong());
+                            if ui
+                                .small_button("Manage logins…")
+                                .on_hover_text("Every git login, which space uses which, add one")
+                                .clicked()
+                            {
+                                self.logins.open = true;
+                                self.logins.at = None;
+                            }
                         });
                         r.response
                             .on_hover_text("Change who it acts as: Edit space → Accounts");
@@ -1549,6 +1595,290 @@ impl GitView {
                     }
                 })
             });
+        }
+    }
+}
+
+impl GitView {
+    // ---------------------------------------------------------------- the Logins window
+    fn logins_window(&mut self, ctx: &egui::Context, cfg: &Config) {
+        if !self.logins.open {
+            return;
+        }
+        use agentdeck_core::logins;
+        let w = &mut self.logins;
+        if w.at.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+            w.at = Some(Instant::now());
+            w.list = logins::all(cfg);
+            let (n, e) = logins::pc_identity();
+            w.pc = (n, e, logins::default_gh_user());
+        }
+        // a GitHub sign-in going on: who is signed in now (looked at every 2 s)
+        if let Some(d) = w.gh_dir.clone() {
+            if w.gh_at.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
+                w.gh_at = Some(Instant::now());
+                w.gh_user = agentdeck_core::accounts::gh_login(&PathBuf::from(
+                    agentdeck_core::util::expand(&d),
+                ));
+            }
+            ctx.request_repaint_after(Duration::from_secs(2));
+        }
+        let spaces: Vec<(String, String)> = cfg
+            .spaces
+            .iter()
+            .map(|s| (s.id.clone(), s.display_name().to_string()))
+            .collect();
+        let mut open = true;
+        let mut edit = None;
+        egui::Window::new("Git logins")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_width(640.0)
+            .default_height(560.0)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new("Who each space commits and pushes as. Giving a login to a space copies it there; its consoles and the Git view use it from then on.")
+                        .small()
+                        .color(theme::muted()),
+                );
+                ui.add_space(4.0);
+                // what spaces without a login use
+                crate::kit::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("This PC's own").strong());
+                    let id = match (&w.pc.0, &w.pc.1) {
+                        (Some(n), Some(e)) => format!("{n} <{e}>"),
+                        (Some(n), None) => n.clone(),
+                        (None, Some(e)) => e.clone(),
+                        (None, None) => "no git name set".into(),
+                    };
+                    ui.label(
+                        RichText::new(format!(
+                            "commits as {id} · GitHub {}",
+                            w.pc.2.clone().unwrap_or_else(|| "not signed in".into())
+                        ))
+                        .small()
+                        .color(theme::muted()),
+                    );
+                    let none = logins::spaces_without(cfg);
+                    if !none.is_empty() {
+                        let names: Vec<&str> = none.iter().map(|(_, n)| n.as_str()).collect();
+                        ui.label(RichText::new(format!("used by {}", names.join(", "))).small());
+                    }
+                });
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    for (k, l) in w.list.clone().into_iter().enumerate() {
+                        crate::kit::card().show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&l.name).strong());
+                                if !l.saved {
+                                    ui.label(
+                                        RichText::new("only in a space").small().color(theme::muted()),
+                                    );
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if l.saved {
+                                            if ui
+                                                .small_button("Remove")
+                                                .on_hover_text("Forget this saved login (spaces keep their copy)")
+                                                .clicked()
+                                            {
+                                                edit = Some(GitEdit::Remove(l.name.clone()));
+                                            }
+                                        } else if ui
+                                            .small_button("Save…")
+                                            .on_hover_text("Keep it under a name, to give to other spaces")
+                                            .clicked()
+                                        {
+                                            w.save_as = Some((k, String::new()));
+                                        }
+                                        ui.menu_button("Use in", |ui| {
+                                            for (sid, sname) in &spaces {
+                                                let uses = l.spaces.iter().any(|(s, _)| s == sid);
+                                                if ui.selectable_label(uses, sname).clicked() && !uses {
+                                                    edit = Some(GitEdit::SetSpace(
+                                                        sid.clone(),
+                                                        Some(l.identity.clone()),
+                                                    ));
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
+                                    },
+                                );
+                            });
+                            let i = &l.identity;
+                            let set = |o: &Option<String>| {
+                                o.as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(String::from)
+                            };
+                            let who = match (set(&i.name), set(&i.email)) {
+                                (Some(n), Some(e)) => format!("{n} <{e}>"),
+                                (Some(n), None) => n,
+                                (None, Some(e)) => e,
+                                (None, None) => "this PC's name".into(),
+                            };
+                            let push = match (&l.gh_user, set(&i.gh_config), set(&i.ssh_key)) {
+                                (Some(u), _, _) => format!("GitHub {u}"),
+                                (None, Some(_), _) => "GitHub (not signed in yet)".into(),
+                                (None, None, Some(k)) => format!("SSH key {k}"),
+                                (None, None, None) => "this PC's login".into(),
+                            };
+                            ui.label(
+                                RichText::new(format!("commits as {who} · pushes with {push}"))
+                                    .small()
+                                    .color(theme::muted()),
+                            );
+                            let used: Vec<&str> = l.spaces.iter().map(|(_, n)| n.as_str()).collect();
+                            ui.label(
+                                RichText::new(if used.is_empty() {
+                                    "not used by any space".to_string()
+                                } else {
+                                    format!("used by {}", used.join(", "))
+                                })
+                                .small(),
+                            );
+                            if let Some((_, name)) = w.save_as.as_mut().filter(|(idx, _)| *idx == k) {
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(name)
+                                            .hint_text("name")
+                                            .desired_width(160.0),
+                                    );
+                                    if ui.small_button("Save").clicked() && !name.trim().is_empty() {
+                                        edit = Some(GitEdit::Save(
+                                            name.trim().to_string(),
+                                            l.identity.clone(),
+                                        ));
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
+                ui.add_space(6.0);
+                ui.label(RichText::new("Add a login").strong());
+                egui::Grid::new("git-login-new")
+                    .num_columns(2)
+                    .spacing([8.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label("Name");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut w.name)
+                                .hint_text("work, personal…")
+                                .desired_width(220.0),
+                        );
+                        ui.end_row();
+                        ui.label("On commits");
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut w.user_name)
+                                    .hint_text("Your Name")
+                                    .desired_width(150.0),
+                            );
+                            ui.add(
+                                egui::TextEdit::singleline(&mut w.email)
+                                    .hint_text("you@example.com")
+                                    .desired_width(200.0),
+                            );
+                        });
+                        ui.end_row();
+                        ui.label("Pushes with");
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut w.ssh, false, "a GitHub login");
+                            ui.radio_value(&mut w.ssh, true, "an SSH key");
+                        });
+                        ui.end_row();
+                        if w.ssh {
+                            ui.label("Key file");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut w.ssh_key)
+                                    .hint_text("~\\.ssh\\id_ed25519_work")
+                                    .desired_width(300.0),
+                            );
+                            ui.end_row();
+                        } else {
+                            ui.label("GitHub");
+                            ui.horizontal(|ui| {
+                                let can = !w.name.trim().is_empty();
+                                if ui
+                                    .add_enabled(can, egui::Button::new("Sign in to GitHub…"))
+                                    .on_hover_text("Opens a terminal with `gh auth login` for this login's own folder; you sign in there")
+                                    .on_disabled_hover_text("Give it a name first")
+                                    .clicked()
+                                {
+                                    let d = logins::new_gh_dir(&w.name);
+                                    let _ = logins::open_gh_login(&d);
+                                    w.gh_dir = Some(d);
+                                    w.gh_at = None;
+                                }
+                                match (&w.gh_dir, &w.gh_user) {
+                                    (Some(_), Some(u)) => {
+                                        ui.label(
+                                            RichText::new(format!("signed in as {u}"))
+                                                .color(theme::running()),
+                                        );
+                                    }
+                                    (Some(_), None) => {
+                                        ui.label(
+                                            RichText::new("waiting for you to sign in in the terminal…")
+                                                .small()
+                                                .color(theme::muted()),
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                            });
+                            ui.end_row();
+                        }
+                    });
+                let ready = !w.name.trim().is_empty()
+                    && (!w.user_name.trim().is_empty() || !w.email.trim().is_empty())
+                    && if w.ssh {
+                        !w.ssh_key.trim().is_empty()
+                    } else {
+                        w.gh_dir.is_some()
+                    };
+                if ui
+                    .add_enabled(ready, egui::Button::new(RichText::new("Save login").strong()))
+                    .on_disabled_hover_text("A name, a name or email for commits, and a GitHub sign-in or key")
+                    .clicked()
+                {
+                    let id = agentdeck_core::model::GitIdentity {
+                        name: Some(w.user_name.trim().to_string()).filter(|s| !s.is_empty()),
+                        email: Some(w.email.trim().to_string()).filter(|s| !s.is_empty()),
+                        ssh_key: if w.ssh {
+                            Some(w.ssh_key.trim().to_string())
+                        } else {
+                            None
+                        },
+                        gh_config: if w.ssh { None } else { w.gh_dir.clone() },
+                    };
+                    edit = Some(GitEdit::Save(w.name.trim().to_string(), id));
+                    w.name.clear();
+                    w.user_name.clear();
+                    w.email.clear();
+                    w.ssh_key.clear();
+                    w.gh_dir = None;
+                    w.gh_user = None;
+                }
+            });
+        if !open {
+            self.logins.open = false;
+        }
+        if let Some(e) = edit {
+            self.logins.at = None;
+            self.logins.save_as = None;
+            // who the space acts as changed: look again
+            self.who_at = None;
+            self.edit = Some(e);
         }
     }
 }

@@ -6343,7 +6343,21 @@ impl App {
         }
         if self.panes_view == PanesView::Git && !space.panes.is_empty() {
             let cfg = self.cfg.clone();
-            self.git.show(ui, &space, &cfg);
+            if let Some(e) = self.git.show(ui, &space, &cfg) {
+                self.edit(|c| match e {
+                    git_ui::GitEdit::SetSpace(sid, id) => {
+                        if let Some(s) = c.spaces.iter_mut().find(|s| s.id == sid) {
+                            s.git_identity = id;
+                        }
+                    }
+                    git_ui::GitEdit::Save(name, id) => {
+                        c.git_logins.insert(name, id);
+                    }
+                    git_ui::GitEdit::Remove(name) => {
+                        c.git_logins.remove(&name);
+                    }
+                });
+            }
             if self.git.take_tab_changed() {
                 self.save_ui_state();
             }

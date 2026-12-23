@@ -191,6 +191,26 @@ The bar under the consoles tells you about the tab in front and about this PC:
   above the panes; remembered, also "Show panes as a board or as cards" in Ctrl+K) swaps the pane
   cards for the board, with a fourth column, **Not running**, for the panes that are stopped (click
   one to start it). Cards stays the default.
+- **The Git view of a space.** On its Overview, **View: Git** shows the space's repository:
+  - **Who it acts as:** the name and email on its commits, what it pushes with (its GitHub login,
+    SSH key, or this PC's own), and each agent pane's account; a warning when the repository
+    belongs to another account. **Manage logins…** opens the *Git logins* window (below).
+  - **Changes:** the files staged and not, with + (stage), − (unstage), ↶ (throw the changes away;
+    it asks first) and *Stage all*. Click a file for its diff: line numbers, the text selectable,
+    *Copy* for the whole diff, and *Who changed each line* (blame). Write a message and *Commit*:
+    it is made as the space's identity. The branch menu switches branches, makes a new one, or
+    merges another branch in; *Fetch*, *Pull* (only when nothing needs merging) and *Push* use the
+    space's login.
+  - **Conflicts:** a merge that stops shows a banner with *Abort merge*; a file in conflict (!)
+    opens each conflict with *Keep mine*, *Keep theirs* or *Keep both*; once all are picked,
+    *Save and mark resolved*, then commit.
+  - **History:** the commits of every branch with a graph; click one for its files and their diffs.
+  - **Stash:** put your changes aside (new files too) and *Pop*, *Apply* or *Drop* them later.
+- **Git logins.** One window for every login spaces commit and push as: this PC's own, the saved
+  ones, and the ones a space has. Each shows who it commits as, what it pushes with, and which
+  spaces use it; **Use in → space** gives it to a space with one click. *Add a login*: a name, the
+  name and email for commits, and either *Sign in to GitHub…* (a terminal opens with
+  `gh auth login` for that login's own folder: you sign in there) or an SSH key file.
 - **Recent**, at the bottom of the inbox, lists the last things consoles wanted (needs you,
   finished, crashed) with how long ago; click one to go there.
 - **When does a console need you?** When an agent finished and waits for your next

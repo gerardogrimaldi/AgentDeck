@@ -83,6 +83,25 @@ pub fn spaces_without(cfg: &Config) -> Vec<(String, String)> {
         .collect()
 }
 
+/// This PC's own git name and email (`git config --global`), what spaces without a login use.
+pub fn pc_identity() -> (Option<String>, Option<String>) {
+    let get = |k: &str| {
+        let mut c = std::process::Command::new("git");
+        c.args(["config", "--global", k]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000);
+        }
+        c.output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    (get("user.name"), get("user.email"))
+}
+
 /// The GitHub user signed in to this PC's own GitHub CLI (the folder `gh` uses by default).
 pub fn default_gh_user() -> Option<String> {
     let dir = std::env::var_os("GH_CONFIG_DIR")
