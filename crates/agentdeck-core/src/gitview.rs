@@ -647,6 +647,18 @@ pub struct Row {
     pub edges: Vec<(usize, usize)>,
     /// How many columns this row uses (for the width of the graph).
     pub width: usize,
+    /// The colour of each edge and of the dot (a number into the view's colours).
+    pub colors: Vec<usize>,
+    pub dot: usize,
+}
+
+/// Colours by column (the compact and per branch layouts: a column is a lane).
+fn color_by_column(mut rows: Vec<Row>) -> Vec<Row> {
+    for r in &mut rows {
+        r.colors = r.edges.iter().map(|&(a, b)| a.max(b)).collect();
+        r.dot = r.col;
+    }
+    rows
 }
 
 /// Lay the commits (newest first) out in lanes, like `git log --graph`.
@@ -745,9 +757,15 @@ pub fn graph(commits: &[Commit]) -> Vec<Row> {
             .chain(joining.iter().map(|j| j + 1))
             .max()
             .unwrap_or(1);
-        rows.push(Row { col, edges, width });
+        rows.push(Row {
+            col,
+            edges,
+            width,
+            colors: Vec::new(),
+            dot: 0,
+        });
     }
-    rows
+    color_by_column(rows)
 }
 
 /// How important a branch name is for its lane: main lines first (leftmost), then the
@@ -889,6 +907,8 @@ pub fn graph_by_branch(commits: &[Commit]) -> Vec<Row> {
             col: col(i),
             edges: Vec::new(),
             width,
+            colors: Vec::new(),
+            dot: 0,
         })
         .collect();
     // the lines: to the first parent down the commit's lane, then over to the parent; to another
@@ -921,6 +941,128 @@ pub fn graph_by_branch(commits: &[Commit]) -> Vec<Row> {
     for r in rows.iter_mut() {
         r.edges.sort_unstable();
         r.edges.dedup();
+    }
+    color_by_column(rows)
+}
+
+/// The colours of the VS Code layout: 0 the checked out branch, 1 its remote, then five more
+/// handed out in turn to the other lines.
+const VS_HEAD: usize = 0;
+const VS_REMOTE: usize = 1;
+const VS_TURN: [usize; 5] = [2, 3, 4, 5, 6];
+
+/// Lay the commits out like VS Code's Source Control graph (scmHistory.ts
+/// `toISCMHistoryItemViewModelArray`, by way of RSCode's port, Apache-2.0): each row has the lanes
+/// coming in and going out; a commit takes over the first lane waiting for it for its first
+/// parent and adds lanes for its other parents; lanes move left at once as others end, and each
+/// keeps its colour all the way.
+pub fn graph_vscode(commits: &[Commit]) -> Vec<Row> {
+    // the checked out branch and its remote colour their commits' lines
+    let head = commits
+        .iter()
+        .flat_map(|c| c.refs.split(", "))
+        .find_map(|r| r.strip_prefix("HEAD -> "))
+        .map(str::to_string);
+    let label = |c: &Commit| -> Option<usize> {
+        let h = head.as_deref()?;
+        let refs: Vec<&str> = c
+            .refs
+            .split(", ")
+            .map(|r| r.trim_start_matches("HEAD -> "))
+            .collect();
+        if refs.contains(&h) {
+            Some(VS_HEAD)
+        } else if refs.iter().any(|r| r.strip_prefix("origin/") == Some(h)) {
+            Some(VS_REMOTE)
+        } else {
+            None
+        }
+    };
+    let index: std::collections::HashMap<&str, usize> = commits
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.hash.as_str(), i))
+        .collect();
+    let mut turn = 0;
+    let mut next_color = || {
+        let c = VS_TURN[turn];
+        turn = (turn + 1) % VS_TURN.len();
+        c
+    };
+    // (hash waited for, colour)
+    let mut input: Vec<(String, usize)> = Vec::new();
+    let mut rows: Vec<Row> = Vec::with_capacity(commits.len());
+    // each row's lanes going out: (hash, colour, the column it starts from in this row)
+    let mut outs: Vec<Vec<(String, usize, usize)>> = Vec::with_capacity(commits.len());
+    for c in commits {
+        let circle = input
+            .iter()
+            .position(|(h, _)| *h == c.hash)
+            .unwrap_or(input.len());
+        let mut output: Vec<(String, usize, usize)> = Vec::new();
+        let mut first_added = false;
+        for (k, (h, color)) in input.iter().enumerate() {
+            if *h != c.hash {
+                // a lane passing by (VS Code drops these at a commit with no parent: kept here)
+                output.push((h.clone(), *color, k));
+            } else if !first_added {
+                if let Some(fp) = c.parents.first() {
+                    output.push((fp.clone(), label(c).unwrap_or(*color), circle));
+                    first_added = true;
+                }
+            }
+        }
+        for (k, p) in c.parents.iter().enumerate().skip(usize::from(first_added)) {
+            let color = if k == 0 {
+                label(c)
+            } else {
+                index.get(p.as_str()).and_then(|&j| label(&commits[j]))
+            }
+            .unwrap_or_else(&mut next_color);
+            output.push((p.clone(), color, circle));
+        }
+        let dot = output
+            .get(circle)
+            .map(|n| n.1)
+            .or(input.get(circle).map(|n| n.1))
+            .or_else(|| label(c))
+            .unwrap_or(VS_HEAD);
+        rows.push(Row {
+            col: circle,
+            edges: Vec::new(),
+            width: input.len().max(output.len()).max(circle + 1),
+            colors: Vec::new(),
+            dot,
+        });
+        input = output.iter().map(|(h, c, _)| (h.clone(), *c)).collect();
+        outs.push(output);
+    }
+    // the lines from each row down to the next: every lane going out, from where it starts here
+    // to its column at the next row, or into the next commit's dot when it waits for that commit
+    for i in 0..rows.len() {
+        let next = commits
+            .get(i + 1)
+            .map(|n| (n.hash.as_str(), rows[i + 1].col));
+        let (edges, colors): (Vec<_>, Vec<_>) = outs[i]
+            .iter()
+            .enumerate()
+            .map(|(j, (h, color, from))| {
+                let to = match next {
+                    Some((nh, nc)) if nh == h => nc,
+                    _ => j,
+                };
+                ((*from, to), *color)
+            })
+            .unzip();
+        rows[i].width = rows[i].width.max(
+            edges
+                .iter()
+                .map(|&(a, b): &(usize, usize)| a.max(b) + 1)
+                .max()
+                .unwrap_or(0),
+        );
+        rows[i].edges = edges;
+        rows[i].colors = colors;
     }
     rows
 }
@@ -1585,5 +1727,49 @@ mod tests {
                 Side::Pair(Some(5), Some(5)),
             ]
         );
+    }
+
+    #[test]
+    fn lays_out_like_vscode() {
+        let c = |h: &str, p: &[&str], refs: &str| Commit {
+            hash: h.into(),
+            parents: p.iter().map(|x| x.to_string()).collect(),
+            author: String::new(),
+            email: String::new(),
+            when: String::new(),
+            refs: refs.into(),
+            subject: String::new(),
+        };
+        // m merges b into a; both come from r; x is a second root with its own line (z on it)
+        let commits = vec![
+            c("m", &["a", "b"], "HEAD -> main"),
+            c("z", &["x"], "other"),
+            c("b", &["r"], ""),
+            c("a", &["r"], ""),
+            c("x", &[], ""),
+            c("r", &[], ""),
+        ];
+        let g = graph_vscode(&commits);
+        // m: first parent a in lane 0 (main's colour), b in lane 1
+        assert_eq!(g[0].col, 0);
+        assert_eq!(g[0].edges, vec![(0, 0), (0, 1)]);
+        assert_eq!(g[0].colors[0], VS_HEAD);
+        // z starts a third lane
+        assert_eq!(g[1].col, 2);
+        assert_eq!(g[1].edges, vec![(0, 0), (1, 1), (2, 2)]);
+        // b (lane 1) goes on to r; a (lane 0) too: both wait for r
+        assert_eq!(g[2].col, 1);
+        assert_eq!(g[3].col, 0);
+        // x has no parent: the lanes passing it go on (VS Code would drop them)
+        // (both lanes still wait for r, so x is in the third; they meet in r's dot)
+        assert_eq!(g[4].col, 2);
+        assert_eq!(g[4].edges, vec![(0, 0), (1, 0)]);
+        assert_eq!(g[5].col, 0);
+        // each lane keeps its colour as it goes down
+        let main_color = g[0].colors[0];
+        assert!(g
+            .iter()
+            .take(4)
+            .all(|r| r.colors.first() == Some(&main_color)));
     }
 }

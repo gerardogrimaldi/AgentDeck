@@ -587,7 +587,7 @@ impl App {
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .and_then(|v| v["git_lanes"].as_str().map(String::from))
         {
-            app.git.set_per_branch(l == "branch");
+            app.git.set_lanes(&l);
         }
         if let Some(v) = app
             .home
@@ -2914,7 +2914,7 @@ impl App {
                     "sidebar_slim": self.sidebar_slim,
                     "panes_view": match self.panes_view { PanesView::Board => "board", PanesView::Git => "git", PanesView::Cards => "cards" },
                     "git_tab": self.git.tab_name(),
-                    "git_lanes": if self.git.per_branch() { "branch" } else { "compact" },
+                    "git_lanes": self.git.lanes_name(),
                     "git_split": self.git.split(),
                     "seen_version": agentdeck_core::update::CURRENT,
                     "notifications_paused": notify::paused(),

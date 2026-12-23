@@ -69,8 +69,21 @@ enum Tab {
     Stash,
 }
 
-/// The history: its commits and both layouts (compact lanes, one lane per branch).
-type LogSlot = Shared<Option<(PathBuf, Result<(Vec<Commit>, Vec<Row>, Vec<Row>), String>)>>;
+/// The history: its commits and its layouts (compact, one lane per branch, VS Code's).
+type Layouts = (Vec<Commit>, Vec<Row>, Vec<Row>, Vec<Row>);
+type LogSlot = Shared<Option<(PathBuf, Result<Layouts, String>)>>;
+
+/// How the history's lanes are given.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Lanes {
+    /// As they free up, like `git log --graph`.
+    #[default]
+    Compact,
+    /// One per branch for its whole life.
+    Branch,
+    /// Like VS Code's Source Control graph: lanes move left as others end, keeping their colour.
+    VsCode,
+}
 type FilesSlot = Shared<Option<(String, Result<Vec<Change>, String>)>>;
 type CommitDiffSlot = Shared<Option<((String, String), Result<Vec<Line>, String>)>>;
 type BlameSlot = Shared<Option<(String, Result<Vec<Blamed>, String>)>>;
@@ -79,8 +92,7 @@ type BlameSlot = Shared<Option<(String, Result<Vec<Blamed>, String>)>>;
 pub struct GitView {
     /// How many commits the history shows (300, more on asking).
     log_n: usize,
-    /// History lanes: one per branch for its whole life (else compact, as they free up).
-    per_branch: bool,
+    lanes: Lanes,
     /// Diffs side by side (old on the left, new on the right), else in one column.
     split: bool,
     logins: LoginsWin,
@@ -142,11 +154,20 @@ impl GitView {
             _ => Tab::Changes,
         };
     }
-    pub fn per_branch(&self) -> bool {
-        self.per_branch
+    /// The lanes layout as saved: "compact", "branch" or "vscode".
+    pub fn lanes_name(&self) -> &'static str {
+        match self.lanes {
+            Lanes::Compact => "compact",
+            Lanes::Branch => "branch",
+            Lanes::VsCode => "vscode",
+        }
     }
-    pub fn set_per_branch(&mut self, on: bool) {
-        self.per_branch = on;
+    pub fn set_lanes(&mut self, name: &str) {
+        self.lanes = match name {
+            "branch" => Lanes::Branch,
+            "vscode" => Lanes::VsCode,
+            _ => Lanes::Compact,
+        };
     }
     pub fn split(&self) -> bool {
         self.split
@@ -919,7 +940,8 @@ impl GitView {
                     .map(|c| {
                         let g = gitview::graph(&c);
                         let b = gitview::graph_by_branch(&c);
-                        (c, g, b)
+                        let v = gitview::graph_vscode(&c);
+                        (c, g, b, v)
                     })
                     .map_err(|e| format!("{e:#}"));
                 if let Ok(mut o) = out.lock() {
@@ -935,7 +957,7 @@ impl GitView {
             .and_then(|l| l.clone())
             .filter(|(p, _)| p == repo)
             .map(|(_, v)| v);
-        let (commits, compact, by_branch) = match log {
+        let (commits, compact, by_branch, vscode) = match log {
             None => {
                 ui.spinner();
                 return;
@@ -946,20 +968,29 @@ impl GitView {
             }
             Some(Ok(v)) => v,
         };
-        // how the lanes are given: as they free up (compact), or one per branch for its life
+        // how the lanes are given: as they free up (compact), one per branch for its life, or
+        // VS Code's way
         ui.horizontal(|ui| {
             ui.label(RichText::new("Lanes").small().color(theme::muted()));
-            let before = self.per_branch;
+            let before = self.lanes;
             crate::kit::segmented_small(
                 ui,
-                &mut self.per_branch,
-                &[(false, "Compact"), (true, "Per branch")],
+                &mut self.lanes,
+                &[
+                    (Lanes::Compact, "Compact"),
+                    (Lanes::Branch, "Per branch"),
+                    (Lanes::VsCode, "VS Code"),
+                ],
             );
-            if before != self.per_branch {
+            if before != self.lanes {
                 self.tab_changed = true;
             }
         });
-        let rows = if self.per_branch { by_branch } else { compact };
+        let rows = match self.lanes {
+            Lanes::Compact => compact,
+            Lanes::Branch => by_branch,
+            Lanes::VsCode => vscode,
+        };
         if commits.is_empty() {
             ui.label(RichText::new("No commits yet.").color(theme::muted()));
             return;
@@ -1025,10 +1056,14 @@ impl GitView {
                                 let x = |col: usize| rect.left() + 10.0 + col as f32 * lane_w;
                                 let (top, mid, bot) = (rect.top(), rect.center().y, rect.bottom());
                                 let lane = |k: usize| colors[k % colors.len()];
-                                let curve = |p: &egui::Painter, from: usize, to: usize, y0: f32| {
+                                let curve = |p: &egui::Painter,
+                                             from: usize,
+                                             to: usize,
+                                             color: usize,
+                                             y0: f32| {
                                     let (a, b) =
                                         (egui::pos2(x(from), y0), egui::pos2(x(to), y0 + row_h));
-                                    let col = lane(from.max(to));
+                                    let col = lane(color);
                                     if from == to {
                                         p.line_segment([a, b], egui::Stroke::new(1.8, col));
                                     } else {
@@ -1052,14 +1087,18 @@ impl GitView {
                                 );
                                 let gp = p.with_clip_rect(clip);
                                 if i > 0 {
-                                    for &(from, to) in &rows[i - 1].edges {
-                                        curve(&gp, from, to, mid - row_h);
+                                    let up = &rows[i - 1];
+                                    for (k, &(from, to)) in up.edges.iter().enumerate() {
+                                        let color =
+                                            up.colors.get(k).copied().unwrap_or(from.max(to));
+                                        curve(&gp, from, to, color, mid - row_h);
                                     }
                                 }
-                                for &(from, to) in &r.edges {
-                                    curve(&gp, from, to, mid);
+                                for (k, &(from, to)) in r.edges.iter().enumerate() {
+                                    let color = r.colors.get(k).copied().unwrap_or(from.max(to));
+                                    curve(&gp, from, to, color, mid);
                                 }
-                                let dot = lane(r.col);
+                                let dot = lane(r.dot);
                                 let c_pos = egui::pos2(x(r.col), mid);
                                 p.circle_filled(c_pos, 4.5, dot);
                                 if c.parents.len() > 1 {
