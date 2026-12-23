@@ -415,6 +415,442 @@ pub fn sync(
     Ok(out.trim().lines().last().unwrap_or("done").to_string())
 }
 
+// ---------------------------------------------------------------- history
+
+/// One commit in the history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commit {
+    pub hash: String,
+    pub parents: Vec<String>,
+    pub author: String,
+    pub email: String,
+    /// "3 hours ago"
+    pub when: String,
+    /// Branch and tag names pointing at it ("HEAD -> main, origin/main").
+    pub refs: String,
+    pub subject: String,
+}
+
+impl Commit {
+    pub fn short(&self) -> &str {
+        &self.hash[..self.hash.len().min(8)]
+    }
+}
+
+/// The last `n` commits of every branch, newest first (`git log --all`).
+pub fn log(repo: &Path, n: usize) -> Result<Vec<Commit>> {
+    let count = format!("-n{n}");
+    let out = run(
+        repo,
+        None,
+        &[
+            "log",
+            "--all",
+            "--date-order",
+            &count,
+            "--date=relative",
+            "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%ad%x1f%D%x1f%s%x1e",
+        ],
+    )?;
+    Ok(parse_log(&out))
+}
+
+pub fn parse_log(out: &str) -> Vec<Commit> {
+    out.split('\x1e')
+        .filter_map(|rec| {
+            let f: Vec<&str> = rec.trim_matches(['\n', '\r']).split('\x1f').collect();
+            if f.len() < 7 || f[0].is_empty() {
+                return None;
+            }
+            Some(Commit {
+                hash: f[0].into(),
+                parents: f[1].split_whitespace().map(String::from).collect(),
+                author: f[2].into(),
+                email: f[3].into(),
+                when: f[4].into(),
+                refs: f[5].into(),
+                subject: f[6].into(),
+            })
+        })
+        .collect()
+}
+
+/// The lanes of a history graph: for each commit, its column and the lines to draw from its row
+/// down to the next one ((from column, to column), as the commits' parents continue).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub col: usize,
+    pub edges: Vec<(usize, usize)>,
+    /// How many columns this row uses (for the width of the graph).
+    pub width: usize,
+}
+
+/// Lay the commits (newest first) out in lanes, like `git log --graph`.
+pub fn graph(commits: &[Commit]) -> Vec<Row> {
+    // each lane waits for a commit: the hash it continues to
+    let mut lanes: Vec<Option<String>> = Vec::new();
+    let mut rows = Vec::with_capacity(commits.len());
+    for c in commits {
+        // the commit's column: the lane waiting for it, else a free or new one
+        let col = match lanes
+            .iter()
+            .position(|l| l.as_deref() == Some(c.hash.as_str()))
+        {
+            Some(i) => i,
+            None => match lanes.iter().position(|l| l.is_none()) {
+                Some(i) => i,
+                None => {
+                    lanes.push(None);
+                    lanes.len() - 1
+                }
+            },
+        };
+        // other lanes waiting for this same commit join it here
+        let joining: Vec<usize> = lanes
+            .iter()
+            .enumerate()
+            .filter(|(i, l)| *i != col && l.as_deref() == Some(c.hash.as_str()))
+            .map(|(i, _)| i)
+            .collect();
+        for &i in &joining {
+            lanes[i] = None;
+        }
+        lanes[col] = None;
+        // its parents: the first goes on in its column, the others in free or new lanes
+        let mut targets = Vec::new();
+        // lanes that end here by moving over to another (the main line keeps left)
+        let mut moved: Vec<(usize, usize)> = Vec::new();
+        for (k, p) in c.parents.iter().enumerate() {
+            if let Some(i) = lanes.iter().position(|l| l.as_deref() == Some(p.as_str())) {
+                if k == 0 && col < i {
+                    // the first parent is waited for further right: that lane comes over here
+                    lanes[i] = None;
+                    lanes[col] = Some(p.clone());
+                    moved.push((i, col));
+                    targets.push(col);
+                } else {
+                    targets.push(i);
+                }
+                continue;
+            }
+            let i = if k == 0 {
+                col
+            } else {
+                match lanes.iter().position(|l| l.is_none()) {
+                    Some(i) => i,
+                    None => {
+                        lanes.push(None);
+                        lanes.len() - 1
+                    }
+                }
+            };
+            lanes[i] = Some(p.clone());
+            targets.push(i);
+        }
+        let mut edges: Vec<(usize, usize)> = targets.iter().map(|&t| (col, t)).collect();
+        edges.extend(moved.iter().copied());
+        // lanes passing by go straight down
+        for (i, l) in lanes.iter().enumerate() {
+            if l.is_some() && !targets.contains(&i) && !moved.iter().any(|(a, _)| *a == i) {
+                edges.push((i, i));
+            }
+        }
+        while lanes.last().is_some_and(|l| l.is_none()) {
+            lanes.pop();
+        }
+        let width = edges
+            .iter()
+            .map(|(a, b)| a.max(b) + 1)
+            .max()
+            .unwrap_or(1)
+            .max(col + 1)
+            .max(joining.iter().map(|j| j + 1).max().unwrap_or(0));
+        rows.push(Row { col, edges, width });
+    }
+    rows
+}
+
+/// The files a commit changed: (kind, path).
+pub fn commit_files(repo: &Path, hash: &str) -> Result<Vec<Change>> {
+    let out = run(
+        repo,
+        None,
+        &[
+            "show",
+            "--no-color",
+            "--name-status",
+            "--format=",
+            "-M",
+            hash,
+        ],
+    )?;
+    Ok(out
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            let st = f.next()?.chars().next()?;
+            let first = f.next()?.to_string();
+            let (path, from) = match f.next() {
+                Some(new) => (new.to_string(), Some(first)),
+                None => (first, None),
+            };
+            Some(Change {
+                path,
+                from,
+                kind: kind_of(st),
+            })
+        })
+        .collect())
+}
+
+/// What a commit changed in one file.
+pub fn commit_diff(repo: &Path, hash: &str, path: &str) -> Result<Vec<Line>> {
+    let out = run(
+        repo,
+        None,
+        &[
+            "show",
+            "--no-color",
+            "--no-ext-diff",
+            "-M",
+            "--format=",
+            hash,
+            "--",
+            path,
+        ],
+    )?;
+    Ok(parse_diff(&out))
+}
+
+// ---------------------------------------------------------------- blame
+
+/// Who last changed each line of a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blamed {
+    pub hash: String,
+    pub author: String,
+    /// Seconds since 1970.
+    pub time: u64,
+    pub summary: String,
+    pub line: u32,
+    pub text: String,
+}
+
+pub fn blame(repo: &Path, path: &str) -> Result<Vec<Blamed>> {
+    Ok(parse_blame(&run(
+        repo,
+        None,
+        &["blame", "--line-porcelain", "--", path],
+    )?))
+}
+
+pub fn parse_blame(out: &str) -> Vec<Blamed> {
+    let mut v = Vec::new();
+    let (mut hash, mut author, mut time, mut summary, mut line) =
+        (String::new(), String::new(), 0u64, String::new(), 0u32);
+    for l in out.lines() {
+        if let Some(t) = l.strip_prefix('\t') {
+            v.push(Blamed {
+                hash: hash.clone(),
+                author: author.clone(),
+                time,
+                summary: summary.clone(),
+                line,
+                text: t.to_string(),
+            });
+            continue;
+        }
+        let mut f = l.splitn(2, ' ');
+        let key = f.next().unwrap_or("");
+        let rest = f.next().unwrap_or("");
+        match key {
+            "author" => author = rest.into(),
+            "author-time" => time = rest.parse().unwrap_or(0),
+            "summary" => summary = rest.into(),
+            k if k.len() == 40 && k.chars().all(|c| c.is_ascii_hexdigit()) => {
+                hash = k.into();
+                line = rest
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|x| x.parse().ok())
+                    .unwrap_or(0);
+            }
+            _ => {}
+        }
+    }
+    v
+}
+
+// ---------------------------------------------------------------- stash
+
+/// A stash entry: ("stash@{0}", its message).
+pub fn stashes(repo: &Path) -> Result<Vec<(String, String)>> {
+    let out = run(repo, None, &["stash", "list", "--format=%gd%x1f%s"])?;
+    Ok(out
+        .lines()
+        .filter_map(|l| l.split_once('\x1f'))
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect())
+}
+
+/// Put the changes aside (new files too), as the space's identity.
+pub fn stash_push(repo: &Path, id: Option<&GitIdentity>, message: &str) -> Result<String> {
+    let mut args = vec!["stash", "push", "-u"];
+    let m = message.trim();
+    if !m.is_empty() {
+        args.extend(["-m", m]);
+    }
+    let out = run(repo, id, &args)?;
+    Ok(out.lines().next().unwrap_or("put aside").to_string())
+}
+
+/// "apply", "pop" or "drop" a stash entry.
+pub fn stash_do(repo: &Path, what: &str, entry: &str) -> Result<()> {
+    if !matches!(what, "apply" | "pop" | "drop") || !entry.starts_with("stash@{") {
+        bail!("not a stash action");
+    }
+    run(repo, None, &["stash", what, entry]).map(|_| ())
+}
+
+// ---------------------------------------------------------------- merging and conflicts
+
+/// Merge `branch` into the current one, as the space's identity. A conflict isn't an error
+/// here: the files in conflict show in the state, to resolve.
+pub fn merge(repo: &Path, id: Option<&GitIdentity>, branch: &str) -> Result<String> {
+    match run(repo, id, &["merge", "--no-edit", branch]) {
+        Ok(out) => Ok(out.trim().lines().last().unwrap_or("merged").to_string()),
+        Err(e) if merging(repo) => Ok(format!(
+            "conflicts to resolve: {}",
+            first_line(&e.to_string())
+        )),
+        Err(e) => Err(e),
+    }
+}
+
+fn first_line(s: &str) -> &str {
+    s.lines().next().unwrap_or(s)
+}
+
+/// A merge is going on (stopped for conflicts).
+pub fn merging(repo: &Path) -> bool {
+    run(repo, None, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok()
+}
+
+pub fn merge_abort(repo: &Path) -> Result<()> {
+    run(repo, None, &["merge", "--abort"]).map(|_| ())
+}
+
+/// A file in conflict, cut into the parts both sides agree on and the conflicts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    Same(Vec<String>),
+    /// What this branch has ("ours"), what the other has ("theirs").
+    Conflict {
+        ours: Vec<String>,
+        theirs: Vec<String>,
+        theirs_name: String,
+    },
+}
+
+pub fn parse_conflicts(text: &str) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let mut same: Vec<String> = Vec::new();
+    let mut ours: Vec<String> = Vec::new();
+    let mut theirs: Vec<String> = Vec::new();
+    // 0: outside, 1: ours, 2: the common base (diff3), 3: theirs
+    let mut state = 0;
+    for l in text.lines() {
+        if state == 0 && l.starts_with("<<<<<<<") {
+            if !same.is_empty() {
+                parts.push(Part::Same(std::mem::take(&mut same)));
+            }
+            state = 1;
+        } else if state == 1 && l.starts_with("|||||||") {
+            state = 2;
+        } else if (state == 1 || state == 2) && l.starts_with("=======") {
+            state = 3;
+        } else if state == 3 && l.starts_with(">>>>>>>") {
+            parts.push(Part::Conflict {
+                ours: std::mem::take(&mut ours),
+                theirs: std::mem::take(&mut theirs),
+                theirs_name: l.trim_start_matches('>').trim().to_string(),
+            });
+            state = 0;
+        } else {
+            match state {
+                0 => same.push(l.to_string()),
+                1 => ours.push(l.to_string()),
+                3 => theirs.push(l.to_string()),
+                _ => {}
+            }
+        }
+    }
+    if !same.is_empty() {
+        parts.push(Part::Same(same));
+    }
+    parts
+}
+
+/// How a conflict is resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Ours,
+    Theirs,
+    Both,
+}
+
+/// The file with each conflict resolved as picked (conflicts without a pick stay as they are).
+pub fn resolve(parts: &[Part], picks: &[Option<Pick>]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut k = 0;
+    for p in parts {
+        match p {
+            Part::Same(l) => out.extend(l.iter().cloned()),
+            Part::Conflict {
+                ours,
+                theirs,
+                theirs_name,
+            } => {
+                match picks.get(k).copied().flatten() {
+                    Some(Pick::Ours) => out.extend(ours.iter().cloned()),
+                    Some(Pick::Theirs) => out.extend(theirs.iter().cloned()),
+                    Some(Pick::Both) => {
+                        out.extend(ours.iter().cloned());
+                        out.extend(theirs.iter().cloned());
+                    }
+                    None => {
+                        out.push("<<<<<<< HEAD".into());
+                        out.extend(ours.iter().cloned());
+                        out.push("=======".into());
+                        out.extend(theirs.iter().cloned());
+                        out.push(format!(">>>>>>> {theirs_name}"));
+                    }
+                }
+                k += 1;
+            }
+        }
+    }
+    let mut s = out.join("\n");
+    s.push('\n');
+    s
+}
+
+/// Write the resolved file and, when no conflict is left in it, mark it resolved (stage it).
+pub fn save_resolved(repo: &Path, path: &str, text: &str) -> Result<bool> {
+    let p = repo.join(path);
+    if !p.starts_with(repo) {
+        bail!("not inside the repository");
+    }
+    std::fs::write(&p, text).with_context(|| format!("writing {path}"))?;
+    let done = !parse_conflicts(text)
+        .iter()
+        .any(|x| matches!(x, Part::Conflict { .. }));
+    if done {
+        stage(repo, path)?;
+    }
+    Ok(done)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,6 +977,125 @@ mod tests {
         assert_eq!(branches(&d).unwrap()[0], "feature");
         switch(&d, "main").unwrap();
         assert!(create_branch(&d, "bad name").is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lays_out_a_graph() {
+        let c = |h: &str, p: &[&str]| Commit {
+            hash: h.into(),
+            parents: p.iter().map(|x| x.to_string()).collect(),
+            author: String::new(),
+            email: String::new(),
+            when: String::new(),
+            refs: String::new(),
+            subject: String::new(),
+        };
+        // m merges b into a; both come from r
+        let commits = vec![
+            c("m", &["a", "b"]),
+            c("b", &["r"]),
+            c("a", &["r"]),
+            c("r", &[]),
+        ];
+        let g = graph(&commits);
+        assert_eq!(g[0].col, 0);
+        assert_eq!(
+            g[0].edges,
+            vec![(0, 0), (0, 1)],
+            "the merge opens a second lane"
+        );
+        assert_eq!(g[1].col, 1, "the branch is in its own lane");
+        assert_eq!(g[2].col, 0);
+        assert!(
+            g[2].edges.contains(&(1, 0)),
+            "the branch's lane comes back to the main line"
+        );
+        assert_eq!(g[3].col, 0, "the lanes meet at the root");
+        assert!(g.iter().all(|r| r.width <= 2));
+    }
+
+    #[test]
+    fn reads_log_and_blame() {
+        let log = "abc123\x1fdef456 777\x1fAna\x1fana@x.com\x1f2 hours ago\x1fHEAD -> main\x1ffix it\x1e\n";
+        let v = parse_log(log);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].parents, vec!["def456", "777"]);
+        assert_eq!(v[0].subject, "fix it");
+        let h = "a".repeat(40);
+        let blame = format!("{h} 3 5 1\nauthor Ana\nauthor-time 1700000000\nsummary fix it\nfilename x\n\tlet x = 1;\n");
+        let b = parse_blame(&blame);
+        assert_eq!(b[0].line, 5);
+        assert_eq!(b[0].author, "Ana");
+        assert_eq!(b[0].text, "let x = 1;");
+    }
+
+    #[test]
+    fn resolves_conflicts_per_block() {
+        let text = "top\n<<<<<<< HEAD\nmine\n=======\nyours\n>>>>>>> feature\nmiddle\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> feature\n";
+        let parts = parse_conflicts(text);
+        assert_eq!(parts.len(), 4);
+        let out = resolve(&parts, &[Some(Pick::Theirs), Some(Pick::Both)]);
+        assert_eq!(out, "top\nyours\nmiddle\na\nb\n");
+        let half = resolve(&parts, &[Some(Pick::Ours), None]);
+        assert!(half.contains("<<<<<<< HEAD") && half.starts_with("top\nmine\n"));
+    }
+
+    #[test]
+    fn history_stash_and_merge_on_a_real_repo() {
+        let d = std::env::temp_dir().join(format!("agentdeck-gitview2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let id = GitIdentity {
+            name: Some("Test Person".into()),
+            email: Some("test@example.com".into()),
+            ..Default::default()
+        };
+        let g = |a: &[&str]| run(&d, Some(&id), a).unwrap();
+        g(&["init", "-q", "-b", "main"]);
+        std::fs::write(d.join("f.txt"), "one\n").unwrap();
+        stage_all(&d).unwrap();
+        commit(&d, Some(&id), "first").unwrap();
+        create_branch(&d, "feature").unwrap();
+        std::fs::write(d.join("f.txt"), "two\n").unwrap();
+        stage_all(&d).unwrap();
+        commit(&d, Some(&id), "on feature").unwrap();
+        switch(&d, "main").unwrap();
+        std::fs::write(d.join("f.txt"), "three\n").unwrap();
+        stage_all(&d).unwrap();
+        commit(&d, Some(&id), "on main").unwrap();
+        let commits = log(&d, 50).unwrap();
+        assert_eq!(commits.len(), 3);
+        let files = commit_files(&d, &commits[0].hash).unwrap();
+        assert_eq!(files[0].path, "f.txt");
+        assert!(!commit_diff(&d, &commits[0].hash, "f.txt")
+            .unwrap()
+            .is_empty());
+        assert_eq!(blame(&d, "f.txt").unwrap()[0].author, "Test Person");
+        // stash
+        std::fs::write(d.join("f.txt"), "dirty\n").unwrap();
+        stash_push(&d, Some(&id), "wip").unwrap();
+        assert_eq!(stashes(&d).unwrap().len(), 1);
+        assert!(state(&d).unwrap().unstaged.is_empty());
+        stash_do(&d, "pop", "stash@{0}").unwrap();
+        assert!(!state(&d).unwrap().unstaged.is_empty());
+        discard(&d, &state(&d).unwrap().unstaged[0]).unwrap();
+        // a merge with a conflict, resolved in place
+        let msg = merge(&d, Some(&id), "feature").unwrap();
+        assert!(msg.starts_with("conflicts"), "{msg}");
+        assert!(merging(&d));
+        let st = state(&d).unwrap();
+        assert_eq!(st.unstaged[0].kind, "conflict");
+        let text = std::fs::read_to_string(d.join("f.txt")).unwrap();
+        let parts = parse_conflicts(&text);
+        let done = save_resolved(&d, "f.txt", &resolve(&parts, &[Some(Pick::Theirs)])).unwrap();
+        assert!(done);
+        commit(&d, Some(&id), "merged").unwrap();
+        assert!(!merging(&d));
+        assert_eq!(
+            std::fs::read_to_string(d.join("f.txt")).unwrap().trim(),
+            "two"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -5,7 +5,7 @@
 //! their own, so the window never waits for git.
 
 use crate::theme;
-use agentdeck_core::gitview::{self, Change, Line, State};
+use agentdeck_core::gitview::{self, Blamed, Change, Commit, Line, Part, Pick, Row, State};
 use agentdeck_core::{Config, Space};
 use eframe::egui::{self, Color32, RichText, Sense, Vec2};
 use std::path::PathBuf;
@@ -31,8 +31,40 @@ struct Who {
     panes: Vec<(String, String, String, Option<String>)>,
 }
 
+/// Which part of the Git view is shown.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum Tab {
+    #[default]
+    Changes,
+    History,
+    Stash,
+}
+
+type LogSlot = Shared<Option<(PathBuf, Result<(Vec<Commit>, Vec<Row>), String>)>>;
+type FilesSlot = Shared<Option<(String, Result<Vec<Change>, String>)>>;
+type CommitDiffSlot = Shared<Option<((String, String), Result<Vec<Line>, String>)>>;
+type BlameSlot = Shared<Option<(String, Result<Vec<Blamed>, String>)>>;
+
 #[derive(Default)]
 pub struct GitView {
+    tab: Tab,
+    log: LogSlot,
+    log_at: Option<Instant>,
+    /// The commit picked in the history, its files, and the file picked in it.
+    commit: Option<Commit>,
+    commit_files: FilesSlot,
+    commit_file: Option<String>,
+    commit_diff: CommitDiffSlot,
+    stashes: Shared<Vec<(String, String)>>,
+    stash_msg: String,
+    drop_ask: Option<String>,
+    /// "Who changed each line" for the picked file.
+    blame_on: bool,
+    blame: BlameSlot,
+    /// A merge stopped for conflicts.
+    merging: Arc<AtomicBool>,
+    /// The file in conflict being resolved: its parts and the pick for each conflict.
+    resolving: Option<(String, Vec<Part>, Vec<Option<Pick>>)>,
     space: String,
     repos: Vec<(String, PathBuf)>,
     repos_at: Option<Instant>,
@@ -123,8 +155,15 @@ impl GitView {
                 ctx.clone(),
                 self.branches.clone(),
             );
+            let (merging, stashes) = (self.merging.clone(), self.stashes.clone());
             std::thread::spawn(move || {
                 let st = gitview::state(&repo).map_err(|e| format!("{e:#}"));
+                merging.store(gitview::merging(&repo), Ordering::Relaxed);
+                if let Ok(v) = gitview::stashes(&repo) {
+                    if let Ok(mut x) = stashes.lock() {
+                        *x = v;
+                    }
+                }
                 if let Ok(b) = gitview::branches(&repo) {
                     if let Ok(mut x) = branches.lock() {
                         *x = b;
@@ -315,6 +354,24 @@ impl GitView {
                                 });
                             }
                         }
+                        let others: Vec<String> = self
+                            .branches
+                            .lock()
+                            .map(|b| b.iter().filter(|x| **x != st.branch).cloned().collect())
+                            .unwrap_or_default();
+                        if !others.is_empty() {
+                            ui.separator();
+                            ui.menu_button(format!("Merge into {}", st.branch), |ui| {
+                                for b in others {
+                                    if ui.button(&b).clicked() {
+                                        let (r, i, b2) =
+                                            (repo.to_path_buf(), id.clone(), b.clone());
+                                        self.act(&ctx, move || gitview::merge(&r, i.as_ref(), &b2));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
                         ui.separator();
                         ui.horizontal(|ui| {
                             ui.add(
@@ -398,6 +455,56 @@ impl GitView {
             if !list.iter().any(|x| x.path == c.path) {
                 self.sel = None;
             }
+        }
+
+        // a merge stopped for conflicts: say so, and how to get out
+        if self.merging.load(Ordering::Relaxed) {
+            let n = st.unstaged.iter().filter(|c| c.kind == "conflict").count();
+            crate::kit::card().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(if n > 0 {
+                            format!("Merging: {n} file(s) in conflict. Click one to pick what stays, then commit.")
+                        } else {
+                            "Merging: no conflicts left. Commit to finish the merge.".to_string()
+                        })
+                        .color(theme::attention()),
+                    );
+                    if ui.button("Abort merge").on_hover_text("Back to how it was before the merge").clicked() {
+                        let r = repo.to_path_buf();
+                        self.resolving = None;
+                        self.act(&ctx, move || gitview::merge_abort(&r).map(|_| "merge aborted".into()));
+                    }
+                });
+            });
+        }
+        // which part: the changes, the history, what is put aside
+        let stash_n = self.stashes.lock().map(|s| s.len()).unwrap_or(0);
+        let stash_label = if stash_n > 0 {
+            format!("Stash ({stash_n})")
+        } else {
+            "Stash".to_string()
+        };
+        crate::kit::segmented_small(
+            ui,
+            &mut self.tab,
+            &[
+                (Tab::Changes, "Changes"),
+                (Tab::History, "History"),
+                (Tab::Stash, stash_label.as_str()),
+            ],
+        );
+        ui.add_space(4.0);
+        match self.tab {
+            Tab::History => {
+                self.history(ui, &ctx, &repo);
+                return;
+            }
+            Tab::Stash => {
+                self.stash_view(ui, &ctx, &repo, &st, id.as_ref(), busy);
+                return;
+            }
+            Tab::Changes => {}
         }
 
         // ---------------------------------------------------------------- files | diff
@@ -597,6 +704,8 @@ impl GitView {
             None => c.path.clone(),
         });
         if r.clicked() {
+            self.blame_on = false;
+            self.resolving = None;
             self.sel = Some((c.clone(), staged));
             if let Ok(mut d) = self.diff.lock() {
                 *d = None;
@@ -610,6 +719,14 @@ impl GitView {
             ui.label(RichText::new("Pick a file to see its changes.").color(theme::muted()));
             return;
         };
+        if c.kind == "conflict" {
+            self.conflict_view(ui, ctx, repo, &c);
+            return;
+        }
+        if self.blame_on && c.kind != "untracked" && c.kind != "new" {
+            self.blame_view(ui, ctx, repo, &c);
+            return;
+        }
         let key = (repo.to_path_buf(), c.path.clone(), staged);
         let d = self.diff.lock().ok().and_then(|d| d.clone());
         let lines = match d {
@@ -648,113 +765,874 @@ impl GitView {
                 {
                     ui.ctx().copy_text(diff_text(&c.path, &lines));
                 }
+                if c.kind != "untracked"
+                    && c.kind != "new"
+                    && ui
+                        .small_button("Who changed each line")
+                        .on_hover_text("git blame: the commit, author and age of every line")
+                        .clicked()
+                {
+                    self.blame_on = true;
+                    if let Ok(mut b) = self.blame.lock() {
+                        *b = None;
+                    }
+                }
             });
         });
         ui.add_space(2.0);
+        draw_lines(ui, ("git-diff", &c.path, staged), &lines);
+    }
+}
+
+impl GitView {
+    // ---------------------------------------------------------------- history
+    fn history(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, repo: &std::path::Path) {
+        // the last 300 commits of every branch, looked at again every 15 s
+        if self
+            .log_at
+            .is_none_or(|t| t.elapsed() > Duration::from_secs(15))
+            || self
+                .log
+                .lock()
+                .ok()
+                .and_then(|l| l.as_ref().map(|(p, _)| p != repo))
+                .unwrap_or(false)
+        {
+            self.log_at = Some(Instant::now());
+            let (r, out, ctx2) = (repo.to_path_buf(), self.log.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let v = gitview::log(&r, 300)
+                    .map(|c| {
+                        let g = gitview::graph(&c);
+                        (c, g)
+                    })
+                    .map_err(|e| format!("{e:#}"));
+                if let Ok(mut o) = out.lock() {
+                    *o = Some((r, v));
+                }
+                ctx2.request_repaint();
+            });
+        }
+        let log = self
+            .log
+            .lock()
+            .ok()
+            .and_then(|l| l.clone())
+            .filter(|(p, _)| p == repo)
+            .map(|(_, v)| v);
+        let (commits, rows) = match log {
+            None => {
+                ui.spinner();
+                return;
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(e).color(theme::failed()));
+                return;
+            }
+            Some(Ok(v)) => v,
+        };
+        if commits.is_empty() {
+            ui.label(RichText::new("No commits yet.").color(theme::muted()));
+            return;
+        }
+        let avail = ui.available_size();
+        let left_w = (avail.x * 0.5).clamp(360.0, 760.0);
+        let lane_w = 14.0;
+        let row_h = 24.0;
+        let colors = [
+            theme::accent(),
+            theme::running(),
+            theme::waiting(),
+            theme::failed(),
+            theme::attention(),
+        ];
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                Vec2::new(left_w, avail.y),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("git-history")
+                        .auto_shrink([false, false])
+                        .show_rows(ui, row_h, commits.len(), |ui, range| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            for i in range {
+                                let (c, r) = (&commits[i], &rows[i]);
+                                let picked = self.commit.as_ref().is_some_and(|x| x.hash == c.hash);
+                                let (rect, resp) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), row_h),
+                                    Sense::click(),
+                                );
+                                let p = ui.painter();
+                                if picked {
+                                    p.rect_filled(rect, 4.0, theme::accent().gamma_multiply(0.22));
+                                } else if resp.hovered() {
+                                    p.rect_filled(rect, 4.0, theme::hover());
+                                }
+                                // the graph: lines to the next row, then this commit's dot
+                                let x = |col: usize| rect.left() + 10.0 + col as f32 * lane_w;
+                                let (top, mid, bot) = (rect.top(), rect.center().y, rect.bottom());
+                                // the lanes coming in from the row above
+                                if i > 0 {
+                                    for &(_, to) in &rows[i - 1].edges {
+                                        let col = colors[to % colors.len()];
+                                        p.line_segment(
+                                            [egui::pos2(x(to), top), egui::pos2(x(to), mid)],
+                                            egui::Stroke::new(1.6, col),
+                                        );
+                                    }
+                                }
+                                for &(from, to) in &r.edges {
+                                    let col = colors[to.max(from) % colors.len()];
+                                    p.line_segment(
+                                        [egui::pos2(x(from), mid), egui::pos2(x(to), bot)],
+                                        egui::Stroke::new(1.6, col),
+                                    );
+                                }
+                                let dot = colors[r.col % colors.len()];
+                                p.circle_filled(egui::pos2(x(r.col), mid), 4.0, dot);
+                                if c.parents.len() > 1 {
+                                    p.circle_stroke(
+                                        egui::pos2(x(r.col), mid),
+                                        6.0,
+                                        egui::Stroke::new(1.2, dot),
+                                    );
+                                }
+                                // the commit: its branches, subject, author and age
+                                let mut tx = x(r.width.max(1)) + 6.0;
+                                let font = egui::FontId::proportional(theme::fs(13.0));
+                                for name in c.refs.split(", ").filter(|s| !s.is_empty()) {
+                                    let name = name.trim_start_matches("HEAD -> ");
+                                    let g = p.layout_no_wrap(
+                                        name.to_string(),
+                                        egui::FontId::proportional(theme::fs(11.0)),
+                                        theme::text(),
+                                    );
+                                    let pill = egui::Rect::from_min_size(
+                                        egui::pos2(tx, mid - 9.0),
+                                        Vec2::new(g.size().x + 10.0, 18.0),
+                                    );
+                                    p.rect_filled(pill, 9.0, theme::accent().gamma_multiply(0.35));
+                                    p.galley(
+                                        egui::pos2(tx + 5.0, mid - g.size().y / 2.0),
+                                        g,
+                                        theme::text(),
+                                    );
+                                    tx = pill.right() + 4.0;
+                                }
+                                let right = format!("{} · {}", c.author, c.when);
+                                let rg = p.layout_no_wrap(
+                                    right,
+                                    egui::FontId::proportional(theme::fs(11.5)),
+                                    theme::muted(),
+                                );
+                                let rx = rect.right() - rg.size().x - 6.0;
+                                let room = (rx - tx - 8.0).max(20.0);
+                                let sg =
+                                    p.layout(c.subject.clone(), font, theme::text(), f32::INFINITY);
+                                let clip = egui::Rect::from_min_max(
+                                    egui::pos2(tx, top),
+                                    egui::pos2(tx + room, bot),
+                                );
+                                p.with_clip_rect(clip).galley(
+                                    egui::pos2(tx, mid - sg.size().y / 2.0),
+                                    sg,
+                                    theme::text(),
+                                );
+                                p.galley(
+                                    egui::pos2(rx, mid - rg.size().y / 2.0),
+                                    rg,
+                                    theme::muted(),
+                                );
+                                if resp
+                                    .on_hover_text(format!(
+                                        "{}\n{} <{}>",
+                                        c.hash, c.author, c.email
+                                    ))
+                                    .clicked()
+                                {
+                                    self.commit = Some(c.clone());
+                                    self.commit_file = None;
+                                    let (r2, h, out, ctx2) = (
+                                        repo.to_path_buf(),
+                                        c.hash.clone(),
+                                        self.commit_files.clone(),
+                                        ctx.clone(),
+                                    );
+                                    std::thread::spawn(move || {
+                                        let v = gitview::commit_files(&r2, &h)
+                                            .map_err(|e| format!("{e:#}"));
+                                        if let Ok(mut o) = out.lock() {
+                                            *o = Some((h, v));
+                                        }
+                                        ctx2.request_repaint();
+                                    });
+                                }
+                            }
+                        });
+                },
+            );
+            ui.separator();
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), avail.y),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                    self.commit_view(ui, ctx, repo);
+                },
+            );
+        });
+    }
+
+    fn commit_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, repo: &std::path::Path) {
+        let Some(c) = self.commit.clone() else {
+            ui.label(RichText::new("Pick a commit to see what it changed.").color(theme::muted()));
+            return;
+        };
+        ui.label(RichText::new(&c.subject).strong());
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::Label::new(RichText::new(c.short()).monospace().color(theme::accent()))
+                    .selectable(true),
+            );
+            ui.label(
+                RichText::new(format!("{} <{}> · {}", c.author, c.email, c.when))
+                    .small()
+                    .color(theme::muted()),
+            );
+            if ui.small_button("Copy hash").clicked() {
+                ui.ctx().copy_text(c.hash.clone());
+            }
+        });
+        ui.add_space(4.0);
+        let files = self
+            .commit_files
+            .lock()
+            .ok()
+            .and_then(|f| f.clone())
+            .filter(|(h, _)| *h == c.hash)
+            .map(|(_, v)| v);
+        let files = match files {
+            None => {
+                ui.spinner();
+                return;
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(e).color(theme::failed()));
+                return;
+            }
+            Some(Ok(f)) => f,
+        };
+        egui::ScrollArea::vertical()
+            .id_salt("git-commit-files")
+            .max_height(140.0)
+            .show(ui, |ui| {
+                for f in &files {
+                    let picked = self.commit_file.as_deref() == Some(f.path.as_str());
+                    ui.horizontal(|ui| {
+                        let (letter, col) = letter_of(f.kind);
+                        ui.label(RichText::new(letter).monospace().strong().color(col));
+                        if ui.selectable_label(picked, &f.path).clicked() {
+                            self.commit_file = Some(f.path.clone());
+                            let (r, h, p, out, ctx2) = (
+                                repo.to_path_buf(),
+                                c.hash.clone(),
+                                f.path.clone(),
+                                self.commit_diff.clone(),
+                                ctx.clone(),
+                            );
+                            std::thread::spawn(move || {
+                                let v =
+                                    gitview::commit_diff(&r, &h, &p).map_err(|e| format!("{e:#}"));
+                                if let Ok(mut o) = out.lock() {
+                                    *o = Some(((h, p), v));
+                                }
+                                ctx2.request_repaint();
+                            });
+                        }
+                    });
+                }
+            });
+        ui.separator();
+        let Some(path) = self.commit_file.clone() else {
+            ui.label(
+                RichText::new("Pick a file to see its diff in this commit.")
+                    .small()
+                    .color(theme::muted()),
+            );
+            return;
+        };
+        let d = self
+            .commit_diff
+            .lock()
+            .ok()
+            .and_then(|d| d.clone())
+            .filter(|(k, _)| *k == (c.hash.clone(), path.clone()))
+            .map(|(_, v)| v);
+        match d {
+            None => {
+                ui.spinner();
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(e).color(theme::failed()));
+            }
+            Some(Ok(lines)) => {
+                ui.horizontal(|ui| {
+                    let (a, r) = gitview::counts(&lines);
+                    ui.label(RichText::new(&path).strong());
+                    ui.label(RichText::new(format!("+{a}")).color(theme::running()));
+                    ui.label(RichText::new(format!("−{r}")).color(theme::failed()));
+                    if ui.small_button("Copy").clicked() {
+                        ui.ctx().copy_text(diff_text(&path, &lines));
+                    }
+                });
+                draw_lines(ui, ("git-commit-diff", &c.hash, &path), &lines);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- stash
+    fn stash_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        repo: &std::path::Path,
+        st: &State,
+        id: Option<&agentdeck_core::model::GitIdentity>,
+        busy: bool,
+    ) {
+        ui.label(
+            RichText::new(
+                "Put your changes aside to work on something else, then bring them back.",
+            )
+            .small()
+            .color(theme::muted()),
+        );
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.stash_msg)
+                    .hint_text("what it is (optional)")
+                    .desired_width(280.0),
+            );
+            let n = st.staged.len() + st.unstaged.len();
+            if ui
+                .add_enabled(
+                    n > 0 && !busy,
+                    egui::Button::new(format!("Put {n} change(s) aside")),
+                )
+                .clicked()
+            {
+                let (r, i, m) = (repo.to_path_buf(), id.cloned(), self.stash_msg.clone());
+                self.stash_msg.clear();
+                self.act(ctx, move || gitview::stash_push(&r, i.as_ref(), &m));
+            }
+        });
+        ui.add_space(6.0);
+        let list = self.stashes.lock().map(|s| s.clone()).unwrap_or_default();
+        if list.is_empty() {
+            ui.label(RichText::new("Nothing put aside.").color(theme::muted()));
+        }
+        for (entry, msg) in list {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&entry).monospace().color(theme::muted()));
+                ui.label(&msg);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .small_button("Drop")
+                        .on_hover_text("Throw it away")
+                        .clicked()
+                    {
+                        self.drop_ask = Some(entry.clone());
+                    }
+                    if ui
+                        .small_button("Apply")
+                        .on_hover_text("Bring it back and keep it here too")
+                        .clicked()
+                    {
+                        let (r, e) = (repo.to_path_buf(), entry.clone());
+                        self.act(ctx, move || {
+                            gitview::stash_do(&r, "apply", &e).map(|_| format!("applied {e}"))
+                        });
+                    }
+                    if ui
+                        .small_button("Pop")
+                        .on_hover_text("Bring it back and take it off this list")
+                        .clicked()
+                    {
+                        let (r, e) = (repo.to_path_buf(), entry.clone());
+                        self.act(ctx, move || {
+                            gitview::stash_do(&r, "pop", &e).map(|_| format!("brought back {e}"))
+                        });
+                    }
+                });
+            });
+            if self.drop_ask.as_deref() == Some(entry.as_str()) {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Throw it away? It can't be brought back.")
+                            .small()
+                            .color(theme::attention()),
+                    );
+                    if ui.small_button("Throw away").clicked() {
+                        let (r, e) = (repo.to_path_buf(), entry.clone());
+                        self.drop_ask = None;
+                        self.act(ctx, move || {
+                            gitview::stash_do(&r, "drop", &e).map(|_| format!("dropped {e}"))
+                        });
+                    }
+                    if ui.small_button("Keep").clicked() {
+                        self.drop_ask = None;
+                    }
+                });
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- blame
+    fn blame_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        repo: &std::path::Path,
+        c: &Change,
+    ) {
+        let b = self.blame.lock().ok().and_then(|b| b.clone());
+        let lines = match b {
+            Some((p, r)) if p == c.path => r,
+            _ => {
+                let (r, p, out, ctx2) = (
+                    repo.to_path_buf(),
+                    c.path.clone(),
+                    self.blame.clone(),
+                    ctx.clone(),
+                );
+                // asked once: a placeholder keeps it from being asked every frame
+                if let Ok(mut o) = self.blame.lock() {
+                    *o = Some((p.clone(), Ok(Vec::new())));
+                }
+                std::thread::spawn(move || {
+                    let v = gitview::blame(&r, &p).map_err(|e| format!("{e:#}"));
+                    if let Ok(mut o) = out.lock() {
+                        *o = Some((p, v));
+                    }
+                    ctx2.request_repaint();
+                });
+                ui.spinner();
+                return;
+            }
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&c.path).strong());
+            ui.label(
+                RichText::new("who changed each line (as last committed)")
+                    .small()
+                    .color(theme::muted()),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Back to the diff").clicked() {
+                    self.blame_on = false;
+                }
+            });
+        });
+        let lines = match lines {
+            Ok(l) => l,
+            Err(e) => {
+                ui.label(RichText::new(e).color(theme::failed()));
+                return;
+            }
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
         let font = egui::FontId::monospace(theme::fs(12.5));
         let row_h = (ui.fonts_mut(|f| f.row_height(&font)) + 3.0).round();
-        let green = Color32::from_rgba_unmultiplied(46, 160, 67, 40);
-        let red = Color32::from_rgba_unmultiplied(248, 81, 73, 40);
-        let gutter = Color32::from_rgba_unmultiplied(0, 0, 0, 40);
         egui::ScrollArea::both()
-            .id_salt(("git-diff", &c.path, staged))
+            .id_salt(("git-blame", &c.path))
             .auto_shrink([false, false])
             .show_rows(ui, row_h, lines.len(), |ui, range| {
-                // one block, like an editor: no gaps between the lines
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for l in &lines[range] {
-                    let (old, new, mark, text, bg, fg) = match l {
-                        Line::Hunk(h) => (
-                            String::new(),
-                            String::new(),
-                            " ",
-                            h.as_str(),
-                            Color32::TRANSPARENT,
-                            theme::accent(),
-                        ),
-                        Line::Same { old, new, text } => (
-                            old.to_string(),
-                            new.to_string(),
-                            " ",
-                            text.as_str(),
-                            Color32::TRANSPARENT,
-                            theme::text(),
-                        ),
-                        Line::Added { new, text } => (
-                            String::new(),
-                            new.to_string(),
-                            "+",
-                            text.as_str(),
-                            green,
-                            theme::text(),
-                        ),
-                        Line::Removed { old, text } => (
-                            old.to_string(),
-                            String::new(),
-                            "−",
-                            text.as_str(),
-                            red,
-                            theme::text(),
-                        ),
-                        Line::Note(n) => (
-                            String::new(),
-                            String::new(),
-                            " ",
-                            n.as_str(),
-                            Color32::TRANSPARENT,
-                            theme::muted(),
-                        ),
-                    };
-                    let w = ui.available_width().max(600.0);
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
+                let mut last = String::new();
+                for b in &lines[range] {
+                    let (rect, resp) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width().max(700.0), row_h),
+                        Sense::hover(),
+                    );
                     let p = ui.painter();
-                    if bg != Color32::TRANSPARENT {
-                        p.rect_filled(rect, 0.0, bg);
-                    }
-                    // the gutter: line numbers and the mark, drawn (not part of what is copied)
-                    let y = rect.center().y;
-                    let at = |x: f32| egui::pos2(rect.left() + x, y);
+                    let first = b.hash != last;
+                    last = b.hash.clone();
                     p.rect_filled(
                         egui::Rect::from_min_max(
                             rect.min,
-                            egui::pos2(rect.left() + 84.0, rect.bottom()),
+                            egui::pos2(rect.left() + 300.0, rect.bottom()),
                         ),
                         0.0,
-                        gutter,
+                        Color32::from_rgba_unmultiplied(0, 0, 0, 40),
                     );
+                    if first {
+                        let who = format!(
+                            "{} {} · {}",
+                            &b.hash[..b.hash.len().min(7)],
+                            b.author,
+                            age(now.saturating_sub(b.time))
+                        );
+                        p.with_clip_rect(egui::Rect::from_min_max(
+                            rect.min,
+                            egui::pos2(rect.left() + 292.0, rect.bottom()),
+                        ))
+                        .text(
+                            egui::pos2(rect.left() + 6.0, rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            who,
+                            egui::FontId::proportional(theme::fs(11.5)),
+                            theme::muted(),
+                        );
+                    }
                     p.text(
-                        at(34.0),
+                        egui::pos2(rect.left() + 340.0, rect.center().y),
                         egui::Align2::RIGHT_CENTER,
-                        &old,
+                        b.line.to_string(),
                         font.clone(),
                         theme::muted(),
                     );
-                    p.text(
-                        at(72.0),
-                        egui::Align2::RIGHT_CENTER,
-                        &new,
-                        font.clone(),
-                        theme::muted(),
-                    );
-                    p.text(at(90.0), egui::Align2::LEFT_CENTER, mark, font.clone(), fg);
-                    // the text itself: real text, so it can be selected and copied
-                    let text_rect = egui::Rect::from_min_max(
-                        egui::pos2(rect.left() + 106.0, rect.top()),
+                    let tr = egui::Rect::from_min_max(
+                        egui::pos2(rect.left() + 352.0, rect.top()),
                         rect.max,
                     );
                     ui.put(
-                        text_rect,
+                        tr,
                         egui::Label::new(
-                            RichText::new(text.replace('\t', "    "))
+                            RichText::new(b.text.replace('\t', "    "))
                                 .font(font.clone())
-                                .color(fg),
+                                .color(theme::text()),
                         )
                         .selectable(true)
                         .extend(),
                     );
+                    resp.on_hover_text(format!("{}\n{}", b.hash, b.summary));
                 }
             });
     }
+
+    // ---------------------------------------------------------------- conflicts
+    fn conflict_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        repo: &std::path::Path,
+        c: &Change,
+    ) {
+        if self.resolving.as_ref().is_none_or(|(p, _, _)| *p != c.path) {
+            match std::fs::read_to_string(repo.join(&c.path)) {
+                Ok(t) => {
+                    let parts = gitview::parse_conflicts(&t);
+                    let n = parts
+                        .iter()
+                        .filter(|p| matches!(p, Part::Conflict { .. }))
+                        .count();
+                    self.resolving = Some((c.path.clone(), parts, vec![None; n]));
+                }
+                Err(e) => {
+                    ui.label(
+                        RichText::new(format!("couldn't read {}: {e}", c.path))
+                            .color(theme::failed()),
+                    );
+                    return;
+                }
+            }
+        }
+        let Some((path, parts, picks)) = self.resolving.as_mut() else {
+            return;
+        };
+        let total = picks.len();
+        let done = picks.iter().filter(|p| p.is_some()).count();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(path.as_str()).strong());
+            ui.label(
+                RichText::new(format!("{done} of {total} conflict(s) picked"))
+                    .small()
+                    .color(theme::muted()),
+            );
+        });
+        let mine = Color32::from_rgba_unmultiplied(56, 139, 253, 40);
+        let theirs = Color32::from_rgba_unmultiplied(163, 113, 247, 40);
+        let font = egui::FontId::monospace(theme::fs(12.5));
+        let mut save = false;
+        egui::ScrollArea::both()
+            .id_salt(("git-conflict", path.as_str()))
+            .max_height(ui.available_height() - 40.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut k = 0;
+                for part in parts.iter() {
+                    match part {
+                        Part::Same(lines) => {
+                            // a long stretch both agree on: only its ends
+                            let show: Vec<&String> = if lines.len() > 8 {
+                                lines
+                                    .iter()
+                                    .take(3)
+                                    .chain(lines.iter().skip(lines.len() - 3))
+                                    .collect()
+                            } else {
+                                lines.iter().collect()
+                            };
+                            for (i, l) in show.iter().enumerate() {
+                                if lines.len() > 8 && i == 3 {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "… {} lines the same …",
+                                            lines.len() - 6
+                                        ))
+                                        .small()
+                                        .color(theme::muted()),
+                                    );
+                                }
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(l.as_str())
+                                            .font(font.clone())
+                                            .color(theme::muted()),
+                                    )
+                                    .selectable(true),
+                                );
+                            }
+                        }
+                        Part::Conflict {
+                            ours,
+                            theirs: their,
+                            theirs_name,
+                        } => {
+                            let pick = picks[k];
+                            crate::kit::card().show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(format!("Conflict {}", k + 1)).strong());
+                                    for (label, p) in [
+                                        ("Keep mine", Pick::Ours),
+                                        ("Keep theirs", Pick::Theirs),
+                                        ("Keep both", Pick::Both),
+                                    ] {
+                                        if ui.selectable_label(pick == Some(p), label).clicked() {
+                                            picks[k] = Some(p);
+                                        }
+                                    }
+                                });
+                                let block =
+                                    |ui: &mut egui::Ui,
+                                     title: &str,
+                                     lines: &[String],
+                                     bg: Color32,
+                                     faded: bool| {
+                                        ui.label(
+                                            RichText::new(title).small().color(theme::muted()),
+                                        );
+                                        egui::Frame::new()
+                                            .fill(bg)
+                                            .inner_margin(egui::Margin::symmetric(6, 2))
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                if lines.is_empty() {
+                                                    ui.label(
+                                                        RichText::new("(nothing)")
+                                                            .small()
+                                                            .color(theme::muted()),
+                                                    );
+                                                }
+                                                for l in lines {
+                                                    let col = if faded {
+                                                        theme::muted()
+                                                    } else {
+                                                        theme::text()
+                                                    };
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(l.as_str())
+                                                                .font(font.clone())
+                                                                .color(col),
+                                                        )
+                                                        .selectable(true),
+                                                    );
+                                                }
+                                            });
+                                    };
+                                let faded_mine = pick == Some(Pick::Theirs);
+                                let faded_theirs = pick == Some(Pick::Ours);
+                                block(ui, "Mine (this branch)", ours, mine, faded_mine);
+                                block(
+                                    ui,
+                                    &format!("Theirs ({theirs_name})"),
+                                    their,
+                                    theirs,
+                                    faded_theirs,
+                                );
+                            });
+                            k += 1;
+                        }
+                    }
+                }
+            });
+        ui.horizontal(|ui| {
+            let label = if done == total {
+                "Save and mark resolved"
+            } else {
+                "Save what's picked"
+            };
+            if ui
+                .add_enabled(done > 0, egui::Button::new(RichText::new(label).strong()))
+                .clicked()
+            {
+                save = true;
+            }
+            if done < total {
+                ui.label(
+                    RichText::new("Pick every conflict to mark the file resolved.")
+                        .small()
+                        .color(theme::muted()),
+                );
+            }
+        });
+        if save {
+            let text = gitview::resolve(parts, picks);
+            let (r, p) = (repo.to_path_buf(), path.clone());
+            self.resolving = None;
+            self.act(ctx, move || {
+                gitview::save_resolved(&r, &p, &text).map(|done| {
+                    if done {
+                        format!("{p} resolved and staged")
+                    } else {
+                        format!("{p} saved; conflicts are left")
+                    }
+                })
+            });
+        }
+    }
+}
+
+/// The letter and colour of a change kind.
+fn letter_of(kind: &str) -> (&'static str, Color32) {
+    match kind {
+        "new" | "untracked" => ("A", theme::running()),
+        "deleted" => ("D", theme::failed()),
+        "renamed" => ("R", theme::accent()),
+        "conflict" => ("!", theme::attention()),
+        _ => ("M", theme::waiting()),
+    }
+}
+
+/// "5 min", "3 days", "2 years".
+fn age(secs: u64) -> String {
+    match secs {
+        0..=3599 => format!("{} min", (secs / 60).max(1)),
+        3600..=86_399 => format!("{} h", secs / 3600),
+        86_400..=2_591_999 => format!("{} days", secs / 86_400),
+        2_592_000..=31_535_999 => format!("{} months", secs / 2_592_000),
+        _ => format!("{} years", secs / 31_536_000),
+    }
+}
+
+/// Lines of a diff as one block: a gutter with the line numbers, the text selectable.
+fn draw_lines(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, lines: &[Line]) {
+    let font = egui::FontId::monospace(theme::fs(12.5));
+    let row_h = (ui.fonts_mut(|f| f.row_height(&font)) + 3.0).round();
+    let green = Color32::from_rgba_unmultiplied(46, 160, 67, 40);
+    let red = Color32::from_rgba_unmultiplied(248, 81, 73, 40);
+    let gutter = Color32::from_rgba_unmultiplied(0, 0, 0, 40);
+    egui::ScrollArea::both()
+        .id_salt(salt)
+        .auto_shrink([false, false])
+        .show_rows(ui, row_h, lines.len(), |ui, range| {
+            // one block, like an editor: no gaps between the lines
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for l in &lines[range] {
+                let (old, new, mark, text, bg, fg) = match l {
+                    Line::Hunk(h) => (
+                        String::new(),
+                        String::new(),
+                        " ",
+                        h.as_str(),
+                        Color32::TRANSPARENT,
+                        theme::accent(),
+                    ),
+                    Line::Same { old, new, text } => (
+                        old.to_string(),
+                        new.to_string(),
+                        " ",
+                        text.as_str(),
+                        Color32::TRANSPARENT,
+                        theme::text(),
+                    ),
+                    Line::Added { new, text } => (
+                        String::new(),
+                        new.to_string(),
+                        "+",
+                        text.as_str(),
+                        green,
+                        theme::text(),
+                    ),
+                    Line::Removed { old, text } => (
+                        old.to_string(),
+                        String::new(),
+                        "−",
+                        text.as_str(),
+                        red,
+                        theme::text(),
+                    ),
+                    Line::Note(n) => (
+                        String::new(),
+                        String::new(),
+                        " ",
+                        n.as_str(),
+                        Color32::TRANSPARENT,
+                        theme::muted(),
+                    ),
+                };
+                let w = ui.available_width().max(600.0);
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
+                let p = ui.painter();
+                if bg != Color32::TRANSPARENT {
+                    p.rect_filled(rect, 0.0, bg);
+                }
+                // the gutter: line numbers and the mark, drawn (not part of what is copied)
+                let y = rect.center().y;
+                let at = |x: f32| egui::pos2(rect.left() + x, y);
+                p.rect_filled(
+                    egui::Rect::from_min_max(
+                        rect.min,
+                        egui::pos2(rect.left() + 84.0, rect.bottom()),
+                    ),
+                    0.0,
+                    gutter,
+                );
+                p.text(
+                    at(34.0),
+                    egui::Align2::RIGHT_CENTER,
+                    &old,
+                    font.clone(),
+                    theme::muted(),
+                );
+                p.text(
+                    at(72.0),
+                    egui::Align2::RIGHT_CENTER,
+                    &new,
+                    font.clone(),
+                    theme::muted(),
+                );
+                p.text(at(90.0), egui::Align2::LEFT_CENTER, mark, font.clone(), fg);
+                // the text itself: real text, so it can be selected and copied
+                let text_rect =
+                    egui::Rect::from_min_max(egui::pos2(rect.left() + 106.0, rect.top()), rect.max);
+                ui.put(
+                    text_rect,
+                    egui::Label::new(
+                        RichText::new(text.replace('\t', "    "))
+                            .font(font.clone())
+                            .color(fg),
+                    )
+                    .selectable(true)
+                    .extend(),
+                );
+            }
+        });
 }
 
 /// A diff as text again (for copying): "+ added", "- removed", "  same".
