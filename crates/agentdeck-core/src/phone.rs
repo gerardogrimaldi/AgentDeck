@@ -1077,7 +1077,7 @@ fn write_response(s: &mut impl Write, r: &Resp, cors: Option<&str>, origins: &[S
 }
 
 /// "Space › pane" for a console, from the config (else the raw target).
-fn names(home: &Path) -> HashMap<String, String> {
+pub fn names(home: &Path) -> HashMap<String, String> {
     let mut m = HashMap::new();
     if let Ok(cfg) = crate::store::Home::at(home).load() {
         for s in &cfg.spaces {

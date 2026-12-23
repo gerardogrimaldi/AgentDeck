@@ -30,6 +30,11 @@ pub struct SettingsWindow {
     wifi_ask: Option<PhoneNetwork>,
     /// The internet address (Funnel) was ticked: waits for a yes.
     public_ask: bool,
+    /// The spaces (id, name), for choosing which notify the phones; and the phones that have
+    /// notifications on (their ids), with the last test sent.
+    spaces: Vec<(String, String)>,
+    push_on: Vec<String>,
+    push_note: Option<(String, std::time::Instant)>,
     /// The shortcut waiting for its new keys, and what to tell about the last keys that did not work.
     capturing: Option<&'static str>,
     shortcut_msg: Option<String>,
@@ -439,8 +444,26 @@ impl SettingsWindow {
     }
 
     fn refresh_phones(&mut self) {
-        self.phones = Home::locate()
+        let home = Home::locate().ok();
+        self.phones = home
+            .as_ref()
             .map(|h| agentdeck_core::phone::list(&h.dir))
+            .unwrap_or_default();
+        self.push_on = home
+            .as_ref()
+            .map(|h| agentdeck_core::push::list(&h.dir))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| s.phone)
+            .collect();
+        self.spaces = home
+            .and_then(|h| h.load().ok())
+            .map(|c| {
+                c.spaces
+                    .iter()
+                    .map(|s| (s.id.clone(), s.display_name().to_string()))
+                    .collect()
+            })
             .unwrap_or_default();
     }
 
@@ -867,16 +890,70 @@ impl SettingsWindow {
                     if self.phones.is_empty() {
                         ui.label(RichText::new("No phone is paired yet.").small().color(theme::muted()));
                     }
+                    let mut test = None;
                     for ph in &self.phones {
+                        let notified = self.push_on.contains(&ph.id);
                         ui.horizontal(|ui| {
                             ui.label(format!("📱 {}", ph.name));
+                            if notified {
+                                ui.label("🔔").on_hover_text("Notifications are on on this phone");
+                            }
                             ui.label(RichText::new(seen_ago(ph.last_seen)).small().color(theme::muted()));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui.small_button("Revoke").on_hover_text("This phone can't get in any more").clicked() {
                                     revoke = Some(ph.id.clone());
                                 }
+                                if notified
+                                    && ui
+                                        .small_button("Send test")
+                                        .on_hover_text("Send a notification to this phone now")
+                                        .clicked()
+                                {
+                                    test = Some((ph.id.clone(), ph.name.clone()));
+                                }
                             });
                         });
+                    }
+                    if let Some((id, name)) = test {
+                        if let Ok(h) = Home::locate() {
+                            let dir = h.dir.clone();
+                            std::thread::spawn(move || {
+                                let msg = agentdeck_core::push::Message {
+                                    title: "AgentDeck",
+                                    body: "A test from the PC.",
+                                    target: "",
+                                };
+                                agentdeck_core::push::send(&dir, &msg, Some(&id));
+                            });
+                        }
+                        self.push_note = Some((format!("Sent a test to {name}"), std::time::Instant::now()));
+                    }
+                    if let Some((note, at)) = &self.push_note {
+                        if at.elapsed() < std::time::Duration::from_secs(5) {
+                            ui.label(RichText::new(note).small().color(theme::muted()));
+                        }
+                    }
+                    // which spaces notify the phones (single consoles: right-click a tab)
+                    if !self.push_on.is_empty() && !self.spaces.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("Notify the phones about").small().color(theme::muted()));
+                        ui.horizontal_wrapped(|ui| {
+                            for (id, name) in &self.spaces {
+                                let mut on = !d.phone.mute.contains(id);
+                                if ui.checkbox(&mut on, name).changed() {
+                                    if on {
+                                        d.phone.mute.retain(|m| m != id);
+                                    } else {
+                                        d.phone.mute.push(id.clone());
+                                    }
+                                }
+                            }
+                        });
+                        ui.label(
+                            RichText::new("A single console: right-click its tab → Mute on the phone.")
+                                .small()
+                                .color(theme::muted()),
+                        );
                     }
                     if let Some(id) = revoke {
                         if let Ok(h) = Home::locate() {

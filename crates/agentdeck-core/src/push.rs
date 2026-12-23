@@ -206,6 +206,9 @@ pub struct Message<'a> {
 /// Send `msg` to every subscribed phone (or only phone `only`). Returns how many got it.
 /// Subscriptions the push service says are gone are dropped.
 pub fn send(home: &Path, msg: &Message, only: Option<&str>) -> usize {
+    if muted(home, msg.target) {
+        return 0;
+    }
     let subs: Vec<Subscription> = list(home)
         .into_iter()
         .filter(|s| only.is_none_or(|p| s.phone == p))
@@ -250,6 +253,20 @@ pub fn send(home: &Path, msg: &Message, only: Option<&str>) -> usize {
         );
     }
     sent
+}
+
+/// Whether console `target` ("space/pane") is muted for phones, itself or its space.
+pub fn muted(home: &Path, target: &str) -> bool {
+    if target.is_empty() {
+        return false;
+    }
+    let space = target.split('/').next().unwrap_or("");
+    crate::store::Home::at(home)
+        .load()
+        .map(|c| c.settings.phone.mute)
+        .unwrap_or_default()
+        .iter()
+        .any(|m| m == target || m == space)
 }
 
 /// The push service said the subscription is gone (or the send failed for good).
@@ -498,6 +515,22 @@ mod tests {
         assert_eq!(claims["aud"], "https://web.push.apple.com");
         // the same key the next time
         assert_eq!(public_key(&home).unwrap(), b64e(key.public_key().as_ref()));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn muted_spaces_and_consoles() {
+        let home = std::env::temp_dir().join(format!("agentdeck-mute-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("agentdeck.toml"),
+            "version = 1\n\n[settings.phone]\nmute = [\"work\", \"home/api\"]\n",
+        )
+        .unwrap();
+        assert!(muted(&home, "work/claude"), "the whole space");
+        assert!(muted(&home, "home/api"), "one console");
+        assert!(!muted(&home, "home/ui"));
+        assert!(!muted(&home, ""), "not about a console: never muted");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

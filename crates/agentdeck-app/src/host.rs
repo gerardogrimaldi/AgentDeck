@@ -484,8 +484,13 @@ impl Host {
         }
         // output: keep the tail, pass it on to the window
         let c2 = c.clone();
+        let (home2, target2) = (self.home.clone(), h.target.clone());
         std::thread::spawn(move || {
             let mut buf = [0u8; 16 * 1024];
+            // with no window showing this console, its own notifications (Claude Code's, OSC 9 /
+            // 777) go to the phones from here; while a window shows it, the window does that
+            let mut scanner = crate::osc_notify::Scanner::default();
+            let mut pushed: Option<Instant> = None;
             loop {
                 let n = match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
@@ -504,6 +509,21 @@ impl Host {
                 }
                 if let Some(on) = bracketed_paste(&buf[..n]) {
                     c2.bracketed.store(on, Ordering::Relaxed);
+                }
+                let notes = scanner.feed(&buf[..n]);
+                let watched = c2.out.lock().map(|o| o.1.is_some()).unwrap_or(true);
+                if !notes.is_empty()
+                    && !watched
+                    && pushed.is_none_or(|at| at.elapsed() >= Duration::from_secs(60))
+                {
+                    pushed = Some(Instant::now());
+                    let (title, body) = notes.last().cloned().unwrap_or_default();
+                    let msg = match (title.is_empty(), body.is_empty()) {
+                        (true, _) => body,
+                        (false, true) => title,
+                        (false, false) => format!("{title}: {body}"),
+                    };
+                    push_from_host(&home2, &target2, &msg);
                 }
                 let Ok(mut o) = c2.out.lock() else { break };
                 o.0.extend_from_slice(&buf[..n]);
@@ -540,10 +560,15 @@ impl Host {
         });
         // the program's end
         let c3 = c.clone();
+        let (home3, target3) = (self.home.clone(), h.target.clone());
         std::thread::spawn(move || {
             let code = child.wait().map(|s| s.exit_code() as i32).unwrap_or(-1);
             // let the last output through first
             std::thread::sleep(Duration::from_millis(200));
+            // it failed with no window showing it: the phones hear it from here
+            if code != 0 && !c3.out.lock().map(|o| o.1.is_some()).unwrap_or(true) {
+                push_from_host(&home3, &target3, &format!("stopped with an error ({code})"));
+            }
             if let Ok(mut e) = c3.exit.lock() {
                 *e = Some(code);
             }
@@ -618,6 +643,30 @@ impl Host {
         }
         Ok(())
     }
+}
+
+/// A notification from the host (no window was showing the console): to the phones, named
+/// like the window names it ("Space › pane").
+/// In a thread of its own: it goes over the network, and the console mustn't wait for it.
+fn push_from_host(home: &Path, target: &str, what: &str) {
+    let (home, target, what) = (home.to_path_buf(), target.to_string(), what.to_string());
+    std::thread::spawn(move || {
+        let name = agentdeck_core::phone::names(&home)
+            .remove(&target)
+            .unwrap_or_else(|| target.clone());
+        let msg = agentdeck_core::push::Message {
+            title: &what,
+            body: &name,
+            target: &target,
+        };
+        if agentdeck_core::push::send(&home, &msg, None) > 0 {
+            agentdeck_core::log::write(
+                &home,
+                "host",
+                &format!("pushed to the phones: {name}: {what}"),
+            );
+        }
+    });
 }
 
 /// A PNG as RGBA pixels: (width, height, bytes). Big pictures are refused (the phone page

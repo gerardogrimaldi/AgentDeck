@@ -66,6 +66,7 @@ enum TabMenu {
     BroadcastToggle,
     BroadcastStop,
     PopOut,
+    PhoneMute,
 }
 
 fn main() -> eframe::Result {
@@ -4219,6 +4220,8 @@ impl App {
                             let members = self.broadcast.get(&sid);
                             let in_bc = members.is_some_and(|m| m.contains(t));
                             let any_bc = members.is_some_and(|m| !m.is_empty());
+                            let phone_on = self.cfg.settings.phone.enabled;
+                            let phone_muted = self.cfg.settings.phone.mute.iter().any(|m| m == t);
                             resp.context_menu(|ui| {
                                 // items as wide as the menu, their highlights lined up
                                 ui.with_layout(
@@ -4239,6 +4242,17 @@ impl App {
                                         pick(ui, "Close other tabs", TabMenu::CloseOthers);
                                         ui.separator();
                                         pick(ui, "Open in its own window", TabMenu::PopOut);
+                                        if phone_on {
+                                            pick(
+                                                ui,
+                                                if phone_muted {
+                                                    "Notify the phone again"
+                                                } else {
+                                                    "Mute on the phone"
+                                                },
+                                                TabMenu::PhoneMute,
+                                            );
+                                        }
                                         if !move_to.is_empty() {
                                             ui.menu_button("Move to space", |ui| {
                                                 for (id, name) in &move_to {
@@ -5443,6 +5457,17 @@ impl App {
     /// A choice from a tab's right-click menu.
     fn tab_menu(&mut self, sid: &str, t: &str, m: TabMenu) {
         match m {
+            TabMenu::PhoneMute => {
+                let t = t.to_string();
+                self.edit(|c| {
+                    let mute = &mut c.settings.phone.mute;
+                    if let Some(i) = mute.iter().position(|m| *m == t) {
+                        mute.remove(i);
+                    } else {
+                        mute.push(t.clone());
+                    }
+                });
+            }
             TabMenu::Find => {
                 if let Some(s) = self.sessions.get_mut(t) {
                     s.open_find();

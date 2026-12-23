@@ -214,6 +214,8 @@ pub struct Phone {
     pub public_hours: u32,
     /// Over the public address phones can only watch: no typing, pictures or restarts.
     pub public_read_only: bool,
+    /// Spaces ("space") and consoles ("space/pane") that don't send notifications to phones.
+    pub mute: Vec<String>,
 }
 
 impl Default for Phone {
@@ -226,6 +228,7 @@ impl Default for Phone {
             public: false,
             public_hours: 4,
             public_read_only: false,
+            mute: Vec::new(),
         }
     }
 }

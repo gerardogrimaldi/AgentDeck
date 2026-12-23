@@ -90,6 +90,7 @@ bind = []                         # exact addresses instead of `network` (testin
 public = false                    # also from anywhere, no VPN on the phone (Tailscale Funnel; needs HTTPS)
 public_hours = 4                  # turn `public` off by itself after this many hours (0 = leave it on)
 public_read_only = false          # over the public address phones only watch: no typing
+mute = []                         # spaces ("work") and consoles ("work/api") that don't notify phones
 
 [settings.updates]                # from GitHub Releases, SHA-256 verified
 check_on_start = true             # look for a new version when the window opens (once a day)
