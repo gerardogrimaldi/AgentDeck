@@ -67,8 +67,10 @@
   .row { display:flex; gap:4px; margin-bottom:4px; }
   .row:last-child { margin-bottom:0; }
   .k { flex:1 1 0; min-width:0; height:40px; min-height:40px; padding:0; border-radius:7px; border:0;
-       background:var(--key); color:var(--text); font-size:15px; text-align:center; }
-  .k:active { background:var(--key2); }
+       background:var(--key); color:var(--text); font-size:15px; text-align:center;
+       transition:transform .12s ease-out, background-color .12s ease-out; -webkit-tap-highlight-color:transparent; }
+  .k:active { background:var(--key2); transform:scale(.93); transition-duration:.03s; }
+  .k.ch:active { transform:none; }
   .k.on { background:var(--accent); color:#0f1117; font-weight:700; }
   .k.dim { background:#202431; color:var(--muted); }
   .k.wide { flex:1.6 1 0; }
@@ -92,9 +94,11 @@
   .own .k:active { background:var(--ks); }
   .own .k.space:active, .own .k.ret:active { background:var(--kl); }
   .own .k.ch:active { background:var(--kl); }
-  #pop { position:fixed; z-index:9; display:none; height:62px; border-radius:9px; background:var(--kl); color:var(--kt); font-size:34px;
-         align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,.45); pointer-events:none; }
-  #pop.show { display:flex; }
+  #pop { position:fixed; z-index:9; display:flex; visibility:hidden; height:62px; border-radius:9px; background:var(--kl); color:var(--kt); font-size:34px;
+         align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,.45); pointer-events:none;
+         transform-origin:50% 100%; opacity:0; transform:translateY(8px) scale(.6); transition:opacity .09s ease-in, transform .09s ease-in, visibility 0s .09s; }
+  #pop.show { visibility:visible; opacity:1; transform:none; transition:opacity .05s ease-out, transform .11s cubic-bezier(.2,1.5,.4,1), visibility 0s; }
+  #pop.dark { background:#3a3f52; color:var(--text); }
   .own { display:block; }
   .more { display:none; }
   .more.open { display:block; }
@@ -683,7 +687,13 @@
     b.addEventListener("contextmenu", function (e) { e.preventDefault(); });
     return keep(b);
   }
-  function kText(label, text, cls) { return k(label, function () { typeText(text); }, cls); }
+  // a character key on the extra rows: the magnified bubble while held, like the letters
+  function kText(label, text, cls) {
+    var b = k(label, function () { typeText(text); }, "ch" + (cls ? " " + cls : ""));
+    b.addEventListener("pointerdown", function () { showPop(b, label); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (n) { b.addEventListener(n, hidePop); });
+    return b;
+  }
   function kKey(label, name, cls) { return k(label, function () { pressKey(name); }, cls); }
   function kRepKey(label, name, cls) { return kRep(label, function () { pressKey(name); }, cls); }
 
@@ -713,9 +723,13 @@
     pop.style.width = Math.round(r.width * 1.5) + "px";
     pop.style.left = Math.round(Math.min(Math.max(r.left + r.width / 2 - r.width * 0.75, 2), window.innerWidth - r.width * 1.5 - 2)) + "px";
     pop.style.bottom = Math.round(vh - r.top + 6) + "px";
-    pop.className = "show";
+    // the extra keys sit on the page's dark bar: a bubble in their colour
+    pop.className = "show" + (b.closest && b.closest(".own") ? "" : " dark");
+    clearTimeout(popOff);
   }
-  function hidePop() { if (pop) pop.className = ""; }
+  // it lingers a moment after the key is let go, as on the iPhone
+  var popOff = null;
+  function hidePop() { clearTimeout(popOff); popOff = setTimeout(function () { if (pop) pop.className = pop.className.replace("show", "").trim(); }, 60); }
   // a letter or symbol key: types when let go, with the bubble while held
   function kCap(label, action) {
     var b = k(label, action, "ch");

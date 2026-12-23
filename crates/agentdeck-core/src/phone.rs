@@ -63,6 +63,18 @@ self.addEventListener("fetch", function (e) {
 });
 "#;
 
+/// The page's version as the phone sees it: AgentDeck's, and a fingerprint of the page itself,
+/// so a phone that kept an older copy renews it whenever the page changed (not only on a new
+/// release).
+fn page_version() -> String {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        let h = sha(&format!("{PAGE}{SERVICE_WORKER}"));
+        format!("{}-{}", env!("CARGO_PKG_VERSION"), &h[..8])
+    })
+    .clone()
+}
+
 /// What lets a phone add the page to its Home Screen and open it like an app.
 fn manifest() -> serde_json::Value {
     serde_json::json!({
@@ -924,7 +936,7 @@ fn page_for(user_agent: &str) -> Vec<u8> {
     let apple = ["iPhone", "iPad", "iPod", "Macintosh"]
         .iter()
         .any(|k| user_agent.contains(k));
-    let page = PAGE.replace("__VERSION__", env!("CARGO_PKG_VERSION"));
+    let page = PAGE.replace("__VERSION__", &page_version());
     if apple {
         page.replace(LINK, "").into_bytes()
     } else {
@@ -985,7 +997,7 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
         // the version lets a page the phone kept see that the PC has a newer one
         return json(
             200,
-            serde_json::json!({ "ok": true, "id": ctx.id, "version": env!("CARGO_PKG_VERSION") }),
+            serde_json::json!({ "ok": true, "id": ctx.id, "version": page_version() }),
         );
     }
     // pairing: no token yet. Never over the public address: a phone pairs at home or over
@@ -2373,7 +2385,8 @@ mod tests {
     #[test]
     fn the_page_and_the_ping_carry_the_same_version() {
         let (home, _f, ctx) = setup("version");
-        let v = env!("CARGO_PKG_VERSION");
+        let v = page_version();
+        assert!(v.starts_with(&format!("{}-", env!("CARGO_PKG_VERSION"))));
         let page = String::from_utf8(handle(&ctx, &req("GET", "/", None, ""), IP).2).unwrap();
         assert!(
             page.contains(&format!("name=\"ad-version\" content=\"{v}\"")),
@@ -2381,7 +2394,7 @@ mod tests {
         );
         assert!(!page.contains("__VERSION__"));
         let r = handle(&ctx, &req("GET", "/api/ping", None, ""), IP);
-        assert_eq!(body(&r)["version"].as_str(), Some(v));
+        assert_eq!(body(&r)["version"].as_str(), Some(v.as_str()));
         let _ = std::fs::remove_dir_all(&home);
     }
 
