@@ -77,6 +77,8 @@ type BlameSlot = Shared<Option<(String, Result<Vec<Blamed>, String>)>>;
 
 #[derive(Default)]
 pub struct GitView {
+    /// How many commits the history shows (300, more on asking).
+    log_n: usize,
     /// History lanes: one per branch for its whole life (else compact, as they free up).
     per_branch: bool,
     logins: LoginsWin,
@@ -878,8 +880,9 @@ impl GitView {
         {
             self.log_at = Some(Instant::now());
             let (r, out, ctx2) = (repo.to_path_buf(), self.log.clone(), ctx.clone());
+            let n = self.log_n.max(300);
             std::thread::spawn(move || {
-                let v = gitview::log(&r, 300)
+                let v = gitview::log(&r, n)
                     .map(|c| {
                         let g = gitview::graph(&c);
                         let b = gitview::graph_by_branch(&c);
@@ -951,6 +954,11 @@ impl GitView {
                 Vec2::new(left_w, avail.y),
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
+                    // a line under the list: the whole history, or how to see older commits
+                    let shown = commits.len();
+                    let more = shown >= self.log_n.max(300);
+                    // the list counts its rows with this spacing: none, or it shows too few
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     egui::ScrollArea::vertical()
                         .id_salt("git-history")
                         .auto_shrink([false, false])
@@ -965,6 +973,7 @@ impl GitView {
                                 .unwrap_or(1)
                                 .clamp(1, 10);
                             let graph_w = 14.0 + lanes as f32 * lane_w;
+                            let at_end = range.end == commits.len();
                             for i in range {
                                 let (c, r) = (&commits[i], &rows[i]);
                                 let picked = self.commit.as_ref().is_some_and(|x| x.hash == c.hash);
@@ -1096,6 +1105,33 @@ impl GitView {
                                         ctx2.request_repaint();
                                     });
                                 }
+                            }
+                            // the end of the list, right under the last commit
+                            if at_end {
+                                ui.add_space(10.0);
+                                ui.horizontal(|ui| {
+                                    ui.add_space(graph_w + 8.0);
+                                    if more {
+                                        ui.label(
+                                            RichText::new(format!("The newest {shown} commits"))
+                                                .small()
+                                                .color(theme::muted()),
+                                        );
+                                        if ui.small_button("Show 300 more").clicked() {
+                                            self.log_n = shown + 300;
+                                            self.log_at = None;
+                                        }
+                                    } else {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "The beginning: {shown} commit{} in all",
+                                                if shown == 1 { "" } else { "s" }
+                                            ))
+                                            .small()
+                                            .color(theme::muted()),
+                                        );
+                                    }
+                                });
                             }
                         });
                 },
@@ -1374,6 +1410,8 @@ impl GitView {
             .unwrap_or(0);
         let font = egui::FontId::monospace(theme::fs(12.5));
         let row_h = (ui.fonts_mut(|f| f.row_height(&font)) + 3.0).round();
+        // the list counts its rows with this spacing: none, or it shows too few
+        ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::both()
             .id_salt(("git-blame", &c.path))
             .auto_shrink([false, false])
@@ -1949,6 +1987,8 @@ fn draw_lines(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, l
     let green = Color32::from_rgba_unmultiplied(46, 160, 67, 40);
     let red = Color32::from_rgba_unmultiplied(248, 81, 73, 40);
     let gutter = Color32::from_rgba_unmultiplied(0, 0, 0, 40);
+    // the list counts its rows with this spacing: none, or it shows too few
+    ui.spacing_mut().item_spacing.y = 0.0;
     egui::ScrollArea::both()
         .id_salt(salt)
         .auto_shrink([false, false])
