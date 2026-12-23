@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/agentdeck-core", "crates/agentdeck-cli", "crates/agentdeck-app", "crates/agentdeck-icongen", "crates/agentdeck-setup", "crates/vscode-diff"]
 
 [workspace.package]
-version = "0.1.56"
+version = "0.1.57"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/gerardogrimaldi/AgentDeck"
