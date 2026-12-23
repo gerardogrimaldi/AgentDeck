@@ -563,6 +563,7 @@ impl Host {
         // the program's end
         let c3 = c.clone();
         let (home3, target3) = (self.home.clone(), h.target.clone());
+        let host3 = self.clone();
         std::thread::spawn(move || {
             let code = child.wait().map(|s| s.exit_code() as i32).unwrap_or(-1);
             // let the last output through first
@@ -576,7 +577,16 @@ impl Host {
             }
             // what it showed last, kept: an agent reading it after its tab closed still sees
             // why it ended
-            agentdeck_core::console::save_ended(&home3, &target3, code, &c3.text(300));
+            // (not when a new run of the pane replaced it: that one's screen is what counts)
+            let replaced = host3
+                .consoles
+                .lock()
+                .ok()
+                .and_then(|m| m.get(&target3).cloned())
+                .is_some_and(|now| !Arc::ptr_eq(&now, &c3));
+            if !replaced {
+                agentdeck_core::console::save_ended(&home3, &target3, code, &c3.text(300));
+            }
             if let Ok(mut o) = c3.out.lock() {
                 if let Some((_, s)) = &mut o.1 {
                     let _ = write_frame(s, EXIT, &code.to_le_bytes());

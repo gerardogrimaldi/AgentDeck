@@ -494,10 +494,22 @@ pub fn stage_all(repo: &Path) -> Result<()> {
     run(repo, None, &["add", "-A"]).map(|_| ())
 }
 
-pub fn unstage(repo: &Path, path: &str) -> Result<()> {
+/// Take a staged file out of what is staged. A rename is two paths: both go (else the old
+/// path's deletion would stay staged and the next commit would delete it).
+pub fn unstage(repo: &Path, c: &Change) -> Result<()> {
+    let mut paths = vec![c.path.as_str()];
+    if let Some(f) = c.from.as_deref() {
+        paths.push(f);
+    }
     // `restore --staged` needs a first commit; `rm --cached` covers a repo without one
-    run(repo, None, &["restore", "--staged", "--", path])
-        .or_else(|_| run(repo, None, &["rm", "--cached", "-q", "--", path]))
+    let mut args = vec!["restore", "--staged", "--"];
+    args.extend(&paths);
+    run(repo, None, &args)
+        .or_else(|_| {
+            let mut args = vec!["rm", "--cached", "-q", "--"];
+            args.push(&c.path);
+            run(repo, None, &args)
+        })
         .map(|_| ())
 }
 
@@ -1181,12 +1193,27 @@ pub fn parse_blame(out: &str) -> Vec<Blamed> {
 // ---------------------------------------------------------------- stash
 
 /// A stash entry: ("stash@{0}", its message).
-pub fn stashes(repo: &Path) -> Result<Vec<(String, String)>> {
-    let out = run(repo, None, &["stash", "list", "--format=%gd%x1f%s"])?;
+/// A stash entry: its name now ("stash@{1}": it moves as others come and go), its commit (it
+/// doesn't) and what it says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stash {
+    pub entry: String,
+    pub hash: String,
+    pub subject: String,
+}
+
+pub fn stashes(repo: &Path) -> Result<Vec<Stash>> {
+    let out = run(repo, None, &["stash", "list", "--format=%gd%x1f%H%x1f%s"])?;
     Ok(out
         .lines()
-        .filter_map(|l| l.split_once('\x1f'))
-        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .filter_map(|l| {
+            let mut it = l.splitn(3, '\x1f');
+            Some(Stash {
+                entry: it.next()?.to_string(),
+                hash: it.next()?.to_string(),
+                subject: it.next().unwrap_or_default().to_string(),
+            })
+        })
         .collect())
 }
 
@@ -1201,12 +1228,17 @@ pub fn stash_push(repo: &Path, id: Option<&GitIdentity>, message: &str) -> Resul
     Ok(out.lines().next().unwrap_or("put aside").to_string())
 }
 
-/// "apply", "pop" or "drop" a stash entry.
-pub fn stash_do(repo: &Path, what: &str, entry: &str) -> Result<()> {
-    if !matches!(what, "apply" | "pop" | "drop") || !entry.starts_with("stash@{") {
+/// "apply", "pop" or "drop" the stash with this commit, wherever it is in the list now (a
+/// stash put aside or brought back meanwhile, in a console, moves the others). Gives the name it
+/// had.
+pub fn stash_do(repo: &Path, what: &str, hash: &str) -> Result<String> {
+    if !matches!(what, "apply" | "pop" | "drop") {
         bail!("not a stash action");
     }
-    run(repo, None, &["stash", what, entry]).map(|_| ())
+    let Some(s) = stashes(repo)?.into_iter().find(|s| s.hash == hash) else {
+        bail!("that stash isn't there any more (the list changed): look again");
+    };
+    run(repo, None, &["stash", what, &s.entry]).map(|_| s.entry)
 }
 
 // ---------------------------------------------------------------- merging and conflicts
@@ -1249,6 +1281,14 @@ pub enum Part {
     },
 }
 
+/// A conflict marker line: exactly seven of `c`, then the end of the line or a space (a
+/// Markdown heading's "=========" underline, or a "=======" divider with more, is not one).
+fn marker(l: &str, c: char) -> bool {
+    let l = l.strip_suffix('\r').unwrap_or(l);
+    let n = l.chars().take_while(|&x| x == c).count();
+    n == 7 && l[7..].chars().next().is_none_or(|x| x == ' ' || x == '\t')
+}
+
 pub fn parse_conflicts(text: &str) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut same: Vec<String> = Vec::new();
@@ -1257,16 +1297,16 @@ pub fn parse_conflicts(text: &str) -> Vec<Part> {
     // 0: outside, 1: ours, 2: the common base (diff3), 3: theirs
     let mut state = 0;
     for l in text.lines() {
-        if state == 0 && l.starts_with("<<<<<<<") {
+        if state == 0 && marker(l, '<') {
             if !same.is_empty() {
                 parts.push(Part::Same(std::mem::take(&mut same)));
             }
             state = 1;
-        } else if state == 1 && l.starts_with("|||||||") {
+        } else if state == 1 && marker(l, '|') {
             state = 2;
-        } else if (state == 1 || state == 2) && l.starts_with("=======") {
+        } else if (state == 1 || state == 2) && marker(l, '=') {
             state = 3;
-        } else if state == 3 && l.starts_with(">>>>>>>") {
+        } else if state == 3 && marker(l, '>') {
             parts.push(Part::Conflict {
                 ours: std::mem::take(&mut ours),
                 theirs: std::mem::take(&mut theirs),
@@ -1332,12 +1372,35 @@ pub fn resolve(parts: &[Part], picks: &[Option<Pick>]) -> String {
     s
 }
 
+/// Resolve a file in conflict by deleting it (one side deleted it, and that's the one kept).
+pub fn resolve_by_deleting(repo: &Path, path: &str) -> Result<()> {
+    run(repo, None, &["rm", "-q", "--", path]).map(|_| ())
+}
+
 /// Write the resolved file and, when no conflict is left in it, mark it resolved (stage it).
 pub fn save_resolved(repo: &Path, path: &str, text: &str) -> Result<bool> {
     let p = repo.join(path);
     if !p.starts_with(repo) {
         bail!("not inside the repository");
     }
+    // written back the way the file was: its line ends (CRLF or LF) and whether it ended with
+    // one (else every line shows as changed)
+    let before = std::fs::read(&p).unwrap_or_default();
+    let crlf = before.windows(2).any(|w| w == b"\r\n");
+    let ends = before.last().is_none_or(|b| *b == b'\n');
+    let mut t = text.replace("\r\n", "\n");
+    if ends && !t.ends_with('\n') {
+        t.push('\n');
+    }
+    if !ends {
+        while t.ends_with('\n') {
+            t.pop();
+        }
+    }
+    if crlf {
+        t = t.replace('\n', "\r\n");
+    }
+    let text = t.as_str();
     std::fs::write(&p, text).with_context(|| format!("writing {path}"))?;
     let done = !parse_conflicts(text)
         .iter()
@@ -1596,7 +1659,10 @@ mod tests {
         stash_push(&d, Some(&id), "wip").unwrap();
         assert_eq!(stashes(&d).unwrap().len(), 1);
         assert!(state(&d).unwrap().unstaged.is_empty());
-        stash_do(&d, "pop", "stash@{0}").unwrap();
+        let s = stashes(&d).unwrap().remove(0);
+        stash_do(&d, "pop", &s.hash).unwrap();
+        // gone now: an action on it says so instead of acting on another one
+        assert!(stash_do(&d, "drop", &s.hash).is_err());
         assert!(!state(&d).unwrap().unstaged.is_empty());
         discard(&d, &state(&d).unwrap().unstaged[0]).unwrap();
         // a merge with a conflict, resolved in place
@@ -1771,5 +1837,66 @@ mod tests {
             .iter()
             .take(4)
             .all(|r| r.colors.first() == Some(&main_color)));
+    }
+
+    #[test]
+    fn unstages_a_rename_whole() {
+        let d = std::env::temp_dir().join(format!("agentdeck-unrename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let g = |a: &[&str]| run(&d, None, a).unwrap();
+        g(&["init", "-q", "-b", "main"]);
+        g(&["config", "user.name", "T"]);
+        g(&["config", "user.email", "t@example.com"]);
+        std::fs::write(d.join("a.rs"), "fn a() {}\n").unwrap();
+        g(&["add", "."]);
+        g(&["commit", "-qm", "a"]);
+        g(&["mv", "a.rs", "b.rs"]);
+        let st = state(&d).unwrap();
+        let c = st
+            .staged
+            .iter()
+            .find(|c| c.path == "b.rs")
+            .expect("the rename")
+            .clone();
+        assert_eq!(c.from.as_deref(), Some("a.rs"));
+        unstage(&d, &c).unwrap();
+        // nothing staged any more: a.rs isn't left deleted in the index
+        assert!(
+            state(&d).unwrap().staged.is_empty(),
+            "{:?}",
+            state(&d).unwrap().staged
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn conflict_markers_are_exact_and_line_ends_kept() {
+        // a Markdown heading's underline inside ours is not the separator
+        let t = "<<<<<<< HEAD\nTitle\n=========\nmine\n=======\ntheirs\n>>>>>>> other\n";
+        let parts = parse_conflicts(t);
+        let Part::Conflict { ours, theirs, .. } = &parts[0] else {
+            panic!("{parts:?}")
+        };
+        assert_eq!(ours, &["Title", "=========", "mine"]);
+        assert_eq!(theirs, &["theirs"]);
+        // a CRLF file stays CRLF, and without a final newline when it had none
+        let d = std::env::temp_dir().join(format!("agentdeck-crlf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        run(&d, None, &["init", "-q", "-b", "main"]).unwrap();
+        std::fs::write(
+            d.join("a.txt"),
+            "x\r\n<<<<<<< HEAD\r\nm\r\n=======\r\nt\r\n>>>>>>> o\r\ny",
+        )
+        .unwrap();
+        let parts = parse_conflicts(&std::fs::read_to_string(d.join("a.txt")).unwrap());
+        let text = resolve(&parts, &[Some(Pick::Ours)]);
+        assert!(save_resolved(&d, "a.txt", &text).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(d.join("a.txt")).unwrap(),
+            "x\r\nm\r\ny"
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

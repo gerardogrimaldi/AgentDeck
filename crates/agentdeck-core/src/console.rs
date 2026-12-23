@@ -253,26 +253,35 @@ fn answer<T: serde::de::DeserializeOwned>(info: &Info, hello: Hello) -> Result<T
 /// it ended, kept for that; with nothing kept, the error says it isn't running and how its last
 /// run ended (from the log).
 pub fn read(home: &Path, target: &str, lines: u32) -> Result<String> {
-    let live = host(home).and_then(|h| {
-        answer::<String>(
-            &h,
-            Hello {
-                op: "read".into(),
-                target: target.into(),
-                lines,
-                ..Default::default()
-            },
-        )
-    });
-    match live {
-        Ok(t) => Ok(t),
-        Err(e) => match ended_text(home, target) {
-            Some(kept) => Ok(last_lines(&kept, lines)),
-            None => match last_end(home, target) {
-                Some(how) => bail!("{target} isn't running: {how}"),
-                None => Err(e),
-            },
-        },
+    // "it isn't running" is either the host saying there's no such console, or no host at
+    // all (AgentDeck closed); any other failure (the host not answering…) is said as it is
+    let host_down = match host(home) {
+        Ok(h) => {
+            match answer::<String>(
+                &h,
+                Hello {
+                    op: "read".into(),
+                    target: target.into(),
+                    lines,
+                    ..Default::default()
+                },
+            ) {
+                Ok(t) => return Ok(t),
+                Err(e) if !e.to_string().starts_with("no console") => return Err(e),
+                Err(_) => None,
+            }
+        }
+        Err(e) => Some(e),
+    };
+    if let Some(kept) = ended_text(home, target) {
+        return Ok(last_lines(&kept, lines));
+    }
+    match (last_end(home, target), host_down) {
+        (Some(how), _) => bail!("{target} isn't running: {how}"),
+        (None, Some(e)) => Err(e),
+        (None, None) => bail!(
+            "{target} isn't running, and AgentDeck's log has no run of it (is the name right? `agentdeck console list` shows the consoles)"
+        ),
     }
 }
 
@@ -324,7 +333,7 @@ fn last_lines(kept: &str, n: u32) -> String {
 }
 
 /// How a console's last run ended, from AgentDeck's log ("ended 2026-12-23 16:15:15 with exit
-/// code -1"), or that it never ran.
+/// code -1"); None when the log has nothing on it.
 fn last_end(home: &Path, target: &str) -> Option<String> {
     let tag = format!("[{target}] ");
     let lines = crate::log::tail(home, 4000);
@@ -340,7 +349,7 @@ fn last_end(home: &Path, target: &str) -> Option<String> {
             }
         }
     }
-    Some("it isn't started (start it from its space)".into())
+    None
 }
 
 /// Type into a console, as if from the keyboard.
@@ -583,10 +592,8 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         // nothing known: never started
         let e = read(&home, "api/server", 10).unwrap_err().to_string();
-        assert!(
-            e.contains("isn't running") && e.contains("isn't started"),
-            "{e}"
-        );
+        // (no AgentDeck running here: the error says so)
+        assert!(e.contains("not running"), "{e}");
         // its end in the log
         crate::log::write(&home, "api/server", "ended with exit code -1");
         let e = read(&home, "api/server", 10).unwrap_err().to_string();

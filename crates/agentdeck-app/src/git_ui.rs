@@ -104,12 +104,17 @@ pub struct GitView {
     tab_changed: bool,
     log: LogSlot,
     log_at: Option<Instant>,
+    /// The repo the history was last asked for (one ask per repo, not one per frame).
+    log_repo: Option<PathBuf>,
+    /// A commit went through: the message box can be emptied (only then: a failed commit
+    /// keeps the message).
+    committed: Arc<AtomicBool>,
     /// The commit picked in the history, its files, and the file picked in it.
     commit: Option<Commit>,
     commit_files: FilesSlot,
     commit_file: Option<String>,
     commit_diff: CommitDiffSlot,
-    stashes: Shared<Vec<(String, String)>>,
+    stashes: Shared<Vec<gitview::Stash>>,
     stash_msg: String,
     drop_ask: Option<String>,
     /// "Who changed each line" for the picked file.
@@ -247,10 +252,8 @@ impl GitView {
                 .is_none_or(|t| t.elapsed() > Duration::from_secs(15))
         {
             if self.space != space.id {
-                self.repo = None;
-                self.sel = None;
+                self.set_repo(None);
                 self.message.clear();
-                self.stale();
             }
             self.space = space.id.clone();
             self.repos = agentdeck_core::repos::find(space)
@@ -285,9 +288,8 @@ impl GitView {
             .as_ref()
             .is_none_or(|r| !self.repos.iter().any(|(_, p)| p == r))
         {
-            self.repo = self.repos.first().map(|(_, p)| p.clone());
-            self.sel = None;
-            self.stale();
+            let first = self.repos.first().map(|(_, p)| p.clone());
+            self.set_repo(first);
         }
         // who the space acts as: every 30 s
         if self
@@ -316,6 +318,10 @@ impl GitView {
             && !self.loading.swap(true, Ordering::Relaxed)
         {
             self.state_at = Some(Instant::now());
+            // the picked file's diff too: it may have changed (an agent editing it)
+            if let Some((c, staged)) = self.sel.clone().filter(|(c, _)| c.kind != "conflict") {
+                self.load_diff(ctx, repo.clone(), c, staged);
+            }
             let (out, busy, ctx, branches) = (
                 self.state.clone(),
                 self.loading.clone(),
@@ -344,6 +350,30 @@ impl GitView {
             });
         }
         ctx.request_repaint_after(Duration::from_secs(3));
+    }
+
+    /// Open another repo (or none): everything picked in the old one is dropped (a pending
+    /// "throw away", a commit, blame, a merge), so nothing acts on the wrong repo.
+    fn set_repo(&mut self, p: Option<PathBuf>) {
+        self.repo = p;
+        self.sel = None;
+        self.confirm = None;
+        self.drop_ask = None;
+        self.commit = None;
+        self.commit_file = None;
+        self.blame_on = false;
+        self.merge3 = None;
+        self.resolving = None;
+        if let Ok(mut d) = self.diff.lock() {
+            *d = None;
+        }
+        if let Ok(mut b) = self.blame.lock() {
+            *b = None;
+        }
+        if let Ok(mut d) = self.commit_diff.lock() {
+            *d = None;
+        }
+        self.stale();
     }
 
     /// Ask for the diff of the picked file (once per pick, or after the file changed).
@@ -574,11 +604,7 @@ impl GitView {
                         _ => format!("{n}\n{}\nnothing changed", p.display()),
                     };
                     if ui.add(b).on_hover_text(tip).clicked() && !on {
-                        self.repo = Some(p);
-                        self.sel = None;
-                        self.merge3 = None;
-                        self.resolving = None;
-                        self.stale();
+                        self.set_repo(Some(p));
                     }
                 }
                 if !rest.is_empty() {
@@ -600,11 +626,7 @@ impl GitView {
                             }
                         });
                     if let Some(p) = pick {
-                        self.repo = Some(p);
-                        self.sel = None;
-                        self.merge3 = None;
-                        self.resolving = None;
-                        self.stale();
+                        self.set_repo(Some(p));
                     }
                 }
             });
@@ -902,7 +924,10 @@ impl GitView {
                 });
             });
         }
-        // the commit
+        // the commit (the message goes once it went through; a failed one keeps it)
+        if self.committed.swap(false, Ordering::Relaxed) {
+            self.message.clear();
+        }
         ui.add_space(6.0);
         ui.add(
             egui::TextEdit::multiline(&mut self.message)
@@ -922,8 +947,14 @@ impl GitView {
             .clicked()
         {
             let (r, i, m) = (repo.to_path_buf(), id.cloned(), self.message.clone());
-            self.message.clear();
-            self.act(ctx, move || gitview::commit(&r, i.as_ref(), &m));
+            let done = self.committed.clone();
+            self.act(ctx, move || {
+                let r = gitview::commit(&r, i.as_ref(), &m);
+                if r.is_ok() {
+                    done.store(true, Ordering::Relaxed);
+                }
+                r
+            });
         }
     }
 
@@ -964,9 +995,9 @@ impl GitView {
                         .on_hover_text("Unstage")
                         .clicked()
                     {
-                        let (r2, p) = (repo.to_path_buf(), c.path.clone());
+                        let (r2, c2) = (repo.to_path_buf(), c.clone());
                         self.act(ctx, move || {
-                            gitview::unstage(&r2, &p).map(|_| format!("unstaged {p}"))
+                            gitview::unstage(&r2, &c2).map(|_| format!("unstaged {}", c2.path))
                         });
                     }
                 } else {
@@ -1089,14 +1120,10 @@ impl GitView {
         if self
             .log_at
             .is_none_or(|t| t.elapsed() > Duration::from_secs(15))
-            || self
-                .log
-                .lock()
-                .ok()
-                .and_then(|l| l.as_ref().map(|(p, _)| p != repo))
-                .unwrap_or(false)
+            || self.log_repo.as_deref() != Some(repo)
         {
             self.log_at = Some(Instant::now());
+            self.log_repo = Some(repo.to_path_buf());
             let (r, out, ctx2) = (repo.to_path_buf(), self.log.clone(), ctx.clone());
             let n = self.log_n.max(300);
             std::thread::spawn(move || {
@@ -1537,7 +1564,8 @@ impl GitView {
         if list.is_empty() {
             ui.label(RichText::new("Nothing put aside.").color(theme::muted()));
         }
-        for (entry, msg) in list {
+        for st in list {
+            let (entry, msg, hash) = (st.entry, st.subject, st.hash);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&entry).monospace().color(theme::muted()));
                 ui.label(&msg);
@@ -1546,29 +1574,29 @@ impl GitView {
                         .on_hover_text("Throw it away")
                         .clicked()
                     {
-                        self.drop_ask = Some(entry.clone());
+                        self.drop_ask = Some(hash.clone());
                     }
                     if crate::kit::small_button(ui, "Apply")
                         .on_hover_text("Bring it back and keep it here too")
                         .clicked()
                     {
-                        let (r, e) = (repo.to_path_buf(), entry.clone());
+                        let (r, h) = (repo.to_path_buf(), hash.clone());
                         self.act(ctx, move || {
-                            gitview::stash_do(&r, "apply", &e).map(|_| format!("applied {e}"))
+                            gitview::stash_do(&r, "apply", &h).map(|e| format!("applied {e}"))
                         });
                     }
                     if crate::kit::small_button(ui, "Pop")
                         .on_hover_text("Bring it back and take it off this list")
                         .clicked()
                     {
-                        let (r, e) = (repo.to_path_buf(), entry.clone());
+                        let (r, h) = (repo.to_path_buf(), hash.clone());
                         self.act(ctx, move || {
-                            gitview::stash_do(&r, "pop", &e).map(|_| format!("brought back {e}"))
+                            gitview::stash_do(&r, "pop", &h).map(|e| format!("brought back {e}"))
                         });
                     }
                 });
             });
-            if self.drop_ask.as_deref() == Some(entry.as_str()) {
+            if self.drop_ask.as_deref() == Some(hash.as_str()) {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("Throw it away? It can't be brought back.")
@@ -1576,10 +1604,10 @@ impl GitView {
                             .color(theme::attention()),
                     );
                     if crate::kit::small_button(ui, "Throw away").clicked() {
-                        let (r, e) = (repo.to_path_buf(), entry.clone());
+                        let (r, h) = (repo.to_path_buf(), hash.clone());
                         self.drop_ask = None;
                         self.act(ctx, move || {
-                            gitview::stash_do(&r, "drop", &e).map(|_| format!("dropped {e}"))
+                            gitview::stash_do(&r, "drop", &h).map(|e| format!("dropped {e}"))
                         });
                     }
                     if crate::kit::small_button(ui, "Keep").clicked() {
@@ -1997,9 +2025,74 @@ impl GitView {
             Ok(m) => m,
             Err(e) => {
                 ui.label(RichText::new(e).color(theme::failed()));
+                if crate::kit::small_button(ui, "Simple")
+                    .on_hover_text("Pick per conflict from the markers in the file instead")
+                    .clicked()
+                {
+                    self.simple_merge = true;
+                }
                 return;
             }
         };
+        // one side deleted the file, the other changed it: keep it or delete it, whole
+        if let Some(gone) = merge.deleted {
+            let (gone_name, kept_name) = if gone == merge3::Input::Ours {
+                (ours_name.clone(), m3.theirs_name.clone())
+            } else {
+                (m3.theirs_name.clone(), ours_name.clone())
+            };
+            let path = m3.path.clone();
+            let kept = merge.lines(gone.other()).join("\n");
+            let mut pick = None;
+            ui.label(RichText::new(path.as_str()).strong());
+            ui.label(
+                RichText::new(format!(
+                    "{gone_name} deleted this file; {kept_name} changed it."
+                ))
+                .color(theme::waiting()),
+            );
+            ui.horizontal(|ui| {
+                if ui
+                    .button(format!("Keep it, with {kept_name}'s changes"))
+                    .clicked()
+                {
+                    pick = Some(true);
+                }
+                if ui.button("Delete it").clicked() {
+                    pick = Some(false);
+                }
+            });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!("{kept_name}'s version:"))
+                    .small()
+                    .color(theme::muted()),
+            );
+            egui::ScrollArea::vertical()
+                .id_salt(("git-merge3-deleted", path.as_str()))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&kept).font(egui::FontId::monospace(theme::fs(12.5))),
+                        )
+                        .selectable(true),
+                    );
+                });
+            if let Some(keep) = pick {
+                let r = repo.to_path_buf();
+                self.merge3 = None;
+                self.act(ctx, move || {
+                    if keep {
+                        gitview::save_resolved(&r, &path, &kept)
+                            .map(|_| format!("{path} kept and staged"))
+                    } else {
+                        gitview::resolve_by_deleting(&r, &path).map(|_| format!("{path} deleted"))
+                    }
+                });
+            }
+            return;
+        }
         let conflicts = merge.ranges.iter().filter(|r| r.is_conflicting()).count();
         let open = merge
             .ranges

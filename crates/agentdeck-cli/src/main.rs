@@ -1696,15 +1696,22 @@ fn agent_knows_space(home: &Home, cfg: &Config, space: &str, pane: &str) -> Vec<
 }
 
 /// The note for an agent pane: where it runs, the other consoles of its space and how to use
-/// them.
+/// them. One line, without quotes or `& < > | ^ %`: Claude installed with npm runs through a
+/// .cmd file, and cmd.exe would cut the line at a line break or read those as its own.
 fn space_note(s: &Space, pane: &str, exe: &std::path::Path) -> String {
-    let cli = {
-        let e = exe.to_string_lossy();
-        if e.contains(' ') {
-            format!("& \"{e}\"")
-        } else {
-            e.into_owned()
-        }
+    let safe = |t: &str| {
+        t.chars()
+            .map(|c| match c {
+                '"' | '&' | '<' | '>' | '|' | '^' | '%' | '\n' | '\r' => ' ',
+                c => c,
+            })
+            .collect::<String>()
+    };
+    // the CLI by its full path (it may not be on PATH)
+    let cli = if exe.to_string_lossy().contains(' ') {
+        format!("agentdeck (the program {})", exe.display())
+    } else {
+        exe.display().to_string()
     };
     let others: Vec<String> = s
         .panes
@@ -1713,7 +1720,7 @@ fn space_note(s: &Space, pane: &str, exe: &std::path::Path) -> String {
         .map(|p| {
             let what = match (&p.agent, &p.command) {
                 (Some(a), _) => format!("{:?} agent", a.kind).to_lowercase(),
-                (None, Some(c)) => format!("runs `{}`", c.join(" ")),
+                (None, Some(c)) => format!("runs {}", c.join(" ")),
                 (None, None) => "a shell".into(),
             };
             let kind = match p.kind {
@@ -1721,30 +1728,28 @@ fn space_note(s: &Space, pane: &str, exe: &std::path::Path) -> String {
                 PaneKind::Agent => "agent",
                 PaneKind::Console => "console",
             };
-            format!("- {}/{} ({kind}, {what})", s.id, p.id)
+            format!("{}/{} ({kind}, {what})", s.id, p.id)
         })
         .collect();
     let mut t = format!(
-        "{NOTE_START} (a launcher of consoles), as pane {}/{pane} of the space \"{}\".",
+        "{NOTE_START} (a launcher of consoles), as pane {}/{pane} of the space {}.",
         s.id,
         s.display_name()
     );
     if others.is_empty() {
         t.push_str(" It has no other consoles.");
-        return t;
+        return safe(&t);
     }
-    t.push_str(
-        " The other consoles of this space, also inside AgentDeck, where the person sees them:\n",
-    );
-    t.push_str(&others.join("\n"));
     t.push_str(&format!(
-        "\nUse them instead of starting their programs yourself (a server you start in your own shell is hidden from the person and dies with your tool call):\n\
-         - see what one shows: the agentdeck MCP tool read_pane_output, or `{cli} console read <space>/<pane> --lines 80` (a console that ended gives its last screen and exit code)\n\
-         - start or restart one (it replaces the old run): `{cli} console start <space>/<pane>`\n\
-         - type into one: `{cli} console send <space>/<pane> \"text\"`; wait until it goes quiet: `{cli} console wait <space>/<pane>`\n\
-         - which are running: `{cli} console list`"
+        " The other consoles of this space, also inside AgentDeck where the person sees them: {}. \
+         Use them instead of starting their programs yourself (a server you start in your own shell is hidden from the person and dies with your tool call). \
+         To see what one shows: the agentdeck MCP tool read_pane_output, or {cli} console read SPACE/PANE --lines 80 (a console that ended gives its last screen and exit code). \
+         To start or restart one (it replaces the old run): {cli} console start SPACE/PANE. \
+         To type into one: {cli} console send SPACE/PANE TEXT; to wait until it goes quiet: {cli} console wait SPACE/PANE. \
+         Which are running: {cli} console list.",
+        others.join("; ")
     ));
-    t
+    safe(&t)
 }
 
 /// AgentDeck's MCP server is already set up for Claude Code here: in the account's
@@ -2408,13 +2413,15 @@ mod tests {
             std::path::Path::new(r"C:\Program Files\AgentDeck\agentdeck.exe"),
         );
         assert!(note.starts_with(NOTE_START), "{note}");
-        assert!(
-            note.contains("- shop/api (server, runs `npm start`)"),
-            "{note}"
-        );
+        assert!(note.contains("shop/api (server, runs npm start)"), "{note}");
         assert!(!note.contains("shop/claude ("), "{note}");
         assert!(
-            note.contains(r#"& "C:\Program Files\AgentDeck\agentdeck.exe" console start"#),
+            note.contains(r"agentdeck (the program C:\Program Files\AgentDeck\agentdeck.exe) console start SPACE/PANE"),
+            "{note}"
+        );
+        // safe through cmd.exe: one line, none of its special characters
+        assert!(
+            !note.contains(['"', '&', '<', '>', '|', '^', '%', '\n']),
             "{note}"
         );
         // already set up for Claude: in the account's .claude.json, for all or this folder

@@ -112,18 +112,10 @@ pub fn open(
     let Some((prog, args)) = command(spec, folder, file, line) else {
         bail!("{name} wasn't found on this PC (Settings → Editor picks another)");
     };
-    let ext = prog
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    // a .cmd / .bat runs through cmd; an .exe directly (faster)
-    let mut c = if ext == "cmd" || ext == "bat" {
-        let mut c = std::process::Command::new("cmd");
-        c.arg("/c").arg(&prog);
-        c
-    } else {
-        std::process::Command::new(&prog)
-    };
+    // a .cmd / .bat too is started directly: Rust then escapes its arguments for cmd.exe
+    // (and refuses ones it can't make safe), where a hand-made `cmd /c` line would let a
+    // path's spaces, `&` or `|` through
+    let mut c = std::process::Command::new(&prog);
     c.args(&args);
     #[cfg(windows)]
     {
@@ -253,5 +245,27 @@ mod tests {
         assert_eq!(a, vec![OsString::from("/k"), "a.txt".into()]);
         // not installed: None
         assert!(command("no-such-editor-xyz {file}", None, None, None).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_cmd_editor_gets_odd_file_names_whole() {
+        let d = std::env::temp_dir().join(format!("agentdeck-edcmd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        // an "editor" that writes down the argument it got
+        let bat = d.join("ed.bat");
+        std::fs::write(&bat, "@>\"%~dp0got.txt\" echo %1\r\n").unwrap();
+        let spec = format!("{} {{file}}", bat.display());
+        let (prog, args) = command(&spec, None, Some(Path::new("a b & calc.txt")), None).unwrap();
+        // started the way `open` starts it
+        let st = std::process::Command::new(&prog)
+            .args(&args)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let got = std::fs::read_to_string(d.join("got.txt")).unwrap();
+        assert_eq!(got.trim(), "\"a b & calc.txt\"", "{got}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

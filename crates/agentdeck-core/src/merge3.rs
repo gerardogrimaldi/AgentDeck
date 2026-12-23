@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use vscode_diff::{DiffAlgorithm, DiffOptions, LineRange, LineRangeMapping};
 
 /// One side of the merge.
@@ -152,6 +152,9 @@ pub struct Merge {
     pub ours: Vec<String>,
     pub theirs: Vec<String>,
     pub ranges: Vec<Range>,
+    /// One side deleted the file and the other changed it: the choice is the whole file
+    /// (keep it with the other side's changes, or delete it), not range by range.
+    pub deleted: Option<Input>,
 }
 
 fn merge_diff(base: &[String], other: &[String]) -> Vec<LineRangeMapping> {
@@ -193,24 +196,43 @@ impl Merge {
             ours,
             theirs,
             ranges,
+            deleted: None,
         }
     }
 
     /// The three versions of a file in conflict, from git's index (stages 1, 2 and 3). A side
-    /// without the file (added on one side only, or deleted) counts as empty.
+    /// that deleted the file is noted in `deleted` (its lines are empty); a file that isn't
+    /// UTF-8 text can't be merged here (it would come back with its letters replaced).
     pub fn of_conflict(repo: &Path, path: &str) -> Result<Self> {
-        let stage = |n: u8| -> Result<Vec<String>> {
+        let stage = |n: u8| -> Result<Option<Vec<String>>> {
             let out = crate::gitview::command(repo, None)
                 .args(["show", &format!(":{n}:{path}")])
                 .output()
                 .context("running git")?;
-            Ok(if out.status.success() {
-                lines_of(&String::from_utf8_lossy(&out.stdout))
-            } else {
-                vec![String::new()]
-            })
+            if !out.status.success() {
+                return Ok(None);
+            }
+            match String::from_utf8(out.stdout) {
+                Ok(t) => Ok(Some(lines_of(&t))),
+                Err(_) => bail!(
+                    "{path} isn't UTF-8 text: it can't be merged here without changing it (use Simple, or Open in editor)"
+                ),
+            }
         };
-        Ok(Merge::new(stage(1)?, stage(2)?, stage(3)?))
+        let (base, ours, theirs) = (stage(1)?, stage(2)?, stage(3)?);
+        let deleted = match (&ours, &theirs) {
+            (None, Some(_)) => Some(Input::Ours),
+            (Some(_), None) => Some(Input::Theirs),
+            _ => None,
+        };
+        let empty = || vec![String::new()];
+        let mut m = Merge::new(
+            base.unwrap_or_else(empty),
+            ours.unwrap_or_else(empty),
+            theirs.unwrap_or_else(empty),
+        );
+        m.deleted = deleted;
+        Ok(m)
     }
 
     pub fn lines(&self, input: Input) -> &[String] {
@@ -643,5 +665,38 @@ mod tests {
         );
         assert_eq!(s.toggle(Input::Ours), State::Theirs);
         assert_eq!(State::Theirs.toggle(Input::Theirs), State::Base);
+    }
+
+    #[test]
+    fn knows_a_deleted_side_and_refuses_non_utf8() {
+        let d = std::env::temp_dir().join(format!("agentdeck-m3del-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let g = |a: &[&str]| {
+            let o = crate::gitview::command(&d, None).args(a).output().unwrap();
+            String::from_utf8_lossy(&o.stdout).to_string()
+        };
+        g(&["init", "-q", "-b", "main"]);
+        g(&["config", "user.name", "T"]);
+        g(&["config", "user.email", "t@example.com"]);
+        std::fs::write(d.join("old.rs"), "fn a() {}\n").unwrap();
+        std::fs::write(d.join("latin.txt"), b"caf\xe9\n").unwrap();
+        g(&["add", "."]);
+        g(&["commit", "-qm", "base"]);
+        g(&["checkout", "-qb", "other"]);
+        g(&["rm", "-q", "old.rs"]);
+        std::fs::write(d.join("latin.txt"), b"caf\xe9 au lait\n").unwrap();
+        g(&["commit", "-qam", "other"]);
+        g(&["checkout", "-q", "main"]);
+        std::fs::write(d.join("old.rs"), "fn a() { b(); }\n").unwrap();
+        std::fs::write(d.join("latin.txt"), b"caf\xe9 noir\n").unwrap();
+        g(&["commit", "-qam", "main"]);
+        g(&["merge", "other"]);
+        let m = Merge::of_conflict(&d, "old.rs").unwrap();
+        assert_eq!(m.deleted, Some(Input::Theirs));
+        assert_eq!(m.ours[0], "fn a() { b(); }");
+        let e = Merge::of_conflict(&d, "latin.txt").unwrap_err().to_string();
+        assert!(e.contains("isn't UTF-8"), "{e}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
