@@ -63,14 +63,14 @@ self.addEventListener("fetch", function (e) {
 });
 "#;
 
-/// The page's version as the phone sees it: AgentDeck's, and a fingerprint of the page itself,
-/// so a phone that kept an older copy renews it whenever the page changed (not only on a new
-/// release).
+/// The page's version as the phone sees it: a fingerprint of the page itself, so a phone that
+/// kept an older copy renews it whenever the page changed.
 fn page_version() -> String {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| {
+        // not AgentDeck's own version: the public address would tell anyone which one runs here
         let h = sha(&format!("{PAGE}{SERVICE_WORKER}"));
-        format!("{}-{}", env!("CARGO_PKG_VERSION"), &h[..8])
+        format!("p{}", &h[..12])
     })
     .clone()
 }
@@ -100,11 +100,14 @@ const PAIR_TRIES: u32 = 5;
 /// Failed requests from one address before it is turned away for a while.
 const FAILS: u32 = 10;
 const FAIL_WINDOW: Duration = Duration::from_secs(600);
-/// Over the public address every request counts against one shared limit (they all come from
-/// Tailscale on this PC, so no address tells the phones apart): this many failures an hour.
+/// Over the public address the failures are counted per caller (the address Tailscale says the
+/// request came from): this many an hour each...
 const PUBLIC_FAILS: u32 = 5;
 const PUBLIC_WINDOW: Duration = Duration::from_secs(3600);
-/// The key the public address's failures are counted under.
+/// ...and all callers together, this many an hour, a ceiling for callers that hide or fake their
+/// address (a program on this PC can say any address).
+const PUBLIC_FAILS_ALL: u32 = 60;
+/// The key all the public address's failures are counted under too.
 const PUBLIC_KEY: IpAddr = IpAddr::V4(Ipv4Addr::new(0, 0, 0, 1));
 /// A phone that hasn't been used for this long can't use the public address until it has been
 /// used at home or over Tailscale again.
@@ -134,6 +137,10 @@ pub struct Paired {
     pub hash: String,
     pub created: u64,
     pub last_seen: u64,
+    /// The phone it was carried over from with a transfer code (a Home Screen copy, the page at
+    /// another address): it goes when that one is revoked, and keeps its age.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -183,6 +190,22 @@ fn phones_path(home: &Path) -> PathBuf {
     home.join("state").join("phones.json")
 }
 
+/// Whether what listens at `addr` is this PC's phone page (its "are you there?" gives `id`).
+fn answers_as(addr: SocketAddr, id: &str) -> bool {
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else {
+        return false;
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+    if s.write_all(b"GET /api/ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    let mut out = Vec::new();
+    let _ = s.take(64 * 1024).read_to_end(&mut out);
+    String::from_utf8_lossy(&out).contains(&format!("\"id\":\"{id}\""))
+}
+
 /// How soon to try Funnel again: every 30 s while Tailscale waits for it to be allowed (the
 /// user has its link open), else every 5 minutes.
 fn funnel_retry(home: &Path) -> Duration {
@@ -225,6 +248,18 @@ fn public_expired(home: &Path, hours: u32) -> bool {
     until != 0 && now() >= until
 }
 
+/// The caller of a request that came through Tailscale Funnel: the last address in
+/// `X-Forwarded-For`, the one Tailscale added (the ones before it are whatever the caller sent).
+fn forwarded_for(req: &Req) -> Option<IpAddr> {
+    req.headers
+        .get("x-forwarded-for")?
+        .rsplit(',')
+        .next()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// The last phone that connected (`{"name", "via", "at"}`; via = lan | tailscale | public),
 /// for the window's notification.
 pub fn phone_seen_path(home: &Path) -> PathBuf {
@@ -262,7 +297,8 @@ pub fn revoke(home: &Path, id: &str) -> bool {
     let _g = locked();
     let mut v = list(home);
     let before = v.len();
-    v.retain(|p| p.id != id);
+    // and the logins carried over from it
+    v.retain(|p| p.id != id && p.from.as_deref() != Some(id));
     let found = v.len() != before;
     if found {
         let _ = save(home, &v);
@@ -307,9 +343,11 @@ fn redeem_transfer(home: &Path, code: &str, name: &str) -> Option<String> {
     let i = transfers
         .iter()
         .position(|t| t.expires >= now() && same(&t.hash, &sha(code.trim())))?;
-    transfers.remove(i);
+    let t = transfers.remove(i);
     let _ = write_transfers(home, &transfers);
-    add_phone(home, name).ok()
+    // only for a phone that is still paired
+    t.from.as_ref()?;
+    add_transferred(home, t.from.as_deref(), name).ok()
 }
 
 pub fn redeem_checked(
@@ -322,9 +360,9 @@ pub fn redeem_checked(
     // a one-time transfer code (see [`new_transfer`]): a paired phone logging in its Home Screen copy
     let mut transfers = read_transfers(home);
     if let Some(i) = transfers.iter().position(|t| same(&t.hash, &sha(typed))) {
-        transfers.remove(i);
+        let t = transfers.remove(i);
         let _ = write_transfers(home, &transfers);
-        return add_phone(home, name);
+        return add_transferred(home, t.from.as_deref(), name);
     }
     let p: Pairing = match std::fs::read_to_string(pairing_path(home))
         .ok()
@@ -354,6 +392,43 @@ pub fn redeem_checked(
 }
 
 /// A new paired phone: its token (returned) and its entry in the list.
+/// A login carried over from phone `from` with a transfer code: it counts as that phone (its age,
+/// so the public address's two weeks keep counting; revoking that phone revokes it too), and is
+/// named after it, never just what the page asked for (no copying another phone's name).
+fn add_transferred(
+    home: &Path,
+    from: Option<&str>,
+    asked: &str,
+) -> std::result::Result<String, &'static str> {
+    let mut v = list(home);
+    let Some(parent) = from.and_then(|id| v.iter().find(|p| p.id == id)).cloned() else {
+        return add_phone(home, asked);
+    };
+    let asked: String = asked.chars().filter(|c| !c.is_control()).take(40).collect();
+    let mut name = if asked.trim().starts_with(&parent.name) {
+        asked.trim().to_string()
+    } else {
+        format!("{} (copy)", parent.name)
+    };
+    let base = name.clone();
+    let mut n = 2;
+    while v.iter().any(|p| p.name == name) {
+        name = format!("{base} {n}");
+        n += 1;
+    }
+    let token = random_hex(32);
+    v.push(Paired {
+        id: random_hex(4),
+        name,
+        hash: sha(&token),
+        created: parent.created,
+        last_seen: parent.last_seen,
+        from: Some(parent.from.clone().unwrap_or(parent.id.clone())),
+    });
+    save(home, &v).map_err(|_| "could not save the phone")?;
+    Ok(token)
+}
+
 fn add_phone(home: &Path, name: &str) -> std::result::Result<String, &'static str> {
     let token = random_hex(32);
     let mut v = list(home);
@@ -368,6 +443,7 @@ fn add_phone(home: &Path, name: &str) -> std::result::Result<String, &'static st
         hash: sha(&token),
         created: now(),
         last_seen: now(),
+        from: None,
     });
     save(home, &v).map_err(|_| "could not save the phone")?;
     Ok(token)
@@ -382,6 +458,9 @@ const TRANSFER_SECS: u64 = 1800;
 struct Transfer {
     hash: String,
     expires: u64,
+    /// The phone that asked for it.
+    #[serde(default)]
+    from: Option<String>,
 }
 
 fn transfer_path(home: &Path) -> PathBuf {
@@ -407,7 +486,7 @@ fn write_transfers(home: &Path, v: &[Transfer]) -> Result<()> {
 /// the address that copy saves, in place of the phone's own login: what the icon keeps is a
 /// used-up code, nothing that can be reused. The copy trades it for a login of its own (its own
 /// entry in the list of phones, so it can be revoked on its own). Asking for one needs a login.
-pub fn new_transfer(home: &Path) -> Result<String> {
+pub fn new_transfer(home: &Path, from: Option<&str>) -> Result<String> {
     let _g = locked();
     let mut v = read_transfers(home);
     // a few at most: someone asking over and over does not grow the file
@@ -418,6 +497,7 @@ pub fn new_transfer(home: &Path) -> Result<String> {
     v.push(Transfer {
         hash: sha(&code),
         expires: now() + TRANSFER_SECS,
+        from: from.map(String::from),
     });
     write_transfers(home, &v)?;
     Ok(code)
@@ -432,8 +512,8 @@ fn cancel_pairing(home: &Path) {
 /// Whose token this is (the phone's id), if it is a paired phone's.
 /// What the public address makes of a token.
 enum Public {
-    /// A paired phone, used within the last two weeks: its name.
-    Ok(String),
+    /// A paired phone, used within the last two weeks: its id and name.
+    Ok(String, String),
     /// Paired, but not used for two weeks.
     Idle,
     No,
@@ -454,16 +534,25 @@ fn authorize_public(home: &Path, token: &str) -> Public {
         None => Public::No,
         Some(seen) if now().saturating_sub(seen) > PUBLIC_IDLE => Public::Idle,
         Some(_) => match authorize(home, token) {
-            Some(id) => Public::Ok(
-                list(home)
+            Some(id) => {
+                let name = list(home)
                     .into_iter()
                     .find(|p| p.id == id)
                     .map(|p| p.name)
-                    .unwrap_or(id),
-            ),
+                    .unwrap_or(id.clone());
+                Public::Ok(id, name)
+            }
             None => Public::No,
         },
     }
+}
+
+/// Whether `token` belongs to a paired phone, without counting it as a use (no "last seen"
+/// update): for checks made before a request is fully read.
+fn is_paired(home: &Path, token: &str) -> bool {
+    let _g = locked();
+    let h = sha(token);
+    list(home).iter().any(|p| same(&p.hash, &h))
 }
 
 pub fn authorize(home: &Path, token: &str) -> Option<String> {
@@ -593,11 +682,16 @@ fn pc_id(home: &Path) -> String {
     id
 }
 
+/// Failed tries by address: (how many, since when).
+type FailMap = Mutex<HashMap<IpAddr, (u32, Instant)>>;
+
 /// Everything a request needs.
 pub struct Ctx {
     pub home: PathBuf,
     pub api: Arc<dyn Consoles>,
-    fails: Mutex<HashMap<IpAddr, (u32, Instant)>>,
+    fails: FailMap,
+    /// The public address's failures: per caller, and all of them under [`PUBLIC_KEY`].
+    public_fails: FailMap,
     pair_fails: AtomicU32,
     /// The addresses the page is served on now: what a phone is told, and which origins may
     /// call this server from a page loaded at another of them.
@@ -622,6 +716,7 @@ impl Ctx {
             home,
             api,
             fails: Mutex::new(HashMap::new()),
+            public_fails: Mutex::new(HashMap::new()),
             pair_fails: AtomicU32::new(0),
             addrs: Mutex::new(Vec::new()),
             id,
@@ -700,12 +795,52 @@ impl Ctx {
             .any(|o| o.eq_ignore_ascii_case(origin))
     }
 
+    /// A caller of the public address: failures counted on their own, and against the ceiling
+    /// for all of them.
+    fn public_blocked(&self, client: Option<IpAddr>) -> bool {
+        let all = self.count(&self.public_fails, PUBLIC_KEY, PUBLIC_WINDOW) >= PUBLIC_FAILS_ALL;
+        let one = client
+            .is_some_and(|c| self.count(&self.public_fails, c, PUBLIC_WINDOW) >= PUBLIC_FAILS);
+        all || one
+    }
+
+    fn public_failed(&self, client: Option<IpAddr>) {
+        Self::bump(&self.public_fails, PUBLIC_KEY, PUBLIC_WINDOW);
+        if let Some(c) = client {
+            Self::bump(&self.public_fails, c, PUBLIC_WINDOW);
+        }
+    }
+
+    fn count(&self, map: &FailMap, key: IpAddr, window: Duration) -> u32 {
+        let m = map.lock().unwrap_or_else(|e| e.into_inner());
+        match m.get(&key) {
+            Some((n, at)) if at.elapsed() < window => *n,
+            _ => 0,
+        }
+    }
+
+    fn bump(map: &FailMap, key: IpAddr, window: Duration) {
+        let mut m = map.lock().unwrap_or_else(|e| e.into_inner());
+        if m.len() > 1000 {
+            m.retain(|_, (_, at)| at.elapsed() < window);
+            if m.len() > 1000 {
+                // a flood of made-up addresses: forget them, but keep the ceiling
+                let all = m.get(&PUBLIC_KEY).copied();
+                m.clear();
+                if let Some(a) = all {
+                    m.insert(PUBLIC_KEY, a);
+                }
+            }
+        }
+        let e = m.entry(key).or_insert((0, Instant::now()));
+        if e.1.elapsed() >= window {
+            *e = (0, Instant::now());
+        }
+        e.0 += 1;
+    }
+
     fn blocked(&self, ip: IpAddr) -> bool {
-        let (limit, window) = if ip == PUBLIC_KEY {
-            (PUBLIC_FAILS, PUBLIC_WINDOW)
-        } else {
-            (FAILS, FAIL_WINDOW)
-        };
+        let (limit, window) = (FAILS, FAIL_WINDOW);
         let mut m = self.fails.lock().unwrap_or_else(|e| e.into_inner());
         match m.get(&ip) {
             Some((n, at)) if at.elapsed() < window => *n >= limit,
@@ -726,13 +861,8 @@ impl Ctx {
                 m.clear();
             }
         }
-        let window = if ip == PUBLIC_KEY {
-            PUBLIC_WINDOW
-        } else {
-            FAIL_WINDOW
-        };
         let e = m.entry(ip).or_insert((0, Instant::now()));
-        if e.1.elapsed() >= window {
+        if e.1.elapsed() >= FAIL_WINDOW {
             *e = (0, Instant::now());
         }
         e.0 += 1;
@@ -987,9 +1117,22 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
     if !req.path.starts_with("/api/") {
         return err(404, "not found");
     }
-    // over the public address all failures count together, against a tighter limit
-    let ip = if req.public { PUBLIC_KEY } else { ip };
-    if ctx.blocked(ip) {
+    // over the public address failures count per caller (as Tailscale tells it) and all
+    // together, against tighter limits
+    let client = if req.public { forwarded_for(req) } else { None };
+    let fail = || {
+        if req.public {
+            ctx.public_failed(client)
+        } else {
+            ctx.failed(ip)
+        }
+    };
+    let blocked = if req.public {
+        ctx.public_blocked(client)
+    } else {
+        ctx.blocked(ip)
+    };
+    if blocked {
         return err(429, "too many wrong tries; wait a few minutes");
     }
     // "are you there?": a phone tests which of the PC's addresses answers. Nothing in it.
@@ -1018,7 +1161,7 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
                 json(200, serde_json::json!({ "token": token }))
             }
             None => {
-                ctx.failed(ip);
+                fail();
                 crate::log::write(
                     &ctx.home,
                     "phone",
@@ -1055,7 +1198,7 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
                 // used, or with one that ran out, must not lock the phone out or throw away a
                 // new code
                 if why == "wrong pairing code" {
-                    ctx.failed(ip);
+                    fail();
                 }
                 if why == "wrong pairing code"
                     && ctx.pair_fails.fetch_add(1, Ordering::Relaxed) + 1 >= PAIR_TRIES
@@ -1089,39 +1232,45 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
         .get("authorization")
         .and_then(|h| h.strip_prefix("Bearer "))
         .unwrap_or("");
+    let me: String;
     if req.public {
         match authorize_public(&ctx.home, token) {
-            Public::Ok(name) => ctx.seen(&name, "public"),
+            Public::Ok(id, name) => {
+                ctx.seen(&name, "public");
+                me = id;
+            }
             Public::Idle => {
-                ctx.failed(ip);
+                fail();
                 return err(
                     401,
                     "this phone hasn't been used for two weeks: open the page once at home or over Tailscale",
                 );
             }
             Public::No => {
-                ctx.failed(ip);
+                fail();
                 return err(401, "not paired");
             }
         }
+        // watch only: nothing that types, restarts, or makes another login
         let typing = matches!(
             req.path.as_str(),
-            "/api/send" | "/api/paste" | "/api/restart"
+            "/api/send" | "/api/paste" | "/api/restart" | "/api/transfer"
         );
         if typing && ctx.phone().public_read_only {
             return err(403, "over the internet address this phone can only watch");
         }
     } else {
         let Some(id) = authorize(&ctx.home, token) else {
-            ctx.failed(ip);
+            fail();
             return err(401, "not paired");
         };
         let name = list(&ctx.home)
             .into_iter()
             .find(|p| p.id == id)
             .map(|p| p.name)
-            .unwrap_or(id);
+            .unwrap_or(id.clone());
         ctx.seen(&name, kind_of(ip));
+        me = id;
     }
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/consoles") => {
@@ -1240,7 +1389,7 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
             }
             json(200, serde_json::json!({ "id": ctx.id, "addresses": list }))
         }
-        ("POST", "/api/transfer") => match new_transfer(&ctx.home) {
+        ("POST", "/api/transfer") => match new_transfer(&ctx.home, Some(&me)) {
             Ok(code) => {
                 crate::log::write(
                     &ctx.home,
@@ -1334,7 +1483,7 @@ fn serve_conn(ctx: &Ctx, s: TcpStream, public: bool) {
         path == "/api/paste"
             && h.get("authorization")
                 .and_then(|v| v.strip_prefix("Bearer "))
-                .is_some_and(|t| authorize(&ctx.home, t).is_some())
+                .is_some_and(|t| is_paired(&ctx.home, t))
     };
     let resp = match read_request(&mut s, paired) {
         Ok(mut req) => {
@@ -1572,11 +1721,12 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
         let mut active: HashMap<SocketAddr, Arc<AtomicBool>> = HashMap::new();
         // when the Tailscale certificate was last asked for
         let mut tls_checked: Option<Instant> = None;
-        // the public address: whether Funnel is on (left on by a previous run counts, so it gets
-        // turned off when it isn't wanted any more) and when it was last tried
-        let mut funnel_up = false;
-        let mut left_on = crate::phone_tls::funnel_status(&home).on;
+        // the public address: its listener, Funnel publishing it (a child process), and when
+        // Funnel was last tried
+        let mut public_listener: Option<(SocketAddr, Arc<AtomicBool>)> = None;
+        let mut funnel: Option<crate::phone_tls::Funnel> = None;
         let mut funnel_tried: Option<Instant> = None;
+        let mut cleaned = false;
         loop {
             let phone = crate::store::Home::at(&home)
                 .load()
@@ -1636,8 +1786,10 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
             }
             // the public address: Tailscale Funnel publishes a listener on this PC only
             // (127.0.0.1, the next port), and everything that comes in there is "public"
-            let public_addr =
-                SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), phone.port.wrapping_add(1));
+            let public_addr = SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                phone.port.saturating_add(1),
+            );
             let tls_name = ctx
                 .tls
                 .lock()
@@ -1657,9 +1809,33 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
             if !want_public {
                 let _ = std::fs::remove_file(public_since_path(&home));
             }
+            // a Funnel an older AgentDeck left on in the background: taken down, once
+            if !cleaned {
+                cleaned = true;
+                crate::phone_tls::funnel_cleanup(public_addr.port());
+            }
+            // Funnel ended by itself (Tailscale restarted, signed out…): tried again below
+            if funnel.as_mut().is_some_and(|f| !f.alive()) {
+                funnel = None;
+                if let Ok(mut u) = ctx.public_url.lock() {
+                    *u = None;
+                }
+                crate::log::write(
+                    &home,
+                    "phone",
+                    "Tailscale stopped publishing the internet address",
+                );
+                crate::phone_tls::save_funnel_status(
+                    &home,
+                    &crate::phone_tls::FunnelStatus {
+                        why: "Tailscale stopped publishing it; trying again".into(),
+                        ..Default::default()
+                    },
+                );
+            }
             match (&tls_name, want_public) {
                 (Some(name), true)
-                    if !funnel_up
+                    if funnel.is_none()
                         && funnel_tried.is_none_or(|at| at.elapsed() >= funnel_retry(&home)) =>
                 {
                     funnel_tried = Some(Instant::now());
@@ -1667,33 +1843,77 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
                         until: public_until(&home, phone.public_hours),
                         ..Default::default()
                     };
-                    match crate::phone_tls::funnel_on(name, public_addr.port()) {
-                        Ok(url) => {
-                            crate::log::write(
-                                &home,
-                                "phone",
-                                &format!("internet address on: {url}"),
-                            );
-                            st.on = true;
-                            st.url = url.clone();
-                            if let Ok(mut u) = ctx.public_url.lock() {
-                                *u = Some(url);
+                    // first our own listener, and make sure it is AgentDeck that answers there:
+                    // Funnel publishes whatever listens on that port
+                    if public_listener
+                        .as_ref()
+                        .is_some_and(|(a, _)| *a != public_addr)
+                    {
+                        if let Some((_, stop)) = public_listener.take() {
+                            stop.store(true, Ordering::Relaxed);
+                        }
+                    }
+                    if public_listener.is_none() {
+                        let stop = Arc::new(AtomicBool::new(false));
+                        match listen(public_addr, ctx.clone(), stop.clone(), true) {
+                            Ok(()) => {
+                                crate::log::write(
+                                    &home,
+                                    "phone",
+                                    &format!("listening on {public_addr}"),
+                                );
+                                public_listener = Some((public_addr, stop));
                             }
-                            funnel_up = true;
+                            Err(_) => {
+                                st.why = format!(
+                                    "port {} on this PC is taken by another program: choose another phone port",
+                                    public_addr.port()
+                                );
+                            }
                         }
-                        Err((why, link)) => {
-                            crate::log::write(
-                                &home,
-                                "phone",
-                                &format!("no internet address: {why}"),
-                            );
-                            st.why = why;
-                            st.enable_link = link;
+                    }
+                    if public_listener.is_some() && !answers_as(public_addr, &ctx.id) {
+                        st.why = format!(
+                            "something else answers on port {}: choose another phone port",
+                            public_addr.port()
+                        );
+                    }
+                    if st.why.is_empty() {
+                        match crate::phone_tls::funnel_start(name, public_addr.port()) {
+                            Ok(f) => {
+                                let url = format!("https://{name}");
+                                crate::log::write(
+                                    &home,
+                                    "phone",
+                                    &format!("internet address on: {url}"),
+                                );
+                                st.on = true;
+                                st.url = url.clone();
+                                if let Ok(mut u) = ctx.public_url.lock() {
+                                    *u = Some(url);
+                                }
+                                funnel = Some(f);
+                            }
+                            Err((why, link)) => {
+                                crate::log::write(
+                                    &home,
+                                    "phone",
+                                    &format!("no internet address: {why}"),
+                                );
+                                st.why = why;
+                                st.enable_link = link;
+                            }
                         }
+                    } else {
+                        crate::log::write(
+                            &home,
+                            "phone",
+                            &format!("no internet address: {}", st.why),
+                        );
                     }
                     crate::phone_tls::save_funnel_status(&home, &st);
                 }
-                (None, true) if !funnel_up => {
+                (None, true) if funnel.is_none() => {
                     let st = crate::phone_tls::FunnelStatus {
                         why: "it needs HTTPS over Tailscale first (see the HTTPS row)".into(),
                         ..Default::default()
@@ -1702,28 +1922,24 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
                         crate::phone_tls::save_funnel_status(&home, &st);
                     }
                 }
-                (_, false)
-                    if funnel_up
-                        || left_on
-                        || crate::phone_tls::funnel_status(&home) != Default::default() =>
-                {
-                    if funnel_up || left_on {
-                        crate::phone_tls::funnel_off();
+                (_, false) => {
+                    if let Some(f) = funnel.take() {
+                        f.stop();
                         crate::log::write(&home, "phone", "internet address off");
                     }
-                    funnel_up = false;
-                    left_on = false;
+                    if let Some((a, stop)) = public_listener.take() {
+                        stop.store(true, Ordering::Relaxed);
+                        crate::log::write(&home, "phone", &format!("stopped listening on {a}"));
+                    }
                     funnel_tried = None;
                     if let Ok(mut u) = ctx.public_url.lock() {
                         *u = None;
                     }
-                    crate::phone_tls::save_funnel_status(&home, &Default::default());
+                    if crate::phone_tls::funnel_status(&home) != Default::default() {
+                        crate::phone_tls::save_funnel_status(&home, &Default::default());
+                    }
                 }
                 _ => {}
-            }
-            let mut want = want;
-            if want_public && funnel_up {
-                want.push(public_addr);
             }
             active.retain(|a, stop| {
                 let keep = want.contains(a);
@@ -1738,7 +1954,7 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
                     continue;
                 }
                 let stop = Arc::new(AtomicBool::new(false));
-                match listen(a, ctx.clone(), stop.clone(), a == public_addr) {
+                match listen(a, ctx.clone(), stop.clone(), false) {
                     Ok(()) => {
                         crate::log::write(&home, "phone", &format!("listening on {a}"));
                         active.insert(a, stop);
@@ -2386,7 +2602,10 @@ mod tests {
     fn the_page_and_the_ping_carry_the_same_version() {
         let (home, _f, ctx) = setup("version");
         let v = page_version();
-        assert!(v.starts_with(&format!("{}-", env!("CARGO_PKG_VERSION"))));
+        assert!(
+            !v.contains(env!("CARGO_PKG_VERSION")),
+            "AgentDeck's version isn't told to anyone"
+        );
         let page = String::from_utf8(handle(&ctx, &req("GET", "/", None, ""), IP).2).unwrap();
         assert!(
             page.contains(&format!("name=\"ad-version\" content=\"{v}\"")),
@@ -2448,7 +2667,7 @@ mod tests {
         );
         assert!(read_transfers(&home).is_empty());
         // an expired one does not work
-        let code = new_transfer(&home).unwrap();
+        let code = new_transfer(&home, None).unwrap();
         let mut v = read_transfers(&home);
         v[0].expires = now() - 1;
         // (read_transfers drops old ones, so write it back the way it would be left on disk)
@@ -2762,34 +2981,101 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    fn from_caller(mut r: Req, ip: &str) -> Req {
+        r.public = true;
+        // what the caller sent first, then the address Tailscale adds
+        r.headers
+            .insert("x-forwarded-for".into(), format!("6.6.6.6, {ip}"));
+        r
+    }
+
     #[test]
-    fn the_internet_address_closes_after_few_wrong_tries() {
+    fn the_internet_address_limits_each_caller_and_all_of_them() {
         let (home, _f, ctx) = setup("pub-fails");
         let code = new_pairing_code(&home).unwrap();
         let token = redeem(&home, &code, "Pixel").unwrap();
+        let bad = |ip: &str| from_caller(req("GET", "/api/consoles", Some("bad"), ""), ip);
+        let good = |ip: &str| from_caller(req("GET", "/api/consoles", Some(&token), ""), ip);
         for _ in 0..PUBLIC_FAILS {
-            // every caller looks the same there: different phone addresses don't help
-            assert_eq!(
-                handle(
-                    &ctx,
-                    &public(req("GET", "/api/consoles", Some("bad"), "")),
-                    IP
-                )
-                .0,
-                401
-            );
+            assert_eq!(handle(&ctx, &bad("203.0.113.5"), IP).0, 401);
         }
-        let ok = public(req("GET", "/api/consoles", Some(&token), ""));
         assert_eq!(
-            handle(&ctx, &ok, IP).0,
+            handle(&ctx, &good("203.0.113.5"), IP).0,
             429,
-            "closed for everyone for a while"
+            "that caller waits"
         );
+        assert_eq!(
+            handle(&ctx, &good("198.51.100.7"), IP).0,
+            200,
+            "others don't"
+        );
+        // callers that keep changing their address hit the ceiling for everyone
+        for i in 0..PUBLIC_FAILS_ALL {
+            let _ = handle(&ctx, &bad(&format!("10.9.{}.{}", i / 200, i % 200)), IP);
+        }
+        assert_eq!(handle(&ctx, &good("198.51.100.7"), IP).0, 429);
         // at home it isn't
         assert_eq!(
             handle(&ctx, &req("GET", "/api/consoles", Some(&token), ""), IP).0,
             200
         );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_big_upload_does_not_count_as_a_use() {
+        let (home, _f, _ctx) = setup("no-touch");
+        let token = redeem(&home, &new_pairing_code(&home).unwrap(), "Pixel").unwrap();
+        let mut v = list(&home);
+        v[0].last_seen = 1;
+        save(&home, &v).unwrap();
+        assert!(is_paired(&home, &token));
+        assert!(!is_paired(&home, "nope"));
+        assert_eq!(list(&home)[0].last_seen, 1, "still as old as it was");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_carried_over_login_belongs_to_its_phone() {
+        let (home, _f, ctx) = setup("carry");
+        let token = redeem(&home, &new_pairing_code(&home).unwrap(), "Pixel").unwrap();
+        let mut v = list(&home);
+        v[0].last_seen = now() - 3600;
+        save(&home, &v).unwrap();
+        let tr = body_of(&handle(
+            &ctx,
+            &req("POST", "/api/transfer", Some(&token), ""),
+            IP,
+        ));
+        let code = tr["code"].as_str().unwrap().to_string();
+        // it asks for another phone's name: it gets its own phone's
+        let b = format!(r#"{{"code":"{code}","name":"Boss laptop"}}"#);
+        assert_eq!(
+            handle(&ctx, &public(req("POST", "/api/pair", None, &b)), IP).0,
+            200
+        );
+        let v = list(&home);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[1].name, "Pixel (copy)");
+        assert_eq!(v[1].from.as_deref(), Some(v[0].id.as_str()));
+        assert_eq!(v[1].last_seen, v[0].last_seen, "it keeps the phone's age");
+        // revoking the phone revokes what was carried over from it
+        assert!(revoke(&home, &v[0].id.clone()));
+        assert!(list(&home).is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn watch_only_makes_no_logins_either() {
+        let (home, _f, ctx) = setup("ro-transfer");
+        let token = redeem(&home, &new_pairing_code(&home).unwrap(), "Pixel").unwrap();
+        ctx.phone.lock().unwrap().public_read_only = true;
+        let r = handle(
+            &ctx,
+            &public(req("POST", "/api/transfer", Some(&token), "")),
+            IP,
+        );
+        assert_eq!(r.0, 403);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

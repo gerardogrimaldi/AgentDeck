@@ -284,13 +284,18 @@ serves a small web page, and the phone opens it in its browser.
   the page can type into your consoles, it is kept tight:
   - **No pairing there.** Only phones paired at home or over Tailscale can use it (a paired page
     carries its login over by itself, with a one-time code).
-  - **Five wrong tries an hour** and it closes for everyone for the rest of the hour.
+  - **Five wrong tries an hour** from one caller and it closes for that caller (sixty from all callers
+    together closes it for everyone) for the rest of the hour.
   - **A phone unused for two weeks** is refused there until it is used once at home or over Tailscale.
   - **A Windows notification each time a phone uses it** (at most every 10 minutes per phone, even
     with notifications paused), and a line in the log. Click it to open Settings, where you can turn
     it off and revoke the phone.
-  - **It turns itself off** after 1, 4 (the default), 12 or 24 hours, or never if you pick that.
-  - **Watch only** lets phones read the consoles there without typing, pictures or restarts.
+  - **It turns itself off** after 1, 4 (the default), 12 or 24 hours, or never if you pick that, and
+    whenever AgentDeck's background process ends (closed, crashed or the PC restarted): Tailscale only
+    publishes it while AgentDeck runs.
+  - **Logins carried over** to it (a Home Screen copy, the page moving address) count as the phone
+    they came from: same age, named after it, and revoked with it.
+  - **Watch only** lets phones read the consoles there without typing, pictures, restarts or new logins.
   A phone tries Wi-Fi first, then Tailscale, then the internet address.
 - **Pair a phone once:** Settings → Phone → **Pair a phone**, scan the QR code with the phone's
   camera, or type the **6-digit code** shown under it (the Home Screen copy of the page can't scan: a

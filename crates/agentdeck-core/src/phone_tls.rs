@@ -284,38 +284,196 @@ fn run_limited(args: &[&str], limit: std::time::Duration) -> Result<(bool, Strin
     Ok((ok, out))
 }
 
-/// Publish `http://127.0.0.1:<local_port>` at `https://<name>` with Tailscale Funnel.
-pub fn funnel_on(name: &str, local_port: u16) -> std::result::Result<String, (String, String)> {
-    let target = format!("http://127.0.0.1:{local_port}");
-    match run_limited(
-        &["funnel", "--bg", "--yes", &target],
-        std::time::Duration::from_secs(20),
-    ) {
-        Ok((true, _)) => Ok(format!("https://{name}")),
-        Ok((false, out)) => {
-            let link = link_in(&out).unwrap_or_default();
-            let why = if !link.is_empty() {
-                "Funnel isn't allowed for this PC yet: open the link to allow it".to_string()
-            } else {
-                let o = out.trim();
-                format!(
-                    "Tailscale didn't turn Funnel on: {}",
-                    if o.is_empty() { "no answer" } else { o }
-                )
-            };
-            Err((why, link))
-        }
-        Err(e) => Err((format!("{e:#}"), String::new())),
+/// Tailscale Funnel publishing the page, run in the foreground as a child of this process:
+/// Tailscale stops publishing the moment it ends, and it ends with this process (a Windows job
+/// kills it even if AgentDeck crashes), so the address is never left pointing at a port some
+/// other program could take while AgentDeck isn't running.
+pub struct Funnel {
+    child: std::process::Child,
+}
+
+impl Funnel {
+    /// Still publishing.
+    pub fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+    pub fn stop(mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
-/// Stop publishing the page (only what AgentDeck turned on: the HTTPS port 443 entry).
-pub fn funnel_off() {
-    let _ = run_limited(
-        &["funnel", "--yes", "--https=443", "off"],
-        std::time::Duration::from_secs(15),
-    );
+/// Publish `http://127.0.0.1:<local_port>` at `https://<name>`. Err: why not, and the link
+/// Tailscale gave to allow Funnel for this PC, if it gave one.
+pub fn funnel_start(name: &str, local_port: u16) -> std::result::Result<Funnel, (String, String)> {
+    use std::io::Read;
+    let fail = |why: String| (why, String::new());
+    let exe = tailscale_exe().ok_or_else(|| fail("Tailscale isn't installed on this PC".into()))?;
+    let target = format!("http://127.0.0.1:{local_port}");
+    let mut child = command(&exe)
+        .args(["funnel", "--yes", &target])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| fail(format!("couldn't run tailscale: {e}")))?;
+    kill_with_this_process(&child);
+    // what it prints, gathered as it comes (it keeps running, so it is never read to the end)
+    let said = Arc::new(std::sync::Mutex::new(String::new()));
+    for pipe in [
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let said = said.clone();
+        std::thread::spawn(move || {
+            let mut pipe = pipe;
+            let mut buf = [0u8; 1024];
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                if let Ok(mut s) = said.lock() {
+                    if s.len() < 16 * 1024 {
+                        s.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    }
+                }
+            }
+        });
+    }
+    let started = std::time::Instant::now();
+    loop {
+        let out = said.lock().map(|s| s.clone()).unwrap_or_default();
+        if out.contains("Available on the internet") {
+            let _ = name;
+            return Ok(Funnel { child });
+        }
+        if let Ok(Some(_)) = child.try_wait() {
+            std::thread::sleep(std::time::Duration::from_millis(200)); // the last words
+            let out = said.lock().map(|s| s.clone()).unwrap_or_default();
+            return Err(why_not(&out));
+        }
+        if started.elapsed() >= std::time::Duration::from_secs(20) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let out = said.lock().map(|s| s.clone()).unwrap_or_default();
+            return Err(why_not(&out));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
 }
+
+/// Why Funnel didn't start, from what Tailscale printed, and its link to allow it if any.
+fn why_not(out: &str) -> (String, String) {
+    let link = link_in(out).unwrap_or_default();
+    if !link.is_empty() {
+        return (
+            "Funnel isn't allowed for this PC yet: open the link to allow it".into(),
+            link,
+        );
+    }
+    let o = out.trim();
+    (
+        format!(
+            "Tailscale didn't turn Funnel on: {}",
+            if o.is_empty() { "no answer" } else { o }
+        ),
+        String::new(),
+    )
+}
+
+/// A Funnel an older AgentDeck left on in the background (`--bg`) for this port: taken down.
+pub fn funnel_cleanup(local_port: u16) {
+    if let Ok((_, out)) = run_limited(&["funnel", "status"], std::time::Duration::from_secs(10)) {
+        if out.contains(&format!("127.0.0.1:{local_port}")) {
+            let _ = run_limited(
+                &["funnel", "--yes", "--https=443", "off"],
+                std::time::Duration::from_secs(15),
+            );
+        }
+    }
+}
+
+/// Make Windows end `child` when this process ends, however it ends.
+#[cfg(windows)]
+fn kill_with_this_process(child: &std::process::Child) {
+    use std::os::windows::io::AsRawHandle;
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicLimits {
+        per_process_user_time: i64,
+        per_job_user_time: i64,
+        limit_flags: u32,
+        min_working_set: usize,
+        max_working_set: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters([u64; 6]);
+    #[repr(C)]
+    #[derive(Default)]
+    struct ExtendedLimits {
+        basic: BasicLimits,
+        io: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory: usize,
+        peak_job_memory: usize,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(attrs: *mut std::ffi::c_void, name: *const u16) -> isize;
+        fn SetInformationJobObject(
+            job: isize,
+            class: i32,
+            info: *mut std::ffi::c_void,
+            len: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(job: isize, process: isize) -> i32;
+    }
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+    const EXTENDED_LIMIT_INFORMATION: i32 = 9;
+    // one job for the life of this process; Windows closes it (killing what is in it) at exit
+    static JOB: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+    let job = *JOB.get_or_init(|| {
+        // SAFETY: plain Win32 calls with a zeroed, correctly sized struct.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+            if job != 0 {
+                let mut info = ExtendedLimits::default();
+                info.basic.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                SetInformationJobObject(
+                    job,
+                    EXTENDED_LIMIT_INFORMATION,
+                    &mut info as *mut _ as *mut std::ffi::c_void,
+                    std::mem::size_of::<ExtendedLimits>() as u32,
+                );
+            }
+            job
+        }
+    });
+    if job != 0 {
+        // SAFETY: the child's handle is valid while `child` lives.
+        unsafe {
+            AssignProcessToJobObject(job, child.as_raw_handle() as isize);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn kill_with_this_process(_child: &std::process::Child) {}
 
 #[cfg(test)]
 mod tests {

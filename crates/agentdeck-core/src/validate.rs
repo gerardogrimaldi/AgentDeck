@@ -107,6 +107,10 @@ pub fn validate(cfg: &Config) -> Vec<Problem> {
     if ph.port < 1024 {
         v.err("settings.phone.port", "use a port from 1024 up");
     }
+    if ph.port == u16::MAX {
+        // the internet address (Funnel) listens on the next port
+        v.err("settings.phone.port", "use a port up to 65534");
+    }
     for (i, a) in ph.bind.iter().enumerate() {
         if a.parse::<std::net::IpAddr>().is_err() {
             v.err(
