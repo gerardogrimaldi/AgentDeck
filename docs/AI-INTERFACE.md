@@ -111,7 +111,9 @@ agentdeck console read my-api/review --lines 40
 ## 3. MCP server
 
 `agentdeck mcp` speaks the Model Context Protocol over stdio (official Rust SDK, `rmcp`).
-Register it once, e.g. for Claude Code:
+Claude Code, Codex and Ollama-Claude panes AgentDeck starts get it for their session by
+themselves (Settings → *Agents get AgentDeck's tools…*). For agents started elsewhere, register
+it once, e.g. for Claude Code:
 
 ```
 claude mcp add agentdeck -- agentdeck mcp
@@ -151,8 +153,19 @@ args = ["mcp"]
 | `discover_sessions` | Claude Code / Codex sessions and Ollama models on this PC, newest first, with folder and panes using them |
 | `add_discovered` | add one as a pane of a space (resumes in its folder, with the right Claude account profile) |
 | `validate` | check a whole config (TOML) without saving |
+| `list_repos` | the git repos of a space (what its Git view shows): branch, upstream, ahead/behind, staged / changed / conflict counts, a stopped merge |
+| `git_status` / `git_diff` | one repo's files staged and not, its stashes; a file's diff as text |
+| `git_stage` / `git_unstage` / `git_discard` | stage, unstage or throw away files (`git_discard` needs `confirm`) |
+| `git_commit` | commit what is staged, as the space's git identity |
+| `git_sync` | fetch, pull (fast-forward only) or push with the space's login (push needs `confirm`) |
+| `git_branch` / `git_merge` | switch or make a branch; merge one in, or abort a stopped merge (`confirm`) |
+| `git_stash` | push, apply, pop or drop (`confirm`) a stash entry |
+| `git_resolve` | settle a file in conflict through the three-way merge: ours, theirs or both where both sides changed |
+| `open_in_editor` | open a file in the person's editor (Settings → Editor), at a line |
+| `agentdeck` | run any other CLI command with `--json` (templates, sync, forwards, accounts, profiles, tasks, doctor…); what removes or replaces something needs `confirm`; making a phone pairing code is refused |
 
 Safety rules built into the server:
 - secrets (`env_from`, and env names that look like keys/tokens) are never returned;
-- destructive tools (`delete_*`) require `confirm: true`;
+- what deletes or can't be undone (`delete`, `git_discard`, pushing, aborting a merge, dropping a
+  stash, the CLI's removing commands) requires `confirm: true`;
 - every write is validated and backed up; the result returns the saved item.

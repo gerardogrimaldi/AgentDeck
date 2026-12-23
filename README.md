@@ -139,14 +139,17 @@ as tabs in the window.
 
 ## AI integration
 
-AgentDeck can be configured by any MCP-capable agent. For Claude Code:
+AgentDeck can be configured by any MCP-capable agent. The Claude Code, Codex and Ollama-Claude
+panes AgentDeck starts get its MCP server (and a note on the consoles and repos of their space)
+by themselves. For an agent started elsewhere, e.g. Claude Code:
 
 ```
 claude mcp add agentdeck -- agentdeck mcp
 ```
 
 The agent can then perform requests such as "add a space for this project with a Vite server and
-a Claude agent". Agents that do not support MCP can use the CLI with `--json`. See
+a Claude agent", read and restart the space's consoles, and work in its git repos as the space's
+identity. Agents that do not support MCP can use the CLI with `--json`. See
 [AI interface](docs/AI-INTERFACE.md).
 
 ## Documentation

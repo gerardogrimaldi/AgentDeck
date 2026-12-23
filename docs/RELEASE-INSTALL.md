@@ -18,6 +18,7 @@ choose *More info → Run anyway*.
 - **+ New space**, then **+ Add pane** in its ⋯ menu — or **⋯ → Discover sessions** to add your
   existing Claude Code / Codex sessions in one click.
 - Old `.bat` launchers: `agentdeck import C:\path\to\launcher.bat --write`.
-- AI agents: `claude mcp add agentdeck -- <folder>\agentdeck.exe mcp`.
+- AI agents: the agent panes AgentDeck starts get its tools by themselves; for others,
+  `claude mcp add agentdeck -- <folder>\agentdeck.exe mcp`.
 
 Docs: https://github.com/gerardogrimaldi/AgentDeck

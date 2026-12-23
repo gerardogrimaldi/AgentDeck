@@ -120,8 +120,8 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 - **Pictures for Claude Code.** Copy a screenshot (Win+Shift+S) and press **Ctrl+V** or
   **Alt+V** in a Claude console.
 - **Links and files.** **Ctrl+click** a web link to open it, or a file path
-  (`src/main.rs:42`) to open the file: in VS Code at that line when it's installed, else
-  with its Windows app (Settings → Consoles).
+  (`src/main.rs:42`) to open the file: in your editor (Settings → Editor: VS Code, Cursor,
+  Zed…) at that line when it's installed, else with its Windows app (Settings → Consoles).
 - **Find.** **Ctrl+Shift+F** searches everything the console printed. **Enter** goes to
   older matches, **Shift+Enter** to newer ones, **Esc** closes it.
 - **Text size.** **Ctrl+=** bigger, **Ctrl+−** smaller, **Ctrl+0** back to normal, or
@@ -148,11 +148,14 @@ The bar under the consoles tells you about the tab in front and about this PC:
   what all agents cost today; **click** it to roll to the other (it stays your choice).
   **Hover** it for **Spending**: every agent console with its
   model, tokens and cost, and today's total.
-  Local models (Ollama) cost nothing.
+  Local models (Ollama) cost nothing. Tokens are counted as Codex counts them, for Claude too:
+  what the model read fresh plus what it wrote, not the context read again from the cache with
+  every request (the cost does include those cache reads, at their price).
 - **The agent meter** shows one thing at a time: the plan's **5-hour window** (the default),
   its **week**, or the **context** (how full the model's memory is). **Click** it and it rolls
   up to the next one, which stays your choice (saved in settings). **Hover** it for a card
-  with all three as bars, the tokens and price (this session and today), and when each limit starts over ("resets in 2h 10m").
+  with all three as bars (how much is **used**: Codex's own `/status` shows what is left), the
+  tokens and price (this session and today), and when each limit starts over ("resets in 2h 10m").
   Without plan numbers it shows the context. Codex writes these numbers to its session files. Claude
   gives them only to a *status line* program, so AgentDeck starts its Claude panes with one
   (`--settings`, a small file in `state\`): after each reply Claude hands the numbers to
@@ -257,7 +260,7 @@ edit the same files.
    starts the agent there.
 3. The task sits **under its space** in the sidebar with its branch, the lines changed
    (`+4 −1`) and what its agent is doing. Double-click the space to hide or show its tasks.
-4. **Right-click the task** to *Open in VS Code*, *Merge into its branch…*, *Push and open
+4. **Right-click the task** to *Open in editor*, *Merge into its branch…*, *Push and open
    a PR…*, open a *New console in this task*, or discard it. Merging and discarding ask
    first; a merge with uncommitted work or conflicts changes nothing.
 
