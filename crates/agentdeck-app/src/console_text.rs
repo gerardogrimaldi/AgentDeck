@@ -133,6 +133,59 @@ pub fn resolve(path: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     })
 }
 
+/// A full Windows path with spaces in it ("C:\Users\me\My Project\notes.txt"), around `col`:
+/// from a drive (`C:\`) or share (`\\`) start before it to the longest stretch that `exists`,
+/// ending at a space or the end and reaching past `col`. Gives (start, end, path). For text whose
+/// path words alone don't exist (a path word stops at a space).
+pub fn spaced_path_at(
+    text: &[char],
+    col: usize,
+    exists: impl Fn(&str) -> bool,
+) -> Option<(usize, usize, String)> {
+    let bad = |c: char| matches!(c, '"' | '<' | '>' | '|' | '*' | '?' | '\n') || c == '`';
+    // starts: `X:\` or `X:/`, or `\\`, at or before col, with nothing a path can't hold between
+    let mut starts = Vec::new();
+    for i in (0..=col.min(text.len().saturating_sub(1))).rev() {
+        if bad(text[i]) {
+            break;
+        }
+        let drive = i + 2 < text.len()
+            && text[i].is_ascii_alphabetic()
+            && text[i + 1] == ':'
+            && matches!(text[i + 2], '\\' | '/')
+            && (i == 0 || !text[i - 1].is_alphanumeric());
+        let share = i + 1 < text.len()
+            && text[i] == '\\'
+            && text[i + 1] == '\\'
+            && (i == 0 || text[i - 1] != '\\');
+        if drive || share {
+            starts.push(i);
+        }
+    }
+    for start in starts {
+        // ends: before a space or at the text's end (or a bad character), past col
+        let mut stop = text.len();
+        if let Some(b) = (start..text.len()).find(|&j| bad(text[j])) {
+            stop = b;
+        }
+        let mut ends: Vec<usize> = (start + 3..stop)
+            .filter(|&j| text[j].is_whitespace() && !text[j - 1].is_whitespace())
+            .collect();
+        ends.push(stop);
+        for &end in ends.iter().rev() {
+            let raw: String = text[start..end].iter().collect();
+            let p = raw
+                .trim_end()
+                .trim_end_matches(['.', ',', ';', ':', ')', ']']);
+            let e = start + p.chars().count();
+            if e > col && exists(p) {
+                return Some((start, e, p.to_string()));
+            }
+        }
+    }
+    None
+}
+
 /// Where `query` appears in `row`, ignoring case; non-overlapping, left to right.
 pub fn find_in(row: &[char], query: &[char]) -> Vec<usize> {
     let low = |c: &char| c.to_lowercase().next().unwrap_or(*c);
@@ -157,6 +210,26 @@ pub fn find_in(row: &[char], query: &[char]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_with_spaces() {
+        let on_disk = ["C:\\Users\\me\\My Project\\other sites\\reddit pictures"];
+        let exists = |p: &str| on_disk.contains(&p);
+        let text: Vec<char> =
+            "  paste this: C:\\Users\\me\\My Project\\other sites\\reddit pictures and go"
+                .chars()
+                .collect();
+        let s: String = text.iter().collect();
+        let col = s.find("Project").unwrap();
+        let (a, b, p) = spaced_path_at(&text, col, exists).expect("found");
+        assert_eq!(p, on_disk[0]);
+        assert_eq!(text[a..b].iter().collect::<String>(), on_disk[0]);
+        // clicked on the last word too
+        let col = s.find("pictures").unwrap();
+        assert_eq!(spaced_path_at(&text, col, exists).unwrap().2, on_disk[0]);
+        // nothing there on disk: nothing
+        assert!(spaced_path_at(&text, col, |_| false).is_none());
+    }
 
     fn links(s: &str) -> Vec<(String, Link)> {
         let c: Vec<char> = s.chars().collect();

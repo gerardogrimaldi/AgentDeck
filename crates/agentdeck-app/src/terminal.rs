@@ -231,6 +231,8 @@ pub struct Session {
     pub opened: Option<String>,
     /// Last path checked for Ctrl+click, and where it is (stat once, not every frame).
     link_cache: Option<(String, Option<PathBuf>)>,
+    /// The last look for a path with spaces: (the text looked in, the column, what was found).
+    spaced_cache: Option<(String, usize, Option<SpacedHit>)>,
 }
 
 /// Search in the console's text, scrollback included.
@@ -255,6 +257,51 @@ enum Target {
     /// A file or folder, and the line it pointed at.
     File(PathBuf, Option<u32>),
 }
+
+/// The text around `p` to look for a path with spaces in: the line before, its own line and the
+/// line after, joined with a space where a program wrapped them (their padding and the next
+/// line's indent dropped), with each character's cell, and where `p` is in it.
+fn spaced_text(grid: &Grid<Cell>, p: Point) -> Option<(Vec<char>, Vec<Option<Point>>, usize)> {
+    let top = -(grid.history_size() as i32);
+    let bottom = grid.screen_lines() as i32 - 1;
+    let (cur, cur_p) = logical_line(grid, p.line);
+    let first = cur_p.first().map_or(p.line.0, |q| q.line.0);
+    let last = cur_p.last().map_or(p.line.0, |q| q.line.0);
+    let mut text: Vec<char> = Vec::new();
+    let mut pts: Vec<Option<Point>> = Vec::new();
+    let mut push = |chars: &[char], points: &[Point], trim_start: bool| {
+        let mut a = 0;
+        if trim_start {
+            while a < chars.len() && chars[a] == ' ' {
+                a += 1;
+            }
+        }
+        let mut b = chars.len();
+        while b > a && chars[b - 1] == ' ' {
+            b -= 1;
+        }
+        if !text.is_empty() && a < b {
+            text.push(' ');
+            pts.push(None);
+        }
+        text.extend_from_slice(&chars[a..b]);
+        pts.extend(points[a..b].iter().copied().map(Some));
+    };
+    if first > top {
+        let (c, q) = logical_line(grid, Line(first - 1));
+        push(&c, &q, false);
+    }
+    push(&cur, &cur_p, true);
+    if last < bottom {
+        let (c, q) = logical_line(grid, Line(last + 1));
+        push(&c, &q, true);
+    }
+    let col = pts.iter().position(|q| *q == Some(p))?;
+    Some((text, pts, col))
+}
+
+/// A path with spaces found in console text: (start, end, the path).
+type SpacedHit = (usize, usize, String);
 
 /// Open a file Ctrl+clicked in a console: in the editor (Settings → Editor) at its line when
 /// wanted and installed, else with Windows' default app (a folder opens in Explorer). Says
@@ -416,6 +463,7 @@ impl Session {
             editor: "code".into(),
             opened: None,
             link_cache: None,
+            spaced_cache: None,
         })
     }
 
@@ -555,6 +603,7 @@ impl Session {
             editor: "code".into(),
             opened: None,
             link_cache: None,
+            spaced_cache: None,
         })
     }
 
@@ -635,22 +684,51 @@ impl Session {
             logical_line(term.grid(), p.line)
         };
         let i = points.iter().position(|q| *q == p)?;
-        let f = crate::console_text::link_at(&chars, i)?;
-        let target = match f.link {
-            crate::console_text::Link::Url(u) => Target::Url(u),
-            crate::console_text::Link::Path { path, line } => {
-                let hit = match &self.link_cache {
-                    Some((k, v)) if *k == path => v.clone(),
-                    _ => {
-                        let v = crate::console_text::resolve(&path, self.cwd.as_deref());
-                        self.link_cache = Some((path, v.clone()));
-                        v
-                    }
-                };
-                Target::File(hit?, line)
+        if let Some(f) = crate::console_text::link_at(&chars, i) {
+            let target = match f.link {
+                crate::console_text::Link::Url(u) => Some(Target::Url(u)),
+                crate::console_text::Link::Path { path, line } => {
+                    let hit = match &self.link_cache {
+                        Some((k, v)) if *k == path => v.clone(),
+                        _ => {
+                            let v = crate::console_text::resolve(&path, self.cwd.as_deref());
+                            self.link_cache = Some((path, v.clone()));
+                            v
+                        }
+                    };
+                    hit.map(|h| Target::File(h, line))
+                }
+            };
+            if let Some(t) = target {
+                return Some((points[f.start..f.end].to_vec(), t));
+            }
+        }
+        // a full path with spaces ("C:\My Project\notes.txt"), maybe wrapped onto the next
+        // line by the program (Claude Code wraps its own lines, indenting the rest)
+        self.spaced_path_at(p)
+    }
+
+    /// A full Windows path with spaces around `p`: the line before, this one and the next joined
+    /// with a space where a program wrapped them, then the longest stretch that exists.
+    fn spaced_path_at(&mut self, p: Point) -> Option<(Vec<Point>, Target)> {
+        let (text, pts, col) = {
+            let term = self.term.lock();
+            spaced_text(term.grid(), p)?
+        };
+        let key: String = text.iter().collect();
+        let found = match &self.spaced_cache {
+            Some((k, c, v)) if *k == key && *c == col => v.clone(),
+            _ => {
+                let v = crate::console_text::spaced_path_at(&text, col, |s| {
+                    std::path::Path::new(s).exists()
+                });
+                self.spaced_cache = Some((key, col, v.clone()));
+                v
             }
         };
-        Some((points[f.start..f.end].to_vec(), target))
+        let (a, b, path) = found?;
+        let cells: Vec<Point> = pts[a..b].iter().flatten().copied().collect();
+        Some((cells, Target::File(PathBuf::from(path), None)))
     }
 
     /// Scroll so grid line `l` is on screen (about in the middle), if it isn't.
@@ -2195,6 +2273,36 @@ fn box_line(p: &egui::Painter, r: Rect, c: char, color: Color32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_a_wrapped_path_with_spaces() {
+        // as Claude Code prints it: the path wrapped by Claude itself onto an indented line
+        let d = std::env::temp_dir().join(format!("agentdeck spaced {}", std::process::id()));
+        let full = d.join("other sites").join("reddit pictures");
+        std::fs::create_dir_all(&full).unwrap();
+        let shown = full.display().to_string();
+        let cut = shown.rfind(' ').unwrap();
+        let text = format!(
+            "paste this:\r\n\r\n  {}\r\n  {}\r\n",
+            &shown[..cut],
+            &shown[cut + 1..]
+        );
+        let s = LiveScreen::new(text.as_bytes(), 200, 10);
+        let grid = s.term.grid();
+        // click on the second line's word
+        let p = Point::new(Line(3), Column(4));
+        let (chars, _, col) = spaced_text(grid, p).expect("text around it");
+        let found =
+            crate::console_text::spaced_path_at(&chars, col, |x| std::path::Path::new(x).exists());
+        assert_eq!(found.map(|f| f.2), Some(shown.clone()));
+        // and on the first line, in a folder name with a space
+        let p = Point::new(Line(2), Column(4 + shown.find("spaced").unwrap()));
+        let (chars, _, col) = spaced_text(grid, p).unwrap();
+        let found =
+            crate::console_text::spaced_path_at(&chars, col, |x| std::path::Path::new(x).exists());
+        assert_eq!(found.map(|f| f.2), Some(shown));
+        let _ = std::fs::remove_dir_all(&d);
+    }
     use egui::{Key, Modifiers};
 
     #[test]
