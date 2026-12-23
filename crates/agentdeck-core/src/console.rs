@@ -248,17 +248,99 @@ fn answer<T: serde::de::DeserializeOwned>(info: &Info, hello: Hello) -> Result<T
         .into_result()
 }
 
-/// What a console shows: its last `lines` lines (0 = everything kept), as plain text.
+/// What a console shows: its last `lines` lines (0 = everything kept), as plain text. A console
+/// that isn't running any more (its tab closed, AgentDeck restarted) gives what it showed when
+/// it ended, kept for that; with nothing kept, the error says it isn't running and how its last
+/// run ended (from the log).
 pub fn read(home: &Path, target: &str, lines: u32) -> Result<String> {
-    answer(
-        &host(home)?,
-        Hello {
-            op: "read".into(),
-            target: target.into(),
-            lines,
-            ..Default::default()
+    let live = host(home).and_then(|h| {
+        answer::<String>(
+            &h,
+            Hello {
+                op: "read".into(),
+                target: target.into(),
+                lines,
+                ..Default::default()
+            },
+        )
+    });
+    match live {
+        Ok(t) => Ok(t),
+        Err(e) => match ended_text(home, target) {
+            Some(kept) => Ok(last_lines(&kept, lines)),
+            None => match last_end(home, target) {
+                Some(how) => bail!("{target} isn't running: {how}"),
+                None => Err(e),
+            },
         },
-    )
+    }
+}
+
+/// Where a console's last screen is kept when its program ends.
+pub fn ended_path(home: &Path, target: &str) -> std::path::PathBuf {
+    home.join("state")
+        .join("ended")
+        .join(format!("{}.txt", target.replace(['/', '\\', ':'], "__")))
+}
+
+/// Keep what a console showed when its program ended (read gives it once the console is gone).
+pub fn save_ended(home: &Path, target: &str, code: i32, text: &str) {
+    let p = ended_path(home, target);
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let when = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    let head = format!(
+        "[agentdeck] {target} isn't running: it ended {when} with exit code {code}. What it showed last:\n"
+    );
+    let _ = std::fs::write(&p, head + text.trim_end() + "\n");
+}
+
+/// The kept last screen of a console that ended (a run started since replaces it: see
+/// `forget_ended`).
+fn ended_text(home: &Path, target: &str) -> Option<String> {
+    std::fs::read_to_string(ended_path(home, target)).ok()
+}
+
+/// A new run of the console started: its old last screen is no longer what it shows.
+pub fn forget_ended(home: &Path, target: &str) {
+    let _ = std::fs::remove_file(ended_path(home, target));
+}
+
+/// The header line and the last `n` lines of a kept screen (0 = all).
+fn last_lines(kept: &str, n: u32) -> String {
+    let mut it = kept.lines();
+    let head = it.next().unwrap_or_default();
+    let rest: Vec<&str> = it.collect();
+    let from = if n == 0 {
+        0
+    } else {
+        rest.len().saturating_sub(n as usize)
+    };
+    std::iter::once(head)
+        .chain(rest[from..].iter().copied())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// How a console's last run ended, from AgentDeck's log ("ended 2026-12-23 16:15:15 with exit
+/// code -1"), or that it never ran.
+fn last_end(home: &Path, target: &str) -> Option<String> {
+    let tag = format!("[{target}] ");
+    let lines = crate::log::tail(home, 4000);
+    let started = format!("[{target}] {target} ");
+    for l in lines.iter().rev() {
+        if let Some(rest) = l.split_once(&tag).map(|(_, r)| r) {
+            if let Some(code) = rest.strip_prefix("ended with exit code ") {
+                let when = l.get(..19).unwrap_or_default();
+                return Some(format!("it ended {when} with exit code {}", code.trim()));
+            }
+            if l.contains(&started) {
+                return Some("it was started but its end wasn't logged".into());
+            }
+        }
+    }
+    Some("it isn't started (start it from its space)".into())
 }
 
 /// Type into a console, as if from the keyboard.
@@ -492,5 +574,36 @@ mod tests {
     fn old_list_still_reads() {
         let l: Vec<Listed> = serde_json::from_str(r#"[{"target":"a/b","exit":null}]"#).unwrap();
         assert_eq!(l[0].quiet_ms, 0);
+    }
+
+    #[test]
+    fn reads_a_console_that_ended() {
+        let home = std::env::temp_dir().join(format!("agentdeck-ended-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        // nothing known: never started
+        let e = read(&home, "api/server", 10).unwrap_err().to_string();
+        assert!(
+            e.contains("isn't running") && e.contains("isn't started"),
+            "{e}"
+        );
+        // its end in the log
+        crate::log::write(&home, "api/server", "ended with exit code -1");
+        let e = read(&home, "api/server", 10).unwrap_err().to_string();
+        assert!(e.contains("with exit code -1"), "{e}");
+        // its last screen kept: read gives it, with how it ended on top
+        save_ended(
+            &home,
+            "api/server",
+            -1,
+            "line 1\nline 2\nError: port 3000 in use\n",
+        );
+        let t = read(&home, "api/server", 2).unwrap();
+        assert!(t.starts_with("[agentdeck] api/server isn't running"), "{t}");
+        assert!(t.ends_with("line 2\nError: port 3000 in use"), "{t}");
+        assert!(!t.contains("line 1"));
+        forget_ended(&home, "api/server");
+        assert!(read(&home, "api/server", 2).is_err());
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -822,8 +822,19 @@ impl AgentDeckMcp {
                 Err(e) => fail(e),
             };
         }
+        // not running: what it showed when it ended (kept), or how it ended
+        let ended = |home: &agentdeck_core::Home, target: &str| match console::read(
+            &home.dir,
+            target,
+            lines as u32,
+        ) {
+            Ok(text) => {
+                ok(json!({ "target": target, "output": text.trim_end(), "running": false }))
+            }
+            Err(e) => fail(e),
+        };
         if !live::app_running() {
-            return fail("the AgentDeck window is not open");
+            return ended(&self.home, &a.target);
         }
         let file = self.home.output_snapshot(&a.target);
         let _ = std::fs::remove_file(&file);
@@ -840,10 +851,7 @@ impl AgentDeckMcp {
                 return ok(json!({ "target": a.target, "output": text.trim_end() }));
             }
         }
-        fail(format!(
-            "{} is not open inside the window (or the window did not answer)",
-            a.target
-        ))
+        ended(&self.home, &a.target)
     }
 
     #[tool(

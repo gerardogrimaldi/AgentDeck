@@ -426,6 +426,8 @@ impl Host {
     }
 
     fn spawn(self: &Arc<Self>, h: &Hello) -> Result<Arc<Console>> {
+        // a new run: what the last one showed when it ended is old news
+        agentdeck_core::console::forget_ended(&self.home, &h.target);
         // a new run of the same pane replaces the old console
         if let Some(old) = self
             .consoles
@@ -572,6 +574,9 @@ impl Host {
             if let Ok(mut e) = c3.exit.lock() {
                 *e = Some(code);
             }
+            // what it showed last, kept: an agent reading it after its tab closed still sees
+            // why it ended
+            agentdeck_core::console::save_ended(&home3, &target3, code, &c3.text(300));
             if let Ok(mut o) = c3.out.lock() {
                 if let Some((_, s)) = &mut o.1 {
                     let _ = write_frame(s, EXIT, &code.to_le_bytes());
