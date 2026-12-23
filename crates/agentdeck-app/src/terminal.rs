@@ -2135,7 +2135,10 @@ fn box_line(p: &egui::Painter, r: Rect, c: char, color: Color32) -> bool {
     // on the screen's pixels (a point can be more than one), so the line is sharp
     let px = p.ctx().pixels_per_point();
     let sn = |v: f32| (v * px).round() / px;
-    let w = sn(r.width() * if heavy { 0.2 } else { 0.1 }).max(1.0 / px);
+    // the thickness from the row's height, the same in every cell: from each cell's width (cells
+    // are rounded to whole pixels, so some are a pixel wider) a few columns drew a thicker,
+    // shifted bit of line
+    let w = sn(r.height() * if heavy { 0.1 } else { 0.05 }).max(1.0 / px);
     let cx = sn(r.center().x - w / 2.0);
     let cy = sn(r.center().y - w / 2.0);
     let fill = |x0: f32, y0: f32, x1: f32, y1: f32| {
