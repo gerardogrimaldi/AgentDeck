@@ -125,6 +125,8 @@ pub struct GitView {
     space: String,
     repos: Vec<(String, PathBuf)>,
     repos_at: Option<Instant>,
+    /// Each repo's branch and changed files (when a space has several, for the repo chips).
+    repo_status: Shared<std::collections::HashMap<PathBuf, agentdeck_core::repos::RepoStatus>>,
     repo: Option<PathBuf>,
     who: Shared<Option<(String, Who)>>,
     who_at: Option<(String, Instant)>,
@@ -223,6 +225,27 @@ impl GitView {
                 .map(|r| (r.name, r.path))
                 .collect();
             self.repos_at = Some(Instant::now());
+            // several repos: each one's branch and changes for its chip, looked at in the back
+            if self.repos.len() > 1 {
+                let (paths, out, ctx2) = (
+                    self.repos
+                        .iter()
+                        .map(|(_, p)| p.clone())
+                        .collect::<Vec<_>>(),
+                    self.repo_status.clone(),
+                    ctx.clone(),
+                );
+                std::thread::spawn(move || {
+                    let all: std::collections::HashMap<_, _> = paths
+                        .into_iter()
+                        .filter_map(|p| agentdeck_core::repos::status(&p).map(|s| (p, s)))
+                        .collect();
+                    if let Ok(mut o) = out.lock() {
+                        *o = all;
+                    }
+                    ctx2.request_repaint();
+                });
+            }
         }
         if self
             .repo
@@ -444,28 +467,121 @@ impl GitView {
             .filter(|(p, _)| *p == repo)
             .map(|(_, s)| s);
         let busy = self.busy.load(Ordering::Relaxed);
-        ui.horizontal(|ui| {
-            if self.repos.len() > 1 {
-                let cur = self
-                    .repos
-                    .iter()
-                    .find(|(_, p)| *p == repo)
-                    .map(|(n, _)| n.clone())
-                    .unwrap_or_default();
-                egui::ComboBox::from_id_salt("git-repo")
-                    .selected_text(cur)
-                    .show_ui(ui, |ui| {
-                        for (n, p) in self.repos.clone() {
-                            if ui.selectable_label(p == repo, n).clicked() {
-                                self.repo = Some(p);
-                                self.sel = None;
-                                self.stale();
-                            }
+        // several repos: one chip each, with its branch and how many files changed
+        if self.repos.len() > 1 {
+            let statuses = self
+                .repo_status
+                .lock()
+                .map(|m| m.clone())
+                .unwrap_or_default();
+            ui.horizontal_wrapped(|ui| {
+                crate::kit::steady(ui);
+                ui.label(RichText::new("Repos").small().color(theme::muted()));
+                // the one open, then the ones with changes, then the rest; past six, a menu
+                let changed = |p: &PathBuf| statuses.get(p).is_some_and(|s| !s.files.is_empty());
+                let mut order: Vec<(String, PathBuf)> = self.repos.clone();
+                order.sort_by_key(|(_, p)| (*p != repo, !changed(p)));
+                const SHOWN: usize = 6;
+                let prefix = shared_prefix(self.repos.iter().map(|(n, _)| n.as_str()));
+                let rest: Vec<(String, PathBuf)> = order.iter().skip(SHOWN).cloned().collect();
+                for (n, p) in order.into_iter().take(SHOWN) {
+                    let on = p == repo;
+                    let st = statuses.get(&p);
+                    let mut job = egui::text::LayoutJob::default();
+                    let f = |c: Color32, small: bool| egui::TextFormat {
+                        font_id: if small {
+                            egui::FontId::proportional(theme::fs(11.5))
+                        } else {
+                            egui::FontId::proportional(theme::fs(13.0))
+                        },
+                        color: c,
+                        valign: egui::Align::Center,
+                        ..Default::default()
+                    };
+                    let short = n
+                        .strip_prefix(prefix.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&n);
+                    job.append(
+                        short,
+                        0.0,
+                        f(if on { theme::text() } else { theme::muted() }, false),
+                    );
+                    if let Some(st) = st {
+                        job.append(&format!("⎇ {}", st.branch), 8.0, f(theme::muted(), true));
+                        if !st.files.is_empty() {
+                            job.append(
+                                &format!("● {}", st.files.len()),
+                                8.0,
+                                f(theme::waiting(), true),
+                            );
                         }
-                    });
-            } else {
-                ui.label(RichText::new(&self.repos[0].0).strong());
-            }
+                    }
+                    let b = egui::Button::new(job)
+                        .fill(if on {
+                            theme::accent().gamma_multiply(0.3)
+                        } else {
+                            Color32::TRANSPARENT
+                        })
+                        .min_size(Vec2::new(
+                            0.0,
+                            (ui.spacing().interact_size.y * 0.85).round(),
+                        ));
+                    let tip = match st {
+                        Some(st) if !st.files.is_empty() => format!(
+                            "{n}\n{}\n{} file(s) changed (+{} −{})",
+                            p.display(),
+                            st.files.len(),
+                            st.added,
+                            st.removed
+                        ),
+                        _ => format!("{n}\n{}\nnothing changed", p.display()),
+                    };
+                    if ui.add(b).on_hover_text(tip).clicked() && !on {
+                        self.repo = Some(p);
+                        self.sel = None;
+                        self.merge3 = None;
+                        self.resolving = None;
+                        self.stale();
+                    }
+                }
+                if !rest.is_empty() {
+                    let mut pick = None;
+                    egui::ComboBox::from_id_salt("git-repo-more")
+                        .selected_text(format!("+{} more", rest.len()))
+                        .show_ui(ui, |ui| {
+                            for (n, p) in &rest {
+                                let label = match statuses.get(p) {
+                                    Some(st) if !st.files.is_empty() => {
+                                        format!("{n}   ⎇ {}   ● {}", st.branch, st.files.len())
+                                    }
+                                    Some(st) => format!("{n}   ⎇ {}", st.branch),
+                                    None => n.clone(),
+                                };
+                                if ui.selectable_label(false, label).clicked() {
+                                    pick = Some(p.clone());
+                                }
+                            }
+                        });
+                    if let Some(p) = pick {
+                        self.repo = Some(p);
+                        self.sel = None;
+                        self.merge3 = None;
+                        self.resolving = None;
+                        self.stale();
+                    }
+                }
+            });
+            ui.add_space(4.0);
+        }
+        ui.horizontal(|ui| {
+            let name = self
+                .repos
+                .iter()
+                .find(|(_, p)| *p == repo)
+                .map(|(n, _)| n.clone())
+                .unwrap_or_default();
+            ui.label(RichText::new(name).strong());
             if let Some(Ok(st)) = &state {
                 let branches = self.branches.lock().map(|b| b.clone()).unwrap_or_default();
                 egui::ComboBox::from_id_salt("git-branch")
@@ -2396,6 +2512,26 @@ fn put_left(ui: &mut egui::Ui, rect: egui::Rect, w: impl egui::Widget) {
     );
 }
 
+/// The start the most repo names share, up to a dash, dot or underscore ("acme-shop-dev-"),
+/// when three or more have it: the chips leave it out so the names fit.
+fn shared_prefix<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    let names: Vec<&str> = names.collect();
+    // the one the most names have, the longest of those
+    let mut best = ((0, 0), String::new());
+    for n in &names {
+        for (i, ch) in n.char_indices() {
+            if matches!(ch, '-' | '_' | '.') {
+                let p = &n[..=i];
+                let count = names.iter().filter(|m| m.starts_with(p)).count();
+                if count >= 3 && (count, p.len()) > best.0 {
+                    best = ((count, p.len()), p.to_string());
+                }
+            }
+        }
+    }
+    best.1
+}
+
 /// What a diff's lines need beyond their text, worked out once per diff: the changed words
 /// in each line, and the rows side by side.
 #[derive(Clone)]
@@ -2737,5 +2873,24 @@ fn who(space: &Space, cfg: &Config) -> Who {
         gh,
         owner_note: agentdeck_core::accounts::owner_mismatch(space),
         panes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_prefix_repo_names_share() {
+        let names = [
+            "acme-shop-dev-cache",
+            "acme-shop-dev-cache-config",
+            "acme-shop-dev-orders-api",
+            "acme-shop-dev-orders-api-config",
+            "acme-shop-dev-orders-ui",
+            "email-templates",
+        ];
+        assert_eq!(shared_prefix(names.into_iter()), "acme-shop-dev-");
+        assert_eq!(shared_prefix(["a-x", "a-y", "b"].into_iter()), "");
     }
 }

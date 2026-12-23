@@ -107,7 +107,7 @@ pub fn status_pill(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
 
 /// Buttons that keep their size when hovered or pressed: egui grows them by a pixel, which in a
 /// row of joined buttons looks like they wobble.
-fn steady(ui: &mut egui::Ui) {
+pub fn steady(ui: &mut egui::Ui) {
     let w = &mut ui.visuals_mut().widgets;
     w.hovered.expansion = 0.0;
     w.active.expansion = 0.0;

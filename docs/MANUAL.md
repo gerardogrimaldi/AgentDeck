@@ -191,7 +191,12 @@ The bar under the consoles tells you about the tab in front and about this PC:
   above the panes; remembered, also "Show panes as a board or as cards" in Ctrl+K) swaps the pane
   cards for the board, with a fourth column, **Not running**, for the panes that are stopped (click
   one to start it). Cards stays the default.
-- **The Git view of a space.** On its Overview, **View: Git** shows the space's repository:
+- **The Git view of a space.** On its Overview, **View: Git** shows the space's repository. A
+  space that works in several (its folder holds many projects, or its panes are in different
+  repos) shows a chip per repo with its branch and how many files changed: the one open first,
+  then the ones with changes; past six, *+N more* lists the rest. A start most names share is
+  left out of the chips (the tooltip has the full name).
+  For the repo open:
   - **Who it acts as:** the name and email on its commits, what it pushes with (its GitHub login,
     SSH key, or this PC's own), and each agent pane's account; a warning when the repository
     belongs to another account. **Manage logins…** opens the *Git logins* window (below).

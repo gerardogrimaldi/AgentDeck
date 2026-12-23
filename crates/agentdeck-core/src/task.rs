@@ -11,6 +11,8 @@ use std::process::Command;
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut c = Command::new("git");
     c.arg("-C").arg(dir).args(args);
+    // only looking: never take the index lock (a commit at the same moment would fail on it)
+    c.env("GIT_OPTIONAL_LOCKS", "0");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
