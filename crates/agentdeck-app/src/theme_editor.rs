@@ -102,6 +102,62 @@ impl ThemeDraft {
         });
 
         let d = &mut self.draft;
+        section(ui, "Christmas season decorations", true, |ui| {
+            use th::Decoration::*;
+            let w = &mut d.window;
+            if ui
+                .checkbox(&mut w.christmas_lights, "Show decorations")
+                .changed()
+                && w.christmas_lights
+            {
+                w.glass = true;
+            }
+            let styles = [
+                (Garland, "Rainbow garland"),
+                (Icicles, "Warm icicles"),
+                (Stars, "Golden stars"),
+                (Baubles, "Vintage ornaments"),
+                (Snowflakes, "Crystal snowflakes"),
+                (Lanterns, "Brass lanterns"),
+                (Bells, "Silver bells"),
+            ];
+            let name = styles
+                .iter()
+                .find(|(style, _)| *style == w.decoration)
+                .map_or("Choose lights", |(_, name)| *name);
+            egui::ComboBox::from_id_salt("decoration-style")
+                .width(205.)
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    for (style, label) in styles {
+                        if ui
+                            .selectable_value(&mut w.decoration, style, label)
+                            .clicked()
+                        {
+                            w.glass = true;
+                            w.christmas_lights = true;
+                        }
+                    }
+                });
+            ui.checkbox(&mut w.blink_lights, "Animate lights");
+            egui::Grid::new("holiday-brightness").show(ui, |ui| {
+                slider(ui, "Brightness %", &mut w.light_brightness, 0.0..=100.0);
+            });
+        });
+        section(ui, "Liquid glass", true, |ui| {
+            let w = &mut d.window;
+            if ui
+                .checkbox(&mut w.glass, "Translucent panes and Spaces sidebar")
+                .changed()
+                && !w.glass
+            {
+                w.christmas_lights = false;
+            }
+            egui::Grid::new("glass_settings").show(ui, |ui| {
+                slider(ui, "Glass opacity %", &mut w.glass_opacity, 0.0..=100.0);
+                slider(ui, "Diffusion %", &mut w.diffusion, 0.0..=100.0);
+            });
+        });
         section(ui, "Colors", true, |ui| {
             egui::Grid::new("theme-colors")
                 .num_columns(2)
@@ -264,24 +320,6 @@ impl ThemeDraft {
                         320.0..=900.0,
                     );
                 });
-        });
-        section(ui, "Liquid glass", true, |ui| {
-            let w = &mut d.window;
-            ui.checkbox(&mut w.glass, "Translucent panes and Spaces sidebar");
-            ui.add_enabled_ui(w.glass, |ui| {
-                ui.checkbox(&mut w.christmas_lights, "Hanging Christmas lights");
-                ui.checkbox(&mut w.blink_lights, "Twinkle lights");
-                egui::Grid::new("glass_settings").show(ui, |ui| {
-                    slider(ui, "Glass opacity %", &mut w.glass_opacity, 0.0..=100.0);
-                    slider(ui, "Diffusion %", &mut w.diffusion, 0.0..=100.0);
-                    slider(
-                        ui,
-                        "Light brightness %",
-                        &mut w.light_brightness,
-                        0.0..=100.0,
-                    );
-                });
-            });
         });
         section(ui, "Window", false, |ui| {
             egui::Grid::new("theme-window")

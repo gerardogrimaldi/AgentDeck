@@ -219,6 +219,7 @@ fn palette_of(t: &Theme) -> Pal {
         glass: crate::glass::Glass {
             enabled: t.window.glass,
             lights: t.window.christmas_lights,
+            decoration: t.window.decoration,
             blink: t.window.blink_lights,
             opacity: t.window.glass_opacity / 100.0,
             brightness: t.window.light_brightness / 100.0,

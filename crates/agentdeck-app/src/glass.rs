@@ -1,10 +1,12 @@
 //! A single window-space backdrop. The panes tint it without fading their text.
+use agentdeck_core::theme::Decoration;
 use eframe::egui::{self, pos2, vec2, Color32, Stroke};
 
 #[derive(Clone, Copy)]
 pub struct Glass {
     pub enabled: bool,
     pub lights: bool,
+    pub decoration: Decoration,
     pub blink: bool,
     pub opacity: f32,
     pub brightness: f32,
@@ -106,59 +108,405 @@ impl Glass {
         } else {
             0.0
         };
-        let amber = Color32::from_rgb(255, 135, 29);
-        let honey = Color32::from_rgb(255, 206, 102);
-        let brass = Color32::from_rgb(203, 138, 64).gamma_multiply(self.brightness);
-        let cream = Color32::from_rgb(255, 249, 198);
-        let count = (r.width() / 106.).ceil() as usize;
-        for i in 0..count {
-            let top = pos2(r.left() + 53. + 106. * i as f32, r.top() + 47.);
-            let center = top + vec2(0., [87., 145., 110., 74., 127.][i % 5]);
-            let size = [0.85, 1.15, 0.94, 0.72, 1.04][i % 5];
-            let at = |x, y| center + vec2(x, y) * size;
-            let phase = i as f32 * 2.399;
-            let flicker = if self.blink {
-                0.15 * (time * 3.7 + phase).sin()
-                    + 0.08 * (time * 8.9 + phase * 3.).sin()
-                    + 0.05 * (time * 13. + phase).sin()
-            } else {
-                0.
-            };
-            let power = self.brightness * (0.72 + flicker);
-            let edge = Stroke::new(1.6, brass);
-            p.line_segment([top, at(0., -31.)], Stroke::new(1., brass));
-            p.circle_stroke(at(0., -26.), 5. * size, edge);
-            glow(center, 120. + 185. * spread, amber, power * 0.73);
-            glow(center, 48. + 42. * spread, honey, power);
-            p.add(egui::Shape::convex_polygon(
-                vec![at(-13., -13.), at(13., -13.), at(10., 16.), at(-10., 16.)],
-                amber.gamma_multiply(power * 0.83),
-                edge,
-            ));
-            p.add(egui::Shape::convex_polygon(
-                vec![at(-16., -14.), at(-5., -22.), at(5., -22.), at(16., -14.)],
-                Color32::from_rgb(113, 54, 33).gamma_multiply(self.brightness),
-                edge,
-            ));
-            for sign in [-1., 1.] {
-                p.line_segment([at(sign * 8., -13.), at(sign * 6., 16.)], edge);
-                p.line_segment([at(sign * 3., -22.), at(sign * 8., -14.)], edge);
+        match self.decoration {
+            Decoration::Garland => {
+                let colors = [
+                    Color32::from_rgb(255, 175, 45),
+                    Color32::from_rgb(255, 44, 77),
+                    Color32::from_rgb(34, 246, 162),
+                    Color32::from_rgb(255, 217, 121),
+                    Color32::from_rgb(57, 157, 255),
+                    Color32::from_rgb(239, 90, 210),
+                ];
+                let (offset, period, height, sag, step) = (28.0, 354.0, 64.0, 124.0, 24.0);
+                let cord = Color32::from_rgb(85, 128, 113).gamma_multiply(self.brightness);
+                let anchor = |x: f32| {
+                    let t = (x + offset).rem_euclid(period) / period;
+                    pos2(r.left() + x, r.top() + height + 4.0 * t * (1.0 - t) * sag)
+                };
+                let count = (r.width() / step).ceil() as usize + 2;
+                p.add(egui::Shape::line(
+                    (0..=count * 4)
+                        .map(|i| anchor((i as f32 * 0.25 - 1.0) * step))
+                        .collect(),
+                    Stroke::new(1.65, cord),
+                ));
+                for i in 0..count {
+                    let top = anchor((i as f32 - 0.5) * step);
+                    let socket = top + vec2(0., [9., 22., 12., 32., 16.][i % 5]);
+                    let bulb = socket + vec2(0., 7.);
+                    let color = colors[(i + offset as usize) % colors.len()];
+                    let phase = i as f32 * 2.4 + offset;
+                    let pulse = (time * (2.4 + (i % 7) as f32 * 0.31) + phase).sin();
+                    let light = self.brightness
+                        * if self.blink {
+                            0.22 + 0.78 * ((pulse + 0.4) * 1.6).clamp(0., 1.)
+                        } else {
+                            1.
+                        };
+                    glow(bulb, 65. + 135. * spread, color, light * 0.48);
+                    glow(bulb, 21. + 32. * spread, color, light);
+                    p.line_segment([top, socket], Stroke::new(1.2, cord));
+                    p.line_segment([socket - vec2(0., 4.), socket], Stroke::new(5., cord));
+                    p.line_segment(
+                        [socket + vec2(0., 4.), bulb],
+                        Stroke::new(9., color.gamma_multiply(light)),
+                    );
+                    p.circle_filled(bulb, 4.5, color.gamma_multiply(light));
+                    p.circle_filled(
+                        bulb - vec2(0.7, 1.0),
+                        2.8,
+                        Color32::WHITE.gamma_multiply(light),
+                    );
+                }
             }
-            p.line_segment([at(-13., 17.), at(13., 17.)], Stroke::new(3., brass));
-            p.circle_filled(at(0., 20.), 2.8 * size, brass);
-            p.rect_filled(
-                egui::Rect::from_two_pos(at(-3., 6.), at(3., 15.)),
-                1.,
-                cream.gamma_multiply(self.brightness),
-            );
-            let flame = at(flicker * 6., -8. - flicker * 10.);
-            glow(center, 26. * size, cream, power);
-            p.add(egui::Shape::convex_polygon(
-                vec![flame, at(3.5, 1.), at(0., 5.), at(-3.5, 1.)],
-                cream.gamma_multiply(power),
-                Stroke::NONE,
-            ));
-            p.circle_filled(at(0., 2.), 2. * size, Color32::WHITE.gamma_multiply(power));
+            Decoration::Icicles => {
+                // A thin canopy with uneven strings of warm pin lights. Each
+                // shimmer travels down one drop at a slightly different speed.
+                let gold = Color32::from_rgb(255, 166, 58);
+                let ivory = Color32::from_rgb(255, 242, 197);
+                let wire = Color32::from_rgb(213, 185, 134).gamma_multiply(self.brightness * 0.32);
+                let pitch = 34.0;
+                let count = (r.width() / pitch).ceil() as usize + 2;
+                let anchor = |i: usize| {
+                    let x = i as f32 * pitch - 14.;
+                    let u = (x + 46.).rem_euclid(408.) / 408.;
+                    pos2(r.left() + x, r.top() + 55. + 88. * u * (1. - u))
+                };
+                p.add(egui::Shape::line(
+                    (0..count).map(anchor).collect(),
+                    Stroke::new(1.2, wire),
+                ));
+                for i in 0..count {
+                    let top = anchor(i);
+                    let n = [3, 5, 2, 4, 7, 3, 2, 5, 3, 6, 4, 2][i % 12];
+                    let spacing = 19. + (i % 3) as f32 * 2.;
+                    p.line_segment(
+                        [top, top + vec2(0., spacing * n as f32)],
+                        Stroke::new(0.85, wire),
+                    );
+                    let phase = i as f32 * 2.39996 + time * (1.6 + (i % 5) as f32 * 0.18);
+                    for j in 1..=n {
+                        let bulb = top + vec2(0., j as f32 * spacing);
+                        let tip = j == n;
+                        let peak = if self.blink {
+                            (0.5 + 0.5 * (phase - j as f32 * 0.84).cos()).powi(6)
+                        } else {
+                            0.55
+                        };
+                        let light = self.brightness * (0.42 + peak * 0.58);
+                        let color = if (i + j) % 4 == 0 { ivory } else { gold };
+                        if tip {
+                            glow(bulb, 75. + 115. * spread, gold, light * 0.44);
+                        }
+                        glow(bulb, 16. + 38. * spread, color, light * 0.88);
+                        let size = if tip { 3.5 } else { 2.1 };
+                        p.circle_filled(bulb, size + 0.9, color.gamma_multiply(light));
+                        p.circle_filled(bulb, size, ivory.gamma_multiply(light));
+                        if tip && peak > 0.35 {
+                            let glint = ivory.gamma_multiply((peak - 0.35) * self.brightness);
+                            for axis in [vec2(7., 0.), vec2(0., 11.)] {
+                                p.line_segment([bulb - axis, bulb + axis], Stroke::new(1., glint));
+                            }
+                        }
+                    }
+                }
+            }
+            Decoration::Stars => {
+                let gold = Color32::from_rgb(255, 176, 57);
+                let ivory = Color32::from_rgb(255, 246, 200);
+                let ice = Color32::from_rgb(88, 174, 255);
+                let thread =
+                    Color32::from_rgb(175, 199, 231).gamma_multiply(0.48 * self.brightness);
+                let count = (r.width() / 76.).ceil() as usize + 1;
+                for i in 0..count {
+                    let phase = i as f32 * 2.4;
+                    let length = [72., 136., 96., 174., 82., 119., 61., 155.][i % 8];
+                    let radius = [9., 14., 8., 18., 10., 13., 7., 16.][i % 8];
+                    let top = pos2(r.left() + 36. + 76. * i as f32, r.top() + 48.);
+                    let center = top + vec2(0., length);
+                    let light = self.brightness
+                        * if self.blink {
+                            0.7 + 0.3 * (time * (1.4 + (i % 3) as f32 * 0.3) + phase).sin()
+                        } else {
+                            1.
+                        };
+                    p.line_segment([top, center - vec2(0., radius)], Stroke::new(1., thread));
+                    for f in [0.34, 0.68] {
+                        let bead = top + vec2(0., length * f);
+                        glow(bead, 20. + spread * 28., ice, light * 0.8);
+                        p.circle_filled(bead, 1.9, Color32::WHITE.gamma_multiply(light));
+                    }
+                    glow(center, 100. + spread * 124., ice, light * 0.66);
+                    glow(center, radius * (2.8 + spread * 3.), gold, light * 0.95);
+                    let mut star = egui::Mesh::default();
+                    star.colored_vertex(center, ivory.gamma_multiply(light));
+                    for k in 0..10 {
+                        let (s, c) = (k as f32 * std::f32::consts::PI / 5.).sin_cos();
+                        let tip = k % 2 == 0;
+                        let point = center + vec2(s, -c) * radius * if tip { 1. } else { 0.46 };
+                        let color = if tip { ivory } else { gold };
+                        star.colored_vertex(point, color.gamma_multiply(light));
+                        star.add_triangle(0, k + 1, (k + 1) % 10 + 1);
+                    }
+                    p.add(egui::Shape::mesh(star));
+                    p.circle_filled(center, radius * 0.21, Color32::WHITE.gamma_multiply(light));
+                }
+            }
+            Decoration::Baubles => {
+                let gold = Color32::from_rgb(255, 176, 57);
+                let ivory = Color32::from_rgb(255, 246, 200);
+                let colors = [
+                    Color32::from_rgb(252, 32, 69),
+                    Color32::from_rgb(20, 216, 147),
+                    gold,
+                ];
+                let thread = gold.gamma_multiply(self.brightness * 0.48);
+                let count = (r.width() / 84.).ceil() as usize + 1;
+                let cord = |x: f32| {
+                    let t = x.rem_euclid(420.) / 420.;
+                    pos2(r.left() + x, r.top() + 49. + 162. * t * (1. - t))
+                };
+                p.add(egui::Shape::line(
+                    (0..=count * 10).map(|k| cord(k as f32 * 8.4)).collect(),
+                    Stroke::new(1.2, thread),
+                ));
+                for i in 0..count {
+                    let x = i as f32 * 84.;
+                    let light = self.brightness
+                        * if self.blink {
+                            0.8 + 0.2 * (time * 1.8 + i as f32 * 2.4).sin()
+                        } else {
+                            1.
+                        };
+                    for k in 0..4 {
+                        let bead = cord(x + k as f32 * 21.);
+                        let power = if self.blink {
+                            0.62 + 0.38 * (time * 3. + (i * 4 + k) as f32 * 1.3).sin()
+                        } else {
+                            1.
+                        };
+                        glow(bead, 24. + 50. * spread, gold, power * self.brightness);
+                        p.circle_filled(bead, 2.6, ivory.gamma_multiply(power * self.brightness));
+                    }
+                    let top = cord(x + 42.);
+                    let radius = [13., 22., 16., 20., 11.][i % 5];
+                    let cap = top + vec2(0., [56., 85., 32., 61., 93.][i % 5]);
+                    let center = cap + vec2(0., radius + 3.);
+                    let color = colors[i % 3];
+                    glow(center, 100. + 140. * spread, color, light * 0.7);
+                    glow(center, radius * 3., color, light * 0.92);
+                    p.line_segment([top, cap], Stroke::new(1., thread));
+                    p.rect_filled(
+                        egui::Rect::from_center_size(cap, vec2(10., 8.)),
+                        2.,
+                        gold.gamma_multiply(light),
+                    );
+                    p.circle_filled(center, radius, color.gamma_multiply(light));
+                    let shine = |dx, dy| center + vec2(dx, dy) * radius;
+                    glow(shine(-0.25, -0.32), radius * 0.85, ivory, light * 0.85);
+                    p.circle_stroke(
+                        center,
+                        radius,
+                        Stroke::new(1., ivory.gamma_multiply(light * 0.72)),
+                    );
+                    for (start, end, width, power) in
+                        [(3.45, 4.5, 2.1, 0.94), (0.35, 1.45, 1.25, 0.56)]
+                    {
+                        let arc = (0..=16)
+                            .map(|k| {
+                                let a: f32 = start + (end - start) * k as f32 / 16.;
+                                shine(0.77 * a.cos(), 0.77 * a.sin())
+                            })
+                            .collect();
+                        p.add(egui::Shape::line(
+                            arc,
+                            Stroke::new(width, ivory.gamma_multiply(light * power)),
+                        ));
+                    }
+                    p.circle_filled(
+                        shine(-0.39, -0.44),
+                        radius * 0.115,
+                        Color32::WHITE.gamma_multiply(light),
+                    );
+                }
+            }
+            Decoration::Snowflakes => {
+                let ice = Color32::from_rgb(211, 251, 255);
+                let aqua = Color32::from_rgb(25, 227, 222);
+                let blue = Color32::from_rgb(82, 142, 255);
+                let count = (r.width() / 82.).ceil() as usize;
+                for i in 0..count {
+                    let top = pos2(r.left() + 38. + 82. * i as f32, r.top() + 48.);
+                    let radius = [14., 25., 16., 20., 12., 24.][i % 6];
+                    let center = top + vec2(0., [64., 124., 86., 150., 81., 108., 58.][i % 7]);
+                    let halo = if i % 3 == 1 { blue } else { aqua };
+                    let phase = time * 1.9 - i as f32 * 0.78;
+                    let pulse = if self.blink {
+                        (0.5 + 0.5 * phase.cos()).powi(4)
+                    } else {
+                        0.66
+                    };
+                    let light = self.brightness * (0.56 + 0.44 * pulse);
+                    let tip = center - vec2(0., radius);
+                    p.line_segment(
+                        [top, tip],
+                        Stroke::new(0.9, ice.gamma_multiply(self.brightness * 0.34)),
+                    );
+                    for j in 1..=3 {
+                        let bead = top + (tip - top) * (j as f32 / 4.);
+                        let power = if self.blink {
+                            0.6 + 0.4 * (phase - j as f32 * 0.65).cos()
+                        } else {
+                            1.
+                        };
+                        glow(bead, 22. + 26. * spread, halo, light * power);
+                        p.circle_filled(
+                            bead,
+                            if j == 2 { 2.6 } else { 1.55 },
+                            ice.gamma_multiply(self.brightness * power),
+                        );
+                    }
+                    glow(center, 95. + 156. * spread, halo, light * 0.66);
+                    glow(center, 2.6 * radius, halo, light);
+                    let stroke = Stroke::new(1.4 + radius * 0.03, ice.gamma_multiply(light));
+                    for arm in 0..6 {
+                        let (s, c) = (arm as f32 * std::f32::consts::FRAC_PI_3).sin_cos();
+                        let axis = vec2(s, -c) * radius;
+                        let side = vec2(c, s) * radius;
+                        p.line_segment([center, center + axis], stroke);
+                        for sign in [-1., 1.] {
+                            for (start, length) in [(0.56, 0.23), (0.26, 0.15)] {
+                                let base = center + axis * start;
+                                p.line_segment(
+                                    [base, base + (axis + side * sign) * length],
+                                    stroke,
+                                );
+                            }
+                        }
+                        p.circle_filled(center + axis, 1.9, ice.gamma_multiply(light));
+                    }
+                    glow(center, 18. + pulse * 24., Color32::WHITE, light);
+                    p.circle_filled(center, 3.4, Color32::WHITE.gamma_multiply(light));
+                }
+            }
+            Decoration::Lanterns => {
+                let amber = Color32::from_rgb(255, 135, 29);
+                let honey = Color32::from_rgb(255, 206, 102);
+                let brass = Color32::from_rgb(203, 138, 64).gamma_multiply(self.brightness);
+                let cream = Color32::from_rgb(255, 249, 198);
+                let count = (r.width() / 106.).ceil() as usize;
+                for i in 0..count {
+                    let top = pos2(r.left() + 53. + 106. * i as f32, r.top() + 47.);
+                    let center = top + vec2(0., [87., 145., 110., 74., 127.][i % 5]);
+                    let size = [0.85, 1.15, 0.94, 0.72, 1.04][i % 5];
+                    let at = |x, y| center + vec2(x, y) * size;
+                    let phase = i as f32 * 2.399;
+                    let flicker = if self.blink {
+                        0.15 * (time * 3.7 + phase).sin()
+                            + 0.08 * (time * 8.9 + phase * 3.).sin()
+                            + 0.05 * (time * 13. + phase).sin()
+                    } else {
+                        0.
+                    };
+                    let power = self.brightness * (0.72 + flicker);
+                    let edge = Stroke::new(1.6, brass);
+                    p.line_segment([top, at(0., -31.)], Stroke::new(1., brass));
+                    p.circle_stroke(at(0., -26.), 5. * size, edge);
+                    glow(center, 120. + 185. * spread, amber, power * 0.73);
+                    glow(center, 48. + 42. * spread, honey, power);
+                    p.add(egui::Shape::convex_polygon(
+                        vec![at(-13., -13.), at(13., -13.), at(10., 16.), at(-10., 16.)],
+                        amber.gamma_multiply(power * 0.83),
+                        edge,
+                    ));
+                    p.add(egui::Shape::convex_polygon(
+                        vec![at(-16., -14.), at(-5., -22.), at(5., -22.), at(16., -14.)],
+                        Color32::from_rgb(113, 54, 33).gamma_multiply(self.brightness),
+                        edge,
+                    ));
+                    for sign in [-1., 1.] {
+                        p.line_segment([at(sign * 8., -13.), at(sign * 6., 16.)], edge);
+                        p.line_segment([at(sign * 3., -22.), at(sign * 8., -14.)], edge);
+                    }
+                    p.line_segment([at(-13., 17.), at(13., 17.)], Stroke::new(3., brass));
+                    p.circle_filled(at(0., 20.), 2.8 * size, brass);
+                    p.rect_filled(
+                        egui::Rect::from_two_pos(at(-3., 6.), at(3., 15.)),
+                        1.,
+                        cream.gamma_multiply(self.brightness),
+                    );
+                    let flame = at(flicker * 6., -8. - flicker * 10.);
+                    glow(center, 26. * size, cream, power);
+                    p.add(egui::Shape::convex_polygon(
+                        vec![flame, at(3.5, 1.), at(0., 5.), at(-3.5, 1.)],
+                        cream.gamma_multiply(power),
+                        Stroke::NONE,
+                    ));
+                    p.circle_filled(at(0., 2.), 2. * size, Color32::WHITE.gamma_multiply(power));
+                }
+            }
+            Decoration::Bells => {
+                let silver = Color32::from_rgb(212, 231, 255);
+                let gold = Color32::from_rgb(255, 194, 74);
+                let red = Color32::from_rgb(243, 41, 64);
+                for i in 0..(r.width() / 112.).ceil() as usize {
+                    let top = pos2(r.left() + 56. + 112. * i as f32, r.top() + 48.);
+                    let pivot = top + vec2(0., [48., 93., 65., 110., 55.][i % 5]);
+                    let swing = if self.blink {
+                        (time * 2.2 + i as f32 * 1.8).sin()
+                    } else {
+                        0.
+                    };
+                    let power = self.brightness * (0.82 + 0.18 * swing);
+                    p.line_segment(
+                        [top, pivot],
+                        Stroke::new(1., gold.gamma_multiply(self.brightness)),
+                    );
+                    glow(
+                        pivot + vec2(0., 18.),
+                        95. + 120. * spread,
+                        gold,
+                        power * 0.68,
+                    );
+                    for sign in [-1., 1.] {
+                        let (sin, cos) = (sign * 0.52 + swing * 0.12).sin_cos();
+                        let at = |x, y| pivot + vec2(x * cos + y * sin, y * cos - x * sin);
+                        let rim = Stroke::new(1.6, silver.gamma_multiply(self.brightness));
+                        let mut shell = vec![at(-12., 27.), at(-9., 12.)];
+                        for k in 0..=12 {
+                            let a = k as f32 * std::f32::consts::PI / 12.;
+                            shell.push(at(-9. * a.cos(), 12. - 9. * a.sin()));
+                        }
+                        shell.push(at(12., 27.));
+                        p.add(egui::Shape::convex_polygon(
+                            shell,
+                            silver.gamma_multiply(power * 0.55),
+                            rim,
+                        ));
+                        p.line_segment(
+                            [at(-5., 10.), at(-6., 22.)],
+                            Stroke::new(2., Color32::WHITE.gamma_multiply(power)),
+                        );
+                        p.line_segment(
+                            [at(-13., 27.), at(13., 27.)],
+                            Stroke::new(3., gold.gamma_multiply(power)),
+                        );
+                        glow(at(0., 30.), 36. + spread * 36., gold, power);
+                        p.circle_filled(at(0., 31.), 3.8, gold.gamma_multiply(power));
+                        p.add(egui::Shape::convex_polygon(
+                            vec![
+                                pivot,
+                                pivot + vec2(12. * sign, -7.),
+                                pivot + vec2(13. * sign, 4.),
+                            ],
+                            red.gamma_multiply(self.brightness),
+                            Stroke::NONE,
+                        ));
+                    }
+                    p.circle_filled(pivot, 4., gold.gamma_multiply(self.brightness));
+                }
+            }
         }
     }
 }

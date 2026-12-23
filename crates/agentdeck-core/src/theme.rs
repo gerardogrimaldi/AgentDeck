@@ -178,6 +178,19 @@ pub enum TabStyle {
     Block,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Decoration {
+    #[default]
+    Garland,
+    Icicles,
+    Stars,
+    Baubles,
+    Snowflakes,
+    Lanterns,
+    Bells,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct WindowOpts {
@@ -185,6 +198,7 @@ pub struct WindowOpts {
     pub opacity: f32,
     pub glass: bool,
     pub christmas_lights: bool,
+    pub decoration: Decoration,
     pub blink_lights: bool,
     pub glass_opacity: f32,
     pub light_brightness: f32,
@@ -336,6 +350,7 @@ impl Default for WindowOpts {
             opacity: 1.0,
             glass: false,
             christmas_lights: false,
+            decoration: Decoration::default(),
             blink_lights: true,
             glass_opacity: 68.0,
             light_brightness: 80.0,
@@ -899,6 +914,7 @@ mod tests {
         assert!(!t.window.glass && !t.window.christmas_lights);
         t.window.glass = true;
         t.window.christmas_lights = true;
+        t.window.decoration = Decoration::Snowflakes;
         t.window.glass_opacity = 55.0;
         t.window.diffusion = 72.0;
         t.window.light_brightness = 92.0;
