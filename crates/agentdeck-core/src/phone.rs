@@ -40,6 +40,13 @@ const ICON_512: &[u8] = include_bytes!("../../../assets/phone-icon-512.png");
 /// it answers within a few seconds, else from the copy kept the last time. Nothing of the API
 /// is ever kept.
 const SERVICE_WORKER: &str = r##"var CACHE = "agentdeck-page";
+function offline() {
+  return new Response('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<body style="margin:0;background:#0f1117;color:#e8eaf2;font:16px -apple-system,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;box-sizing:border-box">' +
+    '<div><h2 style="margin:0 0 10px">Can\u2019t reach your PC</h2><p style="color:#8b91a7;margin:0 0 18px">Turn on Tailscale on this phone (or go back to the Wi-Fi at home), and check AgentDeck is running on the PC.</p>' +
+    '<button onclick="location.reload()" style="font:inherit;padding:10px 18px;border:0;border-radius:10px;background:#8b7cf6;color:#0f1117">Try again</button></div>',
+    { headers: { "Content-Type": "text/html; charset=utf-8" } });
+}
 self.addEventListener("install", function () { self.skipWaiting(); });
 self.addEventListener("activate", function (e) { e.waitUntil(self.clients.claim()); });
 self.addEventListener("fetch", function (e) {
@@ -50,7 +57,10 @@ self.addEventListener("fetch", function (e) {
     var settled = false;
     function fromCache() {
       caches.open(CACHE).then(function (c) { return c.match(key); }).then(function (m) {
-        if (!settled) { settled = true; done(m || Response.error()); }
+        if (settled) return;
+        settled = true;
+        // nothing kept yet: say so instead of a blank page
+        done(m || (r.mode === "navigate" ? offline() : Response.error()));
       });
     }
     var slow = setTimeout(fromCache, 4000);
