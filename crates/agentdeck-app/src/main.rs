@@ -571,6 +571,15 @@ impl App {
             Some("git") => PanesView::Git,
             _ => PanesView::Cards,
         };
+        if let Some(t) = app
+            .home
+            .as_ref()
+            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v["git_tab"].as_str().map(String::from))
+        {
+            app.git.set_tab(&t);
+        }
         app.tasks_hidden = app
             .home
             .as_ref()
@@ -2886,6 +2895,7 @@ impl App {
                 serde_json::json!({
                     "sidebar_slim": self.sidebar_slim,
                     "panes_view": match self.panes_view { PanesView::Board => "board", PanesView::Git => "git", PanesView::Cards => "cards" },
+                    "git_tab": self.git.tab_name(),
                     "seen_version": agentdeck_core::update::CURRENT,
                     "notifications_paused": notify::paused(),
                     "tasks_hidden": self.tasks_hidden,
@@ -6334,6 +6344,9 @@ impl App {
         if self.panes_view == PanesView::Git && !space.panes.is_empty() {
             let cfg = self.cfg.clone();
             self.git.show(ui, &space, &cfg);
+            if self.git.take_tab_changed() {
+                self.save_ui_state();
+            }
             return;
         }
         egui::ScrollArea::vertical()

@@ -105,6 +105,7 @@ pub fn export_space(cfg: &Config, id: &str, home: &str) -> Result<Shared> {
         version: 1,
         settings: Settings::default(),
         profiles,
+        git_logins: Default::default(),
         spaces: vec![space],
     };
     // a file with just the space (and the names of its profiles), not this PC's settings

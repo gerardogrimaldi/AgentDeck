@@ -25,6 +25,10 @@ pub struct Config {
     /// Named sets of environment variables, merged into panes that use `profile = "<name>"`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub profiles: BTreeMap<String, BTreeMap<String, String>>,
+    /// Saved git logins (name → identity), to give to spaces with one click (the Logins window).
+    /// A space keeps its own copy in `git_identity`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub git_logins: BTreeMap<String, GitIdentity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spaces: Vec<Space>,
 }
@@ -39,6 +43,7 @@ impl Default for Config {
             version: CONFIG_VERSION,
             settings: Settings::default(),
             profiles: BTreeMap::new(),
+            git_logins: BTreeMap::new(),
             spaces: Vec::new(),
         }
     }

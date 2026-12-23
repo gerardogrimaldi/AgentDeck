@@ -445,6 +445,8 @@ pub fn log(repo: &Path, n: usize) -> Result<Vec<Commit>> {
         None,
         &[
             "log",
+            // every branch and tag, but not what is put aside (a stash is commits too)
+            "--exclude=refs/stash",
             "--all",
             "--date-order",
             &count,

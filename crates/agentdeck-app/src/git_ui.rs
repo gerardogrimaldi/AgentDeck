@@ -48,6 +48,7 @@ type BlameSlot = Shared<Option<(String, Result<Vec<Blamed>, String>)>>;
 #[derive(Default)]
 pub struct GitView {
     tab: Tab,
+    tab_changed: bool,
     log: LogSlot,
     log_at: Option<Instant>,
     /// The commit picked in the history, its files, and the file picked in it.
@@ -88,6 +89,26 @@ pub struct GitView {
 }
 
 impl GitView {
+    /// The tab shown, as saved in the window's state ("changes", "history", "stash").
+    pub fn tab_name(&self) -> &'static str {
+        match self.tab {
+            Tab::Changes => "changes",
+            Tab::History => "history",
+            Tab::Stash => "stash",
+        }
+    }
+    pub fn set_tab(&mut self, name: &str) {
+        self.tab = match name {
+            "history" => Tab::History,
+            "stash" => Tab::Stash,
+            _ => Tab::Changes,
+        };
+    }
+    /// The tab was changed this frame (the window saves it).
+    pub fn take_tab_changed(&mut self) -> bool {
+        std::mem::take(&mut self.tab_changed)
+    }
+
     /// Look at the repository again soon (after an action, or when the view opens).
     fn stale(&mut self) {
         self.state_at = None;
@@ -485,6 +506,7 @@ impl GitView {
         } else {
             "Stash".to_string()
         };
+        let before = self.tab;
         crate::kit::segmented_small(
             ui,
             &mut self.tab,
@@ -494,6 +516,7 @@ impl GitView {
                 (Tab::Stash, stash_label.as_str()),
             ],
         );
+        self.tab_changed |= before != self.tab;
         ui.add_space(4.0);
         match self.tab {
             Tab::History => {
@@ -838,7 +861,10 @@ impl GitView {
         let avail = ui.available_size();
         let left_w = (avail.x * 0.5).clamp(360.0, 760.0);
         let lane_w = 14.0;
-        let row_h = 24.0;
+        let row_h = 26.0;
+        // the graph's width: the widest row's (at most 8 lanes), so every subject starts in line
+        let lanes = rows.iter().map(|r| r.width).max().unwrap_or(1).clamp(1, 8);
+        let graph_w = 10.0 + lanes as f32 * lane_w;
         let colors = [
             theme::accent(),
             theme::running(),
@@ -869,37 +895,56 @@ impl GitView {
                                 } else if resp.hovered() {
                                     p.rect_filled(rect, 4.0, theme::hover());
                                 }
-                                // the graph: lines to the next row, then this commit's dot
+                                // the graph: each line one curve from this commit's row to the next one's
+                                // (also the row above's, for the first row shown), then the dot on top
                                 let x = |col: usize| rect.left() + 10.0 + col as f32 * lane_w;
                                 let (top, mid, bot) = (rect.top(), rect.center().y, rect.bottom());
-                                // the lanes coming in from the row above
+                                let lane = |k: usize| colors[k % colors.len()];
+                                let curve = |p: &egui::Painter, from: usize, to: usize, y0: f32| {
+                                    let (a, b) =
+                                        (egui::pos2(x(from), y0), egui::pos2(x(to), y0 + row_h));
+                                    let col = lane(from.max(to));
+                                    if from == to {
+                                        p.line_segment([a, b], egui::Stroke::new(1.8, col));
+                                    } else {
+                                        let k = row_h * 0.55;
+                                        p.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                                            [
+                                                a,
+                                                egui::pos2(a.x, a.y + k),
+                                                egui::pos2(b.x, b.y - k),
+                                                b,
+                                            ],
+                                            false,
+                                            Color32::TRANSPARENT,
+                                            egui::Stroke::new(1.8, col),
+                                        ));
+                                    }
+                                };
+                                let clip = egui::Rect::from_min_max(
+                                    egui::pos2(rect.left(), top),
+                                    egui::pos2(rect.left() + graph_w, bot),
+                                );
+                                let gp = p.with_clip_rect(clip);
                                 if i > 0 {
-                                    for &(_, to) in &rows[i - 1].edges {
-                                        let col = colors[to % colors.len()];
-                                        p.line_segment(
-                                            [egui::pos2(x(to), top), egui::pos2(x(to), mid)],
-                                            egui::Stroke::new(1.6, col),
-                                        );
+                                    for &(from, to) in &rows[i - 1].edges {
+                                        curve(&gp, from, to, mid - row_h);
                                     }
                                 }
                                 for &(from, to) in &r.edges {
-                                    let col = colors[to.max(from) % colors.len()];
-                                    p.line_segment(
-                                        [egui::pos2(x(from), mid), egui::pos2(x(to), bot)],
-                                        egui::Stroke::new(1.6, col),
-                                    );
+                                    curve(&gp, from, to, mid);
                                 }
-                                let dot = colors[r.col % colors.len()];
-                                p.circle_filled(egui::pos2(x(r.col), mid), 4.0, dot);
+                                let dot = lane(r.col);
+                                let c_pos = egui::pos2(x(r.col), mid);
+                                p.circle_filled(c_pos, 4.5, dot);
                                 if c.parents.len() > 1 {
-                                    p.circle_stroke(
-                                        egui::pos2(x(r.col), mid),
-                                        6.0,
-                                        egui::Stroke::new(1.2, dot),
-                                    );
+                                    p.circle_stroke(c_pos, 7.0, egui::Stroke::new(1.4, dot));
+                                }
+                                if c.refs.contains("HEAD ->") || c.refs == "HEAD" {
+                                    p.circle_filled(c_pos, 2.0, theme::panel());
                                 }
                                 // the commit: its branches, subject, author and age
-                                let mut tx = x(r.width.max(1)) + 6.0;
+                                let mut tx = rect.left() + graph_w + 8.0;
                                 let font = egui::FontId::proportional(theme::fs(13.0));
                                 for name in c.refs.split(", ").filter(|s| !s.is_empty()) {
                                     let name = name.trim_start_matches("HEAD -> ");
