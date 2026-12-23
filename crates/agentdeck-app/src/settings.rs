@@ -28,6 +28,8 @@ pub struct SettingsWindow {
     addrs: Addrs,
     /// Wi-Fi was picked while it was off: waits for a yes (it is not encrypted), keeping what was picked.
     wifi_ask: Option<PhoneNetwork>,
+    /// The internet address (Funnel) was ticked: waits for a yes.
+    public_ask: bool,
     /// The shortcut waiting for its new keys, and what to tell about the last keys that did not work.
     capturing: Option<&'static str>,
     shortcut_msg: Option<String>,
@@ -198,6 +200,108 @@ fn address_row(ui: &mut egui::Ui, name: &str, addr: Option<String>, missing: &st
             None => ui.label(RichText::new(missing).small().color(theme::attention())),
         };
     });
+}
+
+/// The internet address (Tailscale Funnel): the switch, asking first (`ask`), its limits and state.
+fn public_controls(ui: &mut egui::Ui, ask: &mut bool, phone: &mut Phone) {
+    {
+        let mut on = phone.public;
+        if ui
+            .checkbox(&mut on, "Also from anywhere, with no VPN on the phone (Tailscale Funnel)")
+            .on_hover_text("Publishes the page on the internet at https://<this PC's Tailscale name>. Phones already paired can use it without the Tailscale app; nobody can pair there.")
+            .changed()
+        {
+            if on {
+                *ask = true;
+            } else {
+                phone.public = false;
+            }
+        }
+        if *ask {
+            crate::kit::card().show(ui, |ui| {
+                ui.label(RichText::new("Put the phone page on the internet?").strong());
+                ui.label(
+                    RichText::new(
+                        "Anyone can reach the address, and the page can type into your consoles, which is control of this PC. AgentDeck keeps it tight: no pairing there (only phones you paired at home or over Tailscale), five wrong tries an hour and it closes, a phone unused for two weeks is refused, and you get a notification each time a phone uses it. It turns itself off after the hours below.",
+                    )
+                    .small()
+                    .color(theme::attention()),
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("Turn it on").clicked() {
+                        phone.public = true;
+                        *ask = false;
+                    }
+                    if ui.button("Not now").clicked() {
+                        *ask = false;
+                    }
+                });
+            });
+        }
+        if !(phone.public || *ask) {
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Turn off after")
+                    .small()
+                    .color(theme::muted()),
+            );
+            egui::ComboBox::from_id_salt("public-hours")
+                .selected_text(match phone.public_hours {
+                    0 => "never".to_string(),
+                    h => format!("{h} h"),
+                })
+                .show_ui(ui, |ui| {
+                    for h in [1u32, 4, 12, 24, 0] {
+                        let label = if h == 0 {
+                            "never".to_string()
+                        } else {
+                            format!("{h} h")
+                        };
+                        ui.selectable_value(&mut phone.public_hours, h, label);
+                    }
+                });
+            ui.checkbox(&mut phone.public_read_only, "Watch only (no typing)");
+        });
+        if !phone.public {
+            return;
+        }
+        let st = Home::locate()
+            .map(|h| agentdeck_core::phone_tls::funnel_status(&h.dir))
+            .unwrap_or_default();
+        if st.on {
+            address_row(ui, "Internet", Some(st.url.clone()), "");
+            if st.until > 0 {
+                let left = st.until.saturating_sub(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "turns itself off in {} h {} min",
+                        left / 3600,
+                        left % 3600 / 60
+                    ))
+                    .small()
+                    .color(theme::muted()),
+                );
+            }
+        } else {
+            let why = if st.why.is_empty() {
+                "starting…".to_string()
+            } else {
+                st.why
+            };
+            address_row(ui, "Internet", None, &why);
+            if !st.enable_link.is_empty() {
+                ui.hyperlink_to("Allow Funnel for this PC (Tailscale)", st.enable_link)
+                    .on_hover_text("AgentDeck tries again within 5 minutes.");
+            }
+        }
+    }
 }
 
 /// Whether the Tailscale address also serves HTTPS (the phone page's host says so in
@@ -651,6 +755,8 @@ impl SettingsWindow {
                         );
                         if d.phone.enabled && tailscale.is_some() {
                             https_row(ui, port);
+                            ui.add_space(4.0);
+                            public_controls(ui, &mut self.public_ask, &mut d.phone);
                         }
                     }
                     if wifi {

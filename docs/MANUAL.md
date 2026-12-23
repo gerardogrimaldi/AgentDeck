@@ -276,6 +276,20 @@ serves a small web page, and the phone opens it in its browser.
   opens even with no connection. The plain address keeps working on the same port, so icons added
   before still open; pair once more from the HTTPS code to move a phone over. An HTTPS page only
   uses Tailscale: a phone browser won't let a secure page talk to the plain Wi-Fi address.
+- **From anywhere, with no VPN on the phone (Tailscale Funnel).** Off unless you turn it on, under
+  the HTTPS row: *Also from anywhere, with no VPN on the phone*. It asks first, then publishes the
+  page on the internet at `https://<this PC's Tailscale name>` through Tailscale Funnel, so a paired
+  phone reaches it on mobile data without the Tailscale app. The first time, Tailscale may ask you
+  to allow Funnel for this PC: Settings shows the link. Because anyone can reach that address and
+  the page can type into your consoles, it is kept tight:
+  - **No pairing there.** Only phones paired at home or over Tailscale can use it.
+  - **Five wrong tries an hour** and it closes for everyone for the rest of the hour.
+  - **A phone unused for two weeks** is refused there until it is used once at home or over Tailscale.
+  - **A Windows notification each time a phone uses it** (at most every 10 minutes per phone), and a
+    line in the log. Click it to open Settings, where you can turn it off and revoke the phone.
+  - **It turns itself off** after 1, 4 (the default), 12 or 24 hours, or never if you pick that.
+  - **Watch only** lets phones read the consoles there without typing, pictures or restarts.
+  A phone tries Wi-Fi first, then Tailscale, then the internet address.
 - **Pair a phone once:** Settings → Phone → **Pair a phone**, scan the QR code with the phone's
   camera, or type the **6-digit code** shown under it (the Home Screen copy of the page can't scan: a
   scan opens Safari). The code works once, for five minutes, and five wrong tries throw it away. The phone keeps a long random token; only a

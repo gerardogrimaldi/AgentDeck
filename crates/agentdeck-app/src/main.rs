@@ -218,6 +218,9 @@ pub struct App {
     attention: std::collections::HashMap<String, String>,
     /// Agent consoles busy printing since this time (finished = quiet again).
     agent_busy: std::collections::HashMap<String, Instant>,
+    /// The phone page's "a phone used the internet address" note last seen (its time), and
+    /// when it was last looked at.
+    public_seen: (u64, Option<Instant>),
     /// Agents that ring the bell when done: printing since this time (how long a reply took).
     bell_busy: std::collections::HashMap<String, Instant>,
     /// When an agent console was last reported as waiting (its own clock): it isn't again
@@ -417,6 +420,7 @@ impl App {
             attention: Default::default(),
             agent_busy: Default::default(),
             bell_busy: Default::default(),
+            public_seen: (0, None),
             agent_notified: Default::default(),
             exit_seen: HashSet::new(),
             ready_seen: HashSet::new(),
@@ -1997,6 +2001,45 @@ impl App {
             Some(l) if split::contains(l, &cur) => l.concat(),
             _ => vec![cur],
         }
+    }
+
+    /// A phone used the internet address (Tailscale Funnel): always a Windows notification,
+    /// so a use you didn't make is noticed. Checked every few seconds.
+    fn watch_public_phone(&mut self, ctx: &egui::Context) {
+        if self
+            .public_seen
+            .1
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+        {
+            return;
+        }
+        self.public_seen.1 = Some(Instant::now());
+        let Some(h) = &self.home else { return };
+        let Some(v) = std::fs::read_to_string(agentdeck_core::phone::public_seen_path(&h.dir))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        else {
+            return;
+        };
+        let at = v["at"].as_u64().unwrap_or(0);
+        if self.public_seen.0 == 0 {
+            // what was there when the window opened is old news
+            self.public_seen.0 = at.max(1);
+            return;
+        }
+        if at <= self.public_seen.0 {
+            return;
+        }
+        self.public_seen.0 = at;
+        let name = v["name"].as_str().unwrap_or("a phone").to_string();
+        let title = format!("{name} used the phone page over the internet");
+        let _ = self.tray.toast(
+            ctx,
+            self.hwnd,
+            "",
+            &title,
+            "Not you? Turn the internet address off in Settings → Phone and revoke that phone.",
+        );
     }
 
     /// Notice consoles that want the user: an agent that finished working, a bell, a crash
@@ -8086,9 +8129,18 @@ impl eframe::App for App {
         }
         // a notification was clicked: show its console (the window is already in front)
         if let Some(t) = notify::take_clicked() {
-            self.show_console(&t);
+            if t.is_empty() {
+                // the internet-address notification: to Settings (the Phone card is in it)
+                let st = self.cfg.settings.clone();
+                self.settings.open(&st);
+                self.settings
+                    .set_accounts(agentdeck_core::accounts::list(&self.cfg));
+            } else {
+                self.show_console(&t);
+            }
         }
         self.watch_attention(ctx);
+        self.watch_public_phone(ctx);
         self.track_work();
         // first: it learns when the host's consoles really started (the usage readers need it)
         self.adopt_consoles();

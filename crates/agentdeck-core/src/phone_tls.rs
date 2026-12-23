@@ -197,6 +197,126 @@ pub fn load(cert: &Path, key: &Path) -> Result<Arc<rustls::ServerConfig>> {
     Ok(Arc::new(config))
 }
 
+// ---------------------------------------------------------------- the public address (Funnel)
+
+/// What the settings window shows about the public address.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FunnelStatus {
+    /// Funnel serves the page at `url` now.
+    #[serde(default)]
+    pub on: bool,
+    #[serde(default)]
+    pub url: String,
+    /// Why not, in plain words, when it isn't.
+    #[serde(default)]
+    pub why: String,
+    /// A link Tailscale gave to allow Funnel for this PC, when it asked for one.
+    #[serde(default)]
+    pub enable_link: String,
+    /// When it turns itself off (seconds since 1970), if it does.
+    #[serde(default)]
+    pub until: u64,
+}
+
+fn funnel_path(home: &Path) -> PathBuf {
+    home.join("state").join("phone-funnel.json")
+}
+
+pub fn funnel_status(home: &Path) -> FunnelStatus {
+    std::fs::read_to_string(funnel_path(home))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_funnel_status(home: &Path, s: &FunnelStatus) {
+    if let Ok(t) = serde_json::to_string(s) {
+        let _ = std::fs::create_dir_all(home.join("state"));
+        let _ = std::fs::write(funnel_path(home), t);
+    }
+}
+
+/// The first `https://login.tailscale.com/...` link in Tailscale's output (it prints one when
+/// Funnel isn't allowed for this PC yet).
+pub fn link_in(text: &str) -> Option<String> {
+    let at = text.find("https://login.tailscale.com/")?;
+    Some(
+        text[at..]
+            .split(|c: char| c.is_whitespace())
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(['.', ',', ')'])
+            .to_string(),
+    )
+}
+
+/// Run `tailscale` with `args`, giving up after `limit` (Funnel can sit waiting for it to be
+/// allowed in the browser). Returns (finished ok, everything it printed).
+fn run_limited(args: &[&str], limit: std::time::Duration) -> Result<(bool, String)> {
+    use std::io::Read;
+    let exe = tailscale_exe().context("Tailscale isn't installed on this PC")?;
+    let mut child = command(&exe)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .context("couldn't run tailscale")?;
+    let started = std::time::Instant::now();
+    let ok = loop {
+        if let Some(st) = child.try_wait()? {
+            break st.success();
+        }
+        if started.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            break false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    let mut out = String::new();
+    if let Some(mut o) = child.stdout.take() {
+        let _ = o.read_to_string(&mut out);
+    }
+    if let Some(mut e) = child.stderr.take() {
+        let _ = e.read_to_string(&mut out);
+    }
+    Ok((ok, out))
+}
+
+/// Publish `http://127.0.0.1:<local_port>` at `https://<name>` with Tailscale Funnel.
+pub fn funnel_on(name: &str, local_port: u16) -> std::result::Result<String, (String, String)> {
+    let target = format!("http://127.0.0.1:{local_port}");
+    match run_limited(
+        &["funnel", "--bg", &target],
+        std::time::Duration::from_secs(20),
+    ) {
+        Ok((true, _)) => Ok(format!("https://{name}")),
+        Ok((false, out)) => {
+            let link = link_in(&out).unwrap_or_default();
+            let why = if !link.is_empty() {
+                "Funnel isn't allowed for this PC yet: open the link to allow it".to_string()
+            } else {
+                let o = out.trim();
+                format!(
+                    "Tailscale didn't turn Funnel on: {}",
+                    if o.is_empty() { "no answer" } else { o }
+                )
+            };
+            Err((why, link))
+        }
+        Err(e) => Err((format!("{e:#}"), String::new())),
+    }
+}
+
+/// Stop publishing the page (only what AgentDeck turned on: the HTTPS port 443 entry).
+pub fn funnel_off() {
+    let _ = run_limited(
+        &["funnel", "--https=443", "off"],
+        std::time::Duration::from_secs(15),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,5 +336,15 @@ mod tests {
         let stopped = r#"{"BackendState":"Stopped","Self":{"DNSName":"my-pc.tail1234.ts.net."}}"#;
         assert_eq!(name_and_https(stopped), None);
         assert_eq!(name_and_https("not json"), None);
+    }
+
+    #[test]
+    fn finds_the_link_to_allow_funnel() {
+        let out = "Funnel is not enabled on your tailnet.\nTo enable, visit:\n\n         https://login.tailscale.com/f/funnel?node=abc123.\n";
+        assert_eq!(
+            link_in(out).as_deref(),
+            Some("https://login.tailscale.com/f/funnel?node=abc123")
+        );
+        assert_eq!(link_in("all good"), None);
     }
 }

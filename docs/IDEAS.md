@@ -80,8 +80,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Push notifications** to the phone, so it tells you when a console needs you.
 - **A live stream** of a console instead of polling every second or so: done (`/api/stream`, a line of JSON per change; polling stays as the fallback).
 - **HTTPS through Tailscale**: done (`tailscale cert` for the PC's Tailscale name, served on the same port as plain HTTP; a service worker keeps the page). Push notifications are next: they need it.
-- **One address with no VPN**: an opt-in public tunnel (Tailscale Funnel, Cloudflare). The page can
-  type into consoles, so it would need much stricter protection (long codes only, hard guess limits).
+- **One address with no VPN**: done with Tailscale Funnel (off by default; no pairing there, 5 wrong tries an hour, phones idle two weeks refused, a notification per use, turns itself off, watch-only option). Next maybe: a PIN on the phone for typing over it.
 - **A native iPhone app**, which could try both addresses on launch (needs an Apple developer account).
 
 ## Accounts per space

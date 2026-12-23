@@ -196,7 +196,7 @@
   // to another device since is not this PC, and nothing (not the login either) is sent to it.
   var KEYA = "agentdeck.addrs", KEYP = "agentdeck.pc", KEYM = "agentdeck.conn";
   var base = "", via = "";                                  // "" = the address the page came from
-  var NAMES = { lan: "Wi-Fi", tailscale: "Tailscale" };
+  var NAMES = { lan: "Wi-Fi", tailscale: "Tailscale", public: "Internet" };
   function addrs() { try { return JSON.parse(localStorage.getItem(KEYA) || "[]"); } catch (e) { return []; } }
   function pcId() { try { return localStorage.getItem(KEYP) || ""; } catch (e) { return ""; } }
   function connMode() { try { return localStorage.getItem(KEYM) || "auto"; } catch (e) { return "auto"; } }
@@ -230,7 +230,9 @@
     if (choosing && !fresh) return choosing;
     var list = addrs(), want = pcId(), m = connMode(), mine = ++chooseSeq;
     if (!list.length) { base = ""; via = ""; return Promise.resolve(); }
-    var cand = list.slice().sort(function (a, b) { return (a.kind === "lan" ? 0 : 1) - (b.kind === "lan" ? 0 : 1); });
+    // Wi-Fi first (no VPN at home), then Tailscale, then the internet address (Funnel) last
+    var ORDER = { lan: 0, tailscale: 1, public: 2 };
+    var cand = list.slice().sort(function (a, b) { return (ORDER[a.kind] || 0) - (ORDER[b.kind] || 0); });
     // a page loaded over HTTPS may not call a plain HTTP address (the browser blocks it)
     if (location.protocol === "https:") cand = cand.filter(function (a) { return a.url.indexOf("https:") === 0 || a.url === location.origin; });
     if (!cand.length) { base = ""; via = originKind(); return Promise.resolve(); }

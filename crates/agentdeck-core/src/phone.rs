@@ -88,6 +88,15 @@ const PAIR_TRIES: u32 = 5;
 /// Failed requests from one address before it is turned away for a while.
 const FAILS: u32 = 10;
 const FAIL_WINDOW: Duration = Duration::from_secs(600);
+/// Over the public address every request counts against one shared limit (they all come from
+/// Tailscale on this PC, so no address tells the phones apart): this many failures an hour.
+const PUBLIC_FAILS: u32 = 5;
+const PUBLIC_WINDOW: Duration = Duration::from_secs(3600);
+/// The key the public address's failures are counted under.
+const PUBLIC_KEY: IpAddr = IpAddr::V4(Ipv4Addr::new(0, 0, 0, 1));
+/// A phone that hasn't been used for this long can't use the public address until it has been
+/// used at home or over Tailscale again.
+const PUBLIC_IDLE: u64 = 14 * 24 * 3600;
 /// Connections served at once; more are dropped (a phone needs one or two).
 const MAX_CONNS: usize = 32;
 /// A live stream of a console (`/api/stream`): the response's type, and how long one lasts
@@ -160,6 +169,43 @@ fn same(a: &str, b: &str) -> bool {
 
 fn phones_path(home: &Path) -> PathBuf {
     home.join("state").join("phones.json")
+}
+
+fn public_since_path(home: &Path) -> PathBuf {
+    home.join("state").join("phone-public-since")
+}
+
+/// When the public address was turned on (written the first time it is seen on).
+fn public_since(home: &Path) -> u64 {
+    let p = public_since_path(home);
+    if let Some(t) = std::fs::read_to_string(&p)
+        .ok()
+        .and_then(|t| t.trim().parse().ok())
+    {
+        return t;
+    }
+    let t = now();
+    let _ = write_atomic(&p, &t.to_string());
+    t
+}
+
+/// When the public address turns itself off (0 = it doesn't).
+fn public_until(home: &Path, hours: u32) -> u64 {
+    if hours == 0 {
+        0
+    } else {
+        public_since(home) + u64::from(hours) * 3600
+    }
+}
+
+fn public_expired(home: &Path, hours: u32) -> bool {
+    let until = public_until(home, hours);
+    until != 0 && now() >= until
+}
+
+/// The last phone that used the public address (`{"name", "at"}`), for the window.
+pub fn public_seen_path(home: &Path) -> PathBuf {
+    home.join("state").join("phone-public-seen.json")
 }
 
 fn pairing_path(home: &Path) -> PathBuf {
@@ -349,6 +395,42 @@ fn cancel_pairing(home: &Path) {
 }
 
 /// Whose token this is (the phone's id), if it is a paired phone's.
+/// What the public address makes of a token.
+enum Public {
+    /// A paired phone, used within the last two weeks: its name.
+    Ok(String),
+    /// Paired, but not used for two weeks.
+    Idle,
+    No,
+}
+
+/// Like [`authorize`], for the public address: a phone left unused for [`PUBLIC_IDLE`] is
+/// refused there (a lost or copied login stops working on its own).
+fn authorize_public(home: &Path, token: &str) -> Public {
+    let last = {
+        let _g = locked();
+        let h = sha(token);
+        list(home)
+            .into_iter()
+            .find(|p| same(&p.hash, &h))
+            .map(|p| p.last_seen)
+    };
+    match last {
+        None => Public::No,
+        Some(seen) if now().saturating_sub(seen) > PUBLIC_IDLE => Public::Idle,
+        Some(_) => match authorize(home, token) {
+            Some(id) => Public::Ok(
+                list(home)
+                    .into_iter()
+                    .find(|p| p.id == id)
+                    .map(|p| p.name)
+                    .unwrap_or(id),
+            ),
+            None => Public::No,
+        },
+    }
+}
+
 pub fn authorize(home: &Path, token: &str) -> Option<String> {
     let _g = locked();
     let h = sha(token);
@@ -440,6 +522,8 @@ pub struct Req {
     pub query: HashMap<String, String>,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
+    /// It came in through the public address (Tailscale Funnel): stricter rules.
+    pub public: bool,
 }
 
 /// An answer: status, content type, body.
@@ -484,6 +568,12 @@ pub struct Ctx {
     /// The certificate for this PC's Tailscale name, when Tailscale gives one: the Tailscale
     /// address then also answers HTTPS (see [`crate::phone_tls`]).
     pub tls: Mutex<Option<crate::phone_tls::Tls>>,
+    /// The phone settings now (kept current by [`run`]).
+    pub phone: Mutex<Phone>,
+    /// The public address now (`https://<name>`), while Funnel serves it.
+    pub public_url: Mutex<Option<String>>,
+    /// When each phone was last reported using the public address.
+    public_seen: Mutex<HashMap<String, Instant>>,
 }
 
 impl Ctx {
@@ -497,6 +587,9 @@ impl Ctx {
             addrs: Mutex::new(Vec::new()),
             id,
             tls: Mutex::new(None),
+            phone: Mutex::new(Phone::default()),
+            public_url: Mutex::new(None),
+            public_seen: Mutex::new(HashMap::new()),
         }
     }
 
@@ -505,6 +598,9 @@ impl Ctx {
         let addrs = self.addrs.lock().map(|a| a.clone()).unwrap_or_default();
         let mut v: Vec<String> = addrs.iter().map(|a| format!("http://{a}")).collect();
         v.extend(addrs.iter().filter_map(|a| self.https_url(*a)));
+        if let Some(u) = self.public_url.lock().ok().and_then(|u| u.clone()) {
+            v.push(u);
+        }
         v
     }
 
@@ -516,6 +612,29 @@ impl Ctx {
         let tls = self.tls.lock().ok()?;
         tls.as_ref()
             .map(|t| format!("https://{}:{}", t.name, a.port()))
+    }
+
+    fn phone(&self) -> Phone {
+        self.phone.lock().map(|p| p.clone()).unwrap_or_default()
+    }
+
+    /// A phone used the public address: logged, and told to the window (which shows a
+    /// notification), at most every 10 minutes per phone.
+    fn seen_public(&self, name: &str) {
+        let mut m = self.public_seen.lock().unwrap_or_else(|e| e.into_inner());
+        if m.get(name)
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(600))
+        {
+            return;
+        }
+        m.insert(name.to_string(), Instant::now());
+        crate::log::write(
+            &self.home,
+            "phone",
+            &format!("{name} used the internet address"),
+        );
+        let note = serde_json::json!({ "name": name, "at": now() }).to_string();
+        let _ = write_atomic(&public_seen_path(&self.home), &note);
     }
 
     /// The address a phone should use: HTTPS for Tailscale when there is a certificate.
@@ -533,9 +652,14 @@ impl Ctx {
     }
 
     fn blocked(&self, ip: IpAddr) -> bool {
+        let (limit, window) = if ip == PUBLIC_KEY {
+            (PUBLIC_FAILS, PUBLIC_WINDOW)
+        } else {
+            (FAILS, FAIL_WINDOW)
+        };
         let mut m = self.fails.lock().unwrap_or_else(|e| e.into_inner());
         match m.get(&ip) {
-            Some((n, at)) if at.elapsed() < FAIL_WINDOW => *n >= FAILS,
+            Some((n, at)) if at.elapsed() < window => *n >= limit,
             Some(_) => {
                 m.remove(&ip);
                 false
@@ -553,8 +677,13 @@ impl Ctx {
                 m.clear();
             }
         }
+        let window = if ip == PUBLIC_KEY {
+            PUBLIC_WINDOW
+        } else {
+            FAIL_WINDOW
+        };
         let e = m.entry(ip).or_insert((0, Instant::now()));
-        if e.1.elapsed() >= FAIL_WINDOW {
+        if e.1.elapsed() >= window {
             *e = (0, Instant::now());
         }
         e.0 += 1;
@@ -658,6 +787,7 @@ fn read_request(
         query: parse_query(q),
         headers,
         body,
+        public: false,
     })
 }
 
@@ -808,6 +938,8 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
     if !req.path.starts_with("/api/") {
         return err(404, "not found");
     }
+    // over the public address all failures count together, against a tighter limit
+    let ip = if req.public { PUBLIC_KEY } else { ip };
     if ctx.blocked(ip) {
         return err(429, "too many wrong tries; wait a few minutes");
     }
@@ -819,7 +951,19 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
             serde_json::json!({ "ok": true, "id": ctx.id, "version": env!("CARGO_PKG_VERSION") }),
         );
     }
-    // pairing: no token yet
+    // pairing: no token yet. Never over the public address: a phone pairs at home or over
+    // Tailscale, and only then can use the public one
+    if req.public && (req.path == "/api/pair" || req.path == "/api/transfer") {
+        crate::log::write(
+            &ctx.home,
+            "phone",
+            "refused a pairing over the public address",
+        );
+        return err(
+            403,
+            "pair this phone at home or over Tailscale first; the internet address only works for phones already paired",
+        );
+    }
     if req.path == "/api/pair" {
         if req.method != "POST" {
             return err(405, "POST only");
@@ -878,7 +1022,29 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
         .get("authorization")
         .and_then(|h| h.strip_prefix("Bearer "))
         .unwrap_or("");
-    if authorize(&ctx.home, token).is_none() {
+    if req.public {
+        match authorize_public(&ctx.home, token) {
+            Public::Ok(name) => ctx.seen_public(&name),
+            Public::Idle => {
+                ctx.failed(ip);
+                return err(
+                    401,
+                    "this phone hasn't been used for two weeks: open the page once at home or over Tailscale",
+                );
+            }
+            Public::No => {
+                ctx.failed(ip);
+                return err(401, "not paired");
+            }
+        }
+        let typing = matches!(
+            req.path.as_str(),
+            "/api/send" | "/api/paste" | "/api/restart"
+        );
+        if typing && ctx.phone().public_read_only {
+            return err(403, "over the internet address this phone can only watch");
+        }
+    } else if authorize(&ctx.home, token).is_none() {
         ctx.failed(ip);
         return err(401, "not paired");
     }
@@ -992,6 +1158,10 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
                     })
                 })
                 .collect();
+            let mut list = list;
+            if let Some(u) = ctx.public_url.lock().ok().and_then(|u| u.clone()) {
+                list.push(serde_json::json!({ "kind": "public", "url": u }));
+            }
             json(200, serde_json::json!({ "id": ctx.id, "addresses": list }))
         }
         ("POST", "/api/transfer") => match new_transfer(&ctx.home) {
@@ -1058,7 +1228,7 @@ fn looks_like_tls(first: u8) -> bool {
     first == 0x16
 }
 
-fn serve_conn(ctx: &Ctx, s: TcpStream) {
+fn serve_conn(ctx: &Ctx, s: TcpStream, public: bool) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(10)));
     let ip = s
@@ -1091,7 +1261,8 @@ fn serve_conn(ctx: &Ctx, s: TcpStream) {
                 .is_some_and(|t| authorize(&ctx.home, t).is_some())
     };
     let resp = match read_request(&mut s, paired) {
-        Ok(req) => {
+        Ok(mut req) => {
+            req.public = public;
             cors = req
                 .headers
                 .get("origin")
@@ -1285,7 +1456,7 @@ pub fn qr(text: &str) -> Option<Vec<Vec<bool>>> {
 }
 
 /// One listening address, served until `stop` is set.
-fn listen(addr: SocketAddr, ctx: Arc<Ctx>, stop: Arc<AtomicBool>) -> Result<()> {
+fn listen(addr: SocketAddr, ctx: Arc<Ctx>, stop: Arc<AtomicBool>, public: bool) -> Result<()> {
     let l = TcpListener::bind(addr).with_context(|| format!("listening on {addr}"))?;
     l.set_nonblocking(true)?;
     let busy = Arc::new(AtomicUsize::new(0));
@@ -1300,7 +1471,7 @@ fn listen(addr: SocketAddr, ctx: Arc<Ctx>, stop: Arc<AtomicBool>) -> Result<()> 
                     let (ctx, busy) = (ctx.clone(), busy.clone());
                     busy.fetch_add(1, Ordering::Relaxed);
                     std::thread::spawn(move || {
-                        serve_conn(&ctx, s);
+                        serve_conn(&ctx, s, public);
                         busy.fetch_sub(1, Ordering::Relaxed);
                     });
                 }
@@ -1324,11 +1495,19 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
         let mut active: HashMap<SocketAddr, Arc<AtomicBool>> = HashMap::new();
         // when the Tailscale certificate was last asked for
         let mut tls_checked: Option<Instant> = None;
+        // the public address: whether Funnel is on (left on by a previous run counts, so it gets
+        // turned off when it isn't wanted any more) and when it was last tried
+        let mut funnel_up = false;
+        let mut left_on = crate::phone_tls::funnel_status(&home).on;
+        let mut funnel_tried: Option<Instant> = None;
         loop {
             let phone = crate::store::Home::at(&home)
                 .load()
                 .map(|c| c.settings.phone)
                 .unwrap_or_default();
+            if let Ok(mut p) = ctx.phone.lock() {
+                *p = phone.clone();
+            }
             let want: Vec<SocketAddr> = if phone.enabled {
                 addresses(&phone)
                     .into_iter()
@@ -1378,6 +1557,98 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
                     }
                 }
             }
+            // the public address: Tailscale Funnel publishes a listener on this PC only
+            // (127.0.0.1, the next port), and everything that comes in there is "public"
+            let public_addr =
+                SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), phone.port.wrapping_add(1));
+            let tls_name = ctx
+                .tls
+                .lock()
+                .ok()
+                .and_then(|t| t.as_ref().map(|t| t.name.clone()));
+            let mut want_public = phone.enabled && phone.public;
+            if want_public && public_expired(&home, phone.public_hours) {
+                // its time is up: turned off in the settings, as if by hand
+                let h = crate::store::Home::at(&home);
+                if let Ok(mut c) = h.load() {
+                    c.settings.phone.public = false;
+                    let _ = h.save(&c);
+                }
+                crate::log::write(&home, "phone", "the internet address turned itself off");
+                want_public = false;
+            }
+            if !want_public {
+                let _ = std::fs::remove_file(public_since_path(&home));
+            }
+            match (&tls_name, want_public) {
+                (Some(name), true)
+                    if !funnel_up
+                        && funnel_tried
+                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(300)) =>
+                {
+                    funnel_tried = Some(Instant::now());
+                    let mut st = crate::phone_tls::FunnelStatus {
+                        until: public_until(&home, phone.public_hours),
+                        ..Default::default()
+                    };
+                    match crate::phone_tls::funnel_on(name, public_addr.port()) {
+                        Ok(url) => {
+                            crate::log::write(
+                                &home,
+                                "phone",
+                                &format!("internet address on: {url}"),
+                            );
+                            st.on = true;
+                            st.url = url.clone();
+                            if let Ok(mut u) = ctx.public_url.lock() {
+                                *u = Some(url);
+                            }
+                            funnel_up = true;
+                        }
+                        Err((why, link)) => {
+                            crate::log::write(
+                                &home,
+                                "phone",
+                                &format!("no internet address: {why}"),
+                            );
+                            st.why = why;
+                            st.enable_link = link;
+                        }
+                    }
+                    crate::phone_tls::save_funnel_status(&home, &st);
+                }
+                (None, true) if !funnel_up => {
+                    let st = crate::phone_tls::FunnelStatus {
+                        why: "it needs HTTPS over Tailscale first (see the HTTPS row)".into(),
+                        ..Default::default()
+                    };
+                    if crate::phone_tls::funnel_status(&home) != st {
+                        crate::phone_tls::save_funnel_status(&home, &st);
+                    }
+                }
+                (_, false)
+                    if funnel_up
+                        || left_on
+                        || crate::phone_tls::funnel_status(&home) != Default::default() =>
+                {
+                    if funnel_up || left_on {
+                        crate::phone_tls::funnel_off();
+                        crate::log::write(&home, "phone", "internet address off");
+                    }
+                    funnel_up = false;
+                    left_on = false;
+                    funnel_tried = None;
+                    if let Ok(mut u) = ctx.public_url.lock() {
+                        *u = None;
+                    }
+                    crate::phone_tls::save_funnel_status(&home, &Default::default());
+                }
+                _ => {}
+            }
+            let mut want = want;
+            if want_public && funnel_up {
+                want.push(public_addr);
+            }
             active.retain(|a, stop| {
                 let keep = want.contains(a);
                 if !keep {
@@ -1391,7 +1662,7 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
                     continue;
                 }
                 let stop = Arc::new(AtomicBool::new(false));
-                match listen(a, ctx.clone(), stop.clone()) {
+                match listen(a, ctx.clone(), stop.clone(), a == public_addr) {
                     Ok(()) => {
                         crate::log::write(&home, "phone", &format!("listening on {a}"));
                         active.insert(a, stop);
@@ -1488,6 +1759,7 @@ mod tests {
             query: parse_query(q),
             headers,
             body: body.as_bytes().to_vec(),
+            public: false,
         }
     }
 
@@ -1572,7 +1844,7 @@ mod tests {
         let c2 = ctx.clone();
         std::thread::spawn(move || {
             let (s, _) = l.accept().unwrap();
-            serve_conn(&c2, s);
+            serve_conn(&c2, s, false);
         });
         let mut s = TcpStream::connect(addr).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -2246,7 +2518,7 @@ mod tests {
             let (c2, l2) = (ctx.clone(), l.try_clone().unwrap());
             let th = std::thread::spawn(move || {
                 let (s, _) = l2.accept().unwrap();
-                serve_conn(&c2, s);
+                serve_conn(&c2, s, false);
             });
             let mut cl = TcpStream::connect(addr).unwrap();
             cl.write_all(request.as_bytes()).unwrap();
@@ -2330,5 +2602,104 @@ mod tests {
         let mut out = Vec::new();
         write_response(&mut out, &r, None, &[]);
         assert!(String::from_utf8_lossy(&out).contains("worker-src 'self'"));
+    }
+
+    fn public(mut r: Req) -> Req {
+        r.public = true;
+        r
+    }
+
+    #[test]
+    fn the_internet_address_never_pairs() {
+        let (home, _f, ctx) = setup("pub-pair");
+        let code = new_pairing_code(&home).unwrap();
+        let body = format!(r#"{{"code":"{code}","name":"x"}}"#);
+        let r = handle(&ctx, &public(req("POST", "/api/pair", None, &body)), IP);
+        assert_eq!(r.0, 403);
+        assert_eq!(
+            handle(&ctx, &public(req("POST", "/api/transfer", None, "")), IP).0,
+            403
+        );
+        // the code is still good at home
+        assert_eq!(
+            handle(&ctx, &req("POST", "/api/pair", None, &body), IP).0,
+            200
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_internet_address_for_paired_phones() {
+        let (home, fake, ctx) = setup("pub-use");
+        let code = new_pairing_code(&home).unwrap();
+        let token = redeem(&home, &code, "Pixel").unwrap();
+        let t = Some(token.as_str());
+        assert_eq!(
+            handle(&ctx, &public(req("GET", "/api/consoles", t, "")), IP).0,
+            200
+        );
+        let seen = std::fs::read_to_string(public_seen_path(&home)).unwrap();
+        assert!(seen.contains("Pixel"), "the window is told");
+        let send = || {
+            public(req(
+                "POST",
+                "/api/send",
+                t,
+                r#"{"target":"demo/claude","text":"hi"}"#,
+            ))
+        };
+        assert_eq!(handle(&ctx, &send(), IP).0, 200);
+        ctx.phone.lock().unwrap().public_read_only = true;
+        assert_eq!(handle(&ctx, &send(), IP).0, 403, "watch only");
+        assert_eq!(
+            handle(&ctx, &public(req("GET", "/api/consoles", t, "")), IP).0,
+            200
+        );
+        assert_eq!(fake.typed.lock().unwrap().len(), 1);
+        // unused for two weeks: refused there, still fine at home
+        let mut v = list(&home);
+        v[0].last_seen = now() - PUBLIC_IDLE - 60;
+        save(&home, &v).unwrap();
+        assert_eq!(
+            handle(&ctx, &public(req("GET", "/api/consoles", t, "")), IP).0,
+            401
+        );
+        assert_eq!(handle(&ctx, &req("GET", "/api/consoles", t, ""), IP).0, 200);
+        assert_eq!(
+            handle(&ctx, &public(req("GET", "/api/consoles", t, "")), IP).0,
+            200
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_internet_address_closes_after_few_wrong_tries() {
+        let (home, _f, ctx) = setup("pub-fails");
+        let code = new_pairing_code(&home).unwrap();
+        let token = redeem(&home, &code, "Pixel").unwrap();
+        for _ in 0..PUBLIC_FAILS {
+            // every caller looks the same there: different phone addresses don't help
+            assert_eq!(
+                handle(
+                    &ctx,
+                    &public(req("GET", "/api/consoles", Some("bad"), "")),
+                    IP
+                )
+                .0,
+                401
+            );
+        }
+        let ok = public(req("GET", "/api/consoles", Some(&token), ""));
+        assert_eq!(
+            handle(&ctx, &ok, IP).0,
+            429,
+            "closed for everyone for a while"
+        );
+        // at home it isn't
+        assert_eq!(
+            handle(&ctx, &req("GET", "/api/consoles", Some(&token), ""), IP).0,
+            200
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

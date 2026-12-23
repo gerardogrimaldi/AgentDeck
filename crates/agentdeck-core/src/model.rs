@@ -206,6 +206,14 @@ pub struct Phone {
     pub port: u16,
     /// Listen on exactly these addresses instead of `network` (for testing; like "127.0.0.1").
     pub bind: Vec<String>,
+    /// Also reach the page from anywhere with no VPN on the phone, through Tailscale Funnel
+    /// (`https://<this PC's Tailscale name>`). Needs HTTPS over Tailscale. Phones can't pair
+    /// there, only use it once paired at home or over Tailscale.
+    pub public: bool,
+    /// Turn `public` off by itself after this many hours (0 = leave it on).
+    pub public_hours: u32,
+    /// Over the public address phones can only watch: no typing, pictures or restarts.
+    pub public_read_only: bool,
 }
 
 impl Default for Phone {
@@ -215,6 +223,9 @@ impl Default for Phone {
             network: PhoneNetwork::default(),
             port: 7878,
             bind: Vec::new(),
+            public: false,
+            public_hours: 4,
+            public_read_only: false,
         }
     }
 }
