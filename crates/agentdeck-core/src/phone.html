@@ -1085,6 +1085,19 @@
       }).catch(function () { showList(); });
     });
   }
+  // a tapped notification while the page is open: its console (the service worker says which)
+  function openTarget(t) {
+    if (!t || !token) return;
+    api("/api/consoles").then(function (j) {
+      var c = j.consoles.filter(function (x) { return x.target === t; })[0];
+      if (c) showConsole(c);
+    }).catch(function () {});
+  }
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", function (e) { if (e.data && e.data.open !== undefined) openTarget(e.data.open); });
+  window.addEventListener("hashchange", function () {
+    var m = /^#open=(.+)$/.exec(location.hash);
+    if (m) { try { history.replaceState(null, "", location.pathname); } catch (e) {} openTarget(decodeURIComponent(m[1])); }
+  });
   boot();
 })();
 </script>

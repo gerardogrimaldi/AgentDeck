@@ -85,8 +85,10 @@ self.addEventListener("notificationclick", function (e) {
   var t = (e.notification.data || {}).target || "";
   var url = "/" + (t ? "#open=" + encodeURIComponent(t) : "");
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
-    for (var i = 0; i < list.length; i++) {
-      if ("navigate" in list[i]) return list[i].navigate(url).then(function (c) { return c && c.focus(); });
+    // the page is open (in the background): tell it which console, and bring it up
+    if (list.length) {
+      list[0].postMessage({ open: t });
+      return list[0].focus ? list[0].focus() : null;
     }
     return self.clients.openWindow(url);
   }));
