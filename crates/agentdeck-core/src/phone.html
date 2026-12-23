@@ -1076,7 +1076,11 @@
     var saved = null; try { saved = sessionStorage.getItem(KEYC); } catch (e) {}
     // a tapped notification opens its console
     var open = /^#open=(.+)$/.exec(location.hash);
-    if (open) { saved = decodeURIComponent(open[1]); try { history.replaceState(null, "", location.pathname); } catch (e) {} }
+    if (open) {
+      saved = decodeURIComponent(open[1]);
+      // kept like an open console, so a reload (the page renewing itself) still opens it
+      try { sessionStorage.setItem(KEYC, saved); history.replaceState(null, "", location.pathname); } catch (e) {}
+    }
     chooseBase().then(function () {
       if (!saved) { showList(); return; }
       api("/api/consoles").then(function (j) {
@@ -1088,6 +1092,7 @@
   // a tapped notification while the page is open: its console (the service worker says which)
   function openTarget(t) {
     if (!t || !token) return;
+    try { sessionStorage.setItem(KEYC, t); } catch (e) {}
     api("/api/consoles").then(function (j) {
       var c = j.consoles.filter(function (x) { return x.target === t; })[0];
       if (c) showConsole(c);
