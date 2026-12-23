@@ -106,55 +106,43 @@ impl Glass {
         } else {
             0.0
         };
-        // A thin canopy with uneven strings of warm pin lights. Each
-        // shimmer travels down one drop at a slightly different speed.
-        let gold = Color32::from_rgb(255, 166, 58);
-        let ivory = Color32::from_rgb(255, 242, 197);
-        let wire = Color32::from_rgb(213, 185, 134).gamma_multiply(self.brightness * 0.32);
-        let pitch = 34.0;
-        let count = (r.width() / pitch).ceil() as usize + 2;
-        let anchor = |i: usize| {
-            let x = i as f32 * pitch - 14.;
-            let u = (x + 46.).rem_euclid(408.) / 408.;
-            pos2(r.left() + x, r.top() + 55. + 88. * u * (1. - u))
-        };
-        p.add(egui::Shape::line(
-            (0..count).map(anchor).collect(),
-            Stroke::new(1.2, wire),
-        ));
+        let gold = Color32::from_rgb(255, 176, 57);
+        let ivory = Color32::from_rgb(255, 246, 200);
+        let ice = Color32::from_rgb(88, 174, 255);
+        let thread = Color32::from_rgb(175, 199, 231).gamma_multiply(0.48 * self.brightness);
+        let count = (r.width() / 76.).ceil() as usize + 1;
         for i in 0..count {
-            let top = anchor(i);
-            let n = [3, 5, 2, 4, 7, 3, 2, 5, 3, 6, 4, 2][i % 12];
-            let spacing = 19. + (i % 3) as f32 * 2.;
-            p.line_segment(
-                [top, top + vec2(0., spacing * n as f32)],
-                Stroke::new(0.85, wire),
-            );
-            let phase = i as f32 * 2.39996 + time * (1.6 + (i % 5) as f32 * 0.18);
-            for j in 1..=n {
-                let bulb = top + vec2(0., j as f32 * spacing);
-                let tip = j == n;
-                let peak = if self.blink {
-                    (0.5 + 0.5 * (phase - j as f32 * 0.84).cos()).powi(6)
+            let phase = i as f32 * 2.4;
+            let length = [72., 136., 96., 174., 82., 119., 61., 155.][i % 8];
+            let radius = [9., 14., 8., 18., 10., 13., 7., 16.][i % 8];
+            let top = pos2(r.left() + 36. + 76. * i as f32, r.top() + 48.);
+            let center = top + vec2(0., length);
+            let light = self.brightness
+                * if self.blink {
+                    0.7 + 0.3 * (time * (1.4 + (i % 3) as f32 * 0.3) + phase).sin()
                 } else {
-                    0.55
+                    1.
                 };
-                let light = self.brightness * (0.42 + peak * 0.58);
-                let color = if (i + j) % 4 == 0 { ivory } else { gold };
-                if tip {
-                    glow(bulb, 75. + 115. * spread, gold, light * 0.44);
-                }
-                glow(bulb, 16. + 38. * spread, color, light * 0.88);
-                let size = if tip { 3.5 } else { 2.1 };
-                p.circle_filled(bulb, size + 0.9, color.gamma_multiply(light));
-                p.circle_filled(bulb, size, ivory.gamma_multiply(light));
-                if tip && peak > 0.35 {
-                    let glint = ivory.gamma_multiply((peak - 0.35) * self.brightness);
-                    for axis in [vec2(7., 0.), vec2(0., 11.)] {
-                        p.line_segment([bulb - axis, bulb + axis], Stroke::new(1., glint));
-                    }
-                }
+            p.line_segment([top, center - vec2(0., radius)], Stroke::new(1., thread));
+            for f in [0.34, 0.68] {
+                let bead = top + vec2(0., length * f);
+                glow(bead, 20. + spread * 28., ice, light * 0.8);
+                p.circle_filled(bead, 1.9, Color32::WHITE.gamma_multiply(light));
             }
+            glow(center, 100. + spread * 124., ice, light * 0.66);
+            glow(center, radius * (2.8 + spread * 3.), gold, light * 0.95);
+            let mut star = egui::Mesh::default();
+            star.colored_vertex(center, ivory.gamma_multiply(light));
+            for k in 0..10 {
+                let (s, c) = (k as f32 * std::f32::consts::PI / 5.).sin_cos();
+                let tip = k % 2 == 0;
+                let point = center + vec2(s, -c) * radius * if tip { 1. } else { 0.46 };
+                let color = if tip { ivory } else { gold };
+                star.colored_vertex(point, color.gamma_multiply(light));
+                star.add_triangle(0, k + 1, (k + 1) % 10 + 1);
+            }
+            p.add(egui::Shape::mesh(star));
+            p.circle_filled(center, radius * 0.21, Color32::WHITE.gamma_multiply(light));
         }
     }
 }
