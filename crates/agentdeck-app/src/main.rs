@@ -2230,6 +2230,20 @@ impl App {
                         .unwrap_or_else(|| (String::new(), t.clone()));
                     let title = format!("{name} {what}");
                     let shown = self.tray.toast(ctx, self.hwnd, &t, &title, &sp);
+                    // and to the phones that turned notifications on (in the background: it
+                    // goes over the network)
+                    if let Some(h) = &self.home {
+                        let (home, title, sp, t) =
+                            (h.dir.clone(), title.clone(), sp.clone(), t.clone());
+                        std::thread::spawn(move || {
+                            let msg = agentdeck_core::push::Message {
+                                title: &title,
+                                body: &sp,
+                                target: &t,
+                            };
+                            agentdeck_core::push::send(&home, &msg, None);
+                        });
+                    }
                     if let Some(h) = &self.home {
                         agentdeck_core::log::write(
                             &h.dir,

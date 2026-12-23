@@ -77,7 +77,7 @@ Things that could come next, roughly grouped. Not promises; pick from here.
   first, Tailscale as the fallback; no hanging when the network changes; a "Can't reach your PC"
   screen).
 - **Paste a screenshot** from the phone into a console: done (the keys panel → *picture or screenshot…*; the PC's clipboard, then Alt+V).
-- **Push notifications** to the phone, so it tells you when a console needs you.
+- **Push notifications** to the phone: done (Web Push from the PC, encrypted per phone, only to known push services; on from the page's ⋯ menu). Next maybe: push from the background host too, so it works with the window closed.
 - **A live stream** of a console instead of polling every second or so: done (`/api/stream`, a line of JSON per change; polling stays as the fallback).
 - **HTTPS through Tailscale**: done (`tailscale cert` for the PC's Tailscale name, served on the same port as plain HTTP; a service worker keeps the page). Push notifications are next: they need it.
 - **One address with no VPN**: done with Tailscale Funnel (off by default; no pairing there, 5 wrong tries an hour, phones idle two weeks refused, a notification per use, turns itself off, watch-only option). Next maybe: a PIN on the phone for typing over it.

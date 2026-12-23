@@ -18,6 +18,7 @@ pub mod model;
 pub mod packaged;
 pub mod phone;
 pub mod phone_tls;
+pub mod push;
 pub mod remote;
 pub mod repos;
 pub mod schema;

@@ -972,6 +972,10 @@
       if (a.kind === "lan" || a.kind === "tailscale") kids.push(opt(a.kind, (NAMES[a.kind] || a.kind) + " only", a.url.replace(/^https?:\/\//, "")));
     });
     if (!list.length) kids.push(el("p", { class: "cur", text: "This phone has not been told the PC's addresses yet. Open the list once." }));
+    kids.push(el("h3", { text: "Notifications" }));
+    var pushBox = el("div", {});
+    kids.push(pushBox);
+    drawPush(pushBox);
     kids.push(el("button", { text: "Reload", onclick: function () { close(); reloadApp(); } }));
     kids.push(el("button", { class: "danger", text: "Forget this phone", onclick: function () {
       if (confirm("Forget this phone? You will have to pair it again.")) { close(); unpair(""); }
@@ -982,10 +986,64 @@
   }
   menu.addEventListener("click", showMenu);
 
+  // Push notifications: the phone tells the PC where to send them (its push service and keys);
+  // the PC sends one each time it would show a Windows notification while you are away from it.
+  // Browsers allow it on HTTPS only, and an iPhone only for the page on its Home Screen.
+  function pushReady() { return location.protocol === "https:" && navigator.serviceWorker && window.PushManager && window.Notification; }
+  function b64u8(s) {
+    s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "=";
+    var raw = atob(s), out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  function drawPush(box) {
+    while (box.firstChild) box.removeChild(box.firstChild);
+    if (!pushReady()) {
+      var standalone = window.navigator.standalone || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
+      box.appendChild(el("p", { class: "cur", text: location.protocol !== "https:"
+        ? "Notifications need the secure address: pair from the HTTPS code in Settings → Phone on the PC."
+        : (standalone ? "This phone's browser can't take notifications." : "On an iPhone, add this page to the Home Screen and open it from there to get notifications.") }));
+      return;
+    }
+    navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
+      if (sub) {
+        box.appendChild(el("p", { class: "cur", text: "On: this phone tells you when a console needs you and the PC is away." }));
+        box.appendChild(el("button", { text: "Send a test", onclick: function () {
+          api("/api/push/test", { method: "POST", body: {} }).then(function (j) {
+            if (!j.sent) alertSoft(box, "The PC couldn't send it. Try turning notifications off and on.");
+          }).catch(function (e) { alertSoft(box, e.message); });
+        } }));
+        box.appendChild(el("button", { text: "Turn notifications off", onclick: function () {
+          var ep = sub.endpoint;
+          sub.unsubscribe().then(function () { return api("/api/push/unsubscribe", { method: "POST", body: { endpoint: ep } }); })
+            .then(function () { drawPush(box); }, function () { drawPush(box); });
+        } }));
+      } else {
+        box.appendChild(el("button", { text: "Turn notifications on", onclick: function () {
+          // asked straight from the tap: phones only allow the question then
+          Notification.requestPermission().then(function (p) {
+            if (p !== "granted") { alertSoft(box, "Notifications are blocked for this page in the phone's settings."); return; }
+            return api("/api/push/key").then(function (j) {
+              return navigator.serviceWorker.ready.then(function (reg) {
+                return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u8(j.key) });
+              });
+            }).then(function (sub) {
+              return api("/api/push/subscribe", { method: "POST", body: sub.toJSON() });
+            }).then(function () { drawPush(box); });
+          }).catch(function (e) { alertSoft(box, e.message || "Couldn't turn notifications on"); });
+        } }));
+      }
+    }).catch(function () {});
+  }
+  function alertSoft(box, msg) { box.appendChild(el("p", { class: "cur", text: msg })); }
+
   // start: the list, or the console that was open before a reload
   function boot() {
     if (!token) { showPair(""); return; }
     var saved = null; try { saved = sessionStorage.getItem(KEYC); } catch (e) {}
+    // a tapped notification opens its console
+    var open = /^#open=(.+)$/.exec(location.hash);
+    if (open) { saved = decodeURIComponent(open[1]); try { history.replaceState(null, "", location.pathname); } catch (e) {} }
     chooseBase().then(function () {
       if (!saved) { showList(); return; }
       api("/api/consoles").then(function (j) {
