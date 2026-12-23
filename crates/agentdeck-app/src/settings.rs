@@ -641,7 +641,7 @@ impl SettingsWindow {
             ui.checkbox(
                 &mut d.open_files_in_vscode,
                 format!(
-                    "Ctrl+click on a file opens it in {}, at its line{}",
+                    "Ctrl+click on a code or text file opens it in {}, at its line{}",
                     agentdeck_core::editors::name_of(&d.editor),
                     if agentdeck_core::editors::found(&d.editor) {
                         ""

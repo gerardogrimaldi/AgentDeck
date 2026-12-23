@@ -300,6 +300,67 @@ fn spaced_text(grid: &Grid<Cell>, p: Point) -> Option<(Vec<char>, Vec<Option<Poi
     Some((text, pts, col))
 }
 
+/// A file Windows opens better with its own app than with a code editor: pictures, documents,
+/// media, archives, programs.
+fn opens_in_its_app(f: &Path) -> bool {
+    let ext = f
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "bmp"
+            | "webp"
+            | "ico"
+            | "tif"
+            | "tiff"
+            | "heic"
+            | "avif"
+            | "svg"
+            | "psd"
+            | "pdf"
+            | "doc"
+            | "docx"
+            | "xls"
+            | "xlsx"
+            | "ppt"
+            | "pptx"
+            | "odt"
+            | "ods"
+            | "odp"
+            | "rtf"
+            | "epub"
+            | "mp4"
+            | "mov"
+            | "mkv"
+            | "avi"
+            | "webm"
+            | "wmv"
+            | "mp3"
+            | "wav"
+            | "flac"
+            | "ogg"
+            | "m4a"
+            | "aac"
+            | "zip"
+            | "7z"
+            | "rar"
+            | "gz"
+            | "tar"
+            | "iso"
+            | "exe"
+            | "msi"
+            | "lnk"
+            | "url"
+            | "html"
+            | "htm"
+    )
+}
+
 /// A path with spaces found in console text: (start, end, the path).
 type SpacedHit = (usize, usize, String);
 
@@ -311,7 +372,9 @@ fn open_file(f: &Path, line: Option<u32>, editor: Option<&str>) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| f.display().to_string());
-    if let Some(ed) = editor.filter(|_| f.is_file()) {
+    // code and text go to the editor; pictures, PDFs, media, Office files… open with their own
+    // app (the editor would show a picture as a file to edit)
+    if let Some(ed) = editor.filter(|_| f.is_file() && !opens_in_its_app(f)) {
         if let Ok(said) = agentdeck_core::editors::open(ed, None, Some(f), line) {
             return said;
         }
@@ -2273,6 +2336,15 @@ fn box_line(p: &egui::Painter, r: Rect, c: char, color: Color32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_open_in_their_app_code_in_the_editor() {
+        assert!(opens_in_its_app(Path::new(r"C:\x\shot.PNG")));
+        assert!(opens_in_its_app(Path::new("report.pdf")));
+        assert!(!opens_in_its_app(Path::new("src/main.rs")));
+        assert!(!opens_in_its_app(Path::new("notes.md")));
+        assert!(!opens_in_its_app(Path::new("Makefile")));
+    }
 
     #[test]
     fn finds_a_wrapped_path_with_spaces() {

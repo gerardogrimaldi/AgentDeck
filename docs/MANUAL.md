@@ -121,8 +121,9 @@ bar) to read it, and **Ctrl+K** finds any section by name.
   **Alt+V** in a Claude console.
 - **Links and files.** **Ctrl+click** a web link to open it, or a file path
   (`src/main.rs:42`, also a full path with spaces, even wrapped onto the next line) to open
-  the file: in your editor (Settings → Editor: VS Code, Cursor,
-  Zed…) at that line when it's installed, else with its Windows app (Settings → Consoles).
+  the file: code and text in your editor (Settings → Editor: VS Code, Cursor, Zed…) at that
+  line when it's installed; pictures, PDFs, media and Office files with their own Windows app,
+  like a double-click in Explorer (Settings → Consoles).
 - **Find.** **Ctrl+Shift+F** searches everything the console printed. **Enter** goes to
   older matches, **Shift+Enter** to newer ones, **Esc** closes it.
 - **Text size.** **Ctrl+=** bigger, **Ctrl+−** smaller, **Ctrl+0** back to normal, or
