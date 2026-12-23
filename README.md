@@ -199,3 +199,8 @@ AgentDeck does not inspect or relay their traffic.
 ## License
 
 Released under the [MIT License](LICENSE).
+
+The Git view's diff, history graph layout and three-way merge come from
+[RSCode](https://github.com/rokartur/rscode)'s Rust port of Visual Studio Code's own (Apache-2.0;
+VS Code's is MIT): the diff algorithm is copied in `crates/vscode-diff` (see its `NOTICE`), the
+graph layout and merge are ported in `crates/agentdeck-core/src/gitview.rs` and `merge3.rs`.

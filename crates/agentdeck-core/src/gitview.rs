@@ -39,7 +39,7 @@ pub struct State {
 
 /// The environment for git as this space: its identity, and for a GitHub CLI login the
 /// credential helper that makes HTTPS pushes go out as that account.
-fn command(repo: &Path, id: Option<&GitIdentity>) -> Command {
+pub(crate) fn command(repo: &Path, id: Option<&GitIdentity>) -> Command {
     let mut c = Command::new("git");
     c.arg("-C").arg(repo);
     // never stop for a question nobody can answer from the window

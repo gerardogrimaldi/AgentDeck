@@ -196,17 +196,24 @@ The bar under the consoles tells you about the tab in front and about this PC:
     SSH key, or this PC's own), and each agent pane's account; a warning when the repository
     belongs to another account. **Manage logins…** opens the *Git logins* window (below).
   - **Changes:** the files staged and not, with + (stage), − (unstage), ↶ (throw the changes away;
-    it asks first) and *Stage all*. Click a file for its diff: line numbers, the text selectable,
-    *Copy* for the whole diff, and *Who changed each line* (blame). Write a message and *Commit*:
+    it asks first) and *Stage all*. The first changed file opens by itself; click another for its
+    diff: line numbers, the words that changed inside a line brighter, the text selectable,
+    *Unified* or *Side by side* (old on the left, new on the right), *Copy* for the whole diff, and
+    *Who changed each line* (blame). Write a message and *Commit*:
     it is made as the space's identity. The branch menu switches branches, makes a new one, or
     merges another branch in; *Fetch*, *Pull* (only when nothing needs merging) and *Push* use the
     space's login.
-  - **Conflicts:** a merge that stops shows a banner with *Abort merge*; a file in conflict (!)
-    opens each conflict with *Keep mine*, *Keep theirs* or *Keep both*; once all are picked,
-    *Save and mark resolved*, then commit.
+  - **Conflicts:** a merge that stops shows a banner with *Abort merge*. A file in conflict (!)
+    opens as a three-way merge, like VS Code's: each place your branch or the other one changed,
+    the two side by side with *Take …* boxes and the result under them. What only one side changed
+    is already taken; where both changed, tick one, both (*Put … first* sets the order, and changes
+    that don't overlap can be merged into the same lines) or *Keep neither*. Then *Save and mark
+    resolved*, and commit. *Simple* picks per conflict from the markers in the file instead.
   - **History:** the commits of every branch with a graph; click one for its files and their diffs.
     *Lanes: Compact* gives lanes as they free up (narrow); *Per branch* keeps one lane per branch for
-    its whole life, main far left and develop next (steadier with git-flow).
+    its whole life, main far left and develop next (steadier with git-flow); *VS Code* draws it as
+    VS Code does: lanes move left as others end and keep their colour, the checked out branch in
+    its own.
   - **Stash:** put your changes aside (new files too) and *Pop*, *Apply* or *Drop* them later.
 - **Git logins.** One window for every login spaces commit and push as: this PC's own, the saved
   ones, and the ones a space has. Each shows who it commits as, what it pushes with, and which

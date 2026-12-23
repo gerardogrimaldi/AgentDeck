@@ -6,6 +6,7 @@
 
 use crate::theme;
 use agentdeck_core::gitview::{self, Blamed, Change, Commit, Line, Part, Pick, Row, State};
+use agentdeck_core::merge3;
 use agentdeck_core::{Config, Space};
 use eframe::egui::{self, Color32, RichText, Sense, Vec2};
 use std::path::PathBuf;
@@ -116,6 +117,11 @@ pub struct GitView {
     merging: Arc<AtomicBool>,
     /// The file in conflict being resolved: its parts and the pick for each conflict.
     resolving: Option<(String, Vec<Part>, Vec<Option<Pick>>)>,
+    /// The three-way merge of the file in conflict: the file, the merge, what each range takes,
+    /// and which ranges were looked at (a range both sides change needs a choice).
+    merge3: Option<Merge3>,
+    /// Resolve conflicts from the markers in the file instead (the simple way).
+    simple_merge: bool,
     space: String,
     repos: Vec<(String, PathBuf)>,
     repos_at: Option<Instant>,
@@ -604,6 +610,7 @@ impl GitView {
                     if ui.button("Abort merge").on_hover_text("Back to how it was before the merge").clicked() {
                         let r = repo.to_path_buf();
                         self.resolving = None;
+                        self.merge3 = None;
                         self.act(&ctx, move || gitview::merge_abort(&r).map(|_| "merge aborted".into()));
                     }
                 });
@@ -839,6 +846,7 @@ impl GitView {
         if r.clicked() {
             self.blame_on = false;
             self.resolving = None;
+            self.merge3 = None;
             self.sel = Some((c.clone(), staged));
             if let Ok(mut d) = self.diff.lock() {
                 *d = None;
@@ -1563,6 +1571,10 @@ impl GitView {
         repo: &std::path::Path,
         c: &Change,
     ) {
+        if !self.simple_merge {
+            self.merge_view(ui, ctx, repo, c);
+            return;
+        }
         if self.resolving.as_ref().is_none_or(|(p, _, _)| *p != c.path) {
             match std::fs::read_to_string(repo.join(&c.path)) {
                 Ok(t) => {
@@ -1587,6 +1599,7 @@ impl GitView {
         };
         let total = picks.len();
         let done = picks.iter().filter(|p| p.is_some()).count();
+        let mut back = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new(path.as_str()).strong());
             ui.label(
@@ -1594,7 +1607,20 @@ impl GitView {
                     .small()
                     .color(theme::muted()),
             );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("Three-way")
+                    .on_hover_text("Ours and theirs side by side, with the result under them")
+                    .clicked()
+                {
+                    back = true;
+                }
+            });
         });
+        if back {
+            self.simple_merge = false;
+            return;
+        }
         let mine = Color32::from_rgba_unmultiplied(56, 139, 253, 40);
         let theirs = Color32::from_rgba_unmultiplied(163, 113, 247, 40);
         let font = egui::FontId::monospace(theme::fs(12.5));
@@ -1737,6 +1763,7 @@ impl GitView {
             let text = gitview::resolve(parts, picks);
             let (r, p) = (repo.to_path_buf(), path.clone());
             self.resolving = None;
+            self.merge3 = None;
             self.act(ctx, move || {
                 gitview::save_resolved(&r, &p, &text).map(|done| {
                     if done {
@@ -1750,7 +1777,309 @@ impl GitView {
     }
 }
 
+struct Merge3 {
+    path: String,
+    merge: Result<merge3::Merge, String>,
+    states: Vec<merge3::State>,
+    chosen: Vec<bool>,
+    theirs_name: String,
+    crlf: bool,
+}
+
 impl GitView {
+    // ---------------------------------------------------------------- three-way merge
+    /// A file in conflict as VS Code's merge editor shows it: each place one side or both
+    /// changed, ours and theirs side by side with a box to take each, and the result under them.
+    fn merge_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        repo: &std::path::Path,
+        c: &Change,
+    ) {
+        if self.merge3.as_ref().is_none_or(|m| m.path != c.path) {
+            let text = std::fs::read_to_string(repo.join(&c.path)).unwrap_or_default();
+            let theirs_name = gitview::parse_conflicts(&text)
+                .into_iter()
+                .find_map(|p| match p {
+                    Part::Conflict { theirs_name, .. } => Some(theirs_name),
+                    _ => None,
+                })
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "theirs".into());
+            let merge = merge3::Merge::of_conflict(repo, &c.path).map_err(|e| format!("{e:#}"));
+            let (states, chosen) = match &merge {
+                Ok(m) => {
+                    let st = m.initial_states();
+                    let ch = m.ranges.iter().map(|r| !r.is_conflicting()).collect();
+                    (st, ch)
+                }
+                Err(_) => (Vec::new(), Vec::new()),
+            };
+            self.merge3 = Some(Merge3 {
+                path: c.path.clone(),
+                merge,
+                states,
+                chosen,
+                theirs_name,
+                crlf: text.contains("\r\n"),
+            });
+        }
+        let ours_name = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|s| {
+                s.as_ref()
+                    .and_then(|(_, r)| r.as_ref().ok().map(|st| st.branch.clone()))
+            })
+            .filter(|b| !b.is_empty())
+            .unwrap_or_else(|| "this branch".into());
+        let Some(m3) = self.merge3.as_mut() else {
+            return;
+        };
+        let merge = match &m3.merge {
+            Ok(m) => m,
+            Err(e) => {
+                ui.label(RichText::new(e).color(theme::failed()));
+                return;
+            }
+        };
+        let conflicts = merge.ranges.iter().filter(|r| r.is_conflicting()).count();
+        let open = merge
+            .ranges
+            .iter()
+            .zip(&m3.chosen)
+            .filter(|(r, ch)| r.is_conflicting() && !**ch)
+            .count();
+        let mut save = false;
+        let mut simple = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(m3.path.as_str()).strong());
+            ui.label(
+                RichText::new(if open == 0 {
+                    format!("{conflicts} conflict(s), all chosen")
+                } else {
+                    format!("{open} of {conflicts} conflict(s) to choose")
+                })
+                .small()
+                .color(if open == 0 {
+                    theme::running()
+                } else {
+                    theme::waiting()
+                }),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("Simple")
+                    .on_hover_text("Pick per conflict from the markers in the file instead")
+                    .clicked()
+                {
+                    simple = true;
+                }
+            });
+        });
+        let font = egui::FontId::monospace(theme::fs(12.5));
+        let ours_bg = Color32::from_rgba_unmultiplied(56, 139, 253, 38);
+        let theirs_bg = Color32::from_rgba_unmultiplied(163, 113, 247, 38);
+        let result_bg = Color32::from_rgba_unmultiplied(46, 160, 67, 30);
+        let code = |ui: &mut egui::Ui, lines: &[String], bg: Color32, faded: bool| {
+            egui::Frame::new()
+                .fill(bg)
+                .inner_margin(egui::Margin::symmetric(6, 3))
+                .corner_radius(4.0)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if lines.is_empty() {
+                        ui.label(RichText::new("(no lines)").small().color(theme::muted()));
+                    }
+                    for l in lines {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(l.replace('\t', "    "))
+                                    .font(font.clone())
+                                    .color(if faded { theme::muted() } else { theme::text() }),
+                            )
+                            .selectable(true)
+                            .extend(),
+                        );
+                    }
+                });
+        };
+        let same = |ui: &mut egui::Ui, lines: &[String]| {
+            // what nobody changed: a few lines at each end
+            let n = lines.len();
+            let show: Vec<(usize, &String)> = lines.iter().enumerate().collect();
+            for (i, l) in show {
+                if n > 6 && i == 2 {
+                    ui.label(
+                        RichText::new(format!("… {} lines the same …", n - 4))
+                            .small()
+                            .color(theme::muted()),
+                    );
+                }
+                if n > 6 && i >= 2 && i < n - 2 {
+                    continue;
+                }
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(l.replace('\t', "    "))
+                            .font(font.clone())
+                            .color(theme::muted()),
+                    )
+                    .selectable(true)
+                    .extend(),
+                );
+            }
+        };
+        let theirs_name = m3.theirs_name.clone();
+        let (states, chosen) = (&mut m3.states, &mut m3.chosen);
+        egui::ScrollArea::vertical()
+            .id_salt(("git-merge3", m3.path.as_str()))
+            .max_height(ui.available_height() - 40.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let mut at = 1;
+                for (i, r) in merge.ranges.iter().enumerate() {
+                    same(ui, merge.base_between(at, r.base.start));
+                    at = r.base.end;
+                    let conflict = r.is_conflicting();
+                    crate::kit::card().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let (title, col) = if conflict {
+                                ("Both sides changed this", theme::waiting())
+                            } else if r.ours_diffs.is_empty() {
+                                ("Only theirs changed this: taken", theme::muted())
+                            } else {
+                                ("Only this branch changed this: kept", theme::muted())
+                            };
+                            ui.label(RichText::new(title).small().strong().color(col));
+                            if conflict && !chosen[i] {
+                                ui.label(
+                                    RichText::new("· tick what to take")
+                                        .small()
+                                        .color(theme::waiting()),
+                                );
+                            }
+                        });
+                        // ours and theirs side by side, a box over each to take it
+                        let half = ((ui.available_width() - 10.0) / 2.0).max(120.0);
+                        ui.horizontal_top(|ui| {
+                            for (input, name, bg) in [
+                                (merge3::Input::Ours, ours_name.as_str(), ours_bg),
+                                (merge3::Input::Theirs, theirs_name.as_str(), theirs_bg),
+                            ] {
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(half, 0.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(half);
+                                        let st = states[i];
+                                        let mut take = st.includes(input);
+                                        let changed = !r.diffs(input).is_empty();
+                                        let label = if changed {
+                                            format!("Take {name}")
+                                        } else {
+                                            format!("{name}: unchanged")
+                                        };
+                                        if ui
+                                            .add_enabled(
+                                                changed,
+                                                egui::Checkbox::new(&mut take, label),
+                                            )
+                                            .changed()
+                                        {
+                                            states[i] = st.toggle(input);
+                                            chosen[i] = true;
+                                        }
+                                        code(ui, merge.side_lines(i, input), bg, !take);
+                                    },
+                                );
+                            }
+                        });
+                        // both taken: which goes first, and merging their changed words
+                        if let merge3::State::Both { first, smart } = states[i] {
+                            ui.horizontal(|ui| {
+                                let other = if first == merge3::Input::Ours {
+                                    theirs_name.as_str()
+                                } else {
+                                    ours_name.as_str()
+                                };
+                                if ui.small_button(format!("Put {other} first")).clicked() {
+                                    states[i] = merge3::State::Both {
+                                        first: first.other(),
+                                        smart,
+                                    };
+                                }
+                                if merge.can_be_combined(i) {
+                                    let mut sm = smart;
+                                    if ui
+                                        .checkbox(
+                                            &mut sm,
+                                            "Merge the changed words into the same lines",
+                                        )
+                                        .changed()
+                                    {
+                                        states[i] = merge3::State::Both { first, smart: sm };
+                                    }
+                                }
+                            });
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Result").small().color(theme::muted()));
+                            if conflict
+                                && !chosen[i]
+                                && ui.small_button("Keep neither (the original)").clicked()
+                            {
+                                states[i] = merge3::State::Base;
+                                chosen[i] = true;
+                            }
+                        });
+                        code(ui, &merge.lines_for(i, states[i]), result_bg, false);
+                    });
+                }
+                same(ui, merge.base_between(at, merge.base.len() + 1));
+            });
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(open == 0, egui::Button::new("Save and mark resolved"))
+                .on_disabled_hover_text("Tick what to take everywhere both sides changed first")
+                .clicked()
+            {
+                save = true;
+            }
+            ui.label(
+                RichText::new("Writes the result to the file and stages it")
+                    .small()
+                    .color(theme::muted()),
+            );
+        });
+        let text = save.then(|| {
+            let t = merge.result(states).join("\n");
+            if m3.crlf {
+                t.replace('\n', "\r\n")
+            } else {
+                t
+            }
+        });
+        let path = m3.path.clone();
+        if simple {
+            self.simple_merge = true;
+            return;
+        }
+        if let Some(text) = text {
+            let r = repo.to_path_buf();
+            self.merge3 = None;
+            self.act(ctx, move || {
+                gitview::save_resolved(&r, &path, &text)
+                    .map(|_| format!("{path} resolved and staged"))
+            });
+        }
+    }
+
     // ---------------------------------------------------------------- the Logins window
     fn logins_window(&mut self, ctx: &egui::Context, cfg: &Config) {
         if !self.logins.open {

@@ -16,6 +16,7 @@ pub mod live;
 pub mod log;
 pub mod logins;
 pub mod manual;
+pub mod merge3;
 pub mod model;
 pub mod packaged;
 pub mod phone;
