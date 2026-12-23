@@ -1,0 +1,13 @@
+[package]
+name = "vscode-diff"
+version = "0.1.0"
+edition = "2024"
+# copied from RSCode (https://github.com/rokartur/rscode, native/crates/diff), a Rust port of
+# VS Code's diff algorithm; Apache-2.0 like its sources, see NOTICE
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "vscode_diff"
+
+[dependencies]

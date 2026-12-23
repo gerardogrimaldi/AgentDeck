@@ -8,6 +8,7 @@ repository.workspace = true
 [dependencies]
 anyhow = "1.0.105"
 aws-lc-rs = "1.20"
+vscode-diff = { path = "../vscode-diff" }
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 dirs = "7.0.0"
 getrandom = "0.4"

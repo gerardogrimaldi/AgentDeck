@@ -1,0 +1,12 @@
+vscode-diff
+
+This crate is a copy of the `diff` crate of RSCode (https://github.com/rokartur/rscode,
+native/crates/diff), Copyright (c) RSCode contributors, licensed under the Apache License,
+Version 2.0 (LICENSE-APACHE in this folder). RSCode's crate is itself a Rust port of the
+line diff of Visual Studio Code (src/vs/editor/common/diff), Copyright (c) Microsoft
+Corporation, MIT License.
+
+Changes made for AgentDeck: the package is renamed `vscode-diff`; the build script and the
+tests that read Visual Studio Code's own fixture files (they need its source tree) are left
+out; it is formatted with rustfmt to AgentDeck's style and a few clippy style lints are allowed;
+the code is otherwise unchanged.
