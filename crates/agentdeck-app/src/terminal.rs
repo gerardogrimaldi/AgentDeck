@@ -1309,27 +1309,53 @@ impl Session {
             };
             rows[row as usize].push((ch, fg, bg, c.flags));
         }
+        // a cell's left edge, on whole pixels so neighbours touch (no seams between them)
+        let px = ui.ctx().pixels_per_point();
+        let snap = |v: f32| (v * px).round() / px;
+        let cell_x = |ci: usize| snap(inner.left() + ci as f32 * cell.x);
         for (r, row) in rows.iter().enumerate() {
-            let y = inner.top() + r as f32 * cell.y;
-            // backgrounds
-            for (ci, (_, _, bg, _)) in row.iter().enumerate() {
-                if *bg != pal.bg {
-                    let x = inner.left() + ci as f32 * cell.x;
+            let y0 = snap(inner.top() + r as f32 * cell.y);
+            let y1 = snap(inner.top() + (r + 1) as f32 * cell.y);
+            // backgrounds: one rectangle per run of the same colour
+            let mut ci = 0;
+            while ci < row.len() {
+                let bg = row[ci].2;
+                let start = ci;
+                while ci < row.len() && row[ci].2 == bg {
+                    ci += 1;
+                }
+                if bg != pal.bg {
                     painter.rect_filled(
-                        Rect::from_min_size(egui::pos2(x, y), Vec2::new(cell.x + 0.5, cell.y)),
+                        Rect::from_min_max(
+                            egui::pos2(cell_x(start), y0),
+                            egui::pos2(cell_x(ci), y1),
+                        ),
                         0.0,
-                        *bg,
+                        bg,
                     );
                 }
             }
-            // text: one galley per row, a section per color run
+            // text: runs anchored to their first cell, so a glyph that isn't one cell wide
+            // can't push the rest of the line out of place; such glyphs (and wide ones) are
+            // drawn alone in their cells, and block elements (the Claude logo) as shapes
             let mut job = LayoutJob::default();
             let mut run = String::new();
             let mut run_fmt: Option<TextFormat> = None;
-            for (ch, fg, _, flags) in row {
-                if *ch == '\u{0}' {
-                    continue;
+            let mut run_start = 0usize;
+            let flush = |job: &mut LayoutJob,
+                         run: &mut String,
+                         run_fmt: &mut Option<TextFormat>,
+                         start: usize| {
+                if let Some(f) = run_fmt.take() {
+                    if !run.trim().is_empty() || f.underline != egui::Stroke::NONE {
+                        job.append(&std::mem::take(run), 0.0, f);
+                        let galley = ui.ctx().fonts_mut(|fo| fo.layout_job(std::mem::take(job)));
+                        painter.galley(egui::pos2(cell_x(start), y0), galley, pal.fg);
+                    }
+                    run.clear();
                 }
+            };
+            for (ci, (ch, fg, _, flags)) in row.iter().enumerate() {
                 let fmt = TextFormat {
                     font_id: font.clone(),
                     color: *fg,
@@ -1346,21 +1372,40 @@ impl Session {
                     },
                     ..Default::default()
                 };
-                if run_fmt.as_ref() != Some(&fmt) {
-                    if let Some(f) = run_fmt.take() {
-                        job.append(&std::mem::take(&mut run), 0.0, f);
-                    }
-                    run_fmt = Some(fmt);
+                if *ch == '\u{0}' {
+                    // the second half of a wide character: nothing of its own
+                    flush(&mut job, &mut run, &mut run_fmt, run_start);
+                    continue;
                 }
-                run.push(if *ch == '\t' { ' ' } else { *ch });
+                let c = if *ch == '\t' { ' ' } else { *ch };
+                let cell_rect =
+                    Rect::from_min_max(egui::pos2(cell_x(ci), y0), egui::pos2(cell_x(ci + 1), y1));
+                if block_element(&painter, cell_rect, c, *fg) {
+                    flush(&mut job, &mut run, &mut run_fmt, run_start);
+                    continue;
+                }
+                let wide = flags.contains(Flags::WIDE_CHAR);
+                if wide || !fits_cell(ui.ctx(), &font, c, cell.x) {
+                    // alone, centred in its cell (two for a wide one)
+                    flush(&mut job, &mut run, &mut run_fmt, run_start);
+                    let w = if wide { 2.0 * cell.x } else { cell.x };
+                    let g = ui.ctx().fonts_mut(|fo| {
+                        fo.layout_job(LayoutJob::single_section(c.to_string(), fmt.clone()))
+                    });
+                    let x = cell_x(ci) + (w - g.size().x) / 2.0;
+                    painter.galley(egui::pos2(x, y0), g, pal.fg);
+                    continue;
+                }
+                if run_fmt.as_ref() != Some(&fmt) {
+                    flush(&mut job, &mut run, &mut run_fmt, run_start);
+                    run_fmt = Some(fmt);
+                    run_start = ci;
+                } else if run.is_empty() {
+                    run_start = ci;
+                }
+                run.push(c);
             }
-            if let Some(f) = run_fmt {
-                job.append(&run, 0.0, f);
-            }
-            if !job.sections.is_empty() {
-                let galley = ui.ctx().fonts_mut(|f| f.layout_job(job));
-                painter.galley(egui::pos2(inner.left(), y), galley, pal.fg);
-            }
+            flush(&mut job, &mut run, &mut run_fmt, run_start);
         }
         // cursor
         let cur_row = cursor.point.line.0 + display_offset;
@@ -2005,6 +2050,190 @@ pub fn render_text(bytes: &[u8], cols: usize, rows: usize) -> String {
         alacritty_terminal::vte::ansi::Processor::new();
     parser.advance(&mut term, bytes);
     grid_text(term.grid())
+}
+
+/// Does this character's glyph take exactly one cell (so it can be drawn in a run of text)?
+/// Remembered per character and size: asking the font each frame would cost.
+fn fits_cell(ctx: &egui::Context, font: &FontId, c: char, cell_w: f32) -> bool {
+    if c.is_ascii() {
+        return true;
+    }
+    thread_local! {
+        static FITS: std::cell::RefCell<std::collections::HashMap<(char, u32), bool>> =
+            Default::default();
+    }
+    let key = (c, font.size.to_bits());
+    if let Some(v) = FITS.with(|m| m.borrow().get(&key).copied()) {
+        return v;
+    }
+    let w = ctx.fonts_mut(|f| f.glyph_width(font, c));
+    let v = (w - cell_w).abs() < 0.25;
+    FITS.with(|m| m.borrow_mut().insert(key, v));
+    v
+}
+
+/// Block elements (U+2580..U+259F: halves, eighths, quadrants, shades) drawn as rectangles that
+/// fill the cell exactly, as terminals do: a font draws them shorter than the line, which broke
+/// shapes made of them (the Claude logo). False for any other character.
+fn block_element(p: &egui::Painter, r: Rect, c: char, color: Color32) -> bool {
+    let (x0, x1, y0, y1) = (r.left(), r.right(), r.top(), r.bottom());
+    let (w, h) = (x1 - x0, y1 - y0);
+    let px = p.ctx().pixels_per_point();
+    let sn = |v: f32| (v * px).round() / px;
+    let (xm, ym) = (sn(x0 + w / 2.0), sn(y0 + h / 2.0));
+    let fill = |a: egui::Pos2, b: egui::Pos2| {
+        p.rect_filled(Rect::from_min_max(a, b), 0.0, color);
+    };
+    let q = |ul: bool, ur: bool, ll: bool, lr: bool| {
+        if ul {
+            fill(egui::pos2(x0, y0), egui::pos2(xm, ym));
+        }
+        if ur {
+            fill(egui::pos2(xm, y0), egui::pos2(x1, ym));
+        }
+        if ll {
+            fill(egui::pos2(x0, ym), egui::pos2(xm, y1));
+        }
+        if lr {
+            fill(egui::pos2(xm, ym), egui::pos2(x1, y1));
+        }
+    };
+    match c {
+        '\u{2580}' => fill(egui::pos2(x0, y0), egui::pos2(x1, ym)),
+        '\u{2581}'..='\u{2587}' => {
+            let eighths = (c as u32 - 0x2580) as f32;
+            fill(
+                egui::pos2(x0, sn(y1 - h * eighths / 8.0)),
+                egui::pos2(x1, y1),
+            );
+        }
+        '\u{2588}' => fill(egui::pos2(x0, y0), egui::pos2(x1, y1)),
+        '\u{2589}'..='\u{258F}' => {
+            let eighths = (0x2590 - c as u32) as f32;
+            fill(
+                egui::pos2(x0, y0),
+                egui::pos2(sn(x0 + w * eighths / 8.0), y1),
+            );
+        }
+        '\u{2590}' => fill(egui::pos2(xm, y0), egui::pos2(x1, y1)),
+        '\u{2591}' | '\u{2592}' | '\u{2593}' => {
+            let a = match c {
+                '\u{2591}' => 0.25,
+                '\u{2592}' => 0.5,
+                _ => 0.75,
+            };
+            p.rect_filled(r, 0.0, color.gamma_multiply(a));
+        }
+        '\u{2594}' => fill(egui::pos2(x0, y0), egui::pos2(x1, sn(y0 + h / 8.0))),
+        '\u{2595}' => fill(egui::pos2(sn(x1 - w / 8.0), y0), egui::pos2(x1, y1)),
+        '\u{2596}' => q(false, false, true, false),
+        '\u{2597}' => q(false, false, false, true),
+        '\u{2598}' => q(true, false, false, false),
+        '\u{2599}' => q(true, false, true, true),
+        '\u{259A}' => q(true, false, false, true),
+        '\u{259B}' => q(true, true, true, false),
+        '\u{259C}' => q(true, true, false, true),
+        '\u{259D}' => q(false, true, false, false),
+        '\u{259E}' => q(false, true, true, false),
+        '\u{259F}' => q(false, true, true, true),
+        _ => return box_line(p, r, c, color),
+    }
+    true
+}
+
+/// Box-drawing lines (light, heavy and rounded corners: ─ │ ┌ ╭ ├ ┼ ━ ┃…) drawn from the
+/// cell's middle to its edges, so neighbours join into one line as in a terminal; the font's
+/// own glyphs left gaps (Claude Code's input box is made of them). False for other characters.
+fn box_line(p: &egui::Painter, r: Rect, c: char, color: Color32) -> bool {
+    // (up, down, left, right, heavy, rounded)
+    let (u, d, l, rt, heavy, round) = match c {
+        '─' => (false, false, true, true, false, false),
+        '│' => (true, true, false, false, false, false),
+        '┌' => (false, true, false, true, false, false),
+        '┐' => (false, true, true, false, false, false),
+        '└' => (true, false, false, true, false, false),
+        '┘' => (true, false, true, false, false, false),
+        '├' => (true, true, false, true, false, false),
+        '┤' => (true, true, true, false, false, false),
+        '┬' => (false, true, true, true, false, false),
+        '┴' => (true, false, true, true, false, false),
+        '┼' => (true, true, true, true, false, false),
+        '╭' => (false, true, false, true, false, true),
+        '╮' => (false, true, true, false, false, true),
+        '╰' => (true, false, false, true, false, true),
+        '╯' => (true, false, true, false, false, true),
+        '╴' => (false, false, true, false, false, false),
+        '╵' => (true, false, false, false, false, false),
+        '╶' => (false, false, false, true, false, false),
+        '╷' => (false, true, false, false, false, false),
+        '━' => (false, false, true, true, true, false),
+        '┃' => (true, true, false, false, true, false),
+        '┏' => (false, true, false, true, true, false),
+        '┓' => (false, true, true, false, true, false),
+        '┗' => (true, false, false, true, true, false),
+        '┛' => (true, false, true, false, true, false),
+        '┣' => (true, true, false, true, true, false),
+        '┫' => (true, true, true, false, true, false),
+        '┳' => (false, true, true, true, true, false),
+        '┻' => (true, false, true, true, true, false),
+        '╋' => (true, true, true, true, true, false),
+        _ => return false,
+    };
+    // on the screen's pixels (a point can be more than one), so the line is sharp
+    let px = p.ctx().pixels_per_point();
+    let sn = |v: f32| (v * px).round() / px;
+    let w = sn(r.width() * if heavy { 0.2 } else { 0.1 }).max(1.0 / px);
+    let cx = sn(r.center().x - w / 2.0);
+    let cy = sn(r.center().y - w / 2.0);
+    let fill = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        p.rect_filled(
+            Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1)),
+            0.0,
+            color,
+        );
+    };
+    if round {
+        // a quarter circle from the middle of one edge to the middle of the other
+        let rad = (r.width() / 2.0).min(r.height() / 2.0);
+        let (mx, my) = (cx + w / 2.0, cy + w / 2.0);
+        let (ox, oy) = (
+            if rt { mx + rad } else { mx - rad },
+            if d { my + rad } else { my - rad },
+        );
+        let pts: Vec<egui::Pos2> = (0..=8)
+            .map(|i| {
+                let t = i as f32 / 8.0 * std::f32::consts::FRAC_PI_2;
+                let (sx, sy) = (if rt { -1.0 } else { 1.0 }, if d { -1.0 } else { 1.0 });
+                egui::pos2(ox + sx * rad * t.cos(), oy + sy * rad * t.sin())
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, egui::Stroke::new(w, color)));
+        // the straight bits past the arc, to the cell's edges
+        if rt {
+            fill(ox, cy, r.right(), cy + w);
+        } else {
+            fill(r.left(), cy, ox, cy + w);
+        }
+        if d {
+            fill(cx, oy, cx + w, r.bottom());
+        } else {
+            fill(cx, r.top(), cx + w, oy);
+        }
+        return true;
+    }
+    if l {
+        fill(r.left(), cy, cx + w, cy + w);
+    }
+    if rt {
+        fill(cx, cy, r.right(), cy + w);
+    }
+    if u {
+        fill(cx, r.top(), cx + w, cy + w);
+    }
+    if d {
+        fill(cx, cy, cx + w, r.bottom());
+    }
+    true
 }
 
 #[cfg(test)]
