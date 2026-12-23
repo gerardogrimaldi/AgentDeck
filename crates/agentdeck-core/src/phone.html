@@ -481,6 +481,7 @@
     title.textContent = "AgentDeck"; stateEl.textContent = "";
     clear();
     var ib = installBanner(); if (ib) main.appendChild(ib);
+    var pb = pushBanner(); if (pb) main.appendChild(pb);
     stateEl.textContent = via ? "via " + (NAMES[via] || via) : "";
     learn().then(function () { if (!current) stateEl.textContent = via ? "via " + (NAMES[via] || via) : ""; });
     var list = el("div", { class: "list" });
@@ -1020,22 +1021,54 @@
         } }));
       } else {
         box.appendChild(el("button", { text: "Turn notifications on", onclick: function () {
-          // asked straight from the tap: phones only allow the question then
-          Notification.requestPermission().then(function (p) {
-            if (p !== "granted") { alertSoft(box, "Notifications are blocked for this page in the phone's settings."); return; }
-            return api("/api/push/key").then(function (j) {
-              return navigator.serviceWorker.ready.then(function (reg) {
-                return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u8(j.key) });
-              });
-            }).then(function (sub) {
-              return api("/api/push/subscribe", { method: "POST", body: sub.toJSON() });
-            }).then(function () { drawPush(box); });
-          }).catch(function (e) { alertSoft(box, e.message || "Couldn't turn notifications on"); });
+          pushOn().then(function () { drawPush(box); }, function (e) { alertSoft(box, e.message || "Couldn't turn notifications on"); });
         } }));
       }
     }).catch(function () {});
   }
   function alertSoft(box, msg) { box.appendChild(el("p", { class: "cur", text: msg })); }
+  // ask (from a tap: phones only allow the question then), subscribe, and tell the PC
+  function pushOn() {
+    return Notification.requestPermission().then(function (p) {
+      if (p !== "granted") throw new Error("Notifications are blocked for this page in the phone's settings.");
+      return subscribePush();
+    });
+  }
+  function subscribePush() {
+    return api("/api/push/key").then(function (j) {
+      return navigator.serviceWorker.ready.then(function (reg) {
+        return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u8(j.key) });
+      });
+    }).then(function (sub) { return api("/api/push/subscribe", { method: "POST", body: sub.toJSON() }); });
+  }
+  // On by default as far as a phone allows: once allowed, this copy of the page subscribes by
+  // itself; never asked yet, the list offers it with one tap (once: "Not now" hides it).
+  var KEYN = "agentdeck.nopush";
+  function pushBanner() {
+    if (!pushReady() || !token) return null;
+    if (Notification.permission === "granted") {
+      navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); })
+        .then(function (sub) { if (!sub) return subscribePush(); }).catch(function () {});
+      return null;
+    }
+    var gone = false; try { gone = localStorage.getItem(KEYN) === "no"; } catch (e) {}
+    if (Notification.permission !== "default" || gone) return null;
+    var note = el("small", { text: "The phone tells you when a console needs you and you're away from the PC." });
+    var box = el("div", { class: "install" }, [
+      el("div", { class: "top" }, [
+        el("img", { src: "/apple-touch-icon.png", alt: "" }),
+        el("div", {}, [el("b", { text: "Get notified on this phone" }), note])
+      ]),
+      el("div", { class: "acts" }, [
+        el("button", { class: "primary", text: "Turn on", onclick: function () {
+          pushOn().then(function () { box.parentNode && box.parentNode.removeChild(box); },
+            function (e) { note.textContent = e.message || "Couldn't turn notifications on"; });
+        } }),
+        el("button", { text: "Not now", onclick: function () { try { localStorage.setItem(KEYN, "no"); } catch (e) {} box.parentNode && box.parentNode.removeChild(box); } })
+      ])
+    ]);
+    return box;
+  }
 
   // start: the list, or the console that was open before a reload
   function boot() {

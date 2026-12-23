@@ -76,7 +76,8 @@ self.addEventListener("push", function (e) {
   var m = {};
   try { m = e.data ? e.data.json() : {}; } catch (x) {}
   e.waitUntil(self.registration.showNotification(m.title || "AgentDeck", {
-    body: m.body || "", tag: m.target || "agentdeck", data: { target: m.target || "" }, icon: "/icon-192.png"
+    // one per console (a newer one replaces it); others (the test) each their own
+    body: m.body || "", tag: m.target || ("agentdeck-" + Date.now()), data: { target: m.target || "" }, icon: "/icon-192.png"
   }));
 });
 self.addEventListener("notificationclick", function (e) {
