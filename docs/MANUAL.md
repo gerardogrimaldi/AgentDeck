@@ -282,7 +282,8 @@ serves a small web page, and the phone opens it in its browser.
   phone reaches it on mobile data without the Tailscale app. The first time, Tailscale may ask you
   to allow Funnel for this PC: Settings shows the link. Because anyone can reach that address and
   the page can type into your consoles, it is kept tight:
-  - **No pairing there.** Only phones paired at home or over Tailscale can use it.
+  - **No pairing there.** Only phones paired at home or over Tailscale can use it (a paired page
+    carries its login over by itself, with a one-time code).
   - **Five wrong tries an hour** and it closes for everyone for the rest of the hour.
   - **A phone unused for two weeks** is refused there until it is used once at home or over Tailscale.
   - **A Windows notification each time a phone uses it** (at most every 10 minutes per phone, even

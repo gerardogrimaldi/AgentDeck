@@ -288,6 +288,18 @@ pub fn redeem(home: &Path, code: &str, name: &str) -> Option<String> {
 }
 
 /// [`redeem`], saying why it did not work.
+/// Redeem a transfer code only (never a pairing code): what the public address accepts.
+fn redeem_transfer(home: &Path, code: &str, name: &str) -> Option<String> {
+    let _g = locked();
+    let mut transfers = read_transfers(home);
+    let i = transfers
+        .iter()
+        .position(|t| t.expires >= now() && same(&t.hash, &sha(code.trim())))?;
+    transfers.remove(i);
+    let _ = write_transfers(home, &transfers);
+    add_phone(home, name).ok()
+}
+
 pub fn redeem_checked(
     home: &Path,
     code: &str,
@@ -978,16 +990,34 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
     }
     // pairing: no token yet. Never over the public address: a phone pairs at home or over
     // Tailscale, and only then can use the public one
-    if req.public && (req.path == "/api/pair" || req.path == "/api/transfer") {
-        crate::log::write(
-            &ctx.home,
-            "phone",
-            "refused a pairing over the public address",
-        );
-        return err(
-            403,
-            "pair this phone at home or over Tailscale first; the internet address only works for phones already paired",
-        );
+    // The one exception: a transfer code, which a phone that is already logged in gets to carry
+    // its login to another of the PC's addresses (20 random characters, once, half an hour).
+    if req.public && req.path == "/api/pair" {
+        let v: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+        let code = v["code"].as_str().unwrap_or("");
+        let name = v["name"].as_str().unwrap_or("");
+        return match redeem_transfer(&ctx.home, code, name) {
+            Some(token) => {
+                crate::log::write(
+                    &ctx.home,
+                    "phone",
+                    "a paired phone carried its login to the internet address",
+                );
+                json(200, serde_json::json!({ "token": token }))
+            }
+            None => {
+                ctx.failed(ip);
+                crate::log::write(
+                    &ctx.home,
+                    "phone",
+                    "refused a pairing over the internet address",
+                );
+                err(
+                    403,
+                    "pair this phone at home or over Tailscale first; the internet address only works for phones already paired",
+                )
+            }
+        };
     }
     if req.path == "/api/pair" {
         if req.method != "POST" {
@@ -2650,14 +2680,24 @@ mod tests {
         let body = format!(r#"{{"code":"{code}","name":"x"}}"#);
         let r = handle(&ctx, &public(req("POST", "/api/pair", None, &body)), IP);
         assert_eq!(r.0, 403);
-        assert_eq!(
-            handle(&ctx, &public(req("POST", "/api/transfer", None, "")), IP).0,
-            403
-        );
         // the code is still good at home
+        let t = body_of(&handle(&ctx, &req("POST", "/api/pair", None, &body), IP));
+        let token = t["token"].as_str().unwrap().to_string();
+        // a transfer code, made by a phone that is logged in, does work there (once)
+        let tr = body_of(&handle(
+            &ctx,
+            &req("POST", "/api/transfer", Some(&token), ""),
+            IP,
+        ));
+        let tcode = tr["code"].as_str().unwrap().to_string();
+        let tb = format!(r#"{{"code":"{tcode}","name":"x (internet)"}}"#);
         assert_eq!(
-            handle(&ctx, &req("POST", "/api/pair", None, &body), IP).0,
+            handle(&ctx, &public(req("POST", "/api/pair", None, &tb)), IP).0,
             200
+        );
+        assert_eq!(
+            handle(&ctx, &public(req("POST", "/api/pair", None, &tb)), IP).0,
+            403
         );
         let _ = std::fs::remove_dir_all(&home);
     }
