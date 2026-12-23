@@ -258,6 +258,10 @@ fn follow(s: &Shared, cwd: &Path, resume: Option<&str>, since: SystemTime) {
                 .map(String::from);
             let next = match (&file, resume) {
                 _ if wanted.is_some() && wanted != stem => wanted.as_deref().and_then(resumed_file),
+                // Claude says which session this console has, and it is the one followed: no
+                // guessing from newer files in the folder (other Claudes there would take over,
+                // and each switch back read the whole file again)
+                _ if wanted.is_some() => None,
                 (None, Some(id)) => resumed_file(id).or_else(|| {
                     if named_looked.elapsed() < Duration::from_secs(10) {
                         return None;
