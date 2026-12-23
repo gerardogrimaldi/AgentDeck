@@ -52,6 +52,31 @@ fn subs_path(home: &Path) -> PathBuf {
     home.join("state").join("push.json")
 }
 
+fn last_path(home: &Path) -> PathBuf {
+    home.join("state").join("push-last.json")
+}
+
+/// The last notification sent to each phone: (phone id → (console, when)), so the page can
+/// open that console when it is brought up by a tap (an iPhone doesn't run the page's tap code
+/// reliably).
+pub fn last_sent(home: &Path, phone: &str) -> Option<(String, u64)> {
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(last_path(home)).ok()?).ok()?;
+    let e = &v[phone];
+    Some((e["target"].as_str()?.to_string(), e["at"].as_u64()?))
+}
+
+fn note_sent(home: &Path, phones: &[String], target: &str) {
+    let mut v: serde_json::Value = std::fs::read_to_string(last_path(home))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    for p in phones {
+        v[p.as_str()] = serde_json::json!({ "target": target, "at": now() });
+    }
+    let _ = std::fs::write(last_path(home), v.to_string());
+}
+
 fn vapid_path(home: &Path) -> PathBuf {
     home.join("state").join("push-vapid.p8")
 }
@@ -194,11 +219,21 @@ pub fn send(home: &Path, msg: &Message, only: Option<&str>) -> usize {
     let payload = serde_json::to_vec(msg).unwrap_or_default();
     let mut sent = 0;
     let mut gone = Vec::new();
+    let mut reached: Vec<String> = Vec::new();
     for s in &subs {
         match send_one(&key, s, &payload) {
-            Ok(()) => sent += 1,
+            Ok(()) => {
+                sent += 1;
+                if !reached.contains(&s.phone) {
+                    reached.push(s.phone.clone());
+                }
+            }
             Err(Gone) => gone.push(s.endpoint.clone()),
         }
+    }
+    if !msg.target.is_empty() && !reached.is_empty() {
+        let _g = locked();
+        note_sent(home, &reached, msg.target);
     }
     if !gone.is_empty() {
         let _g = locked();

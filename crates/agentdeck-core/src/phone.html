@@ -1070,6 +1070,19 @@
     return box;
   }
 
+  // The console of a notification that arrived lately: the first time the page comes up within
+  // 10 minutes of it is (almost always) the tap on it, and that console is what you'd want. Asked of the PC, since an iPhone doesn't run the page's tap
+  // code reliably; each notification is taken once.
+  var KEYP2 = "agentdeck.lastpush";
+  function recentPush() {
+    if (!token || !pushReady()) return Promise.resolve("");
+    return api("/api/push/last").then(function (j) {
+      var seen = ""; try { seen = localStorage.getItem(KEYP2) || ""; } catch (e) {}
+      if (!j.target || j.age > 600 || String(j.at) === seen) return "";
+      try { localStorage.setItem(KEYP2, String(j.at)); } catch (e) {}
+      return j.target;
+    }).catch(function () { return ""; });
+  }
   // the console a tapped notification asked for (noted by the service worker less than a
   // minute ago), taken once
   function tappedTarget() {
@@ -1085,7 +1098,7 @@
   }
   // start: the list, or the console that was open before a reload
   function boot() {
-    tappedTarget().then(function (t) {
+    tappedTarget().then(function (t) { return t || recentPush(); }).then(function (t) {
       if (t) { try { sessionStorage.setItem(KEYC, t); } catch (e) {} }
       bootNow();
     });
@@ -1119,6 +1132,19 @@
   }
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", function (e) {
     if (e.data && e.data.open !== undefined) { tappedTarget(); openTarget(e.data.open); }
+  });
+  // brought back to the front by a tap on a notification (an iPhone does that without telling
+  // the page anything): the noted console
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") return;
+    // the note may land a moment after the page comes up: look a few times
+    var tries = 0;
+    (function look() {
+      tappedTarget().then(function (t) { return t || (tries === 0 ? recentPush() : ""); }).then(function (t) {
+        if (t) { openTarget(t); return; }
+        if (++tries < 6) setTimeout(look, 400);
+      });
+    })();
   });
   window.addEventListener("hashchange", function () {
     var m = /^#open=(.+)$/.exec(location.hash);

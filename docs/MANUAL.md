@@ -303,8 +303,10 @@ serves a small web page, and the phone opens it in its browser.
   hash of it is stored on the PC. Without a QR code: `agentdeck phone pair` prints it.
 - **Notifications on the phone.** In the page's **⋯** menu, *Turn notifications on*. The phone
   then gets a notification whenever the PC would show one while you are away from it (a console
-  needs you, an agent finished a long reply, something crashed); tap it to open that console.
-  *Send a test* checks it. It needs the HTTPS address (see *HTTPS over Tailscale*), and on an
+  needs you, an agent finished a long reply, something crashed); tap it to open that console
+  (opening AgentDeck on the phone within ten minutes of one does the same, once).
+  *Send a test* checks it. The first time the page is opened from the Home Screen it offers
+  this with one tap (*Get notified on this phone*); once allowed, a new icon turns it on by itself. It needs the HTTPS address (see *HTTPS over Tailscale*), and on an
   iPhone the page added to the Home Screen and opened from there (iOS 16.4 or later). Each
   notification is encrypted for that phone, so Apple's or Google's push service only carries it.
   Revoking a phone stops its notifications. Free: no accounts.

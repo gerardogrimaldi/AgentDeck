@@ -1464,6 +1464,17 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
                 Err(e) => err(400, &format!("{e:#}")),
             }
         }
+        // the console of the last notification sent to this phone, and how long ago
+        ("GET", "/api/push/last") => match crate::push::last_sent(&ctx.home, &me) {
+            Some((target, at)) => json(
+                200,
+                serde_json::json!({ "target": target, "at": at, "age": now().saturating_sub(at) }),
+            ),
+            None => json(
+                200,
+                serde_json::json!({ "target": "", "at": 0, "age": u64::MAX }),
+            ),
+        },
         ("POST", "/api/push/unsubscribe") => {
             let v: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
             crate::push::unsubscribe(&ctx.home, &me, v["endpoint"].as_str().unwrap_or(""));
@@ -3199,6 +3210,32 @@ mod tests {
         let id = list(&home)[0].id.clone();
         assert!(revoke(&home, &id));
         assert!(crate::push::list(&home).is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_page_learns_the_last_notification() {
+        let (home, _f, ctx) = setup("push-last");
+        let token = redeem(&home, &new_pairing_code(&home).unwrap(), "Pixel").unwrap();
+        let t = Some(token.as_str());
+        let j = body(&handle(&ctx, &req("GET", "/api/push/last", t, ""), IP));
+        assert_eq!(j["target"], "", "nothing sent yet");
+        let id = list(&home)[0].id.clone();
+        std::fs::write(
+            home.join("state").join("push-last.json"),
+            format!(
+                r#"{{"{id}":{{"target":"demo/claude","at":{}}}}}"#,
+                now() - 5
+            ),
+        )
+        .unwrap();
+        let j = body(&handle(&ctx, &req("GET", "/api/push/last", t, ""), IP));
+        assert_eq!(j["target"], "demo/claude");
+        assert!(j["age"].as_u64().unwrap() < 60);
+        assert_eq!(
+            handle(&ctx, &req("GET", "/api/push/last", None, ""), IP).0,
+            401
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 }
