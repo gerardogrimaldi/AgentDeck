@@ -5781,7 +5781,7 @@ impl App {
                     ))
                     .color(theme::attention()),
                 );
-                stop = ui.small_button("Stop").clicked();
+                stop = crate::kit::small_button(ui, "Stop").clicked();
             });
             if stop {
                 self.broadcast.remove(&space.id);
@@ -6892,7 +6892,7 @@ impl App {
                                 {
                                     action = Some("install");
                                 }
-                                if ui.small_button("What's new").clicked() {
+                                if crate::kit::small_button(ui, "What's new").clicked() {
                                     action = Some("whats-new");
                                 }
                             }

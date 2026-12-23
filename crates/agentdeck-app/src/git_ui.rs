@@ -382,8 +382,7 @@ impl GitView {
                                 (None, None) => "this PC's git login".into(),
                             };
                             ui.label(RichText::new(push).strong());
-                            if ui
-                                .small_button("Manage logins…")
+                            if crate::kit::small_button(ui, "Manage logins…")
                                 .on_hover_text("Every git login, which space uses which, add one")
                                 .clicked()
                             {
@@ -697,8 +696,7 @@ impl GitView {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("Changes ({})", st.unstaged.len())).strong());
                     if !st.unstaged.is_empty()
-                        && ui
-                            .small_button("Stage all")
+                        && crate::kit::small_button(ui, "Stage all")
                             .on_hover_text("git add -A")
                             .clicked()
                     {
@@ -810,22 +808,27 @@ impl GitView {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if staged {
-                    if ui.small_button("−").on_hover_text("Unstage").clicked() {
+                    if crate::kit::small_button(ui, "−")
+                        .on_hover_text("Unstage")
+                        .clicked()
+                    {
                         let (r2, p) = (repo.to_path_buf(), c.path.clone());
                         self.act(ctx, move || {
                             gitview::unstage(&r2, &p).map(|_| format!("unstaged {p}"))
                         });
                     }
                 } else {
-                    if ui.small_button("+").on_hover_text("Stage").clicked() {
+                    if crate::kit::small_button(ui, "+")
+                        .on_hover_text("Stage")
+                        .clicked()
+                    {
                         let (r2, p) = (repo.to_path_buf(), c.path.clone());
                         self.act(ctx, move || {
                             gitview::stage(&r2, &p).map(|_| format!("staged {p}"))
                         });
                     }
                     if c.kind != "conflict"
-                        && ui
-                            .small_button("↶")
+                        && crate::kit::small_button(ui, "↶")
                             .on_hover_text(if c.kind == "untracked" {
                                 "Delete this new file"
                             } else {
@@ -899,8 +902,7 @@ impl GitView {
             ui.label(RichText::new(format!("+{added}")).color(theme::running()));
             ui.label(RichText::new(format!("−{removed}")).color(theme::failed()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("Copy")
+                if crate::kit::small_button(ui, "Copy")
                     .on_hover_text("Copy this diff (select lines to copy only some)")
                     .clicked()
                 {
@@ -909,8 +911,7 @@ impl GitView {
                 self.split_switch(ui);
                 if c.kind != "untracked"
                     && c.kind != "new"
-                    && ui
-                        .small_button("Who changed each line")
+                    && crate::kit::small_button(ui, "Who changed each line")
                         .on_hover_text("git blame: the commit, author and age of every line")
                         .clicked()
                 {
@@ -1197,7 +1198,7 @@ impl GitView {
                                                 .small()
                                                 .color(theme::muted()),
                                         );
-                                        if ui.small_button("Show 300 more").clicked() {
+                                        if crate::kit::small_button(ui, "Show 300 more").clicked() {
                                             self.log_n = shown + 300;
                                             self.log_at = None;
                                         }
@@ -1243,7 +1244,7 @@ impl GitView {
                     .small()
                     .color(theme::muted()),
             );
-            if ui.small_button("Copy hash").clicked() {
+            if crate::kit::small_button(ui, "Copy hash").clicked() {
                 ui.ctx().copy_text(c.hash.clone());
             }
         });
@@ -1326,7 +1327,7 @@ impl GitView {
                     ui.label(RichText::new(format!("+{a}")).color(theme::running()));
                     ui.label(RichText::new(format!("−{r}")).color(theme::failed()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Copy").clicked() {
+                        if crate::kit::small_button(ui, "Copy").clicked() {
                             ui.ctx().copy_text(diff_text(&path, &lines));
                         }
                         self.split_switch(ui);
@@ -1383,15 +1384,13 @@ impl GitView {
                 ui.label(RichText::new(&entry).monospace().color(theme::muted()));
                 ui.label(&msg);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .small_button("Drop")
+                    if crate::kit::small_button(ui, "Drop")
                         .on_hover_text("Throw it away")
                         .clicked()
                     {
                         self.drop_ask = Some(entry.clone());
                     }
-                    if ui
-                        .small_button("Apply")
+                    if crate::kit::small_button(ui, "Apply")
                         .on_hover_text("Bring it back and keep it here too")
                         .clicked()
                     {
@@ -1400,8 +1399,7 @@ impl GitView {
                             gitview::stash_do(&r, "apply", &e).map(|_| format!("applied {e}"))
                         });
                     }
-                    if ui
-                        .small_button("Pop")
+                    if crate::kit::small_button(ui, "Pop")
                         .on_hover_text("Bring it back and take it off this list")
                         .clicked()
                     {
@@ -1419,14 +1417,14 @@ impl GitView {
                             .small()
                             .color(theme::attention()),
                     );
-                    if ui.small_button("Throw away").clicked() {
+                    if crate::kit::small_button(ui, "Throw away").clicked() {
                         let (r, e) = (repo.to_path_buf(), entry.clone());
                         self.drop_ask = None;
                         self.act(ctx, move || {
                             gitview::stash_do(&r, "drop", &e).map(|_| format!("dropped {e}"))
                         });
                     }
-                    if ui.small_button("Keep").clicked() {
+                    if crate::kit::small_button(ui, "Keep").clicked() {
                         self.drop_ask = None;
                     }
                 });
@@ -1475,7 +1473,7 @@ impl GitView {
                     .color(theme::muted()),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Back to the diff").clicked() {
+                if crate::kit::small_button(ui, "Back to the diff").clicked() {
                     self.blame_on = false;
                 }
             });
@@ -1608,8 +1606,7 @@ impl GitView {
                     .color(theme::muted()),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("Three-way")
+                if crate::kit::small_button(ui, "Three-way")
                     .on_hover_text("Ours and theirs side by side, with the result under them")
                     .clicked()
                 {
@@ -1870,8 +1867,7 @@ impl GitView {
                 }),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("Simple")
+                if crate::kit::small_button(ui, "Simple")
                     .on_hover_text("Pick per conflict from the markers in the file instead")
                     .clicked()
                 {
@@ -2008,7 +2004,9 @@ impl GitView {
                                 } else {
                                     ours_name.as_str()
                                 };
-                                if ui.small_button(format!("Put {other} first")).clicked() {
+                                if crate::kit::small_button(ui, format!("Put {other} first"))
+                                    .clicked()
+                                {
                                     states[i] = merge3::State::Both {
                                         first: first.other(),
                                         smart,
@@ -2032,7 +2030,8 @@ impl GitView {
                             ui.label(RichText::new("Result").small().color(theme::muted()));
                             if conflict
                                 && !chosen[i]
-                                && ui.small_button("Keep neither (the original)").clicked()
+                                && crate::kit::small_button(ui, "Keep neither (the original)")
+                                    .clicked()
                             {
                                 states[i] = merge3::State::Base;
                                 chosen[i] = true;
@@ -2163,15 +2162,13 @@ impl GitView {
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         if l.saved {
-                                            if ui
-                                                .small_button("Remove")
+                                            if crate::kit::small_button(ui, "Remove")
                                                 .on_hover_text("Forget this saved login (spaces keep their copy)")
                                                 .clicked()
                                             {
                                                 edit = Some(GitEdit::Remove(l.name.clone()));
                                             }
-                                        } else if ui
-                                            .small_button("Save…")
+                                        } else if crate::kit::small_button(ui, "Save…")
                                             .on_hover_text("Keep it under a name, to give to other spaces")
                                             .clicked()
                                         {
@@ -2232,7 +2229,7 @@ impl GitView {
                                             .hint_text("name")
                                             .desired_width(160.0),
                                     );
-                                    if ui.small_button("Save").clicked() && !name.trim().is_empty() {
+                                    if crate::kit::small_button(ui, "Save").clicked() && !name.trim().is_empty() {
                                         edit = Some(GitEdit::Save(
                                             name.trim().to_string(),
                                             l.identity.clone(),

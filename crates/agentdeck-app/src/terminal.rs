@@ -1560,18 +1560,19 @@ impl Session {
                                 .color(crate::theme::muted()),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("×").on_hover_text("Close (Esc)").clicked() {
+                            if crate::kit::small_button(ui, "×")
+                                .on_hover_text("Close (Esc)")
+                                .clicked()
+                            {
                                 close = true;
                             }
-                            if ui
-                                .small_button("↓")
+                            if crate::kit::small_button(ui, "↓")
                                 .on_hover_text("Newer (Shift+Enter)")
                                 .clicked()
                             {
                                 step = 1;
                             }
-                            if ui
-                                .small_button("↑")
+                            if crate::kit::small_button(ui, "↑")
                                 .on_hover_text("Older (Enter)")
                                 .clicked()
                             {

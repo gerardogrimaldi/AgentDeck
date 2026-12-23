@@ -101,7 +101,7 @@ fn quick_menu_card(ui: &mut egui::Ui, d: &mut Settings, cmds: &mut Vec<String>) 
                             }
                         });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Remove").clicked() {
+                        if crate::kit::small_button(ui, "Remove").clicked() {
                             remove = Some(i);
                         }
                     });
@@ -790,7 +790,7 @@ impl SettingsWindow {
                             "no local network address found",
                         );
                     }
-                    if ui.small_button("Check again").on_hover_text("Look for this PC's addresses again").clicked() {
+                    if crate::kit::small_button(ui, "Check again").on_hover_text("Look for this PC's addresses again").clicked() {
                         self.addrs = detect_addrs();
                     }
 
@@ -899,12 +899,11 @@ impl SettingsWindow {
                                 ui.label("🔔").on_hover_text("Notifications are on on this phone");
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("Revoke").on_hover_text("This phone can't get in any more").clicked() {
+                                if crate::kit::small_button(ui, "Revoke").on_hover_text("This phone can't get in any more").clicked() {
                                     revoke = Some(ph.id.clone());
                                 }
                                 if notified
-                                    && ui
-                                        .small_button("Send test")
+                                    && crate::kit::small_button(ui, "Send test")
                                         .on_hover_text("Send a notification to this phone now")
                                         .clicked()
                                 {
@@ -1036,12 +1035,12 @@ impl SettingsWindow {
                         }
                         ui.horizontal(|ui| {
                             if d.shortcuts.contains_key(a.id)
-                                && ui.small_button("Reset").on_hover_text("Back to the usual keys").clicked()
+                                && crate::kit::small_button(ui, "Reset").on_hover_text("Back to the usual keys").clicked()
                             {
                                 d.shortcuts.remove(a.id);
                             }
                             if combo.is_some()
-                                && ui.small_button("Off").on_hover_text("No keys for this").clicked()
+                                && crate::kit::small_button(ui, "Off").on_hover_text("No keys for this").clicked()
                             {
                                 d.shortcuts.insert(a.id.to_string(), String::new());
                                 self.capturing = None;
@@ -1054,7 +1053,7 @@ impl SettingsWindow {
                     ui.add_space(4.0);
                     ui.label(RichText::new(m).small().color(theme::attention()));
                 }
-                if !d.shortcuts.is_empty() && ui.small_button("Reset all to the usual keys").clicked() {
+                if !d.shortcuts.is_empty() && crate::kit::small_button(ui, "Reset all to the usual keys").clicked() {
                     d.shortcuts.clear();
                     self.capturing = None;
                 }
@@ -1089,7 +1088,7 @@ impl SettingsWindow {
                     }));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if a.codex_dir.is_some()
-                            && ui.small_button("Log in to Codex").clicked()
+                            && crate::kit::small_button(ui, "Log in to Codex").clicked()
                         {
                             outcome = Outcome::LoginAccount(
                                 a.name.clone(),
@@ -1097,7 +1096,7 @@ impl SettingsWindow {
                             );
                         }
                         if a.claude_dir.is_some()
-                            && ui.small_button("Log in to Claude").clicked()
+                            && crate::kit::small_button(ui, "Log in to Claude").clicked()
                         {
                             outcome = Outcome::LoginAccount(
                                 a.name.clone(),
@@ -1154,10 +1153,10 @@ impl SettingsWindow {
                 }
             });
             ui.horizontal(|ui| {
-                if ui.small_button("Check who is logged in").clicked() {
+                if crate::kit::small_button(ui, "Check who is logged in").clicked() {
                     outcome = Outcome::RefreshAccounts;
                 }
-                if ui.small_button("Edit the variables…").clicked() {
+                if crate::kit::small_button(ui, "Edit the variables…").clicked() {
                     outcome = Outcome::EditProfiles;
                 }
             });

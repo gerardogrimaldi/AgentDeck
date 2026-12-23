@@ -143,7 +143,7 @@ fn kv_table(
                         .hint_text(val_hint)
                         .desired_width(170.0),
                 );
-                if ui.small_button("✕").clicked() {
+                if crate::kit::small_button(ui, "✕").clicked() {
                     remove = Some(i);
                 }
                 ui.end_row();
@@ -152,7 +152,7 @@ fn kv_table(
     if let Some(i) = remove {
         rows.remove(i);
     }
-    if ui.small_button("+ add").clicked() {
+    if crate::kit::small_button(ui, "+ add").clicked() {
         rows.push((String::new(), String::new()));
     }
 }
@@ -726,8 +726,7 @@ impl SpaceDraft {
                                 .hint_text("localhost:5173")
                                 .desired_width(150.0),
                         );
-                        if ui
-                            .small_button("✕")
+                        if crate::kit::small_button(ui, "✕")
                             .on_hover_text("Remove this forward")
                             .clicked()
                         {
@@ -739,7 +738,7 @@ impl SpaceDraft {
             if let Some(i) = remove {
                 self.forwards.remove(i);
             }
-            if ui.small_button("Add a forward").clicked() {
+            if crate::kit::small_button(ui, "Add a forward").clicked() {
                 self.forwards.push(FwdRow::default());
             }
         });
@@ -819,15 +818,13 @@ impl SpaceDraft {
                     ui.label(
                         RichText::new(format!("{} pane(s)", s.panes.len())).color(theme::muted()),
                     );
-                    if ui
-                        .small_button("Share this space…")
+                    if crate::kit::small_button(ui, "Share this space…")
                         .on_hover_text("Save it as a file to give to someone, without secrets, session ids, git identity or your home folder")
                         .clicked()
                     {
                         self.msg = Some(share_space_file(cfg, &orig));
                     }
-                    if ui
-                        .small_button("Save as template")
+                    if crate::kit::small_button(ui, "Save as template")
                         .on_hover_text("Keep it (without anything personal) to start new spaces from")
                         .clicked()
                     {
@@ -2090,7 +2087,7 @@ impl ProfilesDraft {
                                 .hint_text("profile-name")
                                 .desired_width(200.0),
                         );
-                        if ui.small_button("Remove profile").clicked() {
+                        if crate::kit::small_button(ui, "Remove profile").clicked() {
                             remove = Some(i);
                         }
                     });

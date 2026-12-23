@@ -186,8 +186,7 @@ impl DiscoverDraft {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui
-                                        .small_button("+ add")
+                                    if crate::kit::small_button(ui, "+ add")
                                         .on_hover_text(
                                             "Add a console on it to the space chosen above",
                                         )
@@ -264,15 +263,13 @@ impl DiscoverDraft {
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if f.cwd.is_some()
-                                && ui
-                                    .small_button("+ new space")
+                                && crate::kit::small_button(ui, "+ new space")
                                     .on_hover_text("A new space for its folder, with this pane")
                                     .clicked()
                             {
                                 action = Some((i, true));
                             }
-                            if ui
-                                .small_button("+ add")
+                            if crate::kit::small_button(ui, "+ add")
                                 .on_hover_text("Add as a pane to the space chosen above")
                                 .clicked()
                             {
