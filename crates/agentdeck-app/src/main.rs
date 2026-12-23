@@ -4581,6 +4581,12 @@ impl App {
                 }
                 let items = self.inbox_items();
                 let waiting = items.iter().filter(|i| i.group == Inbox::NeedsYou).count();
+                // development builds only: AGENTDECK_DEV_WAITING=3 shows the badge, to look at it
+                #[cfg(debug_assertions)]
+                let waiting = std::env::var("AGENTDECK_DEV_WAITING")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(waiting);
                 let inbox = chrome::inbox_button(ui, waiting);
                 if self.cfg.settings.inbox_as_board {
                     // the button opens the board instead of the list

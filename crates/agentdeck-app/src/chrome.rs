@@ -541,7 +541,6 @@ pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
         s,
     ));
     if waiting > 0 {
-        let at = egui::pos2(rr + 2.0, t - 1.0);
         let label = if waiting > 9 {
             "9+".to_string()
         } else {
@@ -550,7 +549,10 @@ pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
         let font = egui::FontId::proportional(crate::theme::fs(10.0));
         let g = p.layout_no_wrap(label, font, Color32::BLACK);
         let size = Vec2::new((g.size().x + 6.0).max(14.0), 14.0);
-        let badge = Rect::from_center_size(at, size);
+        // in the button's top-right corner, inside it: past its edge the bar cut it off, and on
+        // the tray's corner it covered the icon
+        let badge = Rect::from_min_size(egui::pos2(r.right() - size.x - 1.0, r.top() + 1.0), size);
+        let _ = (rr, t);
         p.rect_filled(badge, 7.0, theme::waiting());
         p.galley(badge.center() - g.size() / 2.0, g, Color32::BLACK);
     }
@@ -559,8 +561,8 @@ pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
 
 /// The manual's button of the top bar: a ? in a circle.
 pub fn help_button(ui: &mut egui::Ui) -> egui::Response {
-    // the same slot as the inbox and keyboard buttons, so the three line up
-    let (r, resp) = bar_slot(ui, Vec2::new(44.0, 30.0));
+    // the same slot as the inbox button, so they line up and space evenly
+    let (r, resp) = bar_slot(ui, Vec2::new(36.0, 30.0));
     if resp.hovered() {
         ui.painter()
             .rect_filled(r, theme::radius().min(8.0), theme::hover());
@@ -572,13 +574,12 @@ pub fn help_button(ui: &mut egui::Ui) -> egui::Response {
     };
     let p = ui.painter();
     p.circle_stroke(r.center(), 8.0, Stroke::new(1.2, ink));
-    p.text(
-        r.center() + Vec2::new(0.0, 0.5),
-        egui::Align2::CENTER_CENTER,
-        "?",
-        egui::FontId::proportional(11.5),
-        ink,
-    );
+    // centred by the glyph, not the text line (the line's room for descenders put the ? low)
+    let g = p.layout_no_wrap("?".into(), egui::FontId::proportional(11.5), ink);
+    let row = g.rows.first().map(|r| r.rect()).unwrap_or(g.rect);
+    let glyph_h = row.height() * 0.72;
+    let top = r.center().y - glyph_h / 2.0 - (row.height() - glyph_h) * 0.62;
+    p.galley(egui::pos2(r.center().x - g.size().x / 2.0, top), g, ink);
     resp.on_hover_text(format!("Manual ({})", crate::shortcuts::text("manual")))
 }
 
