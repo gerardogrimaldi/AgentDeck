@@ -1736,6 +1736,20 @@ fn space_note(s: &Space, pane: &str, exe: &std::path::Path) -> String {
         s.id,
         s.display_name()
     );
+    // its repos (what its Git view shows), and the tools to look at them
+    let repos: Vec<String> = agentdeck_core::repos::find(s)
+        .into_iter()
+        .map(|r| r.name)
+        .collect();
+    if !repos.is_empty() {
+        let shown: Vec<&str> = repos.iter().take(15).map(|r| r.as_str()).collect();
+        let more = repos.len().saturating_sub(shown.len());
+        t.push_str(&format!(
+            " Its git repositories: {}{}; the agentdeck MCP tools list_repos, git_status and git_diff show their branch and changes. The agentdeck MCP tool named agentdeck runs any other AgentDeck command.",
+            shown.join(", "),
+            if more > 0 { format!(" and {more} more") } else { String::new() }
+        ));
+    }
     if others.is_empty() {
         t.push_str(" It has no other consoles.");
         return safe(&t);
@@ -2389,22 +2403,23 @@ mod tests {
 
     #[test]
     fn tells_agents_about_their_space() {
-        let cfg: Config = toml::from_str(
+        let cfg: Config = toml::from_str(&format!(
             r#"
             [[spaces]]
             id = "shop"
             name = "Shop"
-            folder = '.'
+            folder = '{}'
             [[spaces.panes]]
             id = "claude"
             kind = "agent"
-            agent = { kind = "claude" }
+            agent = {{ kind = "claude" }}
             [[spaces.panes]]
             id = "api"
             kind = "server"
             command = ["npm", "start"]
             "#,
-        )
+            env!("CARGO_MANIFEST_DIR")
+        ))
         .unwrap();
         let s = cfg.space("shop").unwrap();
         let note = space_note(
@@ -2414,6 +2429,11 @@ mod tests {
         );
         assert!(note.starts_with(NOTE_START), "{note}");
         assert!(note.contains("shop/api (server, runs npm start)"), "{note}");
+        // its folder is this repo: named, with the tools for it
+        assert!(
+            note.contains("Its git repositories: ") && note.contains("list_repos"),
+            "{note}"
+        );
         assert!(!note.contains("shop/claude ("), "{note}");
         assert!(
             note.contains(r"agentdeck (the program C:\Program Files\AgentDeck\agentdeck.exe) console start SPACE/PANE"),

@@ -145,6 +145,82 @@ pub struct StopArg {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct CliArg {
+    /// The command and its arguments, one per item, as on the command line after `agentdeck`:
+    /// ["template", "list"], ["forward", "add", "web", "--ssh", "me@vps", "--local", "5173",
+    /// "--remote", "5173"], ["task", "merge", "web-login"], ["doctor"], ["update", "--check"].
+    pub args: Vec<String>,
+    /// Required for commands that remove or replace something (rm, task merge/discard/pr, sync
+    /// use/off, update, phone revoke, template/profile/forward rm): ask the person first.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// Commands the `agentdeck` tool refuses: internal ones, interactive ones, and making a phone
+/// pairing code (it lets a phone into the consoles: only the person does that, at the PC).
+fn cli_refused(args: &[String]) -> Option<&'static str> {
+    let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    match a.as_slice() {
+        ["exec-pane", ..] | ["mcp", ..] | ["statusline", ..] => Some("internal"),
+        ["console", "attach", ..] => Some("interactive: it takes over a terminal"),
+        ["phone", "pair", ..] => {
+            Some("pairing a phone is for the person to do at the PC (Settings → Phone, or `agentdeck phone pair` in their own terminal)")
+        }
+        [] => Some("no command given"),
+        _ => None,
+    }
+}
+
+/// Commands that remove or replace something: they need confirm.
+fn cli_needs_confirm(args: &[String]) -> bool {
+    let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    match a.as_slice() {
+        ["rm", ..] => true,
+        [_, "rm", ..] => true,
+        ["task", "merge" | "discard" | "pr", ..] => true,
+        ["sync", "use" | "off", ..] => true,
+        ["phone", "revoke", ..] => true,
+        ["update", rest @ ..] => !rest.contains(&"--check"),
+        _ => false,
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct EditorArg {
+    /// The file (or folder), a full path.
+    pub path: String,
+    /// The line to open it at.
+    pub line: Option<u32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct SpaceArg {
+    /// The space id.
+    pub space: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct RepoArg {
+    /// The space id.
+    pub space: String,
+    /// Which of its repos: its folder name (as list_repos gives it) or path. Can be left out
+    /// when the space has only one.
+    pub repo: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct RepoDiffArg {
+    /// The space id.
+    pub space: String,
+    /// Which of its repos (folder name or path); can be left out when it has only one.
+    pub repo: Option<String>,
+    /// The file, as git_status gives it.
+    pub path: String,
+    /// The staged side (what the next commit takes) instead of what isn't staged yet.
+    pub staged: Option<bool>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct OutputArg {
     /// "space/pane" (must be open inside the AgentDeck window).
     pub target: String,
@@ -258,6 +334,36 @@ pub struct AgentDeckMcp {
 impl AgentDeckMcp {
     fn load(&self) -> Result<Config, String> {
         self.home.load().map_err(|e| format!("{e:#}"))
+    }
+
+    /// A repo of a space, by its folder name or path (or the only one).
+    fn pick_repo(&self, space: &str, repo: Option<&str>) -> Result<std::path::PathBuf, String> {
+        let cfg = self.load()?;
+        let s = cfg.space(space).ok_or(format!("no space {space}"))?;
+        let repos = agentdeck_core::repos::find(s);
+        let names = || {
+            repos
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match repo.map(str::trim).filter(|r| !r.is_empty()) {
+            None if repos.len() == 1 => Ok(repos[0].path.clone()),
+            None if repos.is_empty() => Err(format!("{space} has no git repositories")),
+            None => Err(format!(
+                "{space} has several repos: say which ({})",
+                names()
+            )),
+            Some(r) => repos
+                .iter()
+                .find(|x| {
+                    x.name.eq_ignore_ascii_case(r)
+                        || agentdeck_core::repos::same_path(&x.path, std::path::Path::new(r))
+                })
+                .map(|x| x.path.clone())
+                .ok_or(format!("{space} has no repo {r} (it has: {})", names())),
+        }
     }
 
     fn save(&self, cfg: &Config) -> Result<(), String> {
@@ -808,6 +914,194 @@ impl AgentDeckMcp {
     }
 
     #[tool(
+        description = "Run any AgentDeck command (the same as the `agentdeck` CLI, with --json): everything the other tools don't cover, such as templates (template list/save/rm), syncing the config between PCs (sync status/use/off), ssh port forwards (forward add/list/rm), accounts and who is logged in (account list/add/login), profiles (profile list/set/rm), themes (theme new/show), sharing spaces (space export/import), moving a pane (pane move), tasks (task repos/init/merge/pr/discard), the paired phones (phone list/revoke), what a pane would run (resolve), importing old .bat launchers (import), checking the PC (doctor), and updates (update --check). `get_manual` and `agentdeck --help` describe them. Commands that remove or replace something need confirm: true; ask the person first."
+    )]
+    async fn agentdeck(&self, Parameters(a): Parameters<CliArg>) -> Out {
+        if let Some(why) = cli_refused(&a.args) {
+            return fail(format!("not from here: {why}"));
+        }
+        if cli_needs_confirm(&a.args) && !a.confirm {
+            return fail(format!(
+                "`agentdeck {}` removes or replaces something: set confirm: true (ask the person first)",
+                a.args.join(" ")
+            ));
+        }
+        let exe = match std::env::current_exe() {
+            Ok(e) => e,
+            Err(e) => return fail(e),
+        };
+        let mut args = a.args.clone();
+        if !args.iter().any(|x| x == "--json") {
+            args.push("--json".into());
+        }
+        let run = tokio::task::spawn_blocking(move || {
+            let mut c = std::process::Command::new(exe);
+            c.args(&args).stdin(std::process::Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                c.creation_flags(0x0800_0000); // no console window
+            }
+            c.output()
+        });
+        let out = match tokio::time::timeout(std::time::Duration::from_secs(300), run).await {
+            Ok(Ok(Ok(o))) => o,
+            Ok(Ok(Err(e))) => return fail(format!("couldn't run it: {e}")),
+            Ok(Err(e)) => return fail(e),
+            Err(_) => return fail("it took more than 5 minutes: stopped waiting"),
+        };
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        // JSON when the command printed it, else its text
+        let output = serde_json::from_str::<Value>(&stdout).unwrap_or(Value::String(stdout));
+        let v = json!({ "ok": out.status.success(), "output": output, "errors": stderr });
+        if out.status.success() {
+            ok(v)
+        } else {
+            Ok(CallToolResult::error(vec![ContentBlock::text(
+                serde_json::to_string_pretty(&v).unwrap_or_default(),
+            )]))
+        }
+    }
+
+    #[tool(
+        description = "Open a file in the person's code editor (Settings → Editor: VS Code, Cursor, Zed… or their own command), at a line if given."
+    )]
+    async fn open_in_editor(&self, Parameters(a): Parameters<EditorArg>) -> Out {
+        let cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        let p = std::path::PathBuf::from(&a.path);
+        if !p.exists() {
+            return fail(format!("{} doesn't exist", a.path));
+        }
+        let (folder, file) = if p.is_dir() {
+            (Some(p.as_path()), None)
+        } else {
+            (None, Some(p.as_path()))
+        };
+        match agentdeck_core::editors::open(&cfg.settings.editor, folder, file, a.line) {
+            Ok(said) => ok(json!({ "ok": true, "message": said })),
+            Err(e) => fail(format!("{e:#}")),
+        }
+    }
+
+    #[tool(
+        description = "The git repositories a space works in (its folder, the repos in it, and its panes' folders: the ones its Git view shows), each with its branch, what it tracks, ahead/behind, and how many files are staged, changed or in conflict, and whether a merge is stopped."
+    )]
+    async fn list_repos(&self, Parameters(a): Parameters<SpaceArg>) -> Out {
+        let cfg = match self.load() {
+            Ok(c) => c,
+            Err(e) => return fail(e),
+        };
+        let Some(space) = cfg.space(&a.space) else {
+            return fail(format!("no space {}", a.space));
+        };
+        let v: Vec<Value> = agentdeck_core::repos::find(space)
+            .into_iter()
+            .map(|r| match agentdeck_core::gitview::state(&r.path) {
+                Ok(st) => json!({
+                    "name": r.name, "path": r.path,
+                    "branch": st.branch, "upstream": st.upstream,
+                    "ahead": st.ahead, "behind": st.behind,
+                    "staged": st.staged.len(),
+                    "changed": st.unstaged.iter().filter(|c| c.kind != "conflict").count(),
+                    "conflicts": st.unstaged.iter().filter(|c| c.kind == "conflict").count(),
+                    "merging": agentdeck_core::gitview::merging(&r.path),
+                }),
+                Err(e) => json!({ "name": r.name, "path": r.path, "error": format!("{e:#}") }),
+            })
+            .collect();
+        ok(json!(v))
+    }
+
+    #[tool(
+        description = "One repo of a space in detail: its branch, upstream, ahead/behind, each file staged and not (with its kind: modified, new, deleted, renamed, conflict, untracked), the stash entries, and whether a merge is stopped."
+    )]
+    async fn git_status(&self, Parameters(a): Parameters<RepoArg>) -> Out {
+        let repo = match self.pick_repo(&a.space, a.repo.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return fail(e),
+        };
+        let st = match agentdeck_core::gitview::state(&repo) {
+            Ok(s) => s,
+            Err(e) => return fail(format!("{e:#}")),
+        };
+        let files = |v: &[agentdeck_core::gitview::Change]| {
+            v.iter()
+                .map(|c| json!({ "path": c.path, "kind": c.kind, "from": c.from }))
+                .collect::<Vec<_>>()
+        };
+        let stashes: Vec<Value> = agentdeck_core::gitview::stashes(&repo)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| json!({ "entry": s.entry, "message": s.subject }))
+            .collect();
+        ok(json!({
+            "path": repo, "branch": st.branch, "upstream": st.upstream,
+            "ahead": st.ahead, "behind": st.behind,
+            "staged": files(&st.staged), "not_staged": files(&st.unstaged),
+            "stashes": stashes, "merging": agentdeck_core::gitview::merging(&repo),
+        }))
+    }
+
+    #[tool(
+        description = "The diff of one file of a space's repo, as text (+ added, - removed, with @@ hunks): what isn't staged yet, or with staged: true what is. A new (untracked) file shows whole."
+    )]
+    async fn git_diff(&self, Parameters(a): Parameters<RepoDiffArg>) -> Out {
+        use agentdeck_core::gitview::{self, Line};
+        let repo = match self.pick_repo(&a.space, a.repo.as_deref()) {
+            Ok(r) => r,
+            Err(e) => return fail(e),
+        };
+        let staged = a.staged.unwrap_or(false);
+        let st = match gitview::state(&repo) {
+            Ok(s) => s,
+            Err(e) => return fail(format!("{e:#}")),
+        };
+        let list = if staged { &st.staged } else { &st.unstaged };
+        let Some(c) = list.iter().find(|c| c.path == a.path) else {
+            return fail(format!(
+                "{} has no {} changes (git_status lists the files)",
+                a.path,
+                if staged { "staged" } else { "unstaged" }
+            ));
+        };
+        let lines = match gitview::diff(&repo, c, staged) {
+            Ok(l) => l,
+            Err(e) => return fail(format!("{e:#}")),
+        };
+        let mut text = String::new();
+        for l in &lines {
+            match l {
+                Line::Hunk(h) => text.push_str(h),
+                Line::Same { text: t, .. } => {
+                    text.push(' ');
+                    text.push_str(t);
+                }
+                Line::Added { text: t, .. } => {
+                    text.push('+');
+                    text.push_str(t);
+                }
+                Line::Removed { text: t, .. } => {
+                    text.push('-');
+                    text.push_str(t);
+                }
+                Line::Note(n) => {
+                    text.push_str("\\ ");
+                    text.push_str(n);
+                }
+            }
+            text.push('\n');
+        }
+        let (added, removed) = gitview::counts(&lines);
+        ok(
+            json!({ "path": a.path, "staged": staged, "added": added, "removed": removed, "diff": text }),
+        )
+    }
+
+    #[tool(
         description = "The last lines a pane printed. Works for consoles inside AgentDeck (also with the window closed) and for panes open inside the window."
     )]
     async fn read_pane_output(&self, Parameters(a): Parameters<OutputArg>) -> Out {
@@ -1013,4 +1307,24 @@ pub fn run(home: Home) -> anyhow::Result<()> {
         server.waiting().await?;
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cli_tool_guards_what_it_runs() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(cli_refused(&a(&["phone", "pair"])).is_some());
+        assert!(cli_refused(&a(&["console", "attach", "x/y"])).is_some());
+        assert!(cli_refused(&a(&["exec-pane", "x/y"])).is_some());
+        assert!(cli_refused(&a(&["template", "list"])).is_none());
+        assert!(cli_needs_confirm(&a(&["rm", "web"])));
+        assert!(cli_needs_confirm(&a(&["template", "rm", "mine"])));
+        assert!(cli_needs_confirm(&a(&["task", "discard", "t"])));
+        assert!(cli_needs_confirm(&a(&["update"])));
+        assert!(!cli_needs_confirm(&a(&["update", "--check"])));
+        assert!(!cli_needs_confirm(&a(&["forward", "list"])));
+    }
 }

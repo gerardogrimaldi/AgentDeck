@@ -514,11 +514,14 @@ ended still reads: `read` gives what it showed last, with when it ended and its 
 **Agents know their space.** Every Claude Code, Codex and Ollama-Claude pane AgentDeck starts
 gets AgentDeck's MCP server for that session (unless you registered it yourself; your own
 settings aren't changed) and, for Claude, a note naming its space and the other consoles in it,
-asking it to read and restart those instead of starting their programs in its own shell (where
-you wouldn't see them). Settings: *Agents get AgentDeck's tools…* turns it off
+and its git repositories, asking it to read and restart those consoles instead of starting their
+programs in its own shell (where you wouldn't see them). Settings: *Agents get AgentDeck's tools…* turns it off
 (`agents_know_space = false`).
 
 **MCP server.** AgentDeck gives it to its agent panes (above); to have it elsewhere, register it
 (`claude mcp add agentdeck -- agentdeck mcp`). Agents can read and change spaces, panes and themes, start and stop panes, create tasks, read
 output, and drive other consoles (`start_in_background`, `send_to_pane`, `wait_for_pane`),
-plus `get_manual` to read this manual.
+see a space's repos (`list_repos`, `git_status`, `git_diff`), open a file in your editor
+(`open_in_editor`), run any other AgentDeck command (`agentdeck`: templates, sync, port
+forwards, accounts, tasks, doctor…; what removes or replaces something needs `confirm`, and
+pairing a phone is left to you), plus `get_manual` to read this manual.
