@@ -39,7 +39,14 @@ const ICON_512: &[u8] = include_bytes!("../../../assets/phone-icon-512.png");
 /// The page's service worker (HTTPS only): the page and its icons come from the network when
 /// it answers within a few seconds, else from the copy kept the last time. Nothing of the API
 /// is ever kept.
-const SERVICE_WORKER: &str = r#"var CACHE = "agentdeck-page";
+const SERVICE_WORKER: &str = r##"var CACHE = "agentdeck-page";
+function offline() {
+  return new Response('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<body style="margin:0;background:#0f1117;color:#e8eaf2;font:16px -apple-system,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;box-sizing:border-box">' +
+    '<div><h2 style="margin:0 0 10px">Can\u2019t reach your PC</h2><p style="color:#8b91a7;margin:0 0 18px">Turn on Tailscale on this phone (or go back to the Wi-Fi at home), and check AgentDeck is running on the PC.</p>' +
+    '<button onclick="location.reload()" style="font:inherit;padding:10px 18px;border:0;border-radius:10px;background:#8b7cf6;color:#0f1117">Try again</button></div>',
+    { headers: { "Content-Type": "text/html; charset=utf-8" } });
+}
 self.addEventListener("install", function () { self.skipWaiting(); });
 self.addEventListener("activate", function (e) { e.waitUntil(self.clients.claim()); });
 self.addEventListener("fetch", function (e) {
@@ -50,7 +57,10 @@ self.addEventListener("fetch", function (e) {
     var settled = false;
     function fromCache() {
       caches.open(CACHE).then(function (c) { return c.match(key); }).then(function (m) {
-        if (!settled) { settled = true; done(m || Response.error()); }
+        if (settled) return;
+        settled = true;
+        // nothing kept yet: say so instead of a blank page
+        done(m || (r.mode === "navigate" ? offline() : Response.error()));
       });
     }
     var slow = setTimeout(fromCache, 4000);
@@ -61,7 +71,26 @@ self.addEventListener("fetch", function (e) {
     }, function () { clearTimeout(slow); fromCache(); });
   }));
 });
-"#;
+// a notification from the PC (see `crate::push`): shown as is; tapping it opens its console
+self.addEventListener("push", function (e) {
+  var m = {};
+  try { m = e.data ? e.data.json() : {}; } catch (x) {}
+  e.waitUntil(self.registration.showNotification(m.title || "AgentDeck", {
+    body: m.body || "", tag: m.target || "agentdeck", data: { target: m.target || "" }, icon: "/icon-192.png"
+  }));
+});
+self.addEventListener("notificationclick", function (e) {
+  e.notification.close();
+  var t = (e.notification.data || {}).target || "";
+  var url = "/" + (t ? "#open=" + encodeURIComponent(t) : "");
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
+    for (var i = 0; i < list.length; i++) {
+      if ("navigate" in list[i]) return list[i].navigate(url).then(function (c) { return c && c.focus(); });
+    }
+    return self.clients.openWindow(url);
+  }));
+});
+"##;
 
 /// The page's version as the phone sees it: a fingerprint of the page itself, so a phone that
 /// kept an older copy renews it whenever the page changed.
@@ -302,6 +331,9 @@ pub fn revoke(home: &Path, id: &str) -> bool {
     let found = v.len() != before;
     if found {
         let _ = save(home, &v);
+        // and their push notifications
+        let ids: Vec<String> = v.iter().map(|p| p.id.clone()).collect();
+        crate::push::keep_only(home, &ids);
     }
     found
 }
@@ -1403,6 +1435,41 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
             }
             Err(_) => err(500, "could not make a code"),
         },
+        // push notifications to this phone (see `crate::push`)
+        ("GET", "/api/push/key") => match crate::push::public_key(&ctx.home) {
+            Ok(k) => json(200, serde_json::json!({ "key": k })),
+            Err(_) => err(500, "no push key"),
+        },
+        ("POST", "/api/push/subscribe") => {
+            let v: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            match crate::push::subscribe(
+                &ctx.home,
+                &me,
+                v["endpoint"].as_str().unwrap_or(""),
+                v["keys"]["p256dh"].as_str().unwrap_or(""),
+                v["keys"]["auth"].as_str().unwrap_or(""),
+            ) {
+                Ok(()) => {
+                    crate::log::write(&ctx.home, "phone", "a phone turned notifications on");
+                    json(200, serde_json::json!({ "ok": true }))
+                }
+                Err(e) => err(400, &format!("{e:#}")),
+            }
+        }
+        ("POST", "/api/push/unsubscribe") => {
+            let v: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            crate::push::unsubscribe(&ctx.home, &me, v["endpoint"].as_str().unwrap_or(""));
+            json(200, serde_json::json!({ "ok": true }))
+        }
+        ("POST", "/api/push/test") => {
+            let msg = crate::push::Message {
+                title: "AgentDeck",
+                body: "Notifications work on this phone.",
+                target: "",
+            };
+            let sent = crate::push::send(&ctx.home, &msg, Some(&me));
+            json(200, serde_json::json!({ "sent": sent }))
+        }
         ("POST", "/api/restart") => {
             let v: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
             let target = v["target"].as_str().unwrap_or("");
@@ -3076,6 +3143,54 @@ mod tests {
             IP,
         );
         assert_eq!(r.0, 403);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn push_subscriptions_belong_to_their_phone() {
+        let (home, _f, ctx) = setup("push-sub");
+        let token = redeem(&home, &new_pairing_code(&home).unwrap(), "Pixel").unwrap();
+        let t = Some(token.as_str());
+        let key = format!("B{}", "A".repeat(86)); // 65 bytes, starting with 4
+        let sub = |ep: &str| {
+            format!(
+                r#"{{"endpoint":"{ep}","keys":{{"p256dh":"{key}","auth":"AAAAAAAAAAAAAAAAAAAAAA"}}}}"#
+            )
+        };
+        // only the push services
+        let r = handle(
+            &ctx,
+            &req(
+                "POST",
+                "/api/push/subscribe",
+                t,
+                &sub("https://127.0.0.1/x"),
+            ),
+            IP,
+        );
+        assert_eq!(r.0, 400);
+        let r = handle(
+            &ctx,
+            &req(
+                "POST",
+                "/api/push/subscribe",
+                t,
+                &sub("https://web.push.apple.com/abc"),
+            ),
+            IP,
+        );
+        assert_eq!(r.0, 200);
+        assert_eq!(crate::push::list(&home).len(), 1);
+        assert!(body(&handle(&ctx, &req("GET", "/api/push/key", t, ""), IP))["key"].is_string());
+        // not without a login
+        assert_eq!(
+            handle(&ctx, &req("GET", "/api/push/key", None, ""), IP).0,
+            401
+        );
+        // revoking the phone drops it
+        let id = list(&home)[0].id.clone();
+        assert!(revoke(&home, &id));
+        assert!(crate::push::list(&home).is_empty());
         let _ = std::fs::remove_dir_all(&home);
     }
 }

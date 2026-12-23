@@ -301,6 +301,13 @@ serves a small web page, and the phone opens it in its browser.
   camera, or type the **6-digit code** shown under it (the Home Screen copy of the page can't scan: a
   scan opens Safari). The code works once, for five minutes, and five wrong tries throw it away. The phone keeps a long random token; only a
   hash of it is stored on the PC. Without a QR code: `agentdeck phone pair` prints it.
+- **Notifications on the phone.** In the page's **⋯** menu, *Turn notifications on*. The phone
+  then gets a notification whenever the PC would show one while you are away from it (a console
+  needs you, an agent finished a long reply, something crashed); tap it to open that console.
+  *Send a test* checks it. It needs the HTTPS address (see *HTTPS over Tailscale*), and on an
+  iPhone the page added to the Home Screen and opened from there (iOS 16.4 or later). Each
+  notification is encrypted for that phone, so Apple's or Google's push service only carries it.
+  Revoking a phone stops its notifications. Free: no accounts.
 - **When a phone connects** the PC shows a notification (*Pixel connected (Tailscale)*), the first
   time and again whenever it comes back after half an hour or more away.
 - **On the phone:** the consoles that are waiting for you come first (amber), then the ones
