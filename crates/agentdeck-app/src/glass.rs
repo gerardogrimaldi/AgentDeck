@@ -1,0 +1,159 @@
+//! A single window-space backdrop. The panes tint it without fading their text.
+use eframe::egui::{self, pos2, vec2, Color32, Stroke};
+
+#[derive(Clone, Copy)]
+pub struct Glass {
+    pub enabled: bool,
+    pub lights: bool,
+    pub blink: bool,
+    pub opacity: f32,
+    pub brightness: f32,
+    pub diffusion: f32,
+}
+
+// Cache one soft radial falloff for all bulbs and the larger ambient washes.
+fn halo(ctx: &egui::Context) -> egui::TextureHandle {
+    let key = egui::Id::unique("holiday-halo");
+    if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
+        return tex;
+    }
+    let pixels: Vec<_> = (0..256 * 256)
+        .flat_map(|i| {
+            let x = (i % 256) as f32 / 127.5 - 1.0;
+            let y = (i / 256) as f32 / 127.5 - 1.0;
+            let a = (1.0 - (x * x + y * y).sqrt()).max(0.0).powi(3);
+            [255, 255, 255, (255.0 * a).round() as u8]
+        })
+        .collect();
+    let tex = ctx.load_texture(
+        "holiday-halo",
+        egui::ColorImage::from_rgba_unmultiplied([256, 256], &pixels),
+        egui::TextureOptions::LINEAR,
+    );
+    ctx.data_mut(|d| d.insert_temp(key, tex.clone()));
+    tex
+}
+
+impl Glass {
+    pub fn tint(self, base: Color32, weight: f32) -> Color32 {
+        if self.enabled {
+            base.gamma_multiply(self.opacity * weight)
+        } else {
+            base
+        }
+    }
+
+    pub fn panel(self) -> Color32 {
+        self.tint(crate::theme::panel(), 0.32)
+    }
+
+    // Continue the sidebar and tab bar into the cutout outside the panel arc.
+    pub fn panel_corner(self, ui: &egui::Ui) {
+        let radius = crate::theme::panel_radius().round();
+        if !self.enabled || radius == 0.0 {
+            return;
+        }
+        let origin = ui.max_rect().min;
+        let mut mesh = egui::Mesh::default();
+        let chrome = crate::theme::chrome();
+        mesh.colored_vertex(origin, self.tint(chrome, 0.925));
+        for i in 0..=24 {
+            let t = i as f32 / 24.0;
+            let (s, c) = (t * std::f32::consts::FRAC_PI_2).sin_cos();
+            mesh.colored_vertex(
+                origin + vec2(1.0 - c, 1.0 - s) * radius,
+                self.tint(chrome, 0.85 + 0.15 * t),
+            );
+            if i > 0 {
+                mesh.add_triangle(0, i, i + 1);
+            }
+        }
+        ui.painter().add(egui::Shape::mesh(mesh));
+    }
+
+    pub fn backdrop(self, ui: &egui::Ui) {
+        if !self.enabled {
+            return;
+        }
+        let p = ui.painter();
+        let r = ui.max_rect();
+        p.rect_filled(r, 0.0, crate::theme::chrome());
+        let spread = self.diffusion;
+        let texture = halo(ui.ctx());
+        let glow = |at, radius: f32, color: Color32, power| {
+            p.image(
+                texture.id(),
+                egui::Rect::from_center_size(at, vec2(radius, radius) * 2.0),
+                egui::Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+                color.gamma_multiply(power),
+            );
+        };
+        for (at, color) in [
+            (r.left_top(), Color32::from_rgb(26, 177, 163)),
+            (r.center_top(), Color32::from_rgb(123, 77, 207)),
+            (r.right_top(), Color32::from_rgb(221, 67, 105)),
+            (r.right_bottom(), Color32::from_rgb(66, 106, 215)),
+        ] {
+            glow(at, r.height() * (0.82 + spread * 0.65), color, 0.48);
+        }
+        if !self.lights || self.brightness <= 0.0 {
+            return;
+        }
+        let time = if self.blink {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(50));
+            ui.input(|i| (i.time % 3600.0) as f32)
+        } else {
+            0.0
+        };
+        let colors = [
+            Color32::from_rgb(255, 175, 45),
+            Color32::from_rgb(255, 44, 77),
+            Color32::from_rgb(34, 246, 162),
+            Color32::from_rgb(255, 217, 121),
+            Color32::from_rgb(57, 157, 255),
+            Color32::from_rgb(239, 90, 210),
+        ];
+        let (offset, period, height, sag, step) = (28.0, 354.0, 64.0, 124.0, 24.0);
+        let cord = Color32::from_rgb(85, 128, 113).gamma_multiply(self.brightness);
+        let anchor = |x: f32| {
+            let t = (x + offset).rem_euclid(period) / period;
+            pos2(r.left() + x, r.top() + height + 4.0 * t * (1.0 - t) * sag)
+        };
+        let count = (r.width() / step).ceil() as usize + 2;
+        p.add(egui::Shape::line(
+            (0..=count * 4)
+                .map(|i| anchor((i as f32 * 0.25 - 1.0) * step))
+                .collect(),
+            Stroke::new(1.65, cord),
+        ));
+        for i in 0..count {
+            let top = anchor((i as f32 - 0.5) * step);
+            let socket = top + vec2(0., [9., 22., 12., 32., 16.][i % 5]);
+            let bulb = socket + vec2(0., 7.);
+            let color = colors[(i + offset as usize) % colors.len()];
+            let phase = i as f32 * 2.4 + offset;
+            let pulse = (time * (2.4 + (i % 7) as f32 * 0.31) + phase).sin();
+            let light = self.brightness
+                * if self.blink {
+                    0.22 + 0.78 * ((pulse + 0.4) * 1.6).clamp(0., 1.)
+                } else {
+                    1.
+                };
+            glow(bulb, 65. + 135. * spread, color, light * 0.48);
+            glow(bulb, 21. + 32. * spread, color, light);
+            p.line_segment([top, socket], Stroke::new(1.2, cord));
+            p.line_segment([socket - vec2(0., 4.), socket], Stroke::new(5., cord));
+            p.line_segment(
+                [socket + vec2(0., 4.), bulb],
+                Stroke::new(9., color.gamma_multiply(light)),
+            );
+            p.circle_filled(bulb, 4.5, color.gamma_multiply(light));
+            p.circle_filled(
+                bulb - vec2(0.7, 1.0),
+                2.8,
+                Color32::WHITE.gamma_multiply(light),
+            );
+        }
+    }
+}

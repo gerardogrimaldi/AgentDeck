@@ -9,6 +9,7 @@ use std::sync::{Arc, RwLock};
 
 #[derive(Clone, Copy)]
 pub struct Pal {
+    pub glass: crate::glass::Glass,
     pub bg: Color32,
     pub bg_alt: Color32,
     pub card: Color32,
@@ -74,7 +75,7 @@ pub fn set_pane_fonts(ctx: &egui::Context, t: &Theme, mut fonts: Vec<String>) {
     }
 }
 
-fn pal() -> Pal {
+pub(crate) fn pal() -> Pal {
     PAL.read()
         .ok()
         .and_then(|p| *p)
@@ -215,6 +216,14 @@ fn palette_of(t: &Theme) -> Pal {
     let k = &t.colors;
     let o = t.window.opacity.clamp(0.6, 1.0);
     Pal {
+        glass: crate::glass::Glass {
+            enabled: t.window.glass,
+            lights: t.window.christmas_lights,
+            blink: t.window.blink_lights,
+            opacity: t.window.glass_opacity / 100.0,
+            brightness: t.window.light_brightness / 100.0,
+            diffusion: t.window.diffusion / 100.0,
+        },
         bg: with_opacity(c(&k.bg), o),
         bg_alt: with_opacity(c(&k.bg_alt), o),
         card: with_opacity(c(&k.surface), o),

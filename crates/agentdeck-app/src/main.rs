@@ -11,6 +11,7 @@ mod discover_panel;
 mod drop_import;
 mod editor;
 mod git_ui;
+mod glass;
 mod help;
 mod host;
 mod kit;
@@ -6664,7 +6665,7 @@ impl App {
             .data(|d| d.get_temp::<egui::Rect>(card_id))
             .map(|r| ui.interact(r, card_id.with("hit"), Sense::click()));
         let card = egui::Frame::new()
-            .fill(theme::card())
+            .fill(theme::pal().glass.tint(theme::card(), 1.0))
             .corner_radius(theme::panel_radius().min(12.0))
             .inner_margin(egui::Margin::symmetric(theme::m(20.0), theme::m(16.0)))
             .show(ui, |ui| {
@@ -8427,12 +8428,14 @@ impl eframe::App for App {
             self.palette.toggle();
         }
 
+        let glass = theme::pal().glass;
+        glass.backdrop(ui);
         egui::Panel::top("topbar")
             .exact_size(40.0 + 18.0 * theme::room())
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()
-                    .fill(theme::chrome())
+                    .fill(glass.tint(theme::chrome(), 0.0))
                     .inner_margin(egui::Margin {
                         left: theme::m(18.0),
                         right: theme::m(12.0),
@@ -8440,7 +8443,13 @@ impl eframe::App for App {
                         bottom: 0,
                     }),
             )
-            .show(ui, |ui| self.top_bar(ui));
+            .show(ui, |ui| {
+                if glass.enabled {
+                    chrome::glass_bar(ui, |ui| self.top_bar(ui));
+                } else {
+                    self.top_bar(ui);
+                }
+            });
         // the board (Ctrl+Shift+B) before the sidebar (Ctrl+B): the one with more keys first
         if shortcuts::pressed(ui, "board") {
             self.toggle_board();
@@ -8465,7 +8474,7 @@ impl eframe::App for App {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::chrome())
+                        .fill(glass.tint(theme::chrome(), 0.85))
                         .inner_margin(egui::Margin::symmetric(4, 4)),
                 )
                 .show(ui, |ui| {
@@ -8480,7 +8489,7 @@ impl eframe::App for App {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::chrome())
+                        .fill(glass.tint(theme::chrome(), 0.85))
                         .inner_margin(egui::Margin {
                             left: theme::m(18.0),
                             right: theme::m(12.0),
@@ -8508,7 +8517,7 @@ impl eframe::App for App {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::chrome())
+                        .fill(glass.tint(theme::chrome(), 0.0))
                         .inner_margin(egui::Margin {
                             left: 0,
                             right: theme::m(14.0),
@@ -8519,7 +8528,7 @@ impl eframe::App for App {
                 .show(ui, |ui| {
                     ui.set_style(normal_style.clone());
                     egui::Frame::new()
-                        .fill(theme::panel())
+                        .fill(glass.tint(theme::panel(), 1.0))
                         .corner_radius(theme::panel_radius())
                         .inner_margin(egui::Margin::symmetric(theme::m(20.0), theme::m(8.0)))
                         .show(ui, |ui| {
@@ -8652,7 +8661,7 @@ impl eframe::App for App {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::chrome())
+                        .fill(glass.tint(theme::chrome(), 1.0))
                         .inner_margin(egui::Margin {
                             left: 4,
                             right: theme::m(14.0),
@@ -8663,10 +8672,11 @@ impl eframe::App for App {
                 .show(ui, |ui| self.bottom_bar(ui));
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::chrome()).inner_margin(egui::Margin { left: 0, right: theme::m(14.0), top: 0, bottom: theme::m(14.0) }))
+            .frame(egui::Frame::new().fill(glass.tint(theme::chrome(), 0.0)).inner_margin(egui::Margin { left: 0, right: theme::m(14.0), top: 0, bottom: theme::m(14.0) }))
             .show(ui, |ui| {
+              glass.panel_corner(ui);
               egui::Frame::new()
-                .fill(theme::panel())
+                .fill(glass.panel())
                 .corner_radius(theme::panel_radius())
                 .inner_margin(egui::Margin { left: theme::m(22.0), right: theme::m(22.0), top: theme::m(14.0), bottom: theme::m(18.0) })
                 .show(ui, |ui| {

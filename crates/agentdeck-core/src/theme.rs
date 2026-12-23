@@ -183,6 +183,12 @@ pub enum TabStyle {
 pub struct WindowOpts {
     /// 0.6 – 1.0. Below 1 the window is see-through (applies after restarting the app).
     pub opacity: f32,
+    pub glass: bool,
+    pub christmas_lights: bool,
+    pub blink_lights: bool,
+    pub glass_opacity: f32,
+    pub light_brightness: f32,
+    pub diffusion: f32,
     /// UI zoom (1.0 = 100%).
     pub zoom: f32,
 }
@@ -328,6 +334,12 @@ impl Default for WindowOpts {
     fn default() -> Self {
         WindowOpts {
             opacity: 1.0,
+            glass: false,
+            christmas_lights: false,
+            blink_lights: true,
+            glass_opacity: 68.0,
+            light_brightness: 80.0,
+            diffusion: 45.0,
             zoom: 1.0,
         }
     }
@@ -717,6 +729,13 @@ pub fn validate(t: &Theme) -> Vec<String> {
         20.0,
         80.0,
     );
+    for (key, value) in [
+        ("window.glass_opacity", t.window.glass_opacity),
+        ("window.light_brightness", t.window.light_brightness),
+        ("window.diffusion", t.window.diffusion),
+    ] {
+        range(&mut p, key, value, 0.0, 100.0);
+    }
     range(&mut p, "window.opacity", t.window.opacity, 0.6, 1.0);
     range(&mut p, "window.zoom", t.window.zoom, 0.5, 3.0);
     p
@@ -877,6 +896,12 @@ mod tests {
         let mut t = load(&h, "forest").unwrap();
         t.name = "forest-2".into();
         t.shape.radius_panel = 14.0;
+        assert!(!t.window.glass && !t.window.christmas_lights);
+        t.window.glass = true;
+        t.window.christmas_lights = true;
+        t.window.glass_opacity = 55.0;
+        t.window.diffusion = 72.0;
+        t.window.light_brightness = 92.0;
         save(&h, &t).unwrap();
         assert_eq!(load(&h, "forest-2").unwrap(), t);
     }

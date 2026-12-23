@@ -1062,6 +1062,69 @@ pub fn tab_fade(ui: &mut egui::Ui, strip: Rect, row_mid: f32, left: bool, hidden
     resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
+/// Paint the bar and selected tab as adjacent regions. Stacking translucent
+/// fills would darken the active tab and leave a seam against the panel.
+pub fn glass_bar(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
+    let id = egui::Id::unique("glass-tab");
+    ui.data_mut(|d| d.remove::<(Rect, Rect)>(id));
+    let screen = ui.ctx().content_rect();
+    let bar = Rect::from_min_max(
+        screen.min,
+        Pos2::new(screen.right(), ui.max_rect().bottom()),
+    );
+    let painter = ui.painter().with_clip_rect(bar);
+    let bg = painter.add(egui::Shape::Noop);
+    contents(ui);
+    let glass = theme::pal().glass;
+    let tint = glass.tint(theme::chrome(), 1.0);
+    let Some((tab, clip)) = ui.data(|d| d.get_temp::<(Rect, Rect)>(id)) else {
+        painter.set(bg, egui::Shape::rect_filled(bar, 0.0, tint));
+        return;
+    };
+    let radius = tab_radius().min(tab.height() * 0.5);
+    let mut mesh = egui::Mesh::default();
+    mesh.add_colored_rect(
+        Rect::from_min_max(bar.min, Pos2::new(bar.right(), tab.top())),
+        tint,
+    );
+    let edges = |y: f32| {
+        let curve = |dy: f32| {
+            radius
+                - (radius * radius - (radius - dy).max(0.0).powi(2))
+                    .max(0.0)
+                    .sqrt()
+        };
+        let dx = curve(y - tab.top()) - curve(bar.bottom() - y);
+        let bound = |x: f32| {
+            x.max(clip.left())
+                .min(clip.right())
+                .clamp(bar.left(), bar.right())
+        };
+        [
+            bar.left(),
+            bound(tab.left() + dx),
+            bound(tab.right() - dx),
+            bar.right(),
+        ]
+    };
+    let mut y = tab.top();
+    while y < bar.bottom() {
+        let next = (y + 0.5).min(bar.bottom());
+        let (a, b) = (edges(y), edges(next));
+        for (i, color) in [tint, glass.panel(), tint].into_iter().enumerate() {
+            let k = mesh.vertices.len() as u32;
+            for (xs, h) in [(a, y), (b, next)] {
+                mesh.colored_vertex(Pos2::new(xs[i], h), color);
+                mesh.colored_vertex(Pos2::new(xs[i + 1], h), color);
+            }
+            mesh.add_triangle(k, k + 1, k + 2);
+            mesh.add_triangle(k + 2, k + 1, k + 3);
+        }
+        y = next;
+    }
+    painter.set(bg, egui::Shape::mesh(mesh));
+}
+
 /// The radius of a tab's corners: rounded on top, and the inward curves at the bottom of
 /// the selected one, where it flows into the panel.
 pub fn tab_radius() -> f32 {
@@ -1113,32 +1176,36 @@ pub fn tab(
     let r = tab_radius() as u8;
     // the active tab is the panel; the others have no background (like the "+")
     // until the mouse is over them
-    let fill = if active {
-        theme::panel()
-    } else if resp.hovered() {
-        theme::card()
+    if active && theme::pal().glass.enabled {
+        ui.data_mut(|d| d.insert_temp(egui::Id::unique("glass-tab"), (rect, p.clip_rect())));
     } else {
-        Color32::TRANSPARENT
-    };
-    p.rect_filled(
-        rect,
-        egui::CornerRadius {
-            nw: r,
-            ne: r,
-            sw: 0,
-            se: 0,
-        },
-        fill,
-    );
-    if active {
-        // it flows into the panel below: inward curves at its bottom corners, as round
-        // as its top ones (the gap between tabs leaves them room)
-        let f = (r as f32).max(3.0);
-        for (corner, sign) in [(rect.left_bottom(), -1.0), (rect.right_bottom(), 1.0)] {
-            let sq = Rect::from_two_pos(corner, corner + Vec2::new(sign * f, -f));
-            let fp = p.with_clip_rect(sq.intersect(p.clip_rect()));
-            fp.rect_filled(sq, 0.0, theme::panel());
-            fp.circle_filled(corner + Vec2::new(sign * f, -f), f, theme::chrome());
+        let fill = if active {
+            theme::panel()
+        } else if resp.hovered() {
+            theme::card()
+        } else {
+            Color32::TRANSPARENT
+        };
+        p.rect_filled(
+            rect,
+            egui::CornerRadius {
+                nw: r,
+                ne: r,
+                sw: 0,
+                se: 0,
+            },
+            fill,
+        );
+        if active {
+            // it flows into the panel below: inward curves at its bottom corners, as round
+            // as its top ones (the gap between tabs leaves them room)
+            let f = (r as f32).max(3.0);
+            for (corner, sign) in [(rect.left_bottom(), -1.0), (rect.right_bottom(), 1.0)] {
+                let sq = Rect::from_two_pos(corner, corner + Vec2::new(sign * f, -f));
+                let fp = p.with_clip_rect(sq.intersect(p.clip_rect()));
+                fp.rect_filled(sq, 0.0, theme::panel());
+                fp.circle_filled(corner + Vec2::new(sign * f, -f), f, theme::chrome());
+            }
         }
     }
     paint_tab_face(

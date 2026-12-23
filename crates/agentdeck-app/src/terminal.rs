@@ -1394,7 +1394,16 @@ impl Session {
             _ => Vec::new(),
         };
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, crate::theme::radius(), pal.bg);
+        let glass = crate::theme::pal().glass;
+        painter.rect_filled(rect, crate::theme::radius(), glass.tint(pal.bg, 1.0));
+        if glass.enabled {
+            painter.rect_stroke(
+                rect,
+                crate::theme::radius(),
+                egui::Stroke::new(1.0, Color32::from_white_alpha(32)),
+                egui::StrokeKind::Inside,
+            );
+        }
         let term = self.term.lock();
         let content = term.renderable_content();
         let display_offset = content.display_offset as i32;

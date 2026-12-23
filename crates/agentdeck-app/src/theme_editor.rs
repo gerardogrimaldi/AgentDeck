@@ -265,6 +265,24 @@ impl ThemeDraft {
                     );
                 });
         });
+        section(ui, "Liquid glass", true, |ui| {
+            let w = &mut d.window;
+            ui.checkbox(&mut w.glass, "Translucent panes and Spaces sidebar");
+            ui.add_enabled_ui(w.glass, |ui| {
+                ui.checkbox(&mut w.christmas_lights, "Hanging Christmas lights");
+                ui.checkbox(&mut w.blink_lights, "Twinkle lights");
+                egui::Grid::new("glass_settings").show(ui, |ui| {
+                    slider(ui, "Glass opacity %", &mut w.glass_opacity, 0.0..=100.0);
+                    slider(ui, "Diffusion %", &mut w.diffusion, 0.0..=100.0);
+                    slider(
+                        ui,
+                        "Light brightness %",
+                        &mut w.light_brightness,
+                        0.0..=100.0,
+                    );
+                });
+            });
+        });
         section(ui, "Window", false, |ui| {
             egui::Grid::new("theme-window")
                 .num_columns(2)
