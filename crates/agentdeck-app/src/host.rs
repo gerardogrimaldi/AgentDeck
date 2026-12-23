@@ -64,6 +64,9 @@ struct Console {
     resized: Mutex<Option<Instant>>,
     /// The program asked for bracketed paste (ESC[?2004h) and hasn't turned it off.
     bracketed: std::sync::atomic::AtomicBool,
+    /// Its screen kept up to date, once something (the phone page) has read it: reading it
+    /// again is then cheap. Locked after `out`, never before.
+    screen: Mutex<Option<crate::terminal::LiveScreen>>,
 }
 
 impl Console {
@@ -90,7 +93,29 @@ impl Console {
         }
     }
     /// Its screen and scrollback as text, the last `lines` lines (0 = all).
+    /// The last `lines` lines of its screen and where the cursor is in them, from the screen
+    /// kept up to date (made from the recent output the first time, and again when its size
+    /// changed).
+    fn screen(&self, lines: u32) -> (String, Option<(usize, usize)>) {
+        let size = self.size.lock().map(|s| *s).unwrap_or((120, 40));
+        let Ok(o) = self.out.lock() else {
+            return (String::new(), None);
+        };
+        let Ok(mut sc) = self.screen.lock() else {
+            return (String::new(), None);
+        };
+        if sc.as_ref().is_none_or(|s| s.size != size) {
+            *sc = Some(crate::terminal::LiveScreen::new(&o.0, size.0, size.1));
+        }
+        drop(o);
+        sc.as_ref()
+            .map(|s| s.tail(lines.clamp(1, 100_000) as usize))
+            .unwrap_or_default()
+    }
     fn text(&self, lines: u32) -> String {
+        if lines > 0 {
+            return self.screen(lines).0;
+        }
         let bytes = self.out.lock().map(|o| o.0.clone()).unwrap_or_default();
         let (cols, rows) = self.size.lock().map(|s| *s).unwrap_or((120, 40));
         let all = crate::terminal::render_text(&bytes, cols as usize, rows as usize);
@@ -196,6 +221,9 @@ impl agentdeck_core::phone::Consoles for PhoneApi {
     }
     fn text(&self, target: &str, lines: u32) -> Option<String> {
         self.0.get(target).map(|c| c.text(lines))
+    }
+    fn screen(&self, target: &str, lines: u32) -> Option<(String, Option<(usize, usize)>)> {
+        self.0.get(target).map(|c| c.screen(lines))
     }
     fn input(&self, target: &str, data: &[u8], paste: bool) -> std::result::Result<(), String> {
         let Some(c) = self.0.get(target) else {
@@ -449,6 +477,7 @@ impl Host {
             size: Mutex::new((h.cols.max(10), h.rows.max(3))),
             resized: Mutex::new(None),
             bracketed: Default::default(),
+            screen: Mutex::new(None),
         });
         if let Ok(mut m) = self.consoles.lock() {
             m.insert(h.target.clone(), c.clone());
@@ -478,6 +507,11 @@ impl Host {
                 }
                 let Ok(mut o) = c2.out.lock() else { break };
                 o.0.extend_from_slice(&buf[..n]);
+                if let Ok(mut sc) = c2.screen.lock() {
+                    if let Some(sc) = sc.as_mut() {
+                        sc.feed(&buf[..n]);
+                    }
+                }
                 if o.0.len() > KEEP {
                     // drop the oldest quarter, up to a line end (not inside an escape code)
                     let cut = o.0.len() - KEEP * 3 / 4;

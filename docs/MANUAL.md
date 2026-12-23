@@ -285,8 +285,9 @@ serves a small web page, and the phone opens it in its browser.
   - **No pairing there.** Only phones paired at home or over Tailscale can use it.
   - **Five wrong tries an hour** and it closes for everyone for the rest of the hour.
   - **A phone unused for two weeks** is refused there until it is used once at home or over Tailscale.
-  - **A Windows notification each time a phone uses it** (at most every 10 minutes per phone), and a
-    line in the log. Click it to open Settings, where you can turn it off and revoke the phone.
+  - **A Windows notification each time a phone uses it** (at most every 10 minutes per phone, even
+    with notifications paused), and a line in the log. Click it to open Settings, where you can turn
+    it off and revoke the phone.
   - **It turns itself off** after 1, 4 (the default), 12 or 24 hours, or never if you pick that.
   - **Watch only** lets phones read the consoles there without typing, pictures or restarts.
   A phone tries Wi-Fi first, then Tailscale, then the internet address.
@@ -294,9 +295,12 @@ serves a small web page, and the phone opens it in its browser.
   camera, or type the **6-digit code** shown under it (the Home Screen copy of the page can't scan: a
   scan opens Safari). The code works once, for five minutes, and five wrong tries throw it away. The phone keeps a long random token; only a
   hash of it is stored on the PC. Without a QR code: `agentdeck phone pair` prints it.
+- **When a phone connects** the PC shows a notification (*Pixel connected (Tailscale)*), the first
+  time and again whenever it comes back after half an hour or more away.
 - **On the phone:** the consoles that are waiting for you come first (amber), then the ones
   working (green) and the ones that ended. Tap one to read its screen and type straight into it.
-  The screen is **live**: the PC sends it each time it changes (within a quarter of a second);
+  The screen is **live**: the PC sends it each time it changes (within a tenth of a second), with
+  the cursor shown as a blinking block;
   an old phone browser that can't take that asks every second or so instead.
   Above the phone's keyboard: Esc, Tab, ~ | / -, the arrows, a sticky Ctrl (tap it, then a letter)
   and the digits. The keyboard key at the right opens a panel in its place, with F1–F10,

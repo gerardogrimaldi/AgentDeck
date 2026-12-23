@@ -2003,8 +2003,9 @@ impl App {
         }
     }
 
-    /// A phone used the internet address (Tailscale Funnel): always a Windows notification,
-    /// so a use you didn't make is noticed. Checked every few seconds.
+    /// A phone connected to the phone page (the host says so in `state/phone-seen.json`): a
+    /// Windows notification. Over the internet address it comes with a warning, so a use you
+    /// didn't make is noticed. Checked every few seconds.
     fn watch_public_phone(&mut self, ctx: &egui::Context) {
         if self
             .public_seen
@@ -2015,7 +2016,7 @@ impl App {
         }
         self.public_seen.1 = Some(Instant::now());
         let Some(h) = &self.home else { return };
-        let Some(v) = std::fs::read_to_string(agentdeck_core::phone::public_seen_path(&h.dir))
+        let Some(v) = std::fs::read_to_string(agentdeck_core::phone::phone_seen_path(&h.dir))
             .ok()
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         else {
@@ -2031,15 +2032,19 @@ impl App {
             return;
         }
         self.public_seen.0 = at;
-        let name = v["name"].as_str().unwrap_or("a phone").to_string();
-        let title = format!("{name} used the phone page over the internet");
-        let _ = self.tray.toast(
-            ctx,
-            self.hwnd,
-            "",
-            &title,
-            "Not you? Turn the internet address off in Settings → Phone and revoke that phone.",
-        );
+        let name = v["name"].as_str().unwrap_or("A phone").to_string();
+        let (title, body) = match v["via"].as_str().unwrap_or("") {
+            "public" => (
+                format!("{name} used the phone page over the internet"),
+                "Not you? Turn the internet address off in Settings → Phone and revoke that phone.",
+            ),
+            "tailscale" => (format!("{name} connected (Tailscale)"), "The phone page"),
+            _ => (format!("{name} connected (Wi-Fi)"), "The phone page"),
+        };
+        if notify::paused() && v["via"].as_str() != Some("public") {
+            return;
+        }
+        let _ = self.tray.toast(ctx, self.hwnd, "", &title, body);
     }
 
     /// Notice consoles that want the user: an agent that finished working, a bell, a crash

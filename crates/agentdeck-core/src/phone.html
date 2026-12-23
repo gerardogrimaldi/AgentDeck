@@ -58,6 +58,8 @@
   pre#out { flex:1; margin:0; padding:10px 12px; overflow:auto; font:12.5px/1.35 ui-monospace,Consolas,Menlo,monospace;
             white-space:pre-wrap; word-break:break-word; background:#0a0c12; min-height:0; }
   pre#out.focus { box-shadow:inset 0 0 0 1px var(--accent); }
+  pre#out .cursor { background:var(--accent); color:var(--bg, #000); animation:blink 1.1s steps(1) infinite; }
+  @keyframes blink { 50% { background:transparent; color:inherit; } }
   #cap { position:fixed; left:0; top:0; width:1px; height:1px; opacity:0; border:0; padding:0; overflow:hidden;
          outline:none; caret-color:transparent; -webkit-user-select:text; user-select:text; white-space:pre; }
   .kb { flex:none; background:#14171f; border-top:1px solid var(--line); padding:6px 4px;
@@ -513,17 +515,32 @@
     body.target = current;
     // one after another, so what is typed arrives in order
     queue = queue.then(function () {
-      return api("/api/send", { method: "POST", body: body }).then(function () { stick = true; setTimeout(refresh, 200); })
+      return api("/api/send", { method: "POST", body: body }).then(function () { stick = true; if (!live) setTimeout(refresh, 200); })
         .catch(function (e) { if (e.message !== "unpaired") stateEl.textContent = e.message; });
     });
+  }
+  // the console's text, with its cursor (line, column) as a block
+  function paint(text, cur) {
+    if (!cur) { outEl.textContent = text; return; }
+    var lines = text.split("\n"), li = cur[0], col = cur[1];
+    if (li >= lines.length) { outEl.textContent = text; return; }
+    var line = Array.from(lines[li]);
+    while (line.length < col) line.push(" ");
+    var before = lines.slice(0, li).join("\n") + (li > 0 ? "\n" : "") + line.slice(0, col).join("");
+    var at = line[col] || " ";
+    var after = line.slice(col + 1).join("") + (li < lines.length - 1 ? "\n" + lines.slice(li + 1).join("\n") : "");
+    var c = document.createElement("span"); c.className = "cursor"; c.textContent = at;
+    outEl.textContent = "";
+    outEl.appendChild(document.createTextNode(before)); outEl.appendChild(c); outEl.appendChild(document.createTextNode(after));
   }
   var reading = false;
   // what the PC says about the open console: its text and state
   function show(c, j) {
     if (current !== c || !outEl || j.text === undefined) return;
     stateEl.textContent = j.state === "quiet" ? "waiting" : j.state;
-    if (j.text !== lastText) {
-      lastText = j.text; outEl.textContent = j.text;
+    var key = j.text + "|" + (j.cursor ? j.cursor.join(",") : "");
+    if (key !== lastText) {
+      lastText = key; paint(j.text, j.cursor);
       if (stick) outEl.scrollTop = outEl.scrollHeight;
     }
   }

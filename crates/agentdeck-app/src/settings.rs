@@ -298,7 +298,7 @@ fn public_controls(ui: &mut egui::Ui, ask: &mut bool, phone: &mut Phone) {
             address_row(ui, "Internet", None, &why);
             if !st.enable_link.is_empty() {
                 ui.hyperlink_to("Allow Funnel for this PC (Tailscale)", st.enable_link)
-                    .on_hover_text("AgentDeck tries again within 5 minutes.");
+                    .on_hover_text("AgentDeck tries again every 30 seconds until it works.");
             }
         }
     }

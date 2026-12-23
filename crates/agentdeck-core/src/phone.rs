@@ -171,6 +171,16 @@ fn phones_path(home: &Path) -> PathBuf {
     home.join("state").join("phones.json")
 }
 
+/// How soon to try Funnel again: every 30 s while Tailscale waits for it to be allowed (the
+/// user has its link open), else every 5 minutes.
+fn funnel_retry(home: &Path) -> Duration {
+    if crate::phone_tls::funnel_status(home).enable_link.is_empty() {
+        Duration::from_secs(300)
+    } else {
+        Duration::from_secs(30)
+    }
+}
+
 fn public_since_path(home: &Path) -> PathBuf {
     home.join("state").join("phone-public-since")
 }
@@ -203,9 +213,10 @@ fn public_expired(home: &Path, hours: u32) -> bool {
     until != 0 && now() >= until
 }
 
-/// The last phone that used the public address (`{"name", "at"}`), for the window.
-pub fn public_seen_path(home: &Path) -> PathBuf {
-    home.join("state").join("phone-public-seen.json")
+/// The last phone that connected (`{"name", "via", "at"}`; via = lan | tailscale | public),
+/// for the window's notification.
+pub fn phone_seen_path(home: &Path) -> PathBuf {
+    home.join("state").join("phone-seen.json")
 }
 
 fn pairing_path(home: &Path) -> PathBuf {
@@ -451,6 +462,10 @@ pub trait Consoles: Send + Sync {
     fn list(&self) -> Vec<Listed>;
     /// Its screen and scrollback as text, the last `lines` lines.
     fn text(&self, target: &str, lines: u32) -> Option<String>;
+    /// Like `text`, with where the cursor is in it (line, column), when it shows.
+    fn screen(&self, target: &str, lines: u32) -> Option<(String, Option<(usize, usize)>)> {
+        self.text(target, lines).map(|t| (t, None))
+    }
     /// Type into it. `paste`: several lines at once.
     fn input(&self, target: &str, data: &[u8], paste: bool) -> std::result::Result<(), String>;
     /// Start it again (ending its run first if it is still going); a Claude pane resumes
@@ -618,23 +633,33 @@ impl Ctx {
         self.phone.lock().map(|p| p.clone()).unwrap_or_default()
     }
 
-    /// A phone used the public address: logged, and told to the window (which shows a
-    /// notification), at most every 10 minutes per phone.
-    fn seen_public(&self, name: &str) {
+    /// A phone connected: logged, and told to the window (which shows a notification). Over
+    /// Wi-Fi or Tailscale only when it comes back after 30 minutes away; over the public address
+    /// at most every 10 minutes, however often it asks, so a use you didn't make is noticed.
+    fn seen(&self, name: &str, via: &str) {
+        let key = format!("{via}|{name}");
         let mut m = self.public_seen.lock().unwrap_or_else(|e| e.into_inner());
-        if m.get(name)
-            .is_some_and(|at| at.elapsed() < Duration::from_secs(600))
-        {
+        let last = m.get(&key).copied();
+        let tell = if via == "public" {
+            last.is_none_or(|at| at.elapsed() >= Duration::from_secs(600))
+        } else {
+            // the last time it asked anything: a phone checking every few seconds is no news
+            m.insert(key.clone(), Instant::now());
+            last.is_none_or(|at| at.elapsed() >= Duration::from_secs(1800))
+        };
+        if !tell {
             return;
         }
-        m.insert(name.to_string(), Instant::now());
-        crate::log::write(
-            &self.home,
-            "phone",
-            &format!("{name} used the internet address"),
-        );
-        let note = serde_json::json!({ "name": name, "at": now() }).to_string();
-        let _ = write_atomic(&public_seen_path(&self.home), &note);
+        m.insert(key, Instant::now());
+        drop(m);
+        let how = match via {
+            "public" => "the internet address",
+            "tailscale" => "Tailscale",
+            _ => "Wi-Fi",
+        };
+        crate::log::write(&self.home, "phone", &format!("{name} connected over {how}"));
+        let note = serde_json::json!({ "name": name, "via": via, "at": now() }).to_string();
+        let _ = write_atomic(&phone_seen_path(&self.home), &note);
     }
 
     /// The address a phone should use: HTTPS for Tailscale when there is a certificate.
@@ -1024,7 +1049,7 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
         .unwrap_or("");
     if req.public {
         match authorize_public(&ctx.home, token) {
-            Public::Ok(name) => ctx.seen_public(&name),
+            Public::Ok(name) => ctx.seen(&name, "public"),
             Public::Idle => {
                 ctx.failed(ip);
                 return err(
@@ -1044,9 +1069,17 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
         if typing && ctx.phone().public_read_only {
             return err(403, "over the internet address this phone can only watch");
         }
-    } else if authorize(&ctx.home, token).is_none() {
-        ctx.failed(ip);
-        return err(401, "not paired");
+    } else {
+        let Some(id) = authorize(&ctx.home, token) else {
+            ctx.failed(ip);
+            return err(401, "not paired");
+        };
+        let name = list(&ctx.home)
+            .into_iter()
+            .find(|p| p.id == id)
+            .map(|p| p.name)
+            .unwrap_or(id);
+        ctx.seen(&name, kind_of(ip));
     }
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/consoles") => {
@@ -1081,10 +1114,11 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
                 .iter()
                 .find(|l| l.target == target)
                 .map(state_of);
-            match (ctx.api.text(target, lines), state) {
-                (Some(text), Some(state)) => {
-                    json(200, serde_json::json!({ "text": text, "state": state }))
-                }
+            match (ctx.api.screen(target, lines), state) {
+                (Some((text, cursor)), Some(state)) => json(
+                    200,
+                    serde_json::json!({ "text": text, "state": state, "cursor": cursor }),
+                ),
                 _ => err(404, "no such console"),
             }
         }
@@ -1294,7 +1328,7 @@ fn serve_conn(ctx: &Ctx, s: TcpStream, public: bool) {
     }
 }
 
-/// Send the console's text and state each time they change (checked 4 times a second), a line
+/// Send the console's text and state each time they change (checked 10 times a second), a line
 /// of JSON each; `{}` every 10 s when nothing changed, so a connection that died is noticed on
 /// both ends. Ends when the console is gone, the phone went away or was unpaired (checked every
 /// 10 s), or after `STREAM_MAX`.
@@ -1326,8 +1360,9 @@ fn stream(ctx: &Ctx, s: &mut impl Write, target: &str, token: &str) {
         if printed || state != last_state || beat.elapsed() >= Duration::from_secs(10) {
             drawn = Some(std::time::Instant::now());
             last_state = state;
-            let text = ctx.api.text(target, 300).unwrap_or_default();
-            let line = serde_json::json!({ "text": text, "state": state }).to_string();
+            let (text, cursor) = ctx.api.screen(target, 300).unwrap_or_default();
+            let line =
+                serde_json::json!({ "text": text, "state": state, "cursor": cursor }).to_string();
             if line != last {
                 last = line;
                 out = Some(format!("{last}\n"));
@@ -1342,7 +1377,7 @@ fn stream(ctx: &Ctx, s: &mut impl Write, target: &str, token: &str) {
             }
             beat = std::time::Instant::now();
         }
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -1583,8 +1618,7 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
             match (&tls_name, want_public) {
                 (Some(name), true)
                     if !funnel_up
-                        && funnel_tried
-                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(300)) =>
+                        && funnel_tried.is_none_or(|at| at.elapsed() >= funnel_retry(&home)) =>
                 {
                     funnel_tried = Some(Instant::now());
                     let mut st = crate::phone_tls::FunnelStatus {
@@ -2638,8 +2672,11 @@ mod tests {
             handle(&ctx, &public(req("GET", "/api/consoles", t, "")), IP).0,
             200
         );
-        let seen = std::fs::read_to_string(public_seen_path(&home)).unwrap();
-        assert!(seen.contains("Pixel"), "the window is told");
+        let seen = std::fs::read_to_string(phone_seen_path(&home)).unwrap();
+        assert!(
+            seen.contains("Pixel") && seen.contains("public"),
+            "the window is told"
+        );
         let send = || {
             public(req(
                 "POST",

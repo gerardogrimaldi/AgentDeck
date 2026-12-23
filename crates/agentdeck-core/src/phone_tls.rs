@@ -288,7 +288,7 @@ fn run_limited(args: &[&str], limit: std::time::Duration) -> Result<(bool, Strin
 pub fn funnel_on(name: &str, local_port: u16) -> std::result::Result<String, (String, String)> {
     let target = format!("http://127.0.0.1:{local_port}");
     match run_limited(
-        &["funnel", "--bg", &target],
+        &["funnel", "--bg", "--yes", &target],
         std::time::Duration::from_secs(20),
     ) {
         Ok((true, _)) => Ok(format!("https://{name}")),
@@ -312,7 +312,7 @@ pub fn funnel_on(name: &str, local_port: u16) -> std::result::Result<String, (St
 /// Stop publishing the page (only what AgentDeck turned on: the HTTPS port 443 entry).
 pub fn funnel_off() {
     let _ = run_limited(
-        &["funnel", "--https=443", "off"],
+        &["funnel", "--yes", "--https=443", "off"],
         std::time::Duration::from_secs(15),
     );
 }

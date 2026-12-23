@@ -1846,6 +1846,121 @@ pub fn grid_text(grid: &Grid<Cell>) -> String {
     out.trim_end().to_string() + "\n"
 }
 
+/// A console's screen kept up to date as its output comes in (in the background host, for the
+/// phone page): reading it is cheap, instead of replaying all the output each time.
+pub struct LiveScreen {
+    term: Term<alacritty_terminal::event::VoidListener>,
+    parser: alacritty_terminal::vte::ansi::Processor,
+    pub size: (u16, u16),
+}
+
+impl LiveScreen {
+    /// A `cols`×`rows` screen that has shown `bytes`.
+    pub fn new(bytes: &[u8], cols: u16, rows: u16) -> LiveScreen {
+        let config = Config {
+            scrolling_history: 2_000,
+            ..Config::default()
+        };
+        let term = Term::new(
+            config,
+            &TermSize::new(usize::from(cols.max(10)), usize::from(rows.max(3))),
+            alacritty_terminal::event::VoidListener,
+        );
+        let mut s = LiveScreen {
+            term,
+            parser: alacritty_terminal::vte::ansi::Processor::new(),
+            size: (cols, rows),
+        };
+        s.feed(bytes);
+        s
+    }
+
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.parser.advance(&mut self.term, bytes);
+    }
+
+    /// The last `lines` lines as text, and where the cursor is in them (line, column), if it
+    /// shows. A program that hides the cursor and draws its own (Claude Code: one cell in
+    /// reverse video) gets that cell as its cursor.
+    pub fn tail(&self, lines: usize) -> (String, Option<(usize, usize)>) {
+        let grid = self.term.grid();
+        let shown = self.term.mode().contains(TermMode::SHOW_CURSOR);
+        let cursor = if shown {
+            let p = grid.cursor.point;
+            Some((p.line.0, p.column.0))
+        } else {
+            drawn_cursor(grid)
+        };
+        grid_tail(grid, lines, cursor)
+    }
+}
+
+/// A cursor a program draws itself: the lowest single cell in reverse video on the screen.
+fn drawn_cursor(grid: &Grid<Cell>) -> Option<(i32, usize)> {
+    let cols = grid.columns();
+    for l in (0..grid.screen_lines() as i32).rev() {
+        let row = &grid[Line(l)];
+        let mut c = 0;
+        while c < cols {
+            if row[Column(c)].flags.contains(Flags::INVERSE) {
+                let start = c;
+                while c < cols && row[Column(c)].flags.contains(Flags::INVERSE) {
+                    c += 1;
+                }
+                if c - start == 1 {
+                    return Some((l, start));
+                }
+            } else {
+                c += 1;
+            }
+        }
+    }
+    None
+}
+
+/// Like [`grid_text`], only the last `lines` lines, and where `cursor` (screen line, column)
+/// lands in them: (line index in the text, column in that line). Wrapped rows join into one
+/// line, so the column counts from the start of the joined line.
+pub fn grid_tail(
+    grid: &Grid<Cell>,
+    lines: usize,
+    cursor: Option<(i32, usize)>,
+) -> (String, Option<(usize, usize)>) {
+    let cols = grid.columns();
+    let screen = grid.screen_lines() as i32;
+    let first = (screen - lines as i32).max(-(grid.history_size() as i32));
+    let mut out: Vec<String> = Vec::new();
+    let mut line = String::new();
+    let mut at: Option<(usize, usize)> = None;
+    for l in first..screen {
+        let row = &grid[Line(l)];
+        for c in 0..cols {
+            let cell = &row[Column(c)];
+            if cursor == Some((l, c)) {
+                at = Some((out.len(), line.chars().count()));
+            }
+            if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                line.push(if cell.c == '\t' { ' ' } else { cell.c });
+            }
+        }
+        if !row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+            out.push(line.trim_end().to_string());
+            line.clear();
+        }
+    }
+    if !line.is_empty() {
+        out.push(line.trim_end().to_string());
+    }
+    // blank lines at the end go, except up to the cursor's
+    let keep = at.map(|(l, _)| l + 1).unwrap_or(0);
+    while out.len() > keep && out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    (text, at)
+}
+
 /// What `bytes` (a program's raw output) shows on a `cols`×`rows` terminal, as text.
 pub fn render_text(bytes: &[u8], cols: usize, rows: usize) -> String {
     let config = Config {
@@ -1934,5 +2049,20 @@ mod tests {
         assert_eq!(p.indexed(16), Color32::from_rgb(0, 0, 0));
         assert_eq!(p.indexed(231), Color32::from_rgb(255, 255, 255));
         assert_eq!(p.indexed(232), Color32::from_rgb(8, 8, 8));
+    }
+
+    #[test]
+    fn live_screen_keeps_up_and_finds_the_cursor() {
+        let mut s = LiveScreen::new(b"hello\r\nwor", 20, 5);
+        let (t, c) = s.tail(100);
+        assert_eq!(t, "hello\nwor\n");
+        assert_eq!(c, Some((1, 3)), "after 'wor'");
+        s.feed(b"ld");
+        assert_eq!(s.tail(100), ("hello\nworld\n".to_string(), Some((1, 5))));
+        // hidden cursor, one cell in reverse video drawn instead (like Claude Code's prompt)
+        s.feed(b"\x1b[?25l\r\n> hi\x1b[7m \x1b[27m");
+        let (t, c) = s.tail(100);
+        assert_eq!(t, "hello\nworld\n> hi\n");
+        assert_eq!(c, Some((2, 4)));
     }
 }
