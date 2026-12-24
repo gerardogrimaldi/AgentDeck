@@ -123,8 +123,8 @@ terminal's row buffer kept.
 ### Speed (work on the window's thread or every frame)
 
 ### Structure
-- Split `main.rs` (~9,700 lines) into modules (app state, lifecycle, attention, config ops,
-  dialogs, sidebar, top bar, bottom bar, space view, board, tasks, update UI).
+- `main.rs` is split (2,250 lines left: `App`, `new`, the frame); `top_bar.rs` (1,300) and
+  `space_view.rs` (1,700) could be split further (tab strip / inbox; header / cards / consoles).
 - One state record per console instead of ~30 maps keyed by name (now cleaned up by hand in
   `forget_run` / `forget_pane`).
 - Split `settings.rs` (`show` ~830 lines: one method per section, phone helpers apart),

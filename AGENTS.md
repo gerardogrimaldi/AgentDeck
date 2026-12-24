@@ -41,7 +41,13 @@ come next and what is done). The user manual is `docs/MANUAL.md`; keep it true.
 - `crates/agentdeck-cli`: the `agentdeck` command (`--json` everywhere) and the MCP server
   (`mcp.rs`). `agentdeck exec-pane <space>/<pane>` is the supervisor every console runs under.
 - `crates/agentdeck-app`: the egui window.
-  - `main.rs`: app state, sidebar, top bar with tabs, panes, the bottom bar, dialogs, attention.
+  - `main.rs`: the `App` struct, `App::new`, the frame (`ui`, `logic`) and shared helpers. Its
+    methods live in child modules by area (each `use super::*;` and `impl App`): `top_bar.rs`,
+    `sidebar.rs`, `space_view.rs` (header, cards, board, consoles, pop-outs), `bottom_bar.rs`,
+    `dialogs.rs`, `attention.rs` (needs-you, agents at work, Claude colors), `lifecycle.rs`
+    (start/stop, adopting host consoles, the process scan), `config_ops.rs` (edits, reloads,
+    forgetting gone panes), `app_state.rs` (ui.json), `tasks.rs`, `update_ui.rs`.
+  - `browser_ui.rs`: browser tabs (WebView2); `webview2_loader.rs`: the loader stand-ins (GNU).
   - `terminal.rs`: one console (alacritty_terminal grid, input, links, find, zoom).
   - `host.rs`: the background console host (`agentdeck-app --host`); consoles outlive the
     window; it answers ConPTY's cursor query when no window is attached.
