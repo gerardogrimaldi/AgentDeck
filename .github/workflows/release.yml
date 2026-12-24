@@ -34,7 +34,15 @@ jobs:
           shared-key: windows
           save-if: false
       # tests run in CI on every push to main; a release only builds
-      - run: cargo build --release -p agentdeck -p agentdeck-app
+      # what goes in: release-features.toml (a feature set to false is left out)
+      - name: Build programs (features from release-features.toml)
+        shell: pwsh
+        run: |
+          $on = Select-String -Path release-features.toml -Pattern '^\s*([a-z_]+)\s*=\s*true' |
+            ForEach-Object { "agentdeck-app/" + $_.Matches[0].Groups[1].Value }
+          $features = ($on -join ',')
+          Write-Host "features: $features"
+          cargo build --release -p agentdeck -p agentdeck-app --no-default-features --features "$features"
 
       # --- sign the two programs (they go inside the installer, so first)
       - name: Upload unsigned programs

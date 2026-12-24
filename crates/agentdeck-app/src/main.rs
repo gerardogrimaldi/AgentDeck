@@ -45,7 +45,7 @@ mod update_ui;
 mod updater;
 mod usage;
 // GNU builds only: with MSVC the bindings link the loader in (WebView2LoaderStatic.lib)
-#[cfg(all(windows, target_env = "gnu"))]
+#[cfg(all(windows, target_env = "gnu", feature = "browser"))]
 mod webview2_loader;
 mod whats_new;
 

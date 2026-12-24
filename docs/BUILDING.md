@@ -128,3 +128,11 @@ the loader (from the `webview2-com-sys` crate in the Cargo registry) into the ap
 browser tab opens, from beside the program or else from that built-in copy (written to
 `%LOCALAPPDATA%\AgentDeck`). Check with `objdump -p agentdeck-app.exe | grep -i webview2`:
 nothing should show.
+
+## Leaving features out
+
+`release-features.toml` lists what a release includes; the release workflow builds with
+`--no-default-features --features <the ones set to true>`. Locally the same: e.g.
+`cargo build -p agentdeck-app --no-default-features` builds the window without browser tabs (no
+wry/WebView2; browser panes then say the build has none).
+

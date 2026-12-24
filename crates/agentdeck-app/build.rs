@@ -31,7 +31,9 @@ fn main() {
 /// into the app: it is loaded when a browser tab opens (src/webview2_loader.rs).
 fn webview2_loader() {
     // MSVC builds link the loader in statically; only GNU builds need the DLL
-    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("gnu") {
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("gnu")
+        || std::env::var_os("CARGO_FEATURE_BROWSER").is_none()
+    {
         return;
     }
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());

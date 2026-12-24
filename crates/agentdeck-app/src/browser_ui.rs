@@ -29,7 +29,7 @@ struct Seen {
 pub struct WebTab {
     pub id: String,
     pub space: String,
-    view: Option<wry::WebView>,
+    view: Option<engine::View>,
     seen: Arc<Mutex<Seen>>,
     pub url: String,
     pub title: String,
@@ -251,6 +251,46 @@ fn site_icon(p: &Painter, r: Rect, c: Color32, kind: Site) {
     }
 }
 
+/// Whether this build has browser tabs (the `browser` feature: WebView2 through wry).
+pub const AVAILABLE: bool = cfg!(feature = "browser");
+
+/// The browser engine: WebView2 (wry) in builds with the `browser` feature, nothing without.
+#[cfg(feature = "browser")]
+mod engine {
+    pub type View = wry::WebView;
+    pub type Context = wry::WebContext;
+    /// Put a page at (x, y), w × h physical pixels.
+    pub fn place(v: &View, b: (i32, i32, u32, u32)) {
+        let _ = v.set_bounds(wry::Rect {
+            position: wry::dpi::PhysicalPosition::new(b.0, b.1).into(),
+            size: wry::dpi::PhysicalSize::new(b.2, b.3).into(),
+        });
+    }
+}
+
+#[cfg(not(feature = "browser"))]
+mod engine {
+    /// Never made: tabs say the build has no browser.
+    pub struct View;
+    pub struct Context;
+    impl View {
+        pub fn evaluate_script(&self, _: &str) -> Result<(), ()> {
+            Ok(())
+        }
+        pub fn load_url(&self, _: &str) -> Result<(), ()> {
+            Ok(())
+        }
+        pub fn focus(&self) -> Result<(), ()> {
+            Ok(())
+        }
+        pub fn focus_parent(&self) -> Result<(), ()> {
+            Ok(())
+        }
+        pub fn open_devtools(&self) {}
+    }
+    pub fn place(_: &View, _: (i32, i32, u32, u32)) {}
+}
+
 /// Where a page not shown is put: far out of the window, which clips it.
 const PARK: i32 = -32000;
 
@@ -267,7 +307,8 @@ pub struct Browsers {
     pub tabs: BTreeMap<String, WebTab>,
     /// The DevTools port of the tabs' browser, once it runs.
     port: Option<u16>,
-    ctx: Option<wry::WebContext>,
+    #[cfg_attr(not(feature = "browser"), allow(dead_code))]
+    ctx: Option<engine::Context>,
     /// WebView2 isn't there (or failed): why, said once.
     pub broken: Option<String>,
     dirty: bool,
@@ -441,6 +482,18 @@ impl Browsers {
         }
     }
 
+    /// This build has no browser engine (built without the `browser` feature): the tab says so.
+    #[cfg(not(feature = "browser"))]
+    fn build(&mut self, _ctx: &egui::Context, _frame: &eframe::Frame, t: &str) {
+        if let Some(w) = self.tabs.get_mut(t) {
+            w.failed = Some(
+                "This AgentDeck was built without browser tabs. Agents can still use a headless browser."
+                    .into(),
+            );
+        }
+    }
+
+    #[cfg(feature = "browser")]
     fn build(&mut self, ctx: &egui::Context, frame: &eframe::Frame, t: &str) {
         let Some(home) = self.home.clone() else {
             return;
@@ -780,10 +833,7 @@ impl Browsers {
                 }
             };
             if w.bounds != Some(b) {
-                let _ = v.set_bounds(wry::Rect {
-                    position: wry::dpi::PhysicalPosition::new(b.0, b.1).into(),
-                    size: wry::dpi::PhysicalSize::new(b.2, b.3).into(),
-                });
+                engine::place(v, b);
                 w.bounds = Some(b);
             }
             // a click on AgentDeck takes the keyboard back from the page

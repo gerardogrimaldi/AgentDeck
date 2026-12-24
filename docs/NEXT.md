@@ -18,7 +18,7 @@ Short handover for continuing work.
 ## Next release
 
 v0.1.60, on branch `browser` (it contains `git-view`); the notes are `docs/releases/v0.1.60.md`.
-Before releasing: bump the versions, run the checks, and let CI (MSVC) build it once; the GNU build
+Before releasing: pick the features in `release-features.toml`, bump the versions, run the checks, and let CI (MSVC) build it once; the GNU build
 here can't check the MSVC-only WebView2 link.
 
 ## The list

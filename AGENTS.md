@@ -64,6 +64,8 @@ come next and what is done). The user manual is `docs/MANUAL.md`; keep it true.
 
 ## Releasing (only when asked)
 
+0. Pick what goes in: `release-features.toml` (e.g. `browser = false` leaves browser tabs out;
+   the release build reads it, CI builds both ways).
 1. Bump `version` in the root `Cargo.toml` and the `agentdeck-core = { version = … }` lines
    in `crates/*/Cargo.toml` (auto-update compares versions).
 2. Write `docs/releases/vX.Y.Z.md` (Highlights / Also, plain words): it is the GitHub release

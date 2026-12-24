@@ -1,0 +1,21 @@
+# What a release of AgentDeck includes.
+#
+# The release build (.github/workflows/release.yml) reads this file: a feature set to `false`
+# is left out of the program entirely. Change it before tagging a release; CI builds both ways
+# so either choice compiles.
+#
+# Choosable now:
+
+[features]
+# Browser tabs in the window: a web page as a pane of a space, with its toolbar, DevTools and
+# agents driving it. WebView2 (Edge's engine, part of Windows) through wry: about 1.7 MB of the
+# program; memory only once a browser tab is open (about 150-200 MB for the engine, plus pages).
+# Without it: browser panes say the build has none, + > Browser tab is gone, and agents keep the
+# headless browser (`browser_*` tools without `space`), which needs nothing extra.
+browser = true
+
+# Always in (small, or off until someone turns them on), listed so the whole set is in one place:
+#   glass panels and Christmas decorations    the theme editor; off unless a theme turns them on
+#   phone page                                Settings > Phone; off until turned on
+#   Git view, tasks (worktrees), Spending     part of the window
+#   MCP server and agentdeck CLI              always (agents rely on them)

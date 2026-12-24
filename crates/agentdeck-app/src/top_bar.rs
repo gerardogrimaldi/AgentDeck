@@ -566,6 +566,10 @@ impl App {
                     // a web page beside the consoles: after the terminals, before ssh
                     let mut web_shown = false;
                     let web_item = |ui: &mut egui::Ui, add_web: &mut bool| {
+                        // a build without browser tabs (release-features.toml) doesn't offer them
+                        if !browser_ui::AVAILABLE {
+                            return;
+                        }
                         if menu_item(ui, chrome::Glyph::Web, "Browser tab").clicked() {
                             *add_web = true;
                             ui.close();

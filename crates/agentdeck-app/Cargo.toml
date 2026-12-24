@@ -5,6 +5,13 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# What a release includes: see release-features.toml at the top of the repo.
+default = ["browser"]
+# Browser tabs in the window (WebView2 through wry, ~1.7 MB). Without it, browser panes say the
+# build has none; agents keep the headless browser (plain Edge, nothing extra in the program).
+browser = ["dep:wry"]
+
 [dependencies]
 agentdeck-core = { version = "0.1.59", path = "../agentdeck-core" }
 alacritty_terminal = "0.26.0"
@@ -20,7 +27,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sysinfo = "0.40.5"
 toml = "1.2.3"
-wry = { version = "0.58", default-features = false, features = ["devtools"] }
+wry = { version = "0.58", default-features = false, features = ["devtools"], optional = true }
 
 [build-dependencies]
 winresource = "0.1.34"
