@@ -840,10 +840,7 @@ mod tests {
         assert_eq!(address_of("example.com"), "https://example.com");
         assert_eq!(address_of("localhost:3000/x"), "http://localhost:3000/x");
         assert_eq!(address_of("127.0.0.1:8080"), "http://127.0.0.1:8080");
-        assert_eq!(
-            address_of("192.168.1.5:7878/"),
-            "http://192.168.1.5:7878/"
-        );
+        assert_eq!(address_of("192.168.1.5:7878/"), "http://192.168.1.5:7878/");
         assert_eq!(address_of("10.0.0.2"), "http://10.0.0.2");
         assert_eq!(address_of("http://a.b/c"), "http://a.b/c");
         assert_eq!(
