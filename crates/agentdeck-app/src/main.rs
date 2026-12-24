@@ -8106,6 +8106,44 @@ fn short(s: &str) -> String {
     }
 }
 
+/// Development builds: count frames and their repaint causes, logged once a second.
+#[cfg(debug_assertions)]
+fn dev_repaints(ctx: &egui::Context, home: Option<std::path::PathBuf>) {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static SEEN: RefCell<(Option<std::time::Instant>, u32, HashMap<String, u32>)> =
+            RefCell::new((None, 0, HashMap::new()));
+    }
+    SEEN.with(|s| {
+        let mut s = s.borrow_mut();
+        s.1 += 1;
+        for c in ctx.repaint_causes() {
+            *s.2.entry(format!("{}:{} {}", c.file, c.line, c.reason))
+                .or_default() += 1;
+        }
+        let start = *s.0.get_or_insert_with(std::time::Instant::now);
+        if start.elapsed() >= std::time::Duration::from_secs(1) {
+            let mut top: Vec<(String, u32)> = s.2.drain().collect();
+            top.sort_by_key(|t| std::cmp::Reverse(t.1));
+            top.truncate(6);
+            let msg = format!(
+                "{} frames/s; asked by: {}",
+                s.1,
+                top.iter()
+                    .map(|(k, n)| format!("{k} x{n}"))
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            );
+            if let Some(h) = &home {
+                agentdeck_core::log::write(h, "repaints", &msg);
+            }
+            s.0 = Some(std::time::Instant::now());
+            s.1 = 0;
+        }
+    });
+}
+
 impl eframe::App for App {
     /// The window is going away: end the background consoles too, unless restarting for an
     /// update with "keep them running".
@@ -8266,6 +8304,12 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // development builds: AGENTDECK_DEV_REPAINTS=1 writes, once a second, how many frames
+        // were drawn and what asked for them (file:line), to the log
+        #[cfg(debug_assertions)]
+        if std::env::var_os("AGENTDECK_DEV_REPAINTS").is_some() {
+            dev_repaints(ui.ctx(), self.home.as_ref().map(|h| h.dir.clone()));
+        }
         // how long hover cards wait (Settings → Consoles); only touched when it changed
         let delay = self.cfg.settings.hover_delay_ms as f32 / 1000.0;
         if ui.style().interaction.tooltip_delay != delay {
