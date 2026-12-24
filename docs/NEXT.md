@@ -15,6 +15,17 @@ Short handover for continuing work.
 - Open branch: `console-images` (pictures in the console; needs the ConPTY test in `tools/dev/images/README.md`).
 - New work goes on a branch; release only when the owner says so.
 
+## Next release
+
+Committed on `git-view`, not released yet:
+
+- **Ended consoles aren't counted as running.** The sidebar, slim sidebar and tray menu count only
+  consoles whose program runs (an ended one keeps its tab on "Press Enter to close this tab").
+- **No notification for consoles that had already ended.** After a window restart (an update) or a
+  takeover from the host, a console or agent that had ended before comes back to its tab quietly:
+  no "needs you" dot, inbox count or notification, and an agent's replayed bell isn't news either.
+- **"Liquid glass" is called Glass panels** (theme editor, manual).
+
 ## The list
 
 Everything from the first list is done except these (details in `docs/IDEAS.md`):
