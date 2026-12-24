@@ -27,7 +27,7 @@ Everything from the first list is done except these (details in `docs/IDEAS.md`)
 |---|------|------|
 | 16 | Images in the console (Sixel/Kitty): built on `console-images`, waiting for the ConPTY test | L |
 | 17 | Linux/macOS builds | L |
-| 23 | A file viewer tab: parked (no editor inside AgentDeck for now; files open in your editor) | — |
+| 23 | A file viewer tab: pending investigation (what AgentDeck should do with files; no editor inside for now) | ? |
 | — | Code signing: skip (paid) | — |
 
 ## Plan
