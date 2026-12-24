@@ -2121,11 +2121,22 @@ impl App {
             let wants = |n: &str| pane.startup.notify.iter().any(|x| x == n);
             let act = &sess.activity;
             let bell = act.bell.swap(false, std::sync::atomic::Ordering::Relaxed);
-            // picked up again a moment ago: an end on its screen was there before
-            let quiet = self.quiet_until.get(t).is_some_and(|u| now < *u);
-            if quiet && (sess.exited() || crash_code(sess).is_some()) {
-                self.exit_seen.insert(t.clone());
-                self.crash_seen.insert(t.clone());
+            // picked up again a moment ago: what its screen says now was there before (its output
+            // is being replayed): an end, an agent's bell after a reply, its notifications and
+            // status are old, not news, for consoles and agents alike
+            if self.quiet_until.get(t).is_some_and(|u| now < *u) {
+                if sess.exited() || crash_code(sess).is_some() {
+                    self.exit_seen.insert(t.clone());
+                    self.crash_seen.insert(t.clone());
+                }
+                let act = &sess.activity;
+                act.bell.store(false, std::sync::atomic::Ordering::Relaxed);
+                act.status_new
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
+                if let Ok(mut n) = act.notes.lock() {
+                    n.clear();
+                }
+                continue;
             }
             if sess.exited() {
                 if self.exit_seen.insert(t.clone()) {
