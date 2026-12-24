@@ -161,8 +161,61 @@ const STREAM_MAX: Duration = Duration::from_secs(300);
 /// page that asks twice) must not both pass the check and then overwrite each other's entry.
 static STORE: Mutex<()> = Mutex::new(());
 
-fn locked() -> std::sync::MutexGuard<'static, ()> {
-    STORE.lock().unwrap_or_else(|e| e.into_inner())
+/// The phones' files may be changed by this process and another (the host's page updates when
+/// a phone was last seen; the window or the CLI revokes): one at a time across processes too,
+/// or a revoke could be written over with the list read just before it.
+struct StoreLock {
+    _inner: std::sync::MutexGuard<'static, ()>,
+    file: Option<PathBuf>,
+}
+
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        if let Some(f) = &self.file {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+}
+
+fn locked(home: &Path) -> StoreLock {
+    let inner = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let path = home.join("state").join("phones.lock");
+    let _ = std::fs::create_dir_all(home.join("state"));
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => {
+                return StoreLock {
+                    _inner: inner,
+                    file: Some(path),
+                }
+            }
+            Err(_) => {
+                // left by a process that ended mid-way (they hold it for milliseconds)
+                let stale = std::fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age > Duration::from_secs(10));
+                if stale {
+                    let _ = std::fs::remove_file(&path);
+                    continue;
+                }
+                if Instant::now() > until {
+                    // better on than stuck: the in-process lock still holds
+                    return StoreLock {
+                        _inner: inner,
+                        file: None,
+                    };
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
 }
 
 /// A paired phone.
@@ -220,7 +273,7 @@ fn random_hex(n: usize) -> String {
 
 /// Equal without stopping at the first difference.
 fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+    crate::util::same_secret(a, b)
 }
 
 fn phones_path(home: &Path) -> PathBuf {
@@ -331,7 +384,7 @@ fn save(home: &Path, v: &[Paired]) -> Result<()> {
 
 /// Stop a phone from getting in (by its id from [`list`]). Returns whether there was one.
 pub fn revoke(home: &Path, id: &str) -> bool {
-    let _g = locked();
+    let _g = locked(home);
     let mut v = list(home);
     let before = v.len();
     // and the logins carried over from it
@@ -339,6 +392,12 @@ pub fn revoke(home: &Path, id: &str) -> bool {
     let found = v.len() != before;
     if found {
         let _ = save(home, &v);
+        // and the transfer codes it asked for (a code in an old URL mustn't bring it back)
+        let left: Vec<Transfer> = read_transfers(home)
+            .into_iter()
+            .filter(|t| t.from.as_deref() != Some(id))
+            .collect();
+        let _ = write_transfers(home, &left);
         // and their push notifications
         let ids: Vec<String> = v.iter().map(|p| p.id.clone()).collect();
         crate::push::keep_only(home, &ids);
@@ -356,7 +415,7 @@ pub fn new_pairing_code(home: &Path) -> Result<String> {
 /// (which can't scan: a scan opens Safari). Five wrong tries throw the pairing away, so six
 /// digits are enough.
 pub fn new_pairing(home: &Path) -> Result<NewPairing> {
-    let _g = locked();
+    let _g = locked(home);
     let code = random_hex(10);
     let mut b = [0u8; 4];
     getrandom::fill(&mut b).expect("the OS has no random numbers");
@@ -378,7 +437,7 @@ pub fn redeem(home: &Path, code: &str, name: &str) -> Option<String> {
 /// [`redeem`], saying why it did not work.
 /// Redeem a transfer code only (never a pairing code): what the public address accepts.
 fn redeem_transfer(home: &Path, code: &str, name: &str) -> Option<String> {
-    let _g = locked();
+    let _g = locked(home);
     let mut transfers = read_transfers(home);
     let i = transfers
         .iter()
@@ -395,7 +454,7 @@ pub fn redeem_checked(
     code: &str,
     name: &str,
 ) -> std::result::Result<String, &'static str> {
-    let _g = locked();
+    let _g = locked(home);
     let typed = code.trim();
     // a one-time transfer code (see [`new_transfer`]): a paired phone logging in its Home Screen copy
     let mut transfers = read_transfers(home);
@@ -441,8 +500,13 @@ fn add_transferred(
     asked: &str,
 ) -> std::result::Result<String, &'static str> {
     let mut v = list(home);
-    let Some(parent) = from.and_then(|id| v.iter().find(|p| p.id == id)).cloned() else {
-        return add_phone(home, asked);
+    let parent = match from {
+        Some(id) => match v.iter().find(|p| p.id == id) {
+            Some(p) => p.clone(),
+            // its phone was revoked: the code pairs nothing
+            None => return Err("the phone this code came from isn't paired any more"),
+        },
+        None => return add_phone(home, asked),
     };
     let asked: String = asked.chars().filter(|c| !c.is_control()).take(40).collect();
     let mut name = if asked.trim().starts_with(&parent.name) {
@@ -527,7 +591,7 @@ fn write_transfers(home: &Path, v: &[Transfer]) -> Result<()> {
 /// used-up code, nothing that can be reused. The copy trades it for a login of its own (its own
 /// entry in the list of phones, so it can be revoked on its own). Asking for one needs a login.
 pub fn new_transfer(home: &Path, from: Option<&str>) -> Result<String> {
-    let _g = locked();
+    let _g = locked(home);
     let mut v = read_transfers(home);
     // a few at most: someone asking over and over does not grow the file
     if v.len() >= 32 {
@@ -545,7 +609,7 @@ pub fn new_transfer(home: &Path, from: Option<&str>) -> Result<String> {
 
 /// Throw the pending pairing code away.
 fn cancel_pairing(home: &Path) {
-    let _g = locked();
+    let _g = locked(home);
     let _ = std::fs::remove_file(pairing_path(home));
 }
 
@@ -563,7 +627,7 @@ enum Public {
 /// refused there (a lost or copied login stops working on its own).
 fn authorize_public(home: &Path, token: &str) -> Public {
     let last = {
-        let _g = locked();
+        let _g = locked(home);
         let h = sha(token);
         list(home)
             .into_iter()
@@ -573,30 +637,28 @@ fn authorize_public(home: &Path, token: &str) -> Public {
     match last {
         None => Public::No,
         Some(seen) if now().saturating_sub(seen) > PUBLIC_IDLE => Public::Idle,
-        Some(_) => match authorize(home, token) {
-            Some(id) => {
-                let name = list(home)
-                    .into_iter()
-                    .find(|p| p.id == id)
-                    .map(|p| p.name)
-                    .unwrap_or(id.clone());
-                Public::Ok(id, name)
+        // not marked as seen: only use at home or over Tailscale keeps the internet address open
+        // (a copied token used only from outside would otherwise never run out)
+        Some(_) => {
+            let h = sha(token);
+            match list(home).into_iter().find(|p| same(&p.hash, &h)) {
+                Some(p) => Public::Ok(p.id, p.name),
+                None => Public::No,
             }
-            None => Public::No,
-        },
+        }
     }
 }
 
 /// Whether `token` belongs to a paired phone, without counting it as a use (no "last seen"
 /// update): for checks made before a request is fully read.
 fn is_paired(home: &Path, token: &str) -> bool {
-    let _g = locked();
+    let _g = locked(home);
     let h = sha(token);
     list(home).iter().any(|p| same(&p.hash, &h))
 }
 
 pub fn authorize(home: &Path, token: &str) -> Option<String> {
-    let _g = locked();
+    let _g = locked(home);
     let h = sha(token);
     let mut v = list(home);
     let at = v.iter().position(|p| same(&p.hash, &h))?;
@@ -1079,7 +1141,7 @@ fn write_response(s: &mut impl Write, r: &Resp, cors: Option<&str>, origins: &[S
 /// "Space › pane" for a console, from the config (else the raw target).
 pub fn names(home: &Path) -> HashMap<String, String> {
     let mut m = HashMap::new();
-    if let Ok(cfg) = crate::store::Home::at(home).load() {
+    if let Ok(cfg) = crate::store::Home::found_at(home).load() {
         for s in &cfg.spaces {
             for p in &s.panes {
                 m.insert(
@@ -1624,7 +1686,7 @@ fn stream(ctx: &Ctx, s: &mut impl Write, target: &str, token: &str) {
         };
         // a phone unpaired meanwhile gets nothing more
         if checked.elapsed() >= Duration::from_secs(10) {
-            if authorize(&ctx.home, token).is_none() {
+            if !is_paired(&ctx.home, token) {
                 break;
             }
             checked = std::time::Instant::now();
@@ -1863,7 +1925,7 @@ fn run_loop(home: PathBuf, api: Arc<dyn Consoles>, me: u64) {
                 }
                 return;
             }
-            let phone = crate::store::Home::at(&home)
+            let phone = crate::store::Home::found_at(&home)
                 .load()
                 .map(|c| c.settings.phone)
                 .unwrap_or_default();
@@ -1933,7 +1995,7 @@ fn run_loop(home: PathBuf, api: Arc<dyn Consoles>, me: u64) {
             let mut want_public = phone.enabled && phone.public;
             if want_public && public_expired(&home, phone.public_hours) {
                 // its time is up: turned off in the settings, as if by hand
-                let h = crate::store::Home::at(&home);
+                let h = crate::store::Home::found_at(&home);
                 if let Ok(mut c) = h.load() {
                     c.settings.phone.public = false;
                     let _ = h.save(&c);
@@ -2678,6 +2740,44 @@ mod tests {
 
     fn body_of(r: &Resp) -> serde_json::Value {
         serde_json::from_slice(&r.2).unwrap()
+    }
+
+    #[test]
+    fn a_revoked_phone_cannot_come_back_through_its_transfer_code() {
+        let (home, _f, ctx) = setup("revoked-transfer");
+        let p = new_pairing(&home).unwrap();
+        let token = redeem(&home, &p.short, "phone").unwrap();
+        let r = handle(&ctx, &req("POST", "/api/transfer", Some(&token), "{}"), IP);
+        let code = body_of(&r)["code"].as_str().unwrap().to_string();
+        let id = authorize(&home, &token).unwrap();
+        assert!(revoke(&home, &id));
+        // the code in an old address pairs nothing now
+        let r = handle(
+            &ctx,
+            &req(
+                "POST",
+                "/api/pair",
+                None,
+                &format!(r#"{{"code":"{code}","name":"x"}}"#),
+            ),
+            IP,
+        );
+        assert_ne!(r.0, 200);
+        assert!(list(&home).is_empty());
+    }
+
+    #[test]
+    fn using_the_internet_address_does_not_keep_a_phone_fresh() {
+        let (home, _f, _ctx) = setup("public-idle");
+        let p = new_pairing(&home).unwrap();
+        let token = redeem(&home, &p.short, "phone").unwrap();
+        let hour_ago = now() - 3600;
+        let mut v = list(&home);
+        v[0].last_seen = hour_ago;
+        save(&home, &v).unwrap();
+        assert!(matches!(authorize_public(&home, &token), Public::Ok(..)));
+        // still the old time: only home / Tailscale use moves it
+        assert_eq!(list(&home)[0].last_seen, hour_ago);
     }
 
     #[test]

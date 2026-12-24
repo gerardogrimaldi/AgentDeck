@@ -261,7 +261,7 @@ pub fn muted(home: &Path, target: &str) -> bool {
         return false;
     }
     let space = target.split('/').next().unwrap_or("");
-    crate::store::Home::at(home)
+    crate::store::Home::found_at(home)
         .load()
         .map(|c| c.settings.phone.mute)
         .unwrap_or_default()

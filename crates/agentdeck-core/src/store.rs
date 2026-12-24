@@ -68,6 +68,17 @@ impl Home {
         }
     }
 
+    /// The home at `dir` as `locate` would make it: with its synced config folder when `dir` is
+    /// AgentDeck's own folder and config sync is on. The host, the phone page and others are
+    /// handed only the folder; with `at` they read the copy left behind when sync was turned on.
+    pub fn found_at(dir: impl Into<PathBuf>) -> Home {
+        let dir = dir.into();
+        match Home::locate() {
+            Ok(h) if h.dir == dir => h,
+            _ => Home::at(dir),
+        }
+    }
+
     /// The folder that holds the config file, the themes and the templates: the synced folder
     /// when there is one, else `dir`.
     pub fn shared_dir(&self) -> &Path {

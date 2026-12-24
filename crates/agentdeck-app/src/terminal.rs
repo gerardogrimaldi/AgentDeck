@@ -1280,7 +1280,7 @@ impl Session {
                             let t = t.replace("\r\n", "\r").replace('\n', "\r");
                             if mode.contains(TermMode::BRACKETED_PASTE) {
                                 out.extend(b"\x1b[200~");
-                                out.extend(t.as_bytes());
+                                out.extend(agentdeck_core::util::paste_safe(&t).as_bytes());
                                 out.extend(b"\x1b[201~");
                             } else {
                                 out.extend(t.as_bytes());
@@ -1370,7 +1370,7 @@ impl Session {
             let mut out = Vec::new();
             if self.term.lock().mode().contains(TermMode::BRACKETED_PASTE) {
                 out.extend(b"\x1b[200~");
-                out.extend(text.as_bytes());
+                out.extend(agentdeck_core::util::paste_safe(&text).as_bytes());
                 out.extend(b"\x1b[201~");
             } else {
                 out.extend(text.as_bytes());

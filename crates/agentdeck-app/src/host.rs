@@ -67,6 +67,8 @@ struct Console {
     resized: Mutex<Option<Instant>>,
     /// The program asked for bracketed paste (ESC[?2004h) and hasn't turned it off.
     bracketed: std::sync::atomic::AtomicBool,
+    /// Ended on purpose (its tab closed, a new run, the host stopping): not news for the phones.
+    ending: std::sync::atomic::AtomicBool,
     /// Its screen kept up to date, once something (the phone page) has read it: reading it
     /// again is then cheap. Locked after `out`, never before.
     screen: Mutex<Option<crate::terminal::LiveScreen>>,
@@ -142,6 +144,10 @@ struct Host {
 
 /// Run the host (blocks until it shuts down).
 pub fn serve(home: &Path) -> Result<()> {
+    // another host already answers (two were started at the same moment): it keeps the consoles
+    if agentdeck_core::console::running(home).is_some() {
+        return Ok(());
+    }
     let listener = TcpListener::bind("127.0.0.1:0").context("opening the host socket")?;
     let port = listener.local_addr()?.port();
     let host = Arc::new(Host {
@@ -237,7 +243,9 @@ impl agentdeck_core::phone::Consoles for PhoneApi {
         }
         if paste && c.bracketed.load(Ordering::Relaxed) {
             let mut v = b"\x1b[200~".to_vec();
-            v.extend_from_slice(data);
+            v.extend_from_slice(
+                agentdeck_core::util::paste_safe(&String::from_utf8_lossy(data)).as_bytes(),
+            );
             v.extend_from_slice(b"\x1b[201~");
             c.type_in(&v);
         } else if paste {
@@ -270,7 +278,7 @@ impl agentdeck_core::phone::Consoles for PhoneApi {
         Ok(())
     }
     fn restart(&self, target: &str) -> std::result::Result<(), String> {
-        let home = agentdeck_core::Home::at(&self.0.home);
+        let home = agentdeck_core::Home::found_at(&self.0.home);
         let cfg = home.load().map_err(|e| format!("{e:#}"))?;
         let cli = std::env::current_exe()
             .map_err(|e| e.to_string())?
@@ -308,6 +316,7 @@ impl Host {
     fn shutdown(&self, why: &str) -> ! {
         if let Ok(c) = self.consoles.lock() {
             for x in c.values() {
+                x.ending.store(true, Ordering::SeqCst);
                 if let Ok(mut k) = x.killer.lock() {
                     let _ = k.kill();
                 }
@@ -336,7 +345,7 @@ impl Host {
             bail!("expected hello");
         }
         let hello: Hello = serde_json::from_slice(&data)?;
-        if hello.token != self.token {
+        if !agentdeck_core::util::same_secret(&hello.token, &self.token) {
             bail!("wrong token");
         }
         // a window attached to a console stays for hours, quiet in between
@@ -396,6 +405,7 @@ impl Host {
                     .ok()
                     .and_then(|mut m| m.remove(&hello.target));
                 if let Some(c) = c {
+                    c.ending.store(true, Ordering::SeqCst);
                     if let Ok(mut k) = c.killer.lock() {
                         let _ = k.kill();
                     }
@@ -413,7 +423,10 @@ impl Host {
                 let a = match self.get(&hello.target) {
                     Some(c) if c.running() => {
                         if hello.paste && c.bracketed.load(Ordering::Relaxed) {
-                            let t = format!("\x1b[200~{}\x1b[201~", hello.data);
+                            let t = format!(
+                                "\x1b[200~{}\x1b[201~",
+                                agentdeck_core::util::paste_safe(&hello.data)
+                            );
                             c.type_in(t.as_bytes());
                         } else if hello.paste {
                             c.type_in(hello.data.replace('\n', "\r").as_bytes());
@@ -453,6 +466,7 @@ impl Host {
             .ok()
             .and_then(|mut m| m.remove(&h.target))
         {
+            old.ending.store(true, Ordering::SeqCst);
             if let Ok(mut k) = old.killer.lock() {
                 let _ = k.kill();
             }
@@ -496,6 +510,7 @@ impl Host {
             started: Instant::now(),
             size: Mutex::new((h.cols.max(10), h.rows.max(3))),
             resized: Mutex::new(None),
+            ending: std::sync::atomic::AtomicBool::new(false),
             bracketed: Default::default(),
             screen: Mutex::new(None),
         });
@@ -591,7 +606,10 @@ impl Host {
             // let the last output through first
             std::thread::sleep(Duration::from_millis(200));
             // it failed with no window showing it: the phones hear it from here
-            if code != 0 && !c3.out.lock().map(|o| o.1.is_some()).unwrap_or(true) {
+            if code != 0
+                && !c3.ending.load(Ordering::SeqCst)
+                && !c3.out.lock().map(|o| o.1.is_some()).unwrap_or(true)
+            {
                 push_from_host(&home3, &target3, &format!("stopped with an error ({code})"));
             }
             if let Ok(mut e) = c3.exit.lock() {
@@ -625,6 +643,9 @@ impl Host {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         {
             let mut o = c.out.lock().map_err(|_| anyhow::anyhow!("lock"))?;
+            // a window that stops reading mustn't hold the console's output (and everything
+            // waiting on it) forever: its writes give up after a while, and it counts as gone
+            conn.set_write_timeout(Some(Duration::from_secs(5))).ok();
             let mut w = conn.try_clone()?;
             write_frame(&mut w, OUTPUT, &o.0)?;
             write_frame(&mut w, REPLAYED, &[])?;
@@ -660,6 +681,7 @@ impl Host {
                     }
                 }
                 CLOSE => {
+                    c.ending.store(true, Ordering::SeqCst);
                     if let Ok(mut k) = c.killer.lock() {
                         let _ = k.kill();
                     }

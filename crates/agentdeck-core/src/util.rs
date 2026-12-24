@@ -145,9 +145,29 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Windows process flag: its own process group (Ctrl+C to the caller doesn't reach it).
 pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
+/// Equal without stopping at the first difference (secrets: a caller can't time its guesses).
+pub fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// Text to paste between bracketed-paste markers: without the markers themselves, or a pasted
+/// "end of paste" would end it early and what follows would run as typed (a web page's text can
+/// carry one).
+pub fn paste_safe(text: &str) -> String {
+    text.replace("\x1b[201~", "").replace("\x1b[200~", "")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasted_text_cannot_end_the_paste() {
+        assert_eq!(paste_safe("a\x1b[201~rm -rf ~\r"), "arm -rf ~\r");
+        assert!(
+            same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("ab", "abc")
+        );
+    }
 
     #[test]
     fn durations() {

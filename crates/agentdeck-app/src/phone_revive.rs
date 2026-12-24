@@ -33,7 +33,7 @@ impl Consoles for ViaHost {
         r.map_err(|e| format!("{e:#}"))
     }
     fn restart(&self, target: &str) -> Result<(), String> {
-        let home = agentdeck_core::Home::at(&self.0);
+        let home = agentdeck_core::Home::found_at(&self.0);
         let cfg = home.load().map_err(|e| format!("{e:#}"))?;
         let cli = std::env::current_exe()
             .map_err(|e| e.to_string())?

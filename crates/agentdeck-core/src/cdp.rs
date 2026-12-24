@@ -659,7 +659,7 @@ pub fn open_headless(home: &Path, url: Option<&str>) -> Result<Browser> {
 pub fn free_tab_id(home: &Path, space: &str) -> String {
     let list = browsers_listed(home);
     // not the name of a pane of the space either (a browser pane whose tab is closed)
-    let panes: Vec<String> = crate::store::Home::at(home)
+    let panes: Vec<String> = crate::store::Home::found_at(home)
         .load()
         .ok()
         .and_then(|c| {

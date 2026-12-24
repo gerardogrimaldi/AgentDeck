@@ -198,11 +198,13 @@ pub fn ensure(home: &Path, app_exe: &Path) -> Result<Info> {
         .stderr(std::process::Stdio::null());
     #[cfg(windows)]
     keep_std_handles();
-    let child = c.spawn().context("starting the console host")?;
+    c.spawn().context("starting the console host")?;
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
+        // the one started here, or another that started at the same moment and won (the window
+        // and an agent can both start one): either answers
         if let Some(i) = read_info(home) {
-            if i.pid == child.id() && op(&i, "ping").is_ok() {
+            if op(&i, "ping").is_ok() {
                 return Ok(i);
             }
         }

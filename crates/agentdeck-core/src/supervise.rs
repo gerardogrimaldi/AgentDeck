@@ -250,7 +250,8 @@ impl Supervisor<'_> {
                 continue;
             }
             let addr = match (&ready.port, &ready.url) {
-                (Some(p), _) => format!("127.0.0.1:{p}"),
+                // both IPv4 and IPv6: dev servers on "localhost" often listen only on [::1]
+                (Some(p), _) => format!("localhost:{p}"),
                 (None, Some(u)) => {
                     host_port(u).with_context(|| format!("can't read host:port from '{u}'"))?
                 }
