@@ -466,7 +466,7 @@ file it is `[settings.shortcuts]` (only the ones you change), or from the comman
   Disable **Animate lights** for steady lighting. Turn off **Show decorations**
   to keep the glass alone. Blinking lights redraw the window 10 times a second, and hold still
   while AgentDeck isn't the window in front.
-- **Liquid glass.** Turn it on in the theme editor (gear menu → **Theme**), or `agentdeck theme set
+- **Glass panels.** Turn it on in the theme editor (gear menu → **Theme**), or `agentdeck theme set
   window.glass=true` on your own theme. Off, it costs nothing; on, about the same as off.
   Glass opacity controls how much background shows through.
   Diffusion spreads the glow. Pane cards, tabs and action buttons share the **Hover tint** setting.

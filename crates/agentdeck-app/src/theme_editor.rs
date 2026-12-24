@@ -144,7 +144,7 @@ impl ThemeDraft {
                 slider(ui, "Brightness %", &mut w.light_brightness, 0.0..=100.0);
             });
         });
-        section(ui, "Liquid glass", true, |ui| {
+        section(ui, "Glass panels", true, |ui| {
             let w = &mut d.window;
             if ui
                 .checkbox(&mut w.glass, "Translucent panes and Spaces sidebar")
