@@ -519,6 +519,42 @@ impl Glass {
     }
 }
 
+/// Animate the background only, keeping labels and terminal cells crisp.
+pub fn hover(ui: &egui::Ui, id: egui::Id, hot: bool) -> f32 {
+    let glass = crate::theme::pal().glass;
+    if !glass.enabled || glass.hover_opacity == 0.0 {
+        return 0.0;
+    }
+    glass.hover_opacity
+        * ui.ctx()
+            .animate_bool_with_time(id.with("glass-hover"), hot, 0.14)
+}
+
+pub fn wash(accent: Color32, strength: f32) -> Color32 {
+    accent
+        .lerp_to_gamma(crate::theme::text(), 0.42)
+        .gamma_multiply(strength)
+}
+
+pub fn icon(ui: &egui::Ui, r: egui::Rect, response: &egui::Response, radius: f32) {
+    if !crate::theme::pal().glass.enabled {
+        if response.hovered() {
+            ui.painter().rect_filled(r, radius, crate::theme::hover());
+        }
+        return;
+    }
+    let amount = hover(ui, response.id, response.hovered() || response.has_focus());
+    if amount > 0.0 {
+        ui.painter()
+            .rect_filled(r, radius, wash(crate::theme::accent(), amount));
+        ui.painter().add(surface_reflection(
+            r,
+            radius,
+            crate::theme::pal().glass.glass_reflection * amount * 4.0,
+        ));
+    }
+}
+
 /// Reserve a background before laying out the control so the reflection
 /// never washes over its label, icon or keyboard focus ring.
 pub fn button(
@@ -537,28 +573,33 @@ pub fn button(
         return response;
     }
     let down = response.is_pointer_button_down_on();
-    let hot = response.hovered() || response.has_focus();
+    let strength = hover(ui, response.id, response.hovered() || response.has_focus());
     let dark = ui.visuals().dark_mode;
     let accent = tint.unwrap_or_else(crate::theme::accent);
     let body = if tint.is_some() {
-        accent.gamma_multiply(if hot { 0.48 } else { 0.30 })
-    } else if hot {
-        accent.gamma_multiply(0.25)
+        accent.gamma_multiply(0.30)
     } else if dark {
         Color32::from_white_alpha(35)
     } else {
         Color32::from_black_alpha(24)
     };
-    painter.set(slot, button_surface(r, body, hot, down));
+    painter.set(slot, button_surface(r, body, accent, strength, down));
     response
 }
 
-fn button_surface(r: egui::Rect, body: Color32, hot: bool, down: bool) -> egui::Shape {
+fn button_surface(
+    r: egui::Rect,
+    body: Color32,
+    accent: Color32,
+    strength: f32,
+    down: bool,
+) -> egui::Shape {
     let radius = 9.0_f32.min(r.height() * 0.5).min(r.width() * 0.5);
     let glass = crate::theme::pal().glass;
-    let mut frame = egui::Frame::new()
-        .corner_radius(radius)
-        .fill(body.gamma_multiply(glass.button_opacity * 2.0));
+    let mut frame = egui::Frame::new().corner_radius(radius).fill(
+        body.gamma_multiply(glass.button_opacity * 2.0)
+            .blend(wash(accent, strength)),
+    );
     if glass.button_border > 0.0 {
         frame = frame.stroke(Stroke::new(
             1.0,
@@ -573,15 +614,22 @@ fn button_surface(r: egui::Rect, body: Color32, hot: bool, down: bool) -> egui::
             blur: 6,
             spread: 0,
             color: Color32::from_black_alpha(
-                ((if hot { 140.0 } else { 108.0 }) * glass.button_shadow) as u8,
+                ((108.0 + 100.0 * strength) * glass.button_shadow) as u8,
             ),
         })
     };
-    egui::Shape::Vec(vec![surface.paint(r), reflection(r, radius)])
+    egui::Shape::Vec(vec![surface.paint(r), reflection(r, radius, strength)])
 }
 
-pub fn reflection(r: egui::Rect, radius: f32) -> egui::Shape {
-    let strength = crate::theme::pal().glass.glass_reflection;
+pub fn reflection(r: egui::Rect, radius: f32, strength: f32) -> egui::Shape {
+    surface_reflection(
+        r,
+        radius,
+        crate::theme::pal().glass.glass_reflection * (1.0 + 4.0 * strength),
+    )
+}
+
+pub fn surface_reflection(r: egui::Rect, radius: f32, strength: f32) -> egui::Shape {
     let rect = r.shrink2(egui::vec2(radius, 0.0));
     let mut sheen = egui::Mesh::default();
     for (i, (t, alpha)) in [(0.0, 0), (0.22, 48), (0.65, 18), (1.0, 0)]
@@ -619,4 +667,59 @@ pub fn header_action(
         }
         ui.add(action)
     })
+}
+
+/// Full hit area for hand-painted controls such as Search and board cards.
+pub fn control(
+    ui: &egui::Ui,
+    r: egui::Rect,
+    response: &egui::Response,
+    radius: f32,
+    base: Color32,
+) {
+    let glass = crate::theme::pal().glass;
+    if !glass.enabled {
+        ui.painter().rect_filled(
+            r,
+            radius,
+            if response.hovered() {
+                crate::theme::hover()
+            } else {
+                base
+            },
+        );
+        return;
+    }
+    let strength = hover(ui, response.id, response.hovered() || response.has_focus());
+    let tint = wash(crate::theme::accent(), strength);
+    ui.painter()
+        .rect_filled(r, radius, glass.tint(base, 1.).blend(tint));
+    ui.painter().add(reflection(r, radius, strength));
+}
+
+/// Retain the original layout, shortcuts and label when switching themes.
+pub fn action(
+    ui: &mut egui::Ui,
+    widget: egui::Button<'_>,
+    tint: Option<Color32>,
+) -> egui::Response {
+    if !crate::theme::pal().glass.enabled {
+        return ui.add(widget);
+    }
+    button(ui, tint, |ui| {
+        ui.add(widget.fill(Color32::TRANSPARENT).stroke(Stroke::NONE))
+    })
+}
+
+pub fn enabled_action(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    widget: egui::Button<'_>,
+    tint: Option<Color32>,
+) -> egui::Response {
+    if enabled {
+        action(ui, widget, tint)
+    } else {
+        ui.add_enabled(false, widget)
+    }
 }

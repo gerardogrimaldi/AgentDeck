@@ -193,24 +193,36 @@ impl WhatsNew {
                     };
                     match state {
                         State::Available(av) => {
-                            if ui
-                                .add(accent(&format!("Install v{}", av.version), theme::accent()))
-                                .clicked()
+                            if crate::glass::action(
+                                ui,
+                                accent(&format!("Install v{}", av.version), theme::accent()),
+                                Some(theme::accent()),
+                            )
+                            .clicked()
                             {
                                 action = Some(Action::Install);
                             }
                         }
                         State::Ready(_) => {
-                            if ui
-                                .add(accent("Restart to update", theme::running()))
-                                .clicked()
+                            if crate::glass::action(
+                                ui,
+                                accent("Restart to update", theme::running()),
+                                Some(theme::running()),
+                            )
+                            .clicked()
                             {
                                 action = Some(Action::Restart);
                             }
                         }
                         State::Checking | State::Installing(..) => {}
                         _ => {
-                            if ui.button("Check for updates").clicked() {
+                            if crate::glass::action(
+                                ui,
+                                egui::Button::new("Check for updates"),
+                                None,
+                            )
+                            .clicked()
+                            {
                                 action = Some(Action::Check);
                             }
                         }

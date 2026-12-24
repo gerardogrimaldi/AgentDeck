@@ -265,7 +265,7 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
                     let b = egui::Button::new(if on { RichText::new(l).strong() } else { RichText::new(l) })
                         .fill(if on { theme::darken(theme::accent()) } else { theme::card() })
                         .min_size(Vec2::new(150.0, 0.0));
-                    if ui.add(b).clicked() {
+                    if crate::glass::action(ui,b,on.then(theme::accent)).clicked() {
                         d.starter = s;
                     }
                 }
@@ -302,18 +302,14 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 let ok = !slug.is_empty();
-                if ui
-                    .add_enabled(
-                        ok,
-                        egui::Button::new(RichText::new("Create task").strong())
-                            .fill(theme::darken(theme::accent())),
-                    )
+                if crate::glass::enabled_action(ui, ok, egui::Button::new(RichText::new("Create task").strong())
+                            .fill(theme::darken(theme::accent())), Some(crate::theme::accent()))
                     .clicked()
                     || (ok && name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                 {
                     out = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if crate::glass::action(ui,egui::Button::new("Cancel"),None).clicked() {
                     out = Some(false);
                 }
             });
@@ -340,13 +336,16 @@ pub fn confirm_ui(ctx: &egui::Context, c: &Confirm) -> Option<bool> {
                     ConfirmKind::Merge => ("Merge", theme::darken(theme::accent())),
                     ConfirmKind::Discard => ("Discard", theme::darken(theme::failed())),
                 };
-                if ui
-                    .add(egui::Button::new(RichText::new(label).strong()).fill(fill))
-                    .clicked()
+                if crate::glass::action(
+                    ui,
+                    egui::Button::new(RichText::new(label).strong()).fill(fill),
+                    Some(fill),
+                )
+                .clicked()
                 {
                     out = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if crate::glass::action(ui, egui::Button::new("Cancel"), None).clicked() {
                     out = Some(false);
                 }
             });
@@ -392,7 +391,23 @@ pub fn paint_task_row(
         egui::Stroke::new(2.0, theme::hover()),
     );
     let row = egui::Rect::from_min_max(egui::pos2(r.left() + indent, r.top()), r.max);
-    if selected || hot {
+    if theme::pal().glass.enabled {
+        let amount = crate::glass::hover(ui, ui.make_persistent_id(("task-hover", &s.id)), hot);
+        let color = theme::hex(s.color.as_deref()).unwrap_or(theme::accent());
+        let base = if selected {
+            theme::pal().glass.tint(theme::selected(), 1.)
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        p.rect_filled(
+            row,
+            theme::radius(),
+            base.blend(crate::glass::wash(color, amount)),
+        );
+        if selected || hot {
+            p.add(crate::glass::reflection(row, theme::radius(), amount));
+        }
+    } else if selected || hot {
         p.rect_filled(
             row,
             theme::radius(),

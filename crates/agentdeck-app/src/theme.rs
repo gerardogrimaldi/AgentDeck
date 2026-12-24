@@ -335,6 +335,14 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
             w.fg_stroke.color = p.text;
         }
         if p.glass.enabled {
+            let glass = p.glass;
+            let hover = crate::glass::wash(p.accent, glass.hover_opacity);
+            v.widgets.inactive.weak_bg_fill = p.text.gamma_multiply(glass.button_opacity * 0.22);
+            v.widgets.hovered.weak_bg_fill = v.widgets.inactive.weak_bg_fill.blend(hover);
+            v.widgets.open.weak_bg_fill = hover;
+            v.widgets.active.weak_bg_fill = p.accent.gamma_multiply(0.32);
+            v.widgets.hovered.expansion = 0.0;
+            v.widgets.active.expansion = 0.0;
             v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
             v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
             v.widgets.active.bg_stroke = egui::Stroke::NONE;
@@ -366,6 +374,19 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
             spread: 0,
             color: Color32::from_black_alpha(110),
         };
+        if p.glass.enabled {
+            // Keep text legible where popups overlap terminal output.
+            v.window_fill = p.bg_alt.gamma_multiply(0.90 + 0.10 * p.glass.opacity);
+            v.window_stroke = egui::Stroke::NONE;
+            v.menu_corner_radius = cr(t.shape.radius_panel.clamp(6., 12.));
+            s.spacing.menu_margin = egui::Margin::symmetric((10. * d) as i8, (7. * d) as i8);
+            v.popup_shadow = egui::Shadow {
+                offset: [0, 4],
+                blur: 16,
+                spread: 0,
+                color: Color32::from_black_alpha((160. * p.glass.card_shadow) as u8),
+            };
+        }
         let ui = t.font.ui.size * t.layout.density.text();
         UI_SIZE.store((ui * 100.0) as u32, std::sync::atomic::Ordering::Relaxed);
         ROOM.store(

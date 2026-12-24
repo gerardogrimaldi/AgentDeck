@@ -222,10 +222,7 @@ pub fn window_buttons(ui: &mut egui::Ui) {
 
     // maximize / restore
     let (r, resp) = bar_slot(ui, size);
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(r, theme::radius().min(8.0), theme::icon_hover());
-    }
+    crate::glass::icon(ui, r, &resp, theme::radius().min(8.0));
     let s = Stroke::new(1.2, ink(resp.hovered()));
     let c = r.center();
     if maximized(ui.ctx()) {
@@ -254,10 +251,7 @@ pub fn window_buttons(ui: &mut egui::Ui) {
 
     // minimize
     let (r, resp) = bar_slot(ui, size);
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(r, theme::radius().min(8.0), theme::icon_hover());
-    }
+    crate::glass::icon(ui, r, &resp, theme::radius().min(8.0));
     let c = r.center();
     ui.painter().line_segment(
         [c + Vec2::new(-5.0, 0.0), c + Vec2::new(5.0, 0.0)],
@@ -439,15 +433,7 @@ pub fn drop_taken_id() -> egui::Id {
 pub fn search_button(ui: &mut egui::Ui, width: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
     let p = ui.painter();
-    p.rect_filled(
-        rect,
-        theme::radius(),
-        if resp.hovered() {
-            theme::hover()
-        } else {
-            theme::card()
-        },
-    );
+    crate::glass::control(ui, rect, &resp, theme::radius(), theme::card());
     // magnifier
     let c = rect.left_center() + Vec2::new(16.0, -1.0);
     p.circle_stroke(c, 4.5, Stroke::new(1.4, theme::muted()));
@@ -481,9 +467,7 @@ pub fn search_button(ui: &mut egui::Ui, width: f32) -> egui::Response {
 pub fn plus_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
     let (slot, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
     let r = slot.translate(Vec2::new(0.0, -BAR_LIFT));
-    if resp.hovered() {
-        ui.painter().rect_filled(r, 6.0, theme::icon_hover());
-    }
+    crate::glass::icon(ui, r, &resp, 6.0);
     let c = r.center();
     let s = Stroke::new(
         1.5,
@@ -504,10 +488,7 @@ pub fn plus_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
 /// The inbox button of the top bar: a tray, with how many consoles wait for you.
 pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
     let (r, resp) = bar_slot(ui, Vec2::new(36.0, 30.0));
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(r, theme::radius().min(8.0), theme::icon_hover());
-    }
+    crate::glass::icon(ui, r, &resp, theme::radius().min(8.0));
     let ink = if resp.hovered() || waiting > 0 {
         theme::text()
     } else {
@@ -563,10 +544,7 @@ pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
 pub fn help_button(ui: &mut egui::Ui) -> egui::Response {
     // the same slot as the inbox button, so they line up and space evenly
     let (r, resp) = bar_slot(ui, Vec2::new(36.0, 30.0));
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(r, theme::radius().min(8.0), theme::icon_hover());
-    }
+    crate::glass::icon(ui, r, &resp, theme::radius().min(8.0));
     let ink = if resp.hovered() {
         theme::text()
     } else {
@@ -587,9 +565,7 @@ pub fn help_button(ui: &mut egui::Ui) -> egui::Response {
 pub fn gear_button(ui: &mut egui::Ui) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
     let hot = resp.hovered();
-    if hot {
-        ui.painter().rect_filled(r, 6.0, theme::icon_hover());
-    }
+    crate::glass::icon(ui, r, &resp, 6.0);
     paint_cog(
         ui.painter(),
         r.center(),
@@ -955,11 +931,26 @@ pub fn tab_float(
         }
         .as_shape(rect, r),
     );
-    p.rect_filled(rect, r, theme::card());
+    p.rect_filled(
+        rect,
+        r,
+        theme::card().gamma_multiply(if theme::pal().glass.enabled {
+            0.92
+        } else {
+            1.0
+        }),
+    );
     p.rect_stroke(
         rect,
         r,
-        Stroke::new(1.0, theme::accent()),
+        Stroke::new(
+            1.0,
+            theme::accent().gamma_multiply(if theme::pal().glass.enabled {
+                theme::pal().glass.button_border
+            } else {
+                1.0
+            }),
+        ),
         egui::StrokeKind::Inside,
     );
     paint_tab_face(&p, rect, label, dot, stripe, glyph, theme::text());
@@ -1066,7 +1057,7 @@ pub fn tab_fade(ui: &mut egui::Ui, strip: Rect, row_mid: f32, left: bool, hidden
 /// fills would darken the active tab and leave a seam against the panel.
 pub fn glass_bar(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
     let id = egui::Id::unique("glass-tab");
-    ui.data_mut(|d| d.remove::<(Rect, Rect)>(id));
+    ui.data_mut(|d| d.remove::<Vec<(Rect, Rect)>>(id));
     let screen = ui.ctx().content_rect();
     let bar = Rect::from_min_max(
         screen.min,
@@ -1077,12 +1068,48 @@ pub fn glass_bar(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
     contents(ui);
     let glass = theme::pal().glass;
     let tint = glass.tint(theme::chrome(), 1.0);
-    let Some((tab, clip)) = ui.data(|d| d.get_temp::<(Rect, Rect)>(id)) else {
-        painter.set(bg, egui::Shape::rect_filled(bar, 0.0, tint));
-        return;
-    };
-    let radius = tab_radius().min(tab.height() * 0.5);
+    let tabs = ui
+        .data(|d| d.get_temp::<Vec<(Rect, Rect)>>(id))
+        .unwrap_or_default();
+    let mesh = tab_bar_mesh(bar, tabs, tint, glass.panel());
+    painter.set(bg, egui::Shape::mesh(mesh));
+}
+
+fn tab_bar_mesh(
+    bar: Rect,
+    mut tabs: Vec<(Rect, Rect)>,
+    tint: Color32,
+    panel: Color32,
+) -> egui::Mesh {
+    tabs.retain(|(r, clip)| r.intersect(*clip).intersects(bar));
+    tabs.sort_by(|a, b| a.0.left().total_cmp(&b.0.left()));
     let mut mesh = egui::Mesh::default();
+    if tabs.is_empty() {
+        mesh.add_colored_rect(bar, tint);
+    }
+    // Give each active split tab its own slice of the bar. Meeting at the
+    // midpoint prevents overlapping translucent corners from darkening.
+    let mut left = bar.left();
+    for (i, &(tab, clip)) in tabs.iter().enumerate() {
+        let right = tabs.get(i + 1).map_or(bar.right(), |(next, _)| {
+            ((tab.right() + next.left()) * 0.5).clamp(left, bar.right())
+        });
+        let slice = Rect::from_min_max(Pos2::new(left, bar.top()), Pos2::new(right, bar.bottom()));
+        append_tab_slice(&mut mesh, slice, tab, clip, tint, panel);
+        left = right;
+    }
+    mesh
+}
+
+fn append_tab_slice(
+    mesh: &mut egui::Mesh,
+    bar: Rect,
+    tab: Rect,
+    clip: Rect,
+    tint: Color32,
+    panel: Color32,
+) {
+    let radius = tab_radius().min(tab.height() * 0.5);
     mesh.add_colored_rect(
         Rect::from_min_max(bar.min, Pos2::new(bar.right(), tab.top())),
         tint,
@@ -1111,7 +1138,7 @@ pub fn glass_bar(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
     while y < bar.bottom() {
         let next = (y + 0.5).min(bar.bottom());
         let (a, b) = (edges(y), edges(next));
-        for (i, color) in [tint, glass.panel(), tint].into_iter().enumerate() {
+        for (i, color) in [tint, panel, tint].into_iter().enumerate() {
             let k = mesh.vertices.len() as u32;
             for (xs, h) in [(a, y), (b, next)] {
                 mesh.colored_vertex(Pos2::new(xs[i], h), color);
@@ -1122,7 +1149,6 @@ pub fn glass_bar(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
         }
         y = next;
     }
-    painter.set(bg, egui::Shape::mesh(mesh));
 }
 
 /// The radius of a tab's corners: rounded on top, and the inward curves at the bottom of
@@ -1176,8 +1202,32 @@ pub fn tab(
     let r = tab_radius() as u8;
     // the active tab is the panel; the others have no background (like the "+")
     // until the mouse is over them
-    if active && theme::pal().glass.enabled {
-        ui.data_mut(|d| d.insert_temp(egui::Id::unique("glass-tab"), (rect, p.clip_rect())));
+    let glass = theme::pal().glass;
+    let strength = crate::glass::hover(ui, id, resp.hovered() && !active);
+    if glass.enabled {
+        if active {
+            ui.data_mut(|d| {
+                d.get_temp_mut_or_default::<Vec<(Rect, Rect)>>(egui::Id::unique("glass-tab"))
+                    .push((rect, p.clip_rect()))
+            });
+            p.add(crate::glass::reflection(rect, r as f32, 0.0));
+        } else if strength > 0.0 {
+            // Leave a clear gap above the panel for inactive tabs.
+            let hover = Rect::from_center_size(
+                face.center() - Vec2::new(0., TAB_LIFT),
+                Vec2::new(face.width(), face.height() - 8.),
+            );
+            p.rect_filled(
+                hover,
+                r,
+                crate::glass::wash(stripe.unwrap_or_else(theme::accent), strength),
+            );
+            p.add(crate::glass::surface_reflection(
+                hover,
+                r as f32,
+                glass.glass_reflection * strength * 4.,
+            ));
+        }
     } else {
         let fill = if active {
             theme::panel()
@@ -1218,7 +1268,7 @@ pub fn tab(
         if active {
             theme::text()
         } else {
-            theme::muted()
+            theme::muted().lerp_to_gamma(theme::text(), (strength * 5.).min(1.))
         },
     );
     let mut close = false;
@@ -1300,7 +1350,7 @@ pub fn flat_buttons(ui: &mut egui::Ui) {
     w.inactive.bg_stroke = Stroke::NONE;
     if theme::pal().glass.enabled {
         for state in [&mut w.hovered, &mut w.open, &mut w.active] {
-            state.weak_bg_fill = theme::icon_hover();
+            state.weak_bg_fill = Color32::TRANSPARENT;
             state.bg_fill = state.weak_bg_fill;
             state.expansion = 0.0;
         }
@@ -1310,9 +1360,7 @@ pub fn flat_buttons(ui: &mut egui::Ui) {
 /// The × used at the top right of panels and dialogs.
 pub fn close_x(ui: &mut egui::Ui) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(r, 6.0, theme::icon_hover());
-    }
+    crate::glass::icon(ui, r, &resp, 6.0);
     let col = if resp.hovered() {
         theme::text()
     } else {
@@ -1326,4 +1374,36 @@ pub fn close_x(ui: &mut egui::Ui) -> egui::Response {
     ui.painter()
         .line_segment([c + Vec2::new(-d, d), c + Vec2::new(d, -d)], st);
     resp.on_hover_text("Close")
+}
+
+#[cfg(test)]
+mod glass_tests {
+    use super::*;
+
+    #[test]
+    fn split_tabs_cover_the_bar_once_and_reach_the_panel() {
+        let bar = Rect::from_min_size(Pos2::ZERO, Vec2::new(400., 56.));
+        let tab = |x| Rect::from_min_size(Pos2::new(x, 16.), Vec2::new(100., 40.));
+        let clip = Rect::from_min_max(Pos2::new(40., 0.), Pos2::new(340., 56.));
+        let mesh = tab_bar_mesh(
+            bar,
+            vec![(tab(280.), clip), (tab(10.), clip), (tab(420.), clip)],
+            Color32::BLACK,
+            Color32::WHITE,
+        );
+        let mut area = 0.;
+        for triangle in mesh.indices.as_chunks::<3>().0 {
+            let pos = |i: usize| mesh.vertices[triangle[i] as usize].pos;
+            area += ((pos(1) - pos(0)).rot90().dot(pos(2) - pos(0))).abs() * 0.5;
+        }
+        assert!((area - bar.area()).abs() < 0.1);
+        let bottom: Vec<_> = mesh
+            .vertices
+            .iter()
+            .filter(|v| v.color == Color32::WHITE && v.pos.y == bar.bottom())
+            .map(|v| v.pos.x)
+            .collect();
+        assert!(bottom.contains(&40.) && bottom.contains(&340.));
+        assert!(bottom.iter().all(|x| (40.0..=340.0).contains(x)));
+    }
 }

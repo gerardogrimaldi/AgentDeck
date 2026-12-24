@@ -1395,7 +1395,21 @@ impl Session {
         };
         let painter = ui.painter_at(rect);
         let glass = crate::theme::pal().glass;
-        painter.rect_filled(rect, crate::theme::radius(), glass.tint(pal.bg, 1.0));
+        let strength = crate::glass::hover(ui, id, resp.hovered());
+        painter.rect_filled(
+            rect,
+            crate::theme::radius(),
+            glass
+                .tint(pal.bg, 1.0)
+                .blend(crate::glass::wash(accent, strength)),
+        );
+        if strength > 0.0 {
+            painter.add(crate::glass::surface_reflection(
+                rect,
+                crate::theme::radius(),
+                glass.glass_reflection * 4.0 * strength,
+            ));
+        }
         if glass.enabled {
             painter.rect_stroke(
                 rect,

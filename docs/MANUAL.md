@@ -466,7 +466,9 @@ file it is `[settings.shortcuts]` (only the ones you change), or from the comman
   Disable **Animate lights** for steady lighting. Turn off **Show decorations**
   to keep the glass alone.
 - **Liquid glass.** Glass opacity controls how much background shows through.
-  Diffusion spreads the glow. Pane cards have soft shadows and glossy action buttons. Window opacity is independent.
+  Diffusion spreads the glow. Pane cards, tabs and action buttons share the **Hover tint** setting.
+  In split view, each active tab joins the panel. Hovering over an inactive tab
+  shows a rounded highlight above the panel. Window opacity is independent.
 - **AgentDeck opens as you left it.** The window comes back to the same spot, size and maximized or
   not, on the same screen (in the default place if that screen is not connected any more). It also
   comes back to the space you had in front, each space's tab and the split view, as soon as the

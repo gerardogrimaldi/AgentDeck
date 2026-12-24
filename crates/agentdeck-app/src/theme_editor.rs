@@ -155,7 +155,7 @@ impl ThemeDraft {
             }
             egui::Grid::new("glass_settings").show(ui, |ui| {
                 slider(ui, "Glass opacity %", &mut w.glass_opacity, 0.0..=100.0);
-                slider(ui, "Icon hover %", &mut w.hover_opacity, 0.0..=100.0);
+                slider(ui, "Hover tint %", &mut w.hover_opacity, 0.0..=100.0);
                 slider(ui, "Button tint %", &mut w.button_opacity, 0.0..=100.0);
                 slider(ui, "Card shadow %", &mut w.card_shadow, 0.0..=100.0);
                 slider(ui, "Button shadow %", &mut w.button_shadow, 0.0..=100.0);
@@ -254,7 +254,10 @@ impl ThemeDraft {
                     ui.end_row();
                     ui.label("Size");
                     ui.horizontal(|ui| {
-                        if ui.button("−").on_hover_text("Smaller").clicked() {
+                        if crate::glass::action(ui, egui::Button::new("−"), None)
+                            .on_hover_text("Smaller")
+                            .clicked()
+                        {
                             d.font.mono.size = (d.font.mono.size - 1.0).max(8.0);
                         }
                         ui.add(
@@ -263,7 +266,10 @@ impl ThemeDraft {
                                 .suffix(" pt")
                                 .speed(0.2),
                         );
-                        if ui.button("+").on_hover_text("Bigger").clicked() {
+                        if crate::glass::action(ui, egui::Button::new("+"), None)
+                            .on_hover_text("Bigger")
+                            .clicked()
+                        {
                             d.font.mono.size = (d.font.mono.size + 1.0).min(40.0);
                         }
                     });
@@ -358,12 +364,13 @@ impl ThemeDraft {
         }
         let mut out = Outcome::Keep;
         ui.horizontal(|ui| {
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("Save & use").strong())
-                        .fill(theme::accent().gamma_multiply(0.5)),
-                )
-                .clicked()
+            if crate::glass::action(
+                ui,
+                egui::Button::new(RichText::new("Save & use").strong())
+                    .fill(theme::accent().gamma_multiply(0.5)),
+                Some(crate::theme::accent()),
+            )
+            .clicked()
             {
                 let name = self.save_name.trim().to_string();
                 if th::is_builtin(&name) && !th::file_path(&self.home, &name).exists() {
@@ -380,8 +387,7 @@ impl ThemeDraft {
                     }
                 }
             }
-            if ui
-                .button("Cancel")
+            if crate::glass::action(ui, egui::Button::new("Cancel"), None)
                 .on_hover_text("Go back to the theme in use")
                 .clicked()
             {
@@ -389,8 +395,7 @@ impl ThemeDraft {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(16.0); // clear of the scrollbar
-                if ui
-                    .button("Reset to default")
+                if crate::glass::action(ui, egui::Button::new("Reset to default"), None)
                     .on_hover_text(
                         "Use the default theme (midnight) again. Your saved themes are kept.",
                     )

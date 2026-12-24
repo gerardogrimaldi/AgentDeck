@@ -73,7 +73,8 @@ fn folder_field(ui: &mut egui::Ui, s: &mut String, hint: &str) {
         egui::vec2(w, ui.spacing().interact_size.y),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            let browse = ui.button("…").on_hover_text("Browse…");
+            let browse =
+                crate::glass::action(ui, egui::Button::new("…"), None).on_hover_text("Browse…");
             ui.add(
                 egui::TextEdit::singleline(s)
                     .hint_text(hint)
@@ -100,7 +101,8 @@ fn file_field(ui: &mut egui::Ui, s: &mut String, hint: &str) {
         egui::vec2(w, ui.spacing().interact_size.y),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            let browse = ui.button("…").on_hover_text("Browse…");
+            let browse =
+                crate::glass::action(ui, egui::Button::new("…"), None).on_hover_text("Browse…");
             ui.add(
                 egui::TextEdit::singleline(s)
                     .hint_text(hint)
@@ -225,13 +227,14 @@ fn footer(
     ui.add_space(20.0);
     let (mut save, mut cancel, mut delete) = (false, false, false);
     ui.horizontal(|ui| {
-        save = ui
-            .add(
-                egui::Button::new(RichText::new("Save").strong())
-                    .fill(theme::accent().gamma_multiply(0.5)),
-            )
-            .clicked();
-        cancel = ui.button("Cancel").clicked();
+        save = crate::glass::action(
+            ui,
+            egui::Button::new(RichText::new("Save").strong())
+                .fill(theme::accent().gamma_multiply(0.5)),
+            Some(crate::theme::accent()),
+        )
+        .clicked();
+        cancel = crate::glass::action(ui, egui::Button::new("Cancel"), None).clicked();
         if can_delete {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = if *confirm {
@@ -239,11 +242,12 @@ fn footer(
                 } else {
                     "Delete"
                 };
-                if ui
-                    .add(egui::Button::new(
-                        RichText::new(label).color(theme::failed()),
-                    ))
-                    .clicked()
+                if crate::glass::action(
+                    ui,
+                    egui::Button::new(RichText::new(label).color(theme::failed())),
+                    None,
+                )
+                .clicked()
                 {
                     if *confirm {
                         delete = true;
@@ -2098,7 +2102,7 @@ impl ProfilesDraft {
         if let Some(i) = remove {
             self.rows.remove(i);
         }
-        if ui.button("+ New profile").clicked() {
+        if crate::glass::action(ui, egui::Button::new("+ New profile"), None).clicked() {
             self.rows
                 .push((String::new(), vec![(String::new(), String::new())]));
         }

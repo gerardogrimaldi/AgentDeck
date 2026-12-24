@@ -95,7 +95,10 @@ impl DiscoverDraft {
                     .hint_text("Filter…")
                     .desired_width(180.0),
             );
-            if ui.button("⟳").on_hover_text("Search again").clicked() {
+            if crate::glass::action(ui, egui::Button::new("⟳"), None)
+                .on_hover_text("Search again")
+                .clicked()
+            {
                 self.found = discover::discover(cfg);
                 self.remotes = remotes();
             }
@@ -282,7 +285,7 @@ impl DiscoverDraft {
         }
         ui.add_space(8.0);
         let mut out = Outcome::Keep;
-        if ui.button("Close").clicked() {
+        if crate::glass::action(ui, egui::Button::new("Close"), None).clicked() {
             out = Outcome::Close;
         }
         if let Some(r) = add_remote {

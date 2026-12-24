@@ -37,9 +37,7 @@ pub fn collapsing(ui: &mut egui::Ui, title: &str, open: bool, add: impl FnOnce(&
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), Sense::click());
     let p = ui.painter();
-    if resp.hovered() {
-        p.rect_filled(rect, 6.0, theme::hover());
-    }
+    crate::glass::icon(ui, rect, &resp, 6.0);
     // the accent bar, the title, and a chevron that turns when it is open
     let bar = egui::Rect::from_center_size(
         rect.left_center() + egui::vec2(8.0, 0.0),

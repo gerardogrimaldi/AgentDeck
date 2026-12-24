@@ -1908,16 +1908,17 @@ impl App {
                 }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Rename").strong())
-                                .fill(theme::darken(theme::accent())),
-                        )
-                        .clicked()
+                    if crate::glass::action(
+                        ui,
+                        egui::Button::new(RichText::new("Rename").strong())
+                            .fill(theme::darken(theme::accent())),
+                        Some(crate::theme::accent()),
+                    )
+                    .clicked()
                     {
                         done = Some(true);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Cancel"), None).clicked() {
                         done = Some(false);
                     }
                 });
@@ -2629,11 +2630,8 @@ impl App {
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if folder.is_some()
-                        && ui
-                            .add(
-                                egui::Button::new(RichText::new("Create repository").strong())
-                                    .fill(theme::darken(theme::accent())),
-                            )
+                        && crate::glass::action(ui,egui::Button::new(RichText::new("Create repository").strong())
+                                    .fill(theme::darken(theme::accent())),Some(crate::theme::accent()))
                             .clicked()
                     {
                         yes = true;
@@ -2705,16 +2703,13 @@ impl App {
                 }
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Delete pane").strong())
-                                .fill(theme::failed().gamma_multiply(0.55)),
-                        )
+                    if crate::glass::action(ui,egui::Button::new(RichText::new("Delete pane").strong())
+                                .fill(theme::failed().gamma_multiply(0.55)),Some(crate::theme::failed()))
                         .clicked()
                     {
                         yes = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if crate::glass::action(ui,egui::Button::new("Cancel"),None).clicked() {
                         cancel = true;
                     }
                 });
@@ -2871,20 +2866,16 @@ impl App {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     let ok = n > 0 && !d.prompt.trim().is_empty();
-                    if ui
-                        .add_enabled(
-                            ok,
-                            egui::Button::new(
+                    if crate::glass::enabled_action(ui, ok, egui::Button::new(
                                 RichText::new(format!("Send to {n} agent{}", if n == 1 { "" } else { "s" }))
                                     .strong(),
                             )
-                            .fill(theme::darken(theme::accent())),
-                        )
+                            .fill(theme::darken(theme::accent())), Some(crate::theme::accent()))
                         .clicked()
                     {
                         send = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if crate::glass::action(ui,egui::Button::new("Cancel"),None).clicked() {
                         cancel = true;
                     }
                 });
@@ -2962,9 +2953,7 @@ impl App {
         ui.add_space(8.0);
         ui.vertical_centered(|ui| {
             let (rect, plus) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
-            if plus.hovered() {
-                ui.painter().rect_filled(rect, 6.0, theme::icon_hover());
-            }
+            crate::glass::icon(ui, rect, &plus, 6.0);
             let col = if plus.hovered() {
                 theme::text()
             } else {
@@ -2992,7 +2981,16 @@ impl App {
                 let selected = self.selected.as_deref() == Some(s.id.as_str());
                 let color = theme::hex(s.color.as_deref()).unwrap_or(theme::accent());
                 let (rect, resp) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
-                if selected || resp.hovered() {
+                if theme::pal().glass.enabled {
+                    if selected {
+                        ui.painter().rect_filled(
+                            rect,
+                            8.,
+                            theme::pal().glass.tint(theme::selected(), 1.),
+                        );
+                    }
+                    crate::glass::icon(ui, rect, &resp, 8.);
+                } else if selected || resp.hovered() {
                     ui.painter().rect_filled(
                         rect.shrink(1.0),
                         8.0,
@@ -3661,16 +3659,17 @@ impl App {
                     });
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Add").strong())
-                                .fill(theme::darken(theme::accent())),
-                        )
-                        .clicked()
+                    if crate::glass::action(
+                        ui,
+                        egui::Button::new(RichText::new("Add").strong())
+                            .fill(theme::darken(theme::accent())),
+                        Some(crate::theme::accent()),
+                    )
+                    .clicked()
                     {
                         add = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Cancel"), None).clicked() {
                         close = true;
                     }
                 });
@@ -3865,19 +3864,20 @@ impl App {
                 ));
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Keep them running").strong())
-                                .fill(theme::darken(theme::accent())),
-                        )
-                        .clicked()
+                    if crate::glass::action(
+                        ui,
+                        egui::Button::new(RichText::new("Keep them running").strong())
+                            .fill(theme::darken(theme::accent())),
+                        Some(crate::theme::accent()),
+                    )
+                    .clicked()
                     {
                         choice = Some(true);
                     }
-                    if ui.button("Close them").clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Close them"), None).clicked() {
                         choice = Some(false);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Cancel"), None).clicked() {
                         cancel = true;
                     }
                 });
@@ -3950,16 +3950,16 @@ impl App {
                     });
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Copy").clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Copy"), None).clicked() {
                         ui.ctx().copy_text(agentdeck_core::doctor::render(&checks));
                     }
-                    if ui.button("Open logs").clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Open logs"), None).clicked() {
                         self.open_logs();
                     }
-                    if ui.button("Run again").clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Run again"), None).clicked() {
                         self.run_doctor();
                     }
-                    if ui.button("Close").clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Close"), None).clicked() {
                         close = true;
                     }
                 });
@@ -4502,9 +4502,13 @@ impl App {
                                         .desired_width(120.0),
                                 );
                                 let ready = !self.quick_ssh.trim().is_empty();
-                                let go = ui
-                                    .add_enabled(ready, egui::Button::new("Connect"))
-                                    .clicked()
+                                let go = crate::glass::enabled_action(
+                                    ui,
+                                    ready,
+                                    egui::Button::new("Connect"),
+                                    None,
+                                )
+                                .clicked()
                                     || (box_.lost_focus()
                                         && ui.input(|i| i.key_pressed(egui::Key::Enter))
                                         && ready);
@@ -5084,7 +5088,8 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Board").size(theme::fs(20.0)).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Back to the spaces").clicked() {
+                if crate::glass::action(ui, egui::Button::new("Back to the spaces"), None).clicked()
+                {
                     self.board_open = false;
                 }
                 ui.checkbox(&mut self.board_agents_only, "Only agents")
@@ -5730,7 +5735,9 @@ impl App {
                     RichText::new("This console is open in its own window.").color(theme::muted()),
                 );
                 ui.add_space(6.0);
-                if ui.button("Bring it back to this tab").clicked() {
+                if crate::glass::action(ui, egui::Button::new("Bring it back to this tab"), None)
+                    .clicked()
+                {
                     self.popped.remove(t);
                 }
             });
@@ -5919,60 +5926,63 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let keep = ui.visuals().widgets.clone();
                 chrome::flat_buttons(ui);
-                ui.menu_button(RichText::new("⋯").size(crate::theme::fs(15.0)), |ui| {
-                    // in a console tab the menu starts with that pane, then the space
-                    if let Some((name, _, _)) = &pane_head {
-                        if ui
-                            .button(format!("Edit pane \u{201c}{name}\u{201d}"))
-                            .clicked()
-                        {
-                            act = Some("edit-pane");
-                        }
-                        if !split_with.is_empty() {
-                            for (label, side) in [
-                                ("Split right with", split::Side::Right),
-                                ("Split down with", split::Side::Bottom),
-                            ] {
-                                ui.menu_button(label, |ui| {
-                                    for (t, name) in &split_with {
-                                        if ui.button(name).clicked() {
-                                            split_act = Some((t.clone(), Some(side)));
+                glass::button(ui, None, |ui| {
+                    ui.menu_button(RichText::new("⋯").size(crate::theme::fs(15.0)), |ui| {
+                        // in a console tab the menu starts with that pane, then the space
+                        if let Some((name, _, _)) = &pane_head {
+                            if ui
+                                .button(format!("Edit pane \u{201c}{name}\u{201d}"))
+                                .clicked()
+                            {
+                                act = Some("edit-pane");
+                            }
+                            if !split_with.is_empty() {
+                                for (label, side) in [
+                                    ("Split right with", split::Side::Right),
+                                    ("Split down with", split::Side::Bottom),
+                                ] {
+                                    ui.menu_button(label, |ui| {
+                                        for (t, name) in &split_with {
+                                            if ui.button(name).clicked() {
+                                                split_act = Some((t.clone(), Some(side)));
+                                            }
                                         }
-                                    }
-                                });
+                                    });
+                                }
                             }
+                            if in_split && ui.button("Remove from split").clicked() {
+                                if let Some(c) = &cur_tab {
+                                    split_act = Some((c.clone(), None));
+                                }
+                            }
+                            ui.separator();
+                            ui.label(
+                                RichText::new(format!("Space: {}", space.display_name()))
+                                    .small()
+                                    .color(theme::muted()),
+                            );
                         }
-                        if in_split && ui.button("Remove from split").clicked() {
-                            if let Some(c) = &cur_tab {
-                                split_act = Some((c.clone(), None));
-                            }
+                        if ui.button("Start autostart panes only").clicked() {
+                            act = Some("auto");
+                        }
+                        if ui.button("+ Add pane").clicked() {
+                            act = Some("pane");
+                        }
+                        if ui.button("New task…").clicked() {
+                            act = Some("task-new");
+                        }
+                        if ui.button("Edit space").clicked() {
+                            act = Some("edit");
                         }
                         ui.separator();
-                        ui.label(
-                            RichText::new(format!("Space: {}", space.display_name()))
-                                .small()
-                                .color(theme::muted()),
-                        );
-                    }
-                    if ui.button("Start autostart panes only").clicked() {
-                        act = Some("auto");
-                    }
-                    if ui.button("+ Add pane").clicked() {
-                        act = Some("pane");
-                    }
-                    if ui.button("New task…").clicked() {
-                        act = Some("task-new");
-                    }
-                    if ui.button("Edit space").clicked() {
-                        act = Some("edit");
-                    }
-                    ui.separator();
-                    if ui
-                        .checkbox(&mut auto, "Start when AgentDeck opens")
-                        .changed()
-                    {
-                        act = Some("autostart");
-                    }
+                        if ui
+                            .checkbox(&mut auto, "Start when AgentDeck opens")
+                            .changed()
+                        {
+                            act = Some("autostart");
+                        }
+                    })
+                    .response
                 });
                 ui.visuals_mut().widgets = keep;
                 // a terminal tab is open: the button acts on that pane
@@ -6654,7 +6664,11 @@ impl App {
         let card_hit = ui
             .data(|d| d.get_temp::<egui::Rect>(card_id))
             .map(|r| ui.interact(r, card_id.with("hit"), Sense::click()));
-        let card = pane_surface(ui, card_hit.as_ref().is_some_and(|r| r.contains_pointer()))
+        let hot = card_hit.as_ref().is_some_and(|r| r.contains_pointer());
+        let strength = glass::hover(ui, card_id, hot);
+        let surface = pane_surface(ui, hot);
+        let card = surface
+            .fill(surface.fill.blend(glass::wash(color, strength)))
             .inner_margin(egui::Margin::symmetric(theme::m(20.0), theme::m(16.0)))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -6749,7 +6763,7 @@ impl App {
                     });
                 }
             });
-        pane_reflection(ui.painter(), card.response.rect);
+        pane_reflection(ui.painter(), card.response.rect, strength);
         ui.data_mut(|d| d.insert_temp(card_id, card.response.rect));
         if has_tab && act.is_none() && card_hit.is_some_and(|r| r.double_clicked()) {
             act = Some(CardAct::Open);
@@ -6875,13 +6889,10 @@ impl App {
                                     .color(theme::muted()),
                                 );
                                 ui.add_space(6.0);
-                                if ui
-                                    .add(
-                                        egui::Button::new(
+                                if crate::glass::action(ui,egui::Button::new(
                                             RichText::new(format!("Install v{}", av.version)).strong(),
                                         )
-                                        .fill(theme::darken(theme::accent())),
-                                    )
+                                        .fill(theme::darken(theme::accent())),Some(crate::theme::accent()))
                                     .on_hover_text(format!("Release notes: {}", av.page))
                                     .clicked()
                                 {
@@ -6914,11 +6925,8 @@ impl App {
                                     .color(theme::muted()),
                                 );
                                 ui.add_space(6.0);
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new("Restart to update").strong())
-                                            .fill(theme::darken(theme::running())),
-                                    )
+                                if crate::glass::action(ui,egui::Button::new(RichText::new("Restart to update").strong())
+                                            .fill(theme::darken(theme::running())),Some(crate::theme::running()))
                                     .clicked()
                                 {
                                     action = Some("restart");
@@ -6928,7 +6936,7 @@ impl App {
                                 ui.label(RichText::new("Update failed").strong().color(theme::failed()));
                                 ui.label(RichText::new(e).small().color(theme::muted()));
                                 ui.add_space(6.0);
-                                if ui.button("Retry").clicked() {
+                                if crate::glass::action(ui,egui::Button::new("Retry"),None).clicked() {
                                     action = Some("retry");
                                 }
                             }
@@ -7227,12 +7235,7 @@ fn cost_chip(
         return None;
     }
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w + pad.x * 2.0, h), Sense::click());
-    let fill = if resp.hovered() {
-        theme::hover()
-    } else {
-        theme::card()
-    };
-    ui.painter().rect_filled(rect, 6.0, fill);
+    glass::control(ui, rect, &resp, 6.0, theme::card());
     let p = ui.painter_at(rect);
     let draw = |t: &str, dy: f32, alpha: f32| {
         p.text(
@@ -7515,12 +7518,7 @@ fn board_card(
     );
     // text never runs past the card
     let p = ui.painter().with_clip_rect(rect);
-    let fill = if resp.hovered() {
-        theme::hover()
-    } else {
-        theme::card()
-    };
-    p.rect_filled(rect, theme::radius().min(10.0), fill);
+    glass::control(ui, rect, &resp, theme::radius().min(10.0), theme::card());
     // the pane's color down the left edge
     p.rect_filled(
         egui::Rect::from_min_size(rect.min, Vec2::new(4.0, rect.height())),
@@ -7698,10 +7696,7 @@ fn menu_item(ui: &mut egui::Ui, glyph: chrome::Glyph, label: &str) -> egui::Resp
     // a fixed width: a menu is offered much more room than its entries need
     let w = 210.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, theme::radius().min(8.0), theme::icon_hover());
-    }
+    crate::glass::icon(ui, rect, &resp, theme::radius().min(8.0));
     chrome::paint_glyph(
         ui.painter(),
         rect.left_center() + egui::vec2(14.0, 0.0),
@@ -7785,9 +7780,7 @@ fn inbox_card(
                 let (rect, resp) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::click());
                 let p = ui.painter();
-                if resp.hovered() {
-                    p.rect_filled(rect, theme::radius().min(10.0), theme::hover());
-                }
+                crate::glass::icon(ui, rect, &resp, theme::radius().min(10.0));
                 let inner = rect.shrink2(Vec2::new(pad + 2.0, pad));
                 p.circle_filled(
                     egui::pos2(inner.left() + 5.0, inner.top() + name_f * 0.6),
@@ -7860,9 +7853,7 @@ fn inbox_card(
                         Sense::click(),
                     );
                     let p = ui.painter();
-                    if resp.hovered() {
-                        p.rect_filled(rect, theme::radius().min(10.0), theme::hover());
-                    }
+                    crate::glass::icon(ui, rect, &resp, theme::radius().min(10.0));
                     let inner = rect.shrink2(Vec2::new(pad + 2.0, 0.0));
                     let g = p.layout_no_wrap(
                         name.clone(),
@@ -7937,6 +7928,9 @@ fn empty_space(ui: &mut egui::Ui, space: &str) -> Option<Option<editor::PanePres
                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), Sense::click());
                     let hot = resp.hovered();
                     let p = ui.painter();
+                    if theme::pal().glass.enabled {
+                        glass::control(ui,rect,&resp,10.,theme::card());
+                    } else {
                     p.rect_filled(rect, 10.0, if hot { theme::hover() } else { theme::card() });
                     p.rect_stroke(
                         rect,
@@ -7947,6 +7941,7 @@ fn empty_space(ui: &mut egui::Ui, space: &str) -> Option<Option<editor::PanePres
                         ),
                         egui::StrokeKind::Inside,
                     );
+                    }
                     chrome::paint_glyph(p, rect.left_top() + egui::vec2(24.0, 26.0), 22.0, *glyph);
                     p.text(
                         rect.left_top() + egui::vec2(46.0, 26.0),
@@ -8923,13 +8918,17 @@ impl App {
                 }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Keep them running").clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Keep them running"), None)
+                        .clicked()
+                    {
                         choice = 1;
                     }
-                    if ui.button("Stop all and quit").clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Stop all and quit"), None)
+                        .clicked()
+                    {
                         choice = 2;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Cancel"), None).clicked() {
                         choice = 3;
                     }
                 });
@@ -9055,9 +9054,7 @@ fn card_controls(
 /// (a rounded rectangle with the sidebar part filled).
 fn sidebar_toggle(ui: &mut egui::Ui, collapsed: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(28.0, 24.0), Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(rect, 5.0, theme::icon_hover());
-    }
+    crate::glass::icon(ui, rect, &resp, 5.0);
     let col = if resp.hovered() {
         theme::text()
     } else {
@@ -9111,10 +9108,14 @@ fn pane_surface(ui: &egui::Ui, hot: bool) -> egui::Frame {
     frame
 }
 
-fn pane_reflection(p: &egui::Painter, r: egui::Rect) {
+fn pane_reflection(p: &egui::Painter, r: egui::Rect, strength: f32) {
     if theme::pal().glass.enabled {
         // A tapered reflection along the upper edge leaves the sides open.
-        p.add(glass::reflection(r, theme::panel_radius().min(12.0)));
+        p.add(glass::reflection(
+            r,
+            theme::panel_radius().min(12.0),
+            strength,
+        ));
     }
 }
 
@@ -9131,24 +9132,36 @@ fn paint_space_row(
     live: usize,
     folded: usize,
 ) -> egui::Rect {
-    if selected || hot {
-        let fill = if selected {
-            theme::selected()
-        } else {
-            theme::hover()
-        };
-        if theme::pal().glass.enabled {
-            let mut surface = pane_surface(ui, hot);
-            if !selected {
-                surface = surface.fill(theme::pal().glass.tint(fill, 0.8));
-            }
-            p.add(surface.paint(r));
-            pane_reflection(p, r);
-        } else {
-            p.rect_filled(r, theme::radius(), fill);
-        }
-    }
     let color = theme::hex(s.color.as_deref()).unwrap_or(theme::accent());
+    let glass = theme::pal().glass;
+    if glass.enabled && (selected || hot) {
+        let mut surface = pane_surface(ui, hot);
+        if !selected {
+            surface = surface.fill(glass.tint(theme::hover(), 0.8));
+        }
+        p.add(surface.paint(r));
+        let strength = if selected {
+            glass::hover(ui, ui.make_persistent_id(("space-hover", &s.id)), hot)
+        } else {
+            glass.hover_opacity
+        };
+        p.rect_filled(
+            r,
+            theme::panel_radius().min(12.0),
+            glass::wash(color, strength),
+        );
+        pane_reflection(p, r, strength);
+    } else if selected || hot {
+        p.rect_filled(
+            r,
+            theme::radius(),
+            if selected {
+                theme::selected()
+            } else {
+                theme::hover()
+            },
+        );
+    }
     p.rect_filled(
         egui::Rect::from_center_size(r.left_center() + Vec2::new(16.0, 0.0), Vec2::splat(10.0)),
         3.0,

@@ -62,7 +62,7 @@ percentages from 0 to 100. The same range applies to these `window` fields.
 
 | Setting | Effect |
 | --- | --- |
-| `hover_opacity` | Toolbar icon hover tint |
+| `hover_opacity` | Hover tint for Spaces, action buttons, toolbar icons, Overview cards and terminal panes |
 | `button_opacity` | Glass button tint strength |
 | `glass_reflection` | Top highlights on cards and buttons |
 | `button_shadow`, `card_shadow` | Shadow strength |

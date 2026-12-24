@@ -303,7 +303,16 @@ impl Switcher {
                         Sense::click(),
                     );
                     let selected = i == self.sel;
-                    if selected || resp.hovered() {
+                    if theme::pal().glass.enabled {
+                        if selected {
+                            ui.painter().rect_filled(
+                                rect,
+                                8.,
+                                theme::pal().glass.tint(theme::selected(), 1.),
+                            );
+                        }
+                        crate::glass::icon(ui, rect, &resp, 8.);
+                    } else if selected || resp.hovered() {
                         ui.painter().rect_filled(
                             rect,
                             theme::radius(),
