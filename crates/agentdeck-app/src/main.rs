@@ -32,7 +32,8 @@ mod theme;
 mod theme_editor;
 mod updater;
 mod usage;
-#[cfg(windows)]
+// GNU builds only: with MSVC the bindings link the loader in (WebView2LoaderStatic.lib)
+#[cfg(all(windows, target_env = "gnu"))]
 mod webview2_loader;
 mod whats_new;
 
@@ -8323,6 +8324,7 @@ impl eframe::App for App {
     /// The window is going away: end the background consoles too, unless restarting for an
     /// update with "keep them running".
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_ui_state();
         // the consoles open now (ones that just ended count, see save_open)
         self.save_open();
         // temporary consoles end with the program (dropping a window console shuts it down)
@@ -9066,6 +9068,10 @@ impl eframe::App for App {
             self.save_ui_state(); // seen: don't show it again for this version
         }
         self.web.frame_end(ui.ctx());
+        // browser tabs open again where they were, the page they were on
+        if self.web.take_changed() {
+            self.save_ui_state();
+        }
     }
 }
 

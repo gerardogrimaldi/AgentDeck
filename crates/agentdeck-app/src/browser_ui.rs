@@ -292,6 +292,8 @@ pub struct Browsers {
     /// WebView2 isn't there (or failed): why, said once.
     pub broken: Option<String>,
     dirty: bool,
+    /// Tabs or their pages changed since the window last saved them (ui.json).
+    changed: bool,
     /// Tabs opened from a page (a link to a new window): the window shows them.
     pub opened: Vec<String>,
     asks: Vec<Ask>,
@@ -310,6 +312,7 @@ impl Browsers {
             ctx: None,
             broken: None,
             dirty: true,
+            changed: false,
             opened: Vec::new(),
             asks: Vec::new(),
             pressed: false,
@@ -383,6 +386,11 @@ impl Browsers {
             .values()
             .map(|w| serde_json::json!({ "id": w.id, "space": w.space, "url": w.url }))
             .collect()
+    }
+
+    /// Whether the tabs or their pages changed (to save them for the next start).
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
     }
 
     pub fn take_asks(&mut self) -> Vec<Ask> {
@@ -781,6 +789,7 @@ impl Browsers {
         }
         if self.dirty {
             self.dirty = false;
+            self.changed = true;
             self.write_registry();
         }
     }
