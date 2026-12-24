@@ -13,7 +13,7 @@ default = ["browser"]
 browser = ["dep:wry"]
 
 [dependencies]
-agentdeck-core = { version = "0.1.59", path = "../agentdeck-core" }
+agentdeck-core = { version = "0.1.60", path = "../agentdeck-core" }
 alacritty_terminal = "0.26.0"
 anyhow = "1.0.105"
 arboard = "3.7.0"

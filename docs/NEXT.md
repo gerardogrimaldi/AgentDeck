@@ -7,7 +7,7 @@ Short handover for continuing work.
 
 ## Where things stand
 
-- Released: v0.1.59 (glass panels and Christmas decorations; idle CPU from 28% to 1% with big space folders); v0.1.58 (Ctrl+click never runs programs; HTML/SVG to the editor; no freezes on escaped paths); v0.1.57 (Ctrl+click opens pictures and documents with their app; top bar badge and ? fixed); v0.1.56 (Ctrl+click on paths with spaces, also wrapped); v0.1.55 (Git actions for agents in the MCP; tokens counted without cache reads; limits say used); v0.1.54 (box lines in consoles even in every column); v0.1.53 (the Git view: changes, history graph, three-way merge, stash, logins per space; consoles drawn on the grid; agents get AgentDeck's tools and know their space); v0.1.52 (push notifications to the phone; much less CPU with consoles printing in background tabs); v0.1.50 (phone page: HTTPS over Tailscale, an internet address through Tailscale
+- Released: v0.1.60 (browser tabs and a browser for agents; the phone page restarts itself; no leftover conhost processes; less work on the window's thread); v0.1.59 (glass panels and Christmas decorations; idle CPU from 28% to 1% with big space folders); v0.1.58 (Ctrl+click never runs programs; HTML/SVG to the editor; no freezes on escaped paths); v0.1.57 (Ctrl+click opens pictures and documents with their app; top bar badge and ? fixed); v0.1.56 (Ctrl+click on paths with spaces, also wrapped); v0.1.55 (Git actions for agents in the MCP; tokens counted without cache reads; limits say used); v0.1.54 (box lines in consoles even in every column); v0.1.53 (the Git view: changes, history graph, three-way merge, stash, logins per space; consoles drawn on the grid; agents get AgentDeck's tools and know their space); v0.1.52 (push notifications to the phone; much less CPU with consoles printing in background tabs); v0.1.50 (phone page: HTTPS over Tailscale, an internet address through Tailscale
   Funnel, live screen with cursor; bottom bar no longer flips between sessions); v0.1.49 (fewer notifications, quick close of terminals and agents, steadier
   resizes, slim sidebar alignment); v0.1.48 (plan numbers and cost back for Claude tabs kept
   running over an update); v0.1.47 (narrow-window fixes, *reconnecting* status, drag a tab out, phone live
@@ -17,9 +17,7 @@ Short handover for continuing work.
 
 ## Next release
 
-v0.1.60, on branch `browser` (it contains `git-view`); the notes are `docs/releases/v0.1.60.md`.
-Before releasing: pick the features in `release-features.toml`, bump the versions, run the checks, and let CI (MSVC) build it once; the GNU build
-here can't check the MSVC-only WebView2 link.
+Nothing yet.
 
 ## The list
 
