@@ -357,34 +357,22 @@ impl Browsers {
                 let _ = v.evaluate_script(js);
             }
         };
-        if crate::kit::small_button(&mut bui, "←")
-            .on_hover_text("Back")
-            .clicked()
-        {
+        // no hover cards here: they'd open under the page, which hides them
+        if crate::kit::small_button(&mut bui, "←").clicked() {
             script("history.back()");
         }
-        if crate::kit::small_button(&mut bui, "→")
-            .on_hover_text("Forward")
-            .clicked()
-        {
+        if crate::kit::small_button(&mut bui, "→").clicked() {
             script("history.forward()");
         }
-        let (glyph, tip) = if w.loading {
-            ("✕", "Stop loading")
-        } else {
-            ("⟳", "Reload")
-        };
-        if crate::kit::small_button(&mut bui, glyph)
-            .on_hover_text(tip)
-            .clicked()
-        {
+        let glyph = if w.loading { "✕" } else { "⟳" };
+        if crate::kit::small_button(&mut bui, glyph).clicked() {
             script(if w.loading {
                 "window.stop()"
             } else {
                 "location.reload()"
             });
         }
-        let right_w = 150.0;
+        let right_w = 250.0;
         let field_w = (bui.available_width() - right_w).max(120.0);
         let field = bui.add(
             egui::TextEdit::singleline(&mut w.address)
@@ -408,17 +396,12 @@ impl Browsers {
             w.loading = true;
             self.dirty = true;
         }
-        if crate::kit::small_button(&mut bui, "DevTools")
-            .on_hover_text("The page's DevTools (inspect, console, network)")
-            .clicked()
-        {
+        if crate::kit::small_button(&mut bui, "DevTools").clicked() {
             if let Some(v) = &w.view {
                 v.open_devtools();
             }
         }
-        if crate::kit::small_button(&mut bui, "↗")
-            .on_hover_text("Open in your browser")
-            .clicked()
+        if crate::kit::small_button(&mut bui, "Open in browser").clicked()
             && w.url.starts_with("http")
         {
             self.asks.push(Ask::External(w.url.clone()));
@@ -454,7 +437,9 @@ impl Browsers {
             m.areas()
                 .visible_layer_ids()
                 .into_iter()
-                .filter(|l| l.order != egui::Order::Background)
+                // menus, dialogs, popups; not hover cards (pointing at a button mustn't hide
+                // the page)
+                .filter(|l| !matches!(l.order, egui::Order::Background | egui::Order::Tooltip))
                 .filter_map(|l| m.area_rect(l.id))
                 .collect()
         });

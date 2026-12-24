@@ -6003,6 +6003,19 @@ impl App {
             return;
         };
         let color = theme::hex(space.color.as_deref()).unwrap_or(theme::accent());
+        // a browser tab in front: its own bar is the header (the space's name, folder and
+        // buttons say nothing about the page)
+        if let Some(t) = self
+            .tabs
+            .get(&sid)
+            .cloned()
+            .flatten()
+            .filter(|t| self.web.has(t))
+        {
+            ui.add_space(4.0);
+            self.web.draw(ui, &t);
+            return;
+        }
 
         // header: name + folder on the left; start / stop / ⋯ on the right
         ui.add_space(4.0);

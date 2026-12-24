@@ -116,7 +116,7 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 
 A space can show web pages beside its consoles: **+ → Browser tab**. Type an address (or words
 to search) in its bar; **←**, **→** and **⟳** go back, forward and reload; **DevTools** opens the
-page's DevTools; **↗** opens it in your own browser. A link that opens a new window opens a new
+page's DevTools; **Open in browser** opens it in your own browser. A link that opens a new window opens a new
 tab. Browser tabs come back after a restart.
 
 The page is Microsoft Edge's engine (WebView2, part of Windows) with its own profile: sign in to
