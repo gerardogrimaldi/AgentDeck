@@ -683,6 +683,8 @@ pub enum Glyph {
     Git,
     /// A program to run.
     Play,
+    /// A web page (browser tab).
+    Web,
 }
 
 impl Glyph {
@@ -697,6 +699,7 @@ impl Glyph {
             "ssh" => Glyph::Ssh,
             "git" => Glyph::Git,
             "play" => Glyph::Play,
+            "web" => Glyph::Web,
             _ => Glyph::Shell,
         }
     }
@@ -770,6 +773,18 @@ pub fn paint_glyph(p: &egui::Painter, c: Pos2, size: f32, g: Glyph) {
             ];
             p.add(egui::Shape::line(pts.to_vec(), line(1.8, col)));
             p.circle_filled(c, 2.2 * k, col);
+        }
+        Glyph::Web => {
+            // a globe: a circle, its middle line and a meridian
+            let col = Color32::from_rgb(0x38, 0xBD, 0xF8);
+            p.circle_stroke(at(12.0, 12.0), 8.5 * k, line(1.8, col));
+            p.line_segment([at(3.5, 12.0), at(20.5, 12.0)], line(1.5, col));
+            let r = Rect::from_center_size(at(12.0, 12.0), Vec2::new(8.0 * k, 17.0 * k));
+            p.add(egui::Shape::ellipse_stroke(
+                r.center(),
+                r.size() / 2.0,
+                line(1.5, col),
+            ));
         }
         Glyph::Server => {
             let col = Color32::from_rgb(0x22, 0xC5, 0x5E);

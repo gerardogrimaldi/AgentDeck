@@ -296,6 +296,19 @@ pub enum Request {
         target: String,
         lines: usize,
     },
+    /// Open a browser tab in a space (`id`: the name it gets, "space/…", when free); `show`
+    /// brings it to the front.
+    BrowserOpen {
+        space: String,
+        url: String,
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        show: bool,
+    },
+    BrowserClose {
+        id: String,
+    },
 }
 
 /// Parse TOML text into a validated Config.

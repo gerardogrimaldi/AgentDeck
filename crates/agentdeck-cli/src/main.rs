@@ -237,28 +237,113 @@ enum StarterArg {
 
 #[derive(Subcommand)]
 enum BrowserCmd {
-    /// The browsers AgentDeck knows (tabs and headless), with their DevTools ports.
+    /// The browsers: tabs in the AgentDeck window and headless ones, with their DevTools ports.
     List,
-    /// Start a headless Edge (its own profile, DevTools on this PC only), optionally at a page.
-    Headless { url: Option<String> },
+    /// Open a browser: a tab in a space of the window (`--space`), or a headless one.
+    Open {
+        url: Option<String>,
+        /// The space whose tab bar it opens in (the window must be open).
+        #[arg(long)]
+        space: Option<String>,
+        /// Bring the tab to the front.
+        #[arg(long)]
+        show: bool,
+    },
     /// Go to a page.
-    Go { id: String, url: String },
+    Go {
+        id: String,
+        url: String,
+    },
+    Back {
+        id: String,
+    },
+    Forward {
+        id: String,
+    },
     /// The page as text: title, address, visible text.
-    Read { id: String },
-    /// Click the first element matching a CSS selector.
-    Click { id: String, selector: String },
-    /// Type text into the first element matching a CSS selector.
+    Read {
+        id: String,
+    },
+    /// What can be clicked or filled, each with a selector.
+    Elements {
+        id: String,
+    },
+    /// Click an element: a CSS selector or the words it shows.
+    Click {
+        id: String,
+        what: String,
+    },
+    /// Type into an element (a CSS selector or its label/placeholder).
     Type {
         id: String,
-        selector: String,
+        what: String,
         text: String,
+        /// Empty it first.
+        #[arg(long)]
+        clear: bool,
+        /// Press Enter after.
+        #[arg(long)]
+        submit: bool,
+    },
+    /// Press a key: Enter, Tab, Escape, ArrowDown, Control+a…
+    Press {
+        id: String,
+        key: String,
+    },
+    /// Scroll down by pixels (negative: up), or to an element.
+    Scroll {
+        id: String,
+        #[arg(long, allow_hyphen_values = true)]
+        by: Option<f64>,
+        #[arg(long)]
+        to: Option<String>,
+    },
+    /// Wait until an element or a text is on the page.
+    Wait {
+        id: String,
+        what: String,
+        #[arg(long, default_value_t = 15)]
+        timeout: u64,
     },
     /// Run JavaScript in the page; prints its value.
-    Eval { id: String, js: String },
+    Eval {
+        id: String,
+        js: String,
+    },
     /// A PNG of the page.
-    Shot { id: String, file: PathBuf },
-    /// Stop a headless browser (and forget it).
-    Close { id: String },
+    Shot {
+        id: String,
+        file: PathBuf,
+        /// The whole page, not only what fits.
+        #[arg(long)]
+        full: bool,
+    },
+    /// Console messages and errors of the page.
+    Log {
+        id: String,
+        #[arg(long)]
+        clear: bool,
+    },
+    /// The page's requests: what it loaded and its fetch/XHR calls, failures included.
+    Network {
+        id: String,
+        #[arg(long)]
+        clear: bool,
+    },
+    /// Send any DevTools command (method, params as JSON).
+    Cdp {
+        id: String,
+        method: String,
+        params: Option<String>,
+    },
+    /// Where its DevTools are (for Playwright, Puppeteer, Chrome DevTools MCP).
+    Devtools {
+        id: String,
+    },
+    /// Close a tab, or stop a headless browser.
+    Close {
+        id: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2046,12 +2131,8 @@ fn this_console() -> Result<String> {
 
 fn browser_cmd(home: &Home, json: bool, c: BrowserCmd) -> Result<ExitCode> {
     use agentdeck_core::cdp;
-    let find = |id: &str| -> Result<cdp::Browser> {
-        cdp::browsers(&home.dir)
-            .into_iter()
-            .find(|b| b.id == id)
-            .with_context(|| format!("no browser {id} (`agentdeck browser list`)"))
-    };
+    let page = |id: &str| -> Result<cdp::Page> { cdp::Page::of(&cdp::find(&home.dir, id)?) };
+    let pretty = |v: &serde_json::Value| serde_json::to_string_pretty(v).unwrap_or_default();
     match c {
         BrowserCmd::List => {
             let l = cdp::browsers(&home.dir);
@@ -2060,62 +2141,148 @@ fn browser_cmd(home: &Home, json: bool, c: BrowserCmd) -> Result<ExitCode> {
                     return "no browsers".into();
                 }
                 l.iter()
-                    .map(|b| format!("{:<14} {:<9} 127.0.0.1:{}", b.id, b.kind, b.port))
+                    .map(|b| {
+                        format!(
+                            "{:<24} {:<9} 127.0.0.1:{:<6} {}",
+                            b.id,
+                            b.kind,
+                            b.port,
+                            b.url.clone().unwrap_or_default()
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join("\n")
             });
         }
-        BrowserCmd::Headless { url } => {
-            let mut list = cdp::browsers(&home.dir);
-            let n = (1..)
-                .find(|n| !list.iter().any(|b| b.id == format!("headless-{n}")))
-                .unwrap_or(1);
-            let b = cdp::start_headless(&home.dir, &format!("headless-{n}"))?;
-            if let Some(u) = url {
-                cdp::Page::first(b.port)?.navigate(&u)?;
-            }
-            list.push(b.clone());
-            cdp::save_browsers(&home.dir, &list)?;
+        BrowserCmd::Open { url, space, show } => {
+            let b = match space {
+                Some(space) => {
+                    if !agentdeck_core::live::app_running() {
+                        bail!("tabs open in the AgentDeck window: open it first (or leave out --space for a headless browser)");
+                    }
+                    let id = cdp::free_tab_id(&home.dir, &space);
+                    home.push_request(&agentdeck_core::store::Request::BrowserOpen {
+                        space,
+                        url: url.unwrap_or_default(),
+                        id: Some(id.clone()),
+                        show,
+                    })?;
+                    cdp::wait_for_tab(&home.dir, &id, 20)?
+                }
+                None => cdp::open_headless(&home.dir, url.as_deref())?,
+            };
             out(json, serde_json::to_value(&b)?, || {
-                format!("{} started, DevTools at 127.0.0.1:{}", b.id, b.port)
+                format!("{} ({}), DevTools at 127.0.0.1:{}", b.id, b.kind, b.port)
             });
         }
         BrowserCmd::Go { id, url } => {
-            cdp::Page::first(find(&id)?.port)?.navigate(&url)?;
+            page(&id)?.navigate(&url)?;
             ok(json, format!("{id}: at {url}"));
         }
+        BrowserCmd::Back { id } => {
+            page(&id)?.history(true)?;
+            ok(json, format!("{id}: back"));
+        }
+        BrowserCmd::Forward { id } => {
+            page(&id)?.history(false)?;
+            ok(json, format!("{id}: forward"));
+        }
         BrowserCmd::Read { id } => {
-            let t = cdp::Page::first(find(&id)?.port)?.text()?;
+            let t = page(&id)?.text()?;
             out(json, json!({ "id": id, "text": t }), || t.clone());
         }
-        BrowserCmd::Click { id, selector } => {
-            cdp::Page::first(find(&id)?.port)?.click(&selector)?;
-            ok(json, format!("{id}: clicked {selector}"));
+        BrowserCmd::Elements { id } => {
+            let v = page(&id)?.elements()?;
+            out(json, v.clone(), || pretty(&v));
         }
-        BrowserCmd::Type { id, selector, text } => {
-            cdp::Page::first(find(&id)?.port)?.type_into(&selector, &text)?;
-            ok(json, format!("{id}: typed into {selector}"));
+        BrowserCmd::Click { id, what } => {
+            let name = page(&id)?.click(&what)?;
+            ok(json, format!("{id}: clicked {name}"));
+        }
+        BrowserCmd::Type {
+            id,
+            what,
+            text,
+            clear,
+            submit,
+        } => {
+            let name = page(&id)?.type_into(&what, &text, clear, submit)?;
+            ok(json, format!("{id}: typed into {name}"));
+        }
+        BrowserCmd::Press { id, key } => {
+            page(&id)?.press(&key)?;
+            ok(json, format!("{id}: pressed {key}"));
+        }
+        BrowserCmd::Scroll { id, by, to } => {
+            page(&id)?.scroll(by, to.as_deref())?;
+            ok(json, format!("{id}: scrolled"));
+        }
+        BrowserCmd::Wait { id, what, timeout } => {
+            page(&id)?.wait_for(&what, timeout)?;
+            ok(json, format!("{id}: {what} is there"));
         }
         BrowserCmd::Eval { id, js } => {
-            let v = cdp::Page::first(find(&id)?.port)?.eval(&js)?;
-            out(json, json!({ "id": id, "value": v }), || v.to_string());
+            let v = page(&id)?.eval(&js)?;
+            out(json, json!({ "id": id, "value": v }), || pretty(&v));
         }
-        BrowserCmd::Shot { id, file } => {
-            cdp::Page::first(find(&id)?.port)?.screenshot(&file)?;
+        BrowserCmd::Shot { id, file, full } => {
+            page(&id)?.screenshot(&file, full)?;
             ok(json, format!("{id}: picture in {}", file.display()));
         }
+        BrowserCmd::Log { id, clear } => {
+            let v = page(&id)?.log(clear)?;
+            out(json, v.clone(), || {
+                v.as_array()
+                    .map(|a| {
+                        a.iter()
+                            .map(|m| {
+                                format!(
+                                    "{:<5} {}",
+                                    m["level"].as_str().unwrap_or(""),
+                                    m["text"].as_str().unwrap_or("")
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .unwrap_or_default()
+            });
+        }
+        BrowserCmd::Network { id, clear } => {
+            let v = page(&id)?.network(clear)?;
+            out(json, v.clone(), || pretty(&v));
+        }
+        BrowserCmd::Cdp { id, method, params } => {
+            let params: serde_json::Value = match params {
+                Some(p) => serde_json::from_str(&p).context("params must be JSON")?,
+                None => json!({}),
+            };
+            let v = page(&id)?.call(&method, params)?;
+            out(json, v.clone(), || pretty(&v));
+        }
+        BrowserCmd::Devtools { id } => {
+            let b = cdp::find(&home.dir, &id)?;
+            let v = json!({
+                "id": id,
+                "devtools": format!("http://127.0.0.1:{}", b.port),
+                "pages": cdp::targets(b.port)?,
+            });
+            out(json, v, || {
+                format!(
+                    "http://127.0.0.1:{} (Playwright: chromium.connectOverCDP; Chrome DevTools MCP: --browserUrl)",
+                    b.port
+                )
+            });
+        }
         BrowserCmd::Close { id } => {
-            let b = find(&id)?;
-            if let Some(pid) = b.pid {
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/PID", &pid.to_string(), "/T", "/F"])
-                    .output();
+            let b = cdp::find(&home.dir, &id)?;
+            if b.kind == "tab" {
+                home.push_request(&agentdeck_core::store::Request::BrowserClose {
+                    id: id.clone(),
+                })?;
+            } else {
+                cdp::close_headless(&home.dir, &id)?;
             }
-            let list: Vec<_> = cdp::browsers(&home.dir)
-                .into_iter()
-                .filter(|x| x.id != id)
-                .collect();
-            cdp::save_browsers(&home.dir, &list)?;
             ok(json, format!("{id} closed"));
         }
     }

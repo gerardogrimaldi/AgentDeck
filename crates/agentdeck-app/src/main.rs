@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod browser_ui;
 mod chrome;
 mod claude_color;
 mod codex_usage;
@@ -237,10 +238,8 @@ pub struct App {
     /// Consoles just picked up again (after a restart, or taken over from the host): until
     /// then, an end found on their screen was there before (its replay), not news.
     quiet_until: BTreeMap<String, Instant>,
-    /// PROOF: an Edge view (WebView2) inside the window, from AGENTDECK_DEV_BROWSER=<url>.
-    #[cfg(windows)]
-    dev_browser: Option<wry::WebView>,
-    dev_browser_failed: bool,
+    /// Browser tabs (web pages beside the consoles).
+    web: browser_ui::Browsers,
     last_crash_scan: Instant,
     /// The main window (taskbar flash, notifications).
     hwnd: isize,
@@ -438,9 +437,7 @@ impl App {
             ready_seen: HashSet::new(),
             crash_seen: HashSet::new(),
             quiet_until: BTreeMap::new(),
-            #[cfg(windows)]
-            dev_browser: None,
-            dev_browser_failed: false,
+            web: browser_ui::Browsers::new(None),
             last_crash_scan: Instant::now(),
             hwnd: 0,
             tray: notify::Tray::default(),
@@ -619,6 +616,23 @@ impl App {
             .unwrap_or_default();
         if let Some(h) = &app.home {
             app.restore_targets = h.load_running();
+        }
+        // browser tabs open again where they were
+        app.web = browser_ui::Browsers::new(app.home.as_ref().map(|h| h.dir.clone()));
+        let saved_web: Vec<serde_json::Value> = app
+            .home
+            .as_ref()
+            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| serde_json::from_value(v["web_tabs"].clone()).ok())
+            .unwrap_or_default();
+        for w in saved_web {
+            let (Some(space), Some(url)) = (w["space"].as_str(), w["url"].as_str()) else {
+                continue;
+            };
+            if app.cfg.space(space).is_some() {
+                app.web.open(space, url, w["id"].as_str());
+            }
         }
         let st = app.cfg.settings.startup.clone();
         let delay = util::parse_duration(&st.startup_delay).unwrap_or_default();
@@ -1408,6 +1422,24 @@ impl App {
                 } => self.start(&target, autostart_only),
                 store::Request::Stop { target } => self.stop(&target),
                 store::Request::Show { target } => self.open_editor_for(&target),
+                store::Request::BrowserOpen {
+                    space,
+                    url,
+                    id,
+                    show,
+                } => {
+                    if self.cfg.space(&space).is_some() {
+                        let id = self.web.open(&space, &url, id.as_deref());
+                        if show || self.tabs.get(&space).cloned().flatten().is_none() {
+                            self.tabs.insert(space.clone(), Some(id));
+                        }
+                        self.save_ui_state();
+                    }
+                }
+                store::Request::BrowserClose { id } => {
+                    self.web.close(&id);
+                    self.save_ui_state();
+                }
                 store::Request::Snapshot { target, lines } => {
                     if let Some(sess) = self.sessions.get(&target) {
                         let path = h.output_snapshot(&target);
@@ -1681,6 +1713,15 @@ impl App {
                     ui.set_clip_rect(room);
                     ui.add_space(f32::from(theme::m(14.0)));
                     match &tab {
+                        // a browser tab: the page's title and address
+                        Some(t) if self.web.has(t) => {
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                            chrome::paint_glyph(ui.painter(), r.center(), 15.0, chrome::Glyph::Web);
+                            if let Some(w) = self.web.tabs.get(t) {
+                                fit_label(ui, strong(w.label()));
+                                fit_label(ui, small(w.url.clone()));
+                            }
+                        }
                         Some(t) => {
                             let pane = pane_of(t);
                             let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
@@ -2947,6 +2988,7 @@ impl App {
                     "seen_version": agentdeck_core::update::CURRENT,
                     "notifications_paused": notify::paused(),
                     "tasks_hidden": self.tasks_hidden,
+                    "web_tabs": self.web.saved(),
                     "view": self.view_saved,
                     "window": self.win_rect.map(|r| serde_json::json!({
                         "x": r[0], "y": r[1], "w": r[2], "h": r[3], "maximized": self.win_max
@@ -4073,7 +4115,7 @@ impl App {
                     .get(&sid)
                     .cloned()
                     .flatten()
-                    .filter(|t| self.sessions.contains_key(t));
+                    .filter(|t| self.sessions.contains_key(t) || self.web.has(t));
                 // consoles shown together with the current one (split view)
                 let shown_split: Vec<String> = match (&current, self.splits.get(&sid)) {
                     (Some(c), Some(l)) if split::contains(l, c) => l.concat(),
@@ -4376,6 +4418,39 @@ impl App {
                                 });
                             }
                         }
+                        // browser tabs, after the consoles
+                        let pipe = theme::hex(space.as_ref().and_then(|s| s.color.as_deref()))
+                            .unwrap_or(theme::accent());
+                        for w in self.web.of_space(&sid) {
+                            let label = w.label();
+                            tab_list.push((
+                                w.id.clone(),
+                                label.clone(),
+                                current.as_deref() == Some(w.id.as_str()),
+                            ));
+                            let (clicked, close, resp) = chrome::tab(
+                                ui,
+                                egui::Id::unique(("tab", Some(w.id.as_str()))),
+                                &label,
+                                None,
+                                Some(pipe),
+                                Some(chrome::Glyph::Web),
+                                current.as_deref() == Some(w.id.as_str()),
+                                true,
+                            );
+                            tab_rects.push(resp.rect);
+                            if resp.clicked() {
+                                resp.scroll_to_me(None);
+                            }
+                            if close {
+                                act = Some((w.id.clone(), 1));
+                            } else if clicked {
+                                act = Some((w.id.clone(), 0));
+                            }
+                            if self.drag_tab.is_none() {
+                                resp.on_hover_text(format!("{}\n{}", w.title, w.url));
+                            }
+                        }
                         // the empty slot goes last
                         if gap_at == Some(shown) {
                             chrome::tab_gap(
@@ -4531,6 +4606,18 @@ impl App {
                         ui.close();
                     }
                     ui.separator();
+                    // a web page beside the consoles
+                    let web = ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                        chrome::paint_glyph(ui.painter(), r.center(), 18.0, chrome::Glyph::Web);
+                        ui.button("Browser tab")
+                    });
+                    if web.inner.clicked() {
+                        let id = self.web.open(&sid, "", None);
+                        self.tabs.insert(sid.clone(), Some(id));
+                        self.save_ui_state();
+                        ui.close();
+                    }
                     ui.label(RichText::new("New").small().color(theme::muted()));
                     for item in agentdeck_core::model::quick_items(&self.cfg.settings) {
                         let glyph = chrome::Glyph::named(item.icon_name());
@@ -4696,6 +4783,14 @@ impl App {
                 if let Some(s) = self.sessions.get_mut(&t) {
                     s.want_focus = true;
                 }
+            }
+            Some((t, 1)) if self.web.has(&t) => {
+                self.web.close(&t);
+                let sid = t.split('/').next().unwrap_or_default().to_string();
+                if self.tabs.get(&sid).cloned().flatten().as_deref() == Some(t.as_str()) {
+                    self.tabs.insert(sid, None);
+                }
+                self.save_ui_state();
             }
             Some((t, 1)) => {
                 // × : a finished tab closes; a running one is stopped first (Ctrl+C, then force)
@@ -6269,14 +6364,14 @@ impl App {
             .get(&sid)
             .cloned()
             .flatten()
-            .filter(|t| self.sessions.contains_key(t));
+            .filter(|t| self.sessions.contains_key(t) || self.web.has(t));
         let dropped = self.split_drop.take();
         // split view: forget consoles that were closed, and a split left with one console
         if let Some(l) = self.splits.get_mut(&sid) {
             let gone: Vec<String> = l
                 .concat()
                 .into_iter()
-                .filter(|t| !self.sessions.contains_key(t))
+                .filter(|t| !self.sessions.contains_key(t) && !self.web.has(t))
                 .collect();
             for t in gone {
                 split::remove(l, &t);
@@ -6320,7 +6415,11 @@ impl App {
                         .max_rect(*cell)
                         .layout(egui::Layout::top_down(egui::Align::Min)),
                 );
-                self.console(&mut cui, &space, t, color);
+                if self.web.has(t) {
+                    self.web.draw(&mut cui, t);
+                } else {
+                    self.console(&mut cui, &space, t, color);
+                }
                 if split_on {
                     // the pane's name sits on the top edge of its frame
                     let name = t
@@ -8168,85 +8267,6 @@ fn short(s: &str) -> String {
     }
 }
 
-impl App {
-    /// PROOF of the browser: with AGENTDECK_DEV_BROWSER=<url>, an Edge view (WebView2) laid over
-    /// the window's main area, its DevTools on this PC on a free port, listed in
-    /// state/browsers.json as "tab-1" so `agentdeck browser …` and the MCP can drive it.
-    #[cfg(windows)]
-    fn dev_browser_frame(&mut self, ui: &egui::Ui, frame: &eframe::Frame) {
-        let Some(url) = std::env::var("AGENTDECK_DEV_BROWSER")
-            .ok()
-            .filter(|u| !u.is_empty())
-        else {
-            return;
-        };
-        let ppp = ui.ctx().pixels_per_point();
-        let area = ui.ctx().content_rect();
-        // the main area: right of the sidebar, under the top bar
-        let r = egui::Rect::from_min_max(
-            egui::pos2(area.left() + 420.0, area.top() + 120.0),
-            egui::pos2(area.right() - 40.0, area.bottom() - 60.0),
-        );
-        let bounds = wry::Rect {
-            position: wry::dpi::PhysicalPosition::new(
-                (r.left() * ppp) as i32,
-                (r.top() * ppp) as i32,
-            )
-            .into(),
-            size: wry::dpi::PhysicalSize::new((r.width() * ppp) as u32, (r.height() * ppp) as u32)
-                .into(),
-        };
-        if let Some(w) = &self.dev_browser {
-            let _ = w.set_bounds(bounds);
-            return;
-        }
-        if self.dev_browser_failed {
-            return;
-        }
-        let Some(home) = self.home.as_ref().map(|h| h.dir.clone()) else {
-            return;
-        };
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .ok()
-            .and_then(|l| l.local_addr().ok())
-            .map(|a| a.port())
-            .unwrap_or(9333);
-        let data = home.join("state").join("browsers").join("tab-1");
-        let _ = std::fs::create_dir_all(&data);
-        let mut ctx = wry::WebContext::new(Some(data));
-        use wry::WebViewBuilderExtWindows;
-        let built = wry::WebViewBuilder::new_with_web_context(&mut ctx)
-            .with_url(&url)
-            .with_bounds(bounds)
-            .with_additional_browser_args(format!(
-                "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
-            ))
-            .build_as_child(frame);
-        match built {
-            Ok(w) => {
-                self.dev_browser = Some(w);
-                let mut list = agentdeck_core::cdp::browsers(&home);
-                list.retain(|b| b.id != "tab-1");
-                list.push(agentdeck_core::cdp::Browser {
-                    id: "tab-1".into(),
-                    kind: "tab".into(),
-                    port,
-                    pid: None,
-                });
-                let _ = agentdeck_core::cdp::save_browsers(&home, &list);
-                self.note(
-                    format!("browser tab-1: DevTools at 127.0.0.1:{port}"),
-                    false,
-                );
-            }
-            Err(e) => {
-                self.dev_browser_failed = true;
-                self.note(format!("browser: {e}"), true);
-            }
-        }
-    }
-}
-
 /// Development builds: count frames and their repaint causes, logged once a second.
 #[cfg(debug_assertions)]
 fn dev_repaints(ctx: &egui::Context, home: Option<std::path::PathBuf>) {
@@ -8445,8 +8465,17 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        #[cfg(windows)]
-        self.dev_browser_frame(ui, frame);
+        self.web.frame_start(ui.ctx(), frame);
+        for id in std::mem::take(&mut self.web.opened) {
+            if let Some(w) = self.web.tabs.get(&id) {
+                self.tabs.insert(w.space.clone(), Some(id));
+            }
+        }
+        for ask in self.web.take_asks() {
+            match ask {
+                browser_ui::Ask::External(u) => ui.ctx().open_url(egui::OpenUrl::new_tab(u)),
+            }
+        }
         // development builds: AGENTDECK_DEV_REPAINTS=1 writes, once a second, how many frames
         // were drawn and what asked for them (file:line), to the log
         #[cfg(debug_assertions)]
@@ -9022,6 +9051,7 @@ impl eframe::App for App {
         if was_open && !self.whats_new.open {
             self.save_ui_state(); // seen: don't show it again for this version
         }
+        self.web.frame_end(ui.ctx());
     }
 }
 
