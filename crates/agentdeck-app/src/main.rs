@@ -180,6 +180,8 @@ pub struct App {
     scanned: std::sync::Arc<std::sync::Mutex<Option<BTreeMap<String, PaneLive>>>>,
     /// The running set last written to state.json (written only when it changes).
     running_saved: Vec<String>,
+    /// Ready patterns of panes (`startup.ready.output`), made into regexes once each.
+    ready_re: std::cell::RefCell<std::collections::HashMap<String, Option<regex::Regex>>>,
     /// The console host's list of consoles, asked for every 2 seconds off the window's thread
     /// (a host that is slow to answer could hold a frame for up to 10 seconds).
     host_listed: std::sync::Arc<std::sync::Mutex<Vec<agentdeck_core::console::Listed>>>,
@@ -415,6 +417,7 @@ impl App {
             last_scan: Instant::now() - Duration::from_secs(10),
             scanned: Default::default(),
             running_saved: Vec::new(),
+            ready_re: Default::default(),
             host_listed: Default::default(),
             selected: None,
             search: String::new(),
@@ -1451,6 +1454,7 @@ impl App {
         }
         self.last_ready_check = Instant::now();
         let Some(h) = self.home.clone() else { return };
+        let mut bad: Vec<String> = Vec::new();
         for (t, sess) in &self.sessions {
             if self.ready_marked.contains(t) {
                 continue;
@@ -1463,7 +1467,22 @@ impl App {
             else {
                 continue;
             };
-            let Ok(re) = regex::Regex::new(&pat) else {
+            // made once per pattern (it was made again every second); a bad one is said once
+            let re = self
+                .ready_re
+                .borrow_mut()
+                .entry(pat.clone())
+                .or_insert_with(|| match regex::Regex::new(&pat) {
+                    Ok(r) => Some(r),
+                    Err(e) => {
+                        bad.push(format!(
+                            "{t}: its ready pattern isn't valid ({e}): it never counts as ready"
+                        ));
+                        None
+                    }
+                })
+                .clone();
+            let Some(re) = re else {
                 continue;
             };
             if re.is_match(&sess.recent_text(300)) {
@@ -1471,6 +1490,9 @@ impl App {
                 let _ = std::fs::write(h.ready_marker(t), "ready\n");
                 self.ready_marked.insert(t.clone());
             }
+        }
+        for b in bad {
+            self.note(b, true);
         }
         for req in h.take_requests() {
             match req {

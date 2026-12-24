@@ -114,20 +114,16 @@ Found by two read-only review passes; nothing here is done yet. Done already: ac
 enums, ui.json read once and written safely, `Config::pane_at`/`space_of`, per-console state
 forgotten on close/delete/move, accessibility names on tabs and menus, the leaks of headless
 Edge / the MCP CLI tool / the host's hello / temp files, the process scan and host list off the
-window's thread.
+window's thread, the Git view's per-frame copies and out-of-order diffs, usage summed once per
+change, editors looked up once, ready patterns compiled once (and checked when saved), the
+terminal's row buffer kept.
 
 ### Leaks and bugs
 - MCP confirm list may be short: `stop --all`, `console stop`, `browser close`, `space import`.
-- Git view: `load_diff` has no busy guard (spawned every 3 s), an older diff can land after a newer.
 
 ### Speed (work on the window's thread or every frame)
 - `Live::stop` walks the process tree in O(n²) (still on the window's thread, on Stop only).
-- Git view clones its whole log / diff / blame every frame: keep results in `Arc`s.
-- All three commit graphs computed on each log refresh, only one shown; no in-flight guard.
-- Bottom bar re-sums all Claude/Codex usage every frame: cache per watch, recompute on change.
-- Ready-pattern regexes recompiled every second; a bad pattern is skipped silently forever.
-- Settings looks for editors on disk every frame: look once when it opens.
-- Terminal rebuilds its row buffer each frame and finds search marks linearly per cell.
+- All three commit graphs computed on each log refresh, only one shown (now one refresh at a time).
 
 ### Structure
 - Split `main.rs` (~9,700 lines) into modules (app state, lifecycle, attention, config ops,
@@ -150,6 +146,6 @@ window's thread.
 - Smaller things: boolean-heavy parameters (`card_controls`, `chrome::tab` tuple) as structs;
   explicit imports instead of `use agentdeck_core::*`; `AgentKind::is_claude()`; core uses anyhow
   inside, strings only at the edges; ignored state-write errors logged; inline JS in `cdp.rs` in
-  `.js` files; misplaced doc comment in `claude_color.rs` (`session()`); `theme::m` returning what
+  `.js` files; `theme::m` returning what
   egui margins take; a rustfmt check in CI.
 

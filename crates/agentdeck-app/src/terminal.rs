@@ -236,6 +236,8 @@ pub struct Session {
     /// Whether paths exist, as asked while looking for paths with spaces (the text around the
     /// pointer changes as a console prints: the disk isn't asked again each frame).
     exists_cache: std::collections::HashMap<String, bool>,
+    /// The cells of the rows shown, kept between frames to draw the next one into.
+    rows_buf: Vec<Vec<(char, Color32, Color32, Flags)>>,
 }
 
 /// Search in the console's text, scrollback included.
@@ -552,6 +554,7 @@ impl Session {
             link_cache: None,
             spaced_cache: None,
             exists_cache: Default::default(),
+            rows_buf: Vec::new(),
         })
     }
 
@@ -693,6 +696,7 @@ impl Session {
             link_cache: None,
             spaced_cache: None,
             exists_cache: Default::default(),
+            rows_buf: Vec::new(),
         })
     }
 
@@ -1425,8 +1429,21 @@ impl Session {
         let cursor = content.cursor;
         let overrides = content.colors;
 
-        let mut rows: Vec<Vec<(char, Color32, Color32, Flags)>> =
-            vec![Vec::with_capacity(cols); lines];
+        // the rows are kept between frames (made again each frame, for every console, before)
+        let mut rows = std::mem::take(&mut self.rows_buf);
+        rows.resize_with(lines, || Vec::with_capacity(cols));
+        rows.truncate(lines);
+        for r in rows.iter_mut() {
+            r.clear();
+        }
+        // search hits on the lines shown, only (all of them were looked through for every cell)
+        let marks: Vec<(i32, usize, usize, bool)> = marks
+            .into_iter()
+            .filter(|(l, ..)| {
+                let row = *l + display_offset;
+                row >= 0 && (row as usize) < lines
+            })
+            .collect();
         for ic in content.display_iter {
             let row = ic.point.line.0 + display_offset;
             if row < 0 || row as usize >= lines {
@@ -1441,9 +1458,13 @@ impl Session {
             if selection.is_some_and(|s| s.contains(ic.point)) {
                 bg = pal.selection;
             }
-            if let Some(m) = marks
-                .iter()
-                .find(|(l, a, b, _)| *l == ic.point.line.0 && (*a..*b).contains(&ic.point.column.0))
+            if let Some(m) = (!marks.is_empty())
+                .then(|| {
+                    marks.iter().find(|(l, a, b, _)| {
+                        *l == ic.point.line.0 && (*a..*b).contains(&ic.point.column.0)
+                    })
+                })
+                .flatten()
             {
                 bg = if m.3 {
                     Color32::from_rgb(0xF9, 0x73, 0x16)
@@ -1560,6 +1581,7 @@ impl Session {
             }
             flush(&mut job, &mut run, &mut run_fmt, run_start);
         }
+        self.rows_buf = rows;
         // cursor
         let cur_row = cursor.point.line.0 + display_offset;
         if cursor.shape != CursorShape::Hidden && (0..lines as i32).contains(&cur_row) {

@@ -30,6 +30,9 @@ pub struct SettingsWindow {
     wifi_ask: Option<PhoneNetwork>,
     /// Whether the page really answers at its addresses, and when that was last tried.
     answering: Option<(std::time::Instant, bool)>,
+    /// Which editors are installed, looked up once (each look checks files and searches PATH;
+    /// the window asked every frame, for every editor in the list).
+    editors_found: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, bool>>>,
     /// The internet address (Funnel) was ticked: waits for a yes.
     public_ask: bool,
     /// The spaces (id, name), for choosing which notify the phones; and the phones that have
@@ -438,6 +441,8 @@ impl SettingsWindow {
 
     pub fn open(&mut self, current: &Settings) {
         self.open = true;
+        // an editor installed since last time is seen
+        self.editors_found.borrow_mut().clear();
         self.draft = Some(current.clone());
         self.quick_cmd = current
             .quick_add
@@ -484,6 +489,13 @@ impl SettingsWindow {
         // the sections scroll when the window is not tall enough; the title and the Save /
         // Cancel buttons stay where they are
         let max_h = (ctx.content_rect().height() - 230.0).clamp(240.0, 1000.0);
+        let found = self.editors_found.clone();
+        let editor_found = move |spec: &str| -> bool {
+            *found
+                .borrow_mut()
+                .entry(spec.to_string())
+                .or_insert_with(|| agentdeck_core::editors::found(spec))
+        };
         let resp = egui::Modal::new(egui::Id::unique("agentdeck-settings")).frame(crate::theme::modal_frame()).show(ctx, |ui| {
             ui.set_width(520.0);
             ui.horizontal(|ui| {
@@ -651,7 +663,7 @@ impl SettingsWindow {
                 format!(
                     "Ctrl+click on a code or text file opens it in {}, at its line{}",
                     agentdeck_core::editors::name_of(&d.editor),
-                    if agentdeck_core::editors::found(&d.editor) {
+                    if editor_found(&d.editor) {
                         ""
                     } else {
                         " (not found: the default app is used)"
@@ -1254,7 +1266,7 @@ impl SettingsWindow {
                             })
                             .show_ui(ui, |ui| {
                                 for (id, name) in agentdeck_core::editors::KNOWN {
-                                    let label = if agentdeck_core::editors::found(id) {
+                                    let label = if editor_found(id) {
                                         name.to_string()
                                     } else {
                                         format!("{name} (not found)")
@@ -1272,7 +1284,7 @@ impl SettingsWindow {
                                     .hint_text("rscode {file}"),
                             )
                             .on_hover_text("The program and its arguments: {file}, {line} and {folder} are put in (else the file goes last)");
-                            if !agentdeck_core::editors::found(&d.editor) {
+                            if !editor_found(&d.editor) {
                                 ui.label(RichText::new("not found").small().color(theme::failed()));
                             }
                         }

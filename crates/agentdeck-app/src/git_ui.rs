@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 type Shared<T> = Arc<Mutex<T>>;
 /// A diff asked for: (repo, file, staged side) and its lines.
-type DiffSlot = Shared<Option<((PathBuf, String, bool), Result<Vec<Line>, String>)>>;
+type DiffSlot = Shared<Option<((PathBuf, String, bool), Result<Arc<Vec<Line>>, String>)>>;
 
 /// Who a space acts as, looked up off the UI thread (it reads login files).
 #[derive(Clone, Default)]
@@ -72,7 +72,8 @@ enum Tab {
 
 /// The history: its commits and its layouts (compact, one lane per branch, VS Code's).
 type Layouts = (Vec<Commit>, Vec<Row>, Vec<Row>, Vec<Row>);
-type LogSlot = Shared<Option<(PathBuf, Result<Layouts, String>)>>;
+/// Kept behind an `Arc`: every frame reads it, and a frame must not copy 300 commits.
+type LogSlot = Shared<Option<(PathBuf, Result<Arc<Layouts>, String>)>>;
 
 /// How the history's lanes are given.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -87,7 +88,7 @@ enum Lanes {
 }
 type FilesSlot = Shared<Option<(String, Result<Vec<Change>, String>)>>;
 type CommitDiffSlot = Shared<Option<((String, String), Result<Vec<Line>, String>)>>;
-type BlameSlot = Shared<Option<(String, Result<Vec<Blamed>, String>)>>;
+type BlameSlot = Shared<Option<(String, Result<Arc<Vec<Blamed>>, String>)>>;
 
 #[derive(Default)]
 pub struct GitView {
@@ -140,6 +141,10 @@ pub struct GitView {
     state: Shared<Option<(PathBuf, Result<State, String>)>>,
     state_at: Option<Instant>,
     loading: Arc<AtomicBool>,
+    /// A history refresh is running.
+    log_busy: Arc<AtomicBool>,
+    /// Which diff was asked for last (older answers are dropped).
+    diff_gen: Arc<std::sync::atomic::AtomicU64>,
     /// The file picked: its change and whether it is the staged side.
     sel: Option<(Change, bool)>,
     diff: DiffSlot,
@@ -381,10 +386,17 @@ impl GitView {
     fn load_diff(&self, ctx: &egui::Context, repo: PathBuf, c: Change, staged: bool) {
         let key = (repo.to_path_buf(), c.path.clone(), staged);
         let (out, ctx) = (self.diff.clone(), ctx.clone());
+        // only the newest ask's answer is shown: an older diff that takes longer mustn't land
+        // after it
+        let gen = self.diff_gen.clone();
+        let me = gen.fetch_add(1, Ordering::SeqCst) + 1;
         std::thread::spawn(move || {
             let d = gitview::diff(&repo, &c, staged).map_err(|e| format!("{e:#}"));
+            if gen.load(Ordering::SeqCst) != me {
+                return;
+            }
             if let Ok(mut o) = out.lock() {
-                *o = Some((key, d));
+                *o = Some((key, d.map(Arc::new)));
             }
             ctx.request_repaint();
         });
@@ -1122,14 +1134,19 @@ impl GitView {
     // ---------------------------------------------------------------- history
     fn history(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, repo: &std::path::Path) {
         // the last 300 commits of every branch, looked at again every 15 s
-        if self
+        let repo_changed = self.log_repo.as_deref() != Some(repo);
+        // one refresh at a time (a slow `git log` didn't stop a new one starting every 15 s)
+        if (self
             .log_at
             .is_none_or(|t| t.elapsed() > Duration::from_secs(15))
-            || self.log_repo.as_deref() != Some(repo)
+            || repo_changed)
+            && (repo_changed || !self.log_busy.load(Ordering::Relaxed))
         {
             self.log_at = Some(Instant::now());
             self.log_repo = Some(repo.to_path_buf());
             let (r, out, ctx2) = (repo.to_path_buf(), self.log.clone(), ctx.clone());
+            let busy = self.log_busy.clone();
+            busy.store(true, Ordering::Relaxed);
             let n = self.log_n.max(300);
             std::thread::spawn(move || {
                 let v = gitview::log(&r, n)
@@ -1137,12 +1154,13 @@ impl GitView {
                         let g = gitview::graph(&c);
                         let b = gitview::graph_by_branch(&c);
                         let v = gitview::graph_vscode(&c);
-                        (c, g, b, v)
+                        Arc::new((c, g, b, v))
                     })
                     .map_err(|e| format!("{e:#}"));
                 if let Ok(mut o) = out.lock() {
                     *o = Some((r, v));
                 }
+                busy.store(false, Ordering::Relaxed);
                 ctx2.request_repaint();
             });
         }
@@ -1153,7 +1171,7 @@ impl GitView {
             .and_then(|l| l.clone())
             .filter(|(p, _)| p == repo)
             .map(|(_, v)| v);
-        let (commits, compact, by_branch, vscode) = match log {
+        let layouts = match log {
             None => {
                 ui.spinner();
                 return;
@@ -1164,6 +1182,8 @@ impl GitView {
             }
             Some(Ok(v)) => v,
         };
+        let (commits, compact, by_branch, vscode) =
+            (&layouts.0, &layouts.1, &layouts.2, &layouts.3);
         // how the lanes are given: as they free up (compact), one per branch for its life, or
         // VS Code's way
         ui.horizontal(|ui| {
@@ -1643,12 +1663,12 @@ impl GitView {
                 );
                 // asked once: a placeholder keeps it from being asked every frame
                 if let Ok(mut o) = self.blame.lock() {
-                    *o = Some((p.clone(), Ok(Vec::new())));
+                    *o = Some((p.clone(), Ok(Arc::new(Vec::new()))));
                 }
                 std::thread::spawn(move || {
                     let v = gitview::blame(&r, &p).map_err(|e| format!("{e:#}"));
                     if let Ok(mut o) = out.lock() {
-                        *o = Some((p, v));
+                        *o = Some((p, v.map(Arc::new)));
                     }
                     ctx2.request_repaint();
                 });

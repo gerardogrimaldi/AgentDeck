@@ -166,6 +166,7 @@ dependencies = [
  "dirs",
  "getrandom 0.4.4",
  "qrcode",
+ "regex",
  "rustls",
  "schemars",
  "serde",

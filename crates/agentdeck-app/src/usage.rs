@@ -44,6 +44,10 @@ pub struct Tally {
     replies: HashMap<String, Reply>,
     /// The latest reply's id.
     last: Option<String>,
+    /// Changes with every line taken in, and the summary made for it and for which day: the
+    /// bottom bar asks every frame, and adding up every reply each time is wasted work.
+    rev: u64,
+    cached: Option<(u64, String, Summary)>,
 }
 
 /// What the bar shows.
@@ -125,7 +129,20 @@ pub fn claude_limits(rate_limits: &serde_json::Value) -> Vec<Limit> {
 
 impl Tally {
     /// Take one line of the session file (anything but a reply is skipped).
+    /// `summary`, made again only after new lines or on a new day.
+    pub fn summary_cached(&mut self, today: &str) -> Summary {
+        if let Some((rev, day, s)) = &self.cached {
+            if *rev == self.rev && day == today {
+                return s.clone();
+            }
+        }
+        let s = self.summary(today);
+        self.cached = Some((self.rev, today.to_string(), s.clone()));
+        s
+    }
+
     pub fn feed(&mut self, line: &[u8]) {
+        self.rev += 1;
         // cheap test first: most lines are not replies
         if !contains(line, b"\"usage\"") || !contains(line, b"\"assistant\"") {
             return;
@@ -366,6 +383,19 @@ pub fn dollars(x: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_summary_is_made_again_only_after_new_lines() {
+        let mut t = Tally::default();
+        let a = t.summary_cached("2026-12-24");
+        assert_eq!(t.summary_cached("2026-12-24"), a);
+        let rev = t.rev;
+        t.feed(b"{}");
+        assert_ne!(t.rev, rev);
+        // a new day makes it again too
+        let _ = t.summary_cached("2026-12-25");
+        assert_eq!(t.cached.as_ref().map(|c| c.1.as_str()), Some("2026-12-25"));
+    }
 
     #[test]
     fn claude_plan_limits() {

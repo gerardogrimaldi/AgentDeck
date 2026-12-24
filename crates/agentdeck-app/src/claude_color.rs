@@ -147,14 +147,16 @@ impl Watch {
     }
     /// Tokens, context and cost of the session so far (None before its first reply).
     pub fn usage(&self, today: &str) -> Option<crate::usage::Summary> {
-        let t = self.0.usage.lock().ok()?;
-        let mut sum = (!t.is_empty()).then(|| t.summary(today))?;
+        let mut t = self.0.usage.lock().ok()?;
+        if t.is_empty() {
+            return None;
+        }
+        let mut sum = t.summary_cached(today);
         if let Ok(l) = self.0.limits.lock() {
             sum.plan = l.clone();
         }
         Some(sum)
     }
-    /// The id of the session followed now (its file's name), to resume it later.
     /// Follow session `id` (Claude's own word for what the console runs).
     pub fn prefer(&self, id: &str) {
         if let Ok(mut p) = self.0.prefer.lock() {
@@ -163,6 +165,7 @@ impl Watch {
             }
         }
     }
+    /// The id of the session followed now (its file's name), to resume it later.
     pub fn session(&self) -> Option<String> {
         self.0
             .file

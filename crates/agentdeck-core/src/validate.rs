@@ -440,6 +440,18 @@ fn validate_pane(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str) {
         if let Some(d) = &r.delay {
             v.dur(format!("{sp}.ready.delay"), d);
         }
+        // a pattern that isn't a valid regex would never match: the pane never counts as ready
+        if let Some(o) = &r.output {
+            if let Err(e) = regex::Regex::new(o) {
+                v.err(
+                    format!("{sp}.ready.output"),
+                    format!(
+                        "not a valid pattern: {}",
+                        e.to_string().lines().last().unwrap_or("")
+                    ),
+                );
+            }
+        }
         if let Some(u) = &r.url {
             if !(u.starts_with("http://") || u.starts_with("https://")) {
                 v.err(
@@ -547,6 +559,30 @@ mod tests {
 
     fn cfg(toml_src: &str) -> Config {
         toml::from_str(toml_src).unwrap()
+    }
+
+    #[test]
+    fn a_ready_pattern_must_be_a_valid_regex() {
+        let bad = cfg(r#"
+            [[spaces]]
+            id = "a"
+            [[spaces.panes]]
+            id = "api"
+            command = ["npm", "start"]
+            startup = { ready = { output = "listening (on" } }
+        "#);
+        assert!(validate(&bad)
+            .iter()
+            .any(|p| p.path.ends_with(".ready.output")));
+        let good = cfg(r#"
+            [[spaces]]
+            id = "a"
+            [[spaces.panes]]
+            id = "api"
+            command = ["npm", "start"]
+            startup = { ready = { output = "listening (on|at)" } }
+        "#);
+        assert!(validate(&good).is_empty(), "{:?}", validate(&good));
     }
 
     #[test]
