@@ -18,8 +18,8 @@ use tungstenite::{Message, WebSocket};
 pub struct Browser {
     /// "demo/docs" (a browser pane), "demo/page-1" (a temporary tab), "headless-1"…
     pub id: String,
-    /// "tab" (shown in AgentDeck) or "headless".
-    pub kind: String,
+    /// A tab of the window, or a headless browser (saved as "tab" / "headless").
+    pub kind: BrowserKind,
     /// The DevTools port, on this PC only (127.0.0.1).
     pub port: u16,
     /// The headless browser's process (to stop it).
@@ -84,6 +84,27 @@ pub fn tab_init_js(id: &str) -> String {
     )
 }
 
+/// What a browser is.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BrowserKind {
+    /// Shown in the AgentDeck window (WebView2).
+    #[default]
+    Tab,
+    /// A headless Edge started for an agent.
+    Headless,
+}
+
+impl std::fmt::Display for BrowserKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // pad: lists line it up with {:<9}
+        f.pad(match self {
+            BrowserKind::Tab => "tab",
+            BrowserKind::Headless => "headless",
+        })
+    }
+}
+
 /// The browsers file: `state/browsers.json`.
 pub fn registry_path(home: &Path) -> PathBuf {
     home.join("state").join("browsers.json")
@@ -97,7 +118,7 @@ pub fn browsers(home: &Path) -> Vec<Browser> {
     // headless browsers that are gone (closed by hand, a reboot) are forgotten; tabs are the
     // window's to list
     let alive = |b: &Browser| {
-        b.kind == "tab"
+        b.kind == BrowserKind::Tab
             || std::net::TcpStream::connect_timeout(
                 &std::net::SocketAddr::from(([127, 0, 0, 1], b.port)),
                 Duration::from_millis(300),
@@ -155,7 +176,7 @@ pub struct Page {
 impl Page {
     /// The page of a browser AgentDeck knows: a tab's own page, or a headless browser's first.
     pub fn of(b: &Browser) -> Result<Page> {
-        if b.kind != "tab" {
+        if b.kind != BrowserKind::Tab {
             let mut p = Page::first(b.port)?;
             // the recording, from the next page on and in this one from now
             let _ = p.call(
@@ -608,7 +629,7 @@ fn kill_tree(pid: u32) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000);
+        c.creation_flags(crate::util::CREATE_NO_WINDOW);
     }
     let _ = c.output();
 }
@@ -617,7 +638,7 @@ fn kill_tree(pid: u32) {
 /// window.)
 pub fn close_headless(home: &Path, id: &str) -> Result<()> {
     let b = find(home, id)?;
-    if b.kind == "tab" {
+    if b.kind == BrowserKind::Tab {
         bail!("{id} is a tab: the window closes it");
     }
     if let Some(pid) = b.pid {
@@ -694,7 +715,7 @@ pub fn start_headless(home: &Path, id: &str) -> Result<Browser> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000);
+        c.creation_flags(crate::util::CREATE_NO_WINDOW);
     }
     let mut child = c.spawn().context("starting Edge")?;
     // Edge writes the port it took to DevToolsActivePort
@@ -706,7 +727,7 @@ pub fn start_headless(home: &Path, id: &str) -> Result<Browser> {
         {
             return Ok(Browser {
                 id: id.to_string(),
-                kind: "headless".into(),
+                kind: BrowserKind::Headless,
                 port,
                 pid: Some(child.id()),
                 ..Browser::default()
@@ -737,7 +758,7 @@ mod tests {
         let list = vec![
             Browser {
                 id: "demo/web-1".into(),
-                kind: "tab".into(),
+                kind: BrowserKind::Tab,
                 port: 9333,
                 space: Some("demo".into()),
                 url: Some("https://example.com/".into()),
@@ -745,7 +766,7 @@ mod tests {
             },
             Browser {
                 id: "headless-1".into(),
-                kind: "headless".into(),
+                kind: BrowserKind::Headless,
                 port: live_port,
                 pid: Some(42),
                 ..Browser::default()

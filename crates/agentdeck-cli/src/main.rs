@@ -2294,7 +2294,7 @@ fn browser_cmd(home: &Home, json: bool, c: BrowserCmd) -> Result<ExitCode> {
         }
         BrowserCmd::Close { id } => {
             let b = cdp::find(&home.dir, &id)?;
-            if b.kind == "tab" {
+            if b.kind == cdp::BrowserKind::Tab {
                 home.push_request(&agentdeck_core::store::Request::BrowserClose {
                     id: id.clone(),
                 })?;

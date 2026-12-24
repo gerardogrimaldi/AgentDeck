@@ -160,7 +160,7 @@ pub fn repo_owner(folder: &Path) -> Option<String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // no console window
+        cmd.creation_flags(crate::util::CREATE_NO_WINDOW); // no console window
     }
     let out = cmd.output().ok()?;
     if !out.status.success() {
@@ -285,7 +285,7 @@ pub fn open_login(agent: Agent, dir: &str) -> Result<()> {
                 "-Command",
             ])
             .arg(script)
-            .creation_flags(0x0800_0000)
+            .creation_flags(crate::util::CREATE_NO_WINDOW)
             .spawn()?;
         Ok(())
     }

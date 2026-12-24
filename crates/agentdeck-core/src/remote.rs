@@ -58,7 +58,7 @@ pub fn wsl_distros() -> Vec<String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        c.creation_flags(crate::util::CREATE_NO_WINDOW); // CREATE_NO_WINDOW
     }
     let Ok(out) = c.output() else {
         return Vec::new();
@@ -80,7 +80,7 @@ pub fn docker_containers() -> Vec<String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        c.creation_flags(crate::util::CREATE_NO_WINDOW); // CREATE_NO_WINDOW
     }
     let Ok(out) = c.output() else {
         return Vec::new();

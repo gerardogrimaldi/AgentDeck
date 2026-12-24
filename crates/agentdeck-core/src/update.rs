@@ -401,7 +401,7 @@ Write-Output "$n $failed"
         .env("AD_ICO", &ico)
         .env("AD_AUMID", crate::identity::AUMID)
         .env("AD_DIRS", joined)
-        .creation_flags(0x0800_0000) // no console window
+        .creation_flags(crate::util::CREATE_NO_WINDOW) // no console window
         .output();
     // "<changed> <failed>": fine when nothing failed
     let result = out.ok().filter(|o| o.status.success()).and_then(|o| {
@@ -452,7 +452,7 @@ pub fn is_installed(install_dir: &Path) -> bool {
         const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\AgentDeck";
         let Ok(out) = std::process::Command::new("reg")
             .args(["query", KEY, "/v", "InstallLocation"])
-            .creation_flags(0x0800_0000)
+            .creation_flags(crate::util::CREATE_NO_WINDOW)
             .output()
         else {
             return false;

@@ -191,7 +191,7 @@ pub fn ensure(home: &Path, app_exe: &Path) -> Result<Info> {
     {
         use std::os::windows::process::CommandExt;
         // its own process group, no console window
-        c.creation_flags(0x0000_0200 | 0x0800_0000);
+        c.creation_flags(crate::util::CREATE_NEW_PROCESS_GROUP | crate::util::CREATE_NO_WINDOW);
     }
     c.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

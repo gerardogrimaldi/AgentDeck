@@ -681,7 +681,7 @@ impl Browsers {
                     if let (Some(port), Some(origin)) = (port, origin_of(&w.url)) {
                         let b = cdp::Browser {
                             id: w.id.clone(),
-                            kind: "tab".into(),
+                            kind: cdp::BrowserKind::Tab,
                             port,
                             ..cdp::Browser::default()
                         };
@@ -826,13 +826,13 @@ impl Browsers {
         let Some(home) = &self.home else { return };
         let mut list: Vec<cdp::Browser> = cdp::browsers(home)
             .into_iter()
-            .filter(|b| b.kind != "tab")
+            .filter(|b| b.kind != cdp::BrowserKind::Tab)
             .collect();
         if let Some(port) = self.port {
             for w in self.tabs.values().filter(|w| w.view.is_some()) {
                 list.push(cdp::Browser {
                     id: w.id.clone(),
-                    kind: "tab".into(),
+                    kind: cdp::BrowserKind::Tab,
                     port,
                     space: Some(w.space.clone()),
                     url: Some(w.url.clone()),

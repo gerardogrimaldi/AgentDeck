@@ -132,10 +132,10 @@ terminal's row buffer kept.
   `phone.rs` (pairing, http, routes), terminal `Session::ui` (input / paint), `glass` backdrop.
 - A small `Job<T>` helper for the background jobs repeated by hand in git_ui, repos_ui, browser.
 - `claude_color.rs` and `codex_usage.rs` share one JSONL tailer.
-- One process helper in core: hidden commands (`CREATE_NO_WINDOW` named), one `git` runner,
-  `open_in_explorer` (copied ~7 times).
+- One process helper in core: one `git` runner, `open_in_explorer` (copied ~7 times).
+  (`CREATE_NO_WINDOW` is named now.)
 - UI modules get `&Home` / `&Config` passed in instead of `Home::locate()` and reloading config.
-- String fields as enums: `cdp::Browser.kind`, gitview `Change.kind`.
+- String fields as enums: gitview `Change.kind` (`cdp::Browser.kind` done).
 - MCP tools: one blocking wrapper that also turns errors into results (replaces ~50 repeated
   `match … { Err(e) => return fail(e) }`); move config reordering into core (`Config::move_*`).
 - One button API (`kit` over `glass`), a type scale and spacing constants in theme, named window

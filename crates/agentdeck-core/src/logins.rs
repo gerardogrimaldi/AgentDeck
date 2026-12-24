@@ -91,7 +91,7 @@ pub fn pc_identity() -> (Option<String>, Option<String>) {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            c.creation_flags(0x0800_0000);
+            c.creation_flags(crate::util::CREATE_NO_WINDOW);
         }
         c.output()
             .ok()
@@ -151,7 +151,7 @@ pub fn open_gh_login(dir: &str) -> Result<()> {
                 "-Command",
             ])
             .arg(script)
-            .creation_flags(0x0800_0000)
+            .creation_flags(crate::util::CREATE_NO_WINDOW)
             .spawn()?;
         Ok(())
     }

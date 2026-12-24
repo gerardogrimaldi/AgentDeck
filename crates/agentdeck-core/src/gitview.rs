@@ -62,7 +62,7 @@ pub(crate) fn command(repo: &Path, id: Option<&GitIdentity>) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // no console window
+        c.creation_flags(crate::util::CREATE_NO_WINDOW); // no console window
     }
     c
 }

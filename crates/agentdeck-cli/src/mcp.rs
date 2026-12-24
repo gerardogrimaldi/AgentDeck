@@ -1204,7 +1204,7 @@ impl AgentDeckMcp {
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
         #[cfg(windows)]
-        c.creation_flags(0x0800_0000); // no console window
+        c.creation_flags(agentdeck_core::util::CREATE_NO_WINDOW); // no console window
         let child = match c.spawn() {
             Ok(ch) => ch,
             Err(e) => return fail(format!("couldn't run it: {e}")),
@@ -1994,7 +1994,7 @@ impl AgentDeckMcp {
             Ok(b) => b,
             Err(e) => return fail(e),
         };
-        let r = if b.kind == "tab" {
+        let r = if b.kind == cdp::BrowserKind::Tab {
             self.home
                 .push_request(&Request::BrowserClose { id: a.id.clone() })
         } else {

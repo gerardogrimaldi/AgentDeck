@@ -16,7 +16,7 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // no console window
+        c.creation_flags(crate::util::CREATE_NO_WINDOW); // no console window
     }
     let out = c.output().context("running git (is Git installed?)")?;
     if !out.status.success() {
@@ -589,7 +589,7 @@ pub fn push_and_pr(cfg: &Config, id: &str) -> Result<String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000);
+        c.creation_flags(crate::util::CREATE_NO_WINDOW);
     }
     let out = c
         .output()

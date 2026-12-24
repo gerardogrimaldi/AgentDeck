@@ -87,7 +87,7 @@ fn reg(args: &[&str]) -> bool {
     use std::os::windows::process::CommandExt;
     std::process::Command::new("reg")
         .args(args)
-        .creation_flags(0x0800_0000)
+        .creation_flags(crate::util::CREATE_NO_WINDOW)
         .output()
         .is_ok_and(|o| o.status.success())
 }

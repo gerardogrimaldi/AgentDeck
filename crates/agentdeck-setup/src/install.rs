@@ -49,7 +49,7 @@ fn hidden(program: &str) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        c.creation_flags(agentdeck_core::util::CREATE_NO_WINDOW); // CREATE_NO_WINDOW
     }
     c
 }

@@ -140,6 +140,11 @@ pub fn split_command(s: &str) -> Vec<String> {
     args
 }
 
+/// Windows process flag: start a console program without a window of its own.
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Windows process flag: its own process group (Ctrl+C to the caller doesn't reach it).
+pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
 #[cfg(test)]
 mod tests {
     use super::*;

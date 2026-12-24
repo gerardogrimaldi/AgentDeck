@@ -1680,7 +1680,7 @@ fn is_private(ip: Ipv4Addr) -> bool {
 fn hidden(program: &str) -> std::process::Command {
     use std::os::windows::process::CommandExt;
     let mut c = std::process::Command::new(program);
-    c.creation_flags(0x0800_0000);
+    c.creation_flags(crate::util::CREATE_NO_WINDOW);
     c
 }
 
