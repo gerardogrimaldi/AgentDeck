@@ -3050,25 +3050,39 @@ impl App {
         if let Some(h) = &self.home {
             let dir = h.dir.join("state");
             let _ = std::fs::create_dir_all(&dir);
-            let _ = std::fs::write(
-                dir.join("ui.json"),
-                serde_json::json!({
-                    "sidebar_slim": self.sidebar_slim,
-                    "panes_view": match self.panes_view { PanesView::Board => "board", PanesView::Git => "git", PanesView::Cards => "cards" },
-                    "git_tab": self.git.tab_name(),
-                    "git_lanes": self.git.lanes_name(),
-                    "git_split": self.git.split(),
-                    "seen_version": agentdeck_core::update::CURRENT,
-                    "notifications_paused": notify::paused(),
-                    "tasks_hidden": self.tasks_hidden,
-                    "web_tabs": self.web.saved(),
-                    "view": self.view_saved,
-                    "window": self.win_rect.map(|r| serde_json::json!({
-                        "x": r[0], "y": r[1], "w": r[2], "h": r[3], "maximized": self.win_max
-                    })),
-                })
-                .to_string(),
-            );
+            let path = dir.join("ui.json");
+            // what isn't known yet (the window's place and view are read on the first frame)
+            // keeps what was saved, not null
+            let before: serde_json::Value = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default();
+            let mut v = serde_json::json!({
+                "sidebar_slim": self.sidebar_slim,
+                "panes_view": match self.panes_view { PanesView::Board => "board", PanesView::Git => "git", PanesView::Cards => "cards" },
+                "git_tab": self.git.tab_name(),
+                "git_lanes": self.git.lanes_name(),
+                "git_split": self.git.split(),
+                "seen_version": agentdeck_core::update::CURRENT,
+                "notifications_paused": notify::paused(),
+                "tasks_hidden": self.tasks_hidden,
+                "web_tabs": self.web.saved(),
+                "view": self.view_saved,
+                "window": self.win_rect.map(|r| serde_json::json!({
+                    "x": r[0], "y": r[1], "w": r[2], "h": r[3], "maximized": self.win_max
+                })),
+            });
+            if v["window"].is_null() {
+                v["window"] = before["window"].clone();
+            }
+            if v["view"].is_null() {
+                v["view"] = before["view"].clone();
+            }
+            // written whole or not at all: a crash halfway would lose every setting in it
+            let tmp = path.with_extension("json.tmp");
+            if std::fs::write(&tmp, v.to_string()).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
         }
     }
 
@@ -5851,21 +5865,6 @@ impl App {
             self.close_when_done.insert(t.to_string());
         } else if self.sessions.contains_key(t) {
             self.close_tab(t);
-        }
-        // nothing in the old space may keep pointing at the old name: its own window, its place
-        // in a split, its tab, typing into several consoles
-        self.popped.remove(t);
-        if let Some(l) = self.splits.get_mut(from) {
-            split::remove(l, t);
-            if split::count(l) < 2 {
-                self.splits.remove(from);
-            }
-        }
-        if self.tabs.get(from).cloned().flatten().as_deref() == Some(t) {
-            self.tabs.insert(from.to_string(), None);
-        }
-        if let Some(b) = self.broadcast.get_mut(from) {
-            b.remove(t);
         }
         // nothing in the old space may keep pointing at the old name: its own window, its place
         // in a split, its tab, typing into several consoles

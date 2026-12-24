@@ -690,6 +690,9 @@ mod tests {
     #[test]
     fn the_browsers_file_keeps_tabs_and_headless_browsers() {
         let dir = std::env::temp_dir().join(format!("agentdeck-cdp-test-{}", std::process::id()));
+        // a headless browser is kept while something answers at its port; a gone one is dropped
+        let live = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_port = live.local_addr().unwrap().port();
         let list = vec![
             Browser {
                 id: "demo/web-1".into(),
@@ -702,13 +705,15 @@ mod tests {
             Browser {
                 id: "headless-1".into(),
                 kind: "headless".into(),
-                port: 9444,
+                port: live_port,
                 pid: Some(42),
                 ..Browser::default()
             },
         ];
         save_browsers(&dir, &list).unwrap();
         assert_eq!(browsers(&dir), list);
+        drop(live);
+        assert_eq!(browsers(&dir), list[..1].to_vec());
         let _ = std::fs::remove_file(registry_path(&dir));
     }
 
