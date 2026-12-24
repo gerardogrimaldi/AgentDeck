@@ -30,6 +30,9 @@ pub struct SettingsWindow {
     wifi_ask: Option<PhoneNetwork>,
     /// Whether the page really answers at its addresses, and when that was last tried.
     answering: Option<(std::time::Instant, bool)>,
+    /// The answer check running off the window's thread, and its result.
+    probe_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    probe_result: std::sync::Arc<std::sync::Mutex<Option<bool>>>,
     /// Which editors are installed, looked up once (each look checks files and searches PATH;
     /// the window asked every frame, for every editor in the list).
     editors_found: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, bool>>>,
@@ -694,14 +697,29 @@ impl SettingsWindow {
             let saved_addrs = agentdeck_core::phone::addresses(&self.saved_phone);
                 // on: ask its addresses every few seconds whether something answers there
                 let alive = if saved_on && !saved_addrs.is_empty() {
+                    // asked off the window's thread: a connect to an address nothing answers at
+                    // waits out its timeout, and the window mustn't stop drawing meanwhile
                     let stale = self.answering.is_none_or(|(t, _)| t.elapsed().as_secs() >= 3);
-                    if stale {
+                    if stale && !self.probe_busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
                         let at: Vec<std::net::SocketAddr> = saved_addrs
                             .iter()
                             .map(|ip| std::net::SocketAddr::new(*ip, self.saved_phone.port))
                             .collect();
-                        self.answering =
-                            Some((std::time::Instant::now(), crate::phone_revive::answers(&at)));
+                        let (slot, busy, ctx) =
+                            (self.probe_result.clone(), self.probe_busy.clone(), ui.ctx().clone());
+                        std::thread::spawn(move || {
+                            let a = crate::phone_revive::answers(&at);
+                            if let Ok(mut r) = slot.lock() {
+                                *r = Some(a);
+                            }
+                            busy.store(false, std::sync::atomic::Ordering::SeqCst);
+                            ctx.request_repaint();
+                        });
+                        let last = self.answering.map(|(_, a)| a).unwrap_or(true);
+                        self.answering = Some((std::time::Instant::now(), last));
+                    }
+                    if let Some(a) = self.probe_result.lock().ok().and_then(|mut r| r.take()) {
+                        self.answering = Some((std::time::Instant::now(), a));
                     }
                     ui.ctx().request_repaint_after(std::time::Duration::from_secs(3));
                     self.answering.is_none_or(|(_, a)| a)

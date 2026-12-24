@@ -120,6 +120,13 @@ terminal's row buffer kept.
 
 ### Leaks and bugs
 
+- Headless browsers record console/network only while a tool call is connected: a page that
+  loads between calls (a late link, a redirect) is recorded from the next call on. Fix: one
+  session that stays open per headless browser (a small watcher process) adding the recorder to
+  every new page.
+- Git history: a slow refresh asked for an older lanes layout can land after a newer one (the
+  layout then shows until the next refresh, 15 s).
+
 ### Speed (work on the window's thread or every frame)
 
 ### Structure

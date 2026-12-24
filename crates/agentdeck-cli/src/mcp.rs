@@ -45,20 +45,9 @@ fn page_out<T>(r: Result<T, String>, done: impl FnOnce(T) -> Value) -> Out {
     }
 }
 
-/// An address as typed ("localhost:3000", "example.com") made whole.
-fn cdp_address(u: &str) -> String {
-    let t = u.trim();
-    if t.contains("://") || t.starts_with("about:") {
-        t.to_string()
-    } else if t.starts_with("localhost") || t.starts_with("127.") {
-        format!("http://{t}")
-    } else {
-        format!("https://{t}")
-    }
-}
-
-/// The headless browsers this server (this agent's session) started.
-static HEADLESS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// The headless browsers this server (this agent's session) started and hasn't closed: their
+/// name and process (a name can be given again to another agent's browser later).
+static HEADLESS: std::sync::Mutex<Vec<(String, Option<u32>)>> = std::sync::Mutex::new(Vec::new());
 
 fn fail(msg: impl std::fmt::Display) -> Out {
     Ok(CallToolResult::error(vec![ContentBlock::text(format!(
@@ -1782,7 +1771,7 @@ impl AgentDeckMcp {
                     let b = cdp::open_headless(&home.dir, a.url.as_deref())?;
                     // stopped when this agent's session ends (see run)
                     if let Ok(mut l) = HEADLESS.lock() {
-                        l.push(b.id.clone());
+                        l.push((b.id.clone(), b.pid));
                     }
                     Ok(b)
                 }
@@ -1822,7 +1811,7 @@ impl AgentDeckMcp {
             match url.as_str() {
                 "back" => p.history(true)?,
                 "forward" => p.history(false)?,
-                u => p.navigate(&cdp_address(u))?,
+                u => p.navigate(&cdp::address_of(u))?,
             }
             p.eval("location.href")
         })
@@ -1998,6 +1987,9 @@ impl AgentDeckMcp {
             self.home
                 .push_request(&Request::BrowserClose { id: a.id.clone() })
         } else {
+            if let Ok(mut l) = HEADLESS.lock() {
+                l.retain(|(id, _)| id != &a.id);
+            }
             cdp::close_headless(&self.home.dir, &a.id)
         };
         match r {
@@ -2161,8 +2153,14 @@ pub fn run(home: Home) -> anyhow::Result<()> {
             .await?;
         server.waiting().await?;
         // the agent is gone: the headless browsers it opened (and didn't close) go too
-        for id in HEADLESS.lock().map(|l| l.clone()).unwrap_or_default() {
-            let _ = cdp::close_headless(&home_dir, &id);
+        for (id, pid) in HEADLESS.lock().map(|l| l.clone()).unwrap_or_default() {
+            // still this agent's browser (same process), not a newer one with the same name
+            let ours = cdp::browsers_listed(&home_dir)
+                .iter()
+                .any(|b| b.id == id && b.pid == pid);
+            if ours {
+                let _ = cdp::close_headless(&home_dir, &id);
+            }
         }
         Ok(())
     })

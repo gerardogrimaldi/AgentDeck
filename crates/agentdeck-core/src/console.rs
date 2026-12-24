@@ -454,6 +454,12 @@ pub fn pane_command(
     let (space, pane) = target
         .split_once('/')
         .context("give a pane as space/pane")?;
+    if cfg
+        .pane_at(target)
+        .is_some_and(|p| p.kind == crate::model::PaneKind::Web)
+    {
+        bail!("{target} is a browser pane: it opens as a tab of the window (`agentdeck start {target}`)");
+    }
     let spec = crate::launch::resolve(cfg, space, pane)?;
     if spec.open_in != crate::OpenIn::Embedded {
         bail!("{target} opens in Windows Terminal, not inside AgentDeck: use `agentdeck start`");

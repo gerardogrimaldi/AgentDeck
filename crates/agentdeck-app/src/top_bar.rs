@@ -918,6 +918,10 @@ impl App {
                 order.push(Some(t.clone()));
             }
         }
+        // then the browser tabs, as on the tab bar
+        for w in self.web.of_space(&sid) {
+            order.push(Some(w.id.clone()));
+        }
         let cur = self.tabs.get(&sid).cloned().flatten();
         let at = order.iter().position(|o| *o == cur).unwrap_or(0) as i32;
         let n = order.len() as i32;

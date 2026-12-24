@@ -68,39 +68,7 @@ fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_string())
 }
 
-/// What was typed in the address bar, as an address: a search when it isn't one.
-pub fn address_of(typed: &str) -> String {
-    let t = typed.trim();
-    if t.is_empty() {
-        return "about:blank".into();
-    }
-    if t.contains("://") || t.starts_with("about:") || t.starts_with("file:") {
-        return t.to_string();
-    }
-    let host = t.split(['/', '?', '#']).next().unwrap_or("");
-    // this PC, and addresses by number (a LAN device, a dev server): plain http, as typed
-    let bare = host.split(':').next().unwrap_or("");
-    let local = host.starts_with("localhost")
-        || host.starts_with("[::1]")
-        || bare.parse::<std::net::Ipv4Addr>().is_ok();
-    if local {
-        return format!("http://{t}");
-    }
-    if !t.contains(' ') && host.contains('.') {
-        return format!("https://{t}");
-    }
-    let q: String = t
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            b' ' => "+".into(),
-            b => format!("%{b:02X}"),
-        })
-        .collect();
-    format!("https://duckduckgo.com/?q={q}")
-}
+pub use cdp::address_of;
 
 /// What kind of page a tab shows, for its site button.
 #[derive(Clone, Copy, PartialEq)]
@@ -312,6 +280,8 @@ pub struct Browsers {
     pressed: bool,
     /// To draw again when a tab is opened from outside a frame (an agent's request).
     egui: Option<egui::Context>,
+    /// The config's panes, see `set_panes`.
+    panes: std::collections::HashSet<String>,
 }
 
 impl Browsers {
@@ -328,6 +298,7 @@ impl Browsers {
             asks: Vec::new(),
             pressed: false,
             egui: None,
+            panes: Default::default(),
         };
         // tabs of an earlier run are gone
         b.write_registry();
@@ -347,8 +318,14 @@ impl Browsers {
     pub fn free_id(&self, space: &str) -> String {
         (1..)
             .map(|n| format!("{space}/page-{n}"))
-            .find(|id| !self.tabs.contains_key(id))
+            .find(|id| !self.tabs.contains_key(id) && !self.panes.contains(id))
             .unwrap_or_default()
+    }
+
+    /// The config's panes ("space/pane"): a new tab's name must not be one of them (a browser
+    /// pane whose tab is closed would be taken over).
+    pub fn set_panes(&mut self, panes: std::collections::HashSet<String>) {
+        self.panes = panes;
     }
 
     /// A new tab at `url` (shown once the window draws it; it loads at once anyway). `id` is
@@ -824,7 +801,8 @@ impl Browsers {
     /// `state/browsers.json`: the headless browsers as they were, and the tabs as they are.
     fn write_registry(&self) {
         let Some(home) = &self.home else { return };
-        let mut list: Vec<cdp::Browser> = cdp::browsers(home)
+        // as listed, not checked: this runs on the window's thread whenever a page changes
+        let mut list: Vec<cdp::Browser> = cdp::browsers_listed(home)
             .into_iter()
             .filter(|b| b.kind != cdp::BrowserKind::Tab)
             .collect();

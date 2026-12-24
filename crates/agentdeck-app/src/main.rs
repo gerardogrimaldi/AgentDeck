@@ -618,6 +618,8 @@ impl App {
         let scan_ctx = app.ctx.clone();
         app.start_scanner(&scan_ctx);
         app.web = browser_ui::Browsers::new(app.home.as_ref().map(|h| h.dir.clone()));
+        // the pane names new tabs must not take
+        app.config_changed();
         let saved_web: Vec<serde_json::Value> = Some(&ui_saved)
             .and_then(|v| serde_json::from_value(v["web_tabs"].clone()).ok())
             .unwrap_or_default();

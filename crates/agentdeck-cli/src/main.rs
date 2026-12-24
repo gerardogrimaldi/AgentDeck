@@ -2194,7 +2194,7 @@ fn browser_cmd(home: &Home, json: bool, c: BrowserCmd) -> Result<ExitCode> {
             });
         }
         BrowserCmd::Go { id, url } => {
-            page(&id)?.navigate(&url)?;
+            page(&id)?.navigate(&cdp::address_of(&url))?;
             ok(json, format!("{id}: at {url}"));
         }
         BrowserCmd::Back { id } => {

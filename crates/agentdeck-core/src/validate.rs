@@ -303,6 +303,7 @@ fn validate_pane(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str) {
                 "a web pane shows a page: no `command`, `agent`, `remote` or `forward`",
             );
         }
+        validate_pane_common(v, cfg, s, p, pp);
         return;
     }
     if p.url.is_some() {
@@ -377,6 +378,11 @@ fn validate_pane(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str) {
         }
         }
     }
+    validate_pane_common(v, cfg, s, p, pp);
+}
+
+/// What every pane is checked for, browser panes too: its profile, secrets and startup.
+fn validate_pane_common(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str) {
     if let Some(pr) = &p.profile {
         if !cfg.profiles.contains_key(pr) {
             v.err(format!("{pp}.profile"), format!("no profile named '{pr}'"));
@@ -583,6 +589,21 @@ mod tests {
             startup = { ready = { output = "listening (on|at)" } }
         "#);
         assert!(validate(&good).is_empty(), "{:?}", validate(&good));
+    }
+
+    #[test]
+    fn a_web_pane_gets_the_startup_checks_too() {
+        let c = cfg(r#"
+            [[spaces]]
+            id = "a"
+            [[spaces.panes]]
+            id = "docs"
+            kind = "web"
+            url = "http://localhost:3000"
+            startup = { depends_on = ["nope"], delay = "abc" }
+        "#);
+        let probs = validate(&c);
+        assert!(probs.len() >= 2, "{probs:?}");
     }
 
     #[test]

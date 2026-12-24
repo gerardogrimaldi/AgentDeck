@@ -276,6 +276,13 @@ impl App {
     /// repo note) is looked at again.
     pub(crate) fn config_changed(&mut self) {
         self.acct_cache.clear();
+        self.web.set_panes(
+            self.cfg
+                .spaces
+                .iter()
+                .flat_map(|s| s.panes.iter().map(move |p| format!("{}/{}", s.id, p.id)))
+                .collect(),
+        );
         if let Ok(mut n) = self.mismatch.lock() {
             n.clear();
         }

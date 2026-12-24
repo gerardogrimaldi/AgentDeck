@@ -84,6 +84,41 @@ pub fn tab_init_js(id: &str) -> String {
     )
 }
 
+/// What was typed (an address bar, an agent's url) as an address: `http://` for this PC and
+/// addresses by number, `https://` for names, a search when it isn't an address.
+pub fn address_of(typed: &str) -> String {
+    let t = typed.trim();
+    if t.is_empty() {
+        return "about:blank".into();
+    }
+    if t.contains("://") || t.starts_with("about:") || t.starts_with("file:") {
+        return t.to_string();
+    }
+    let host = t.split(['/', '?', '#']).next().unwrap_or("");
+    // this PC, and addresses by number (a LAN device, a dev server): plain http, as typed
+    let bare = host.split(':').next().unwrap_or("");
+    let local = host.starts_with("localhost")
+        || host.starts_with("[::1]")
+        || bare.parse::<std::net::Ipv4Addr>().is_ok();
+    if local {
+        return format!("http://{t}");
+    }
+    if !t.contains(' ') && host.contains('.') {
+        return format!("https://{t}");
+    }
+    let q: String = t
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            b' ' => "+".into(),
+            b => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("https://duckduckgo.com/?q={q}")
+}
+
 /// What a browser is.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -110,11 +145,16 @@ pub fn registry_path(home: &Path) -> PathBuf {
     home.join("state").join("browsers.json")
 }
 
-pub fn browsers(home: &Path) -> Vec<Browser> {
-    let list: Vec<Browser> = std::fs::read(registry_path(home))
+/// The browsers file as it is, without checking anything (cheap: the window writes it often).
+pub fn browsers_listed(home: &Path) -> Vec<Browser> {
+    std::fs::read(registry_path(home))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+pub fn browsers(home: &Path) -> Vec<Browser> {
+    let list = browsers_listed(home);
     // headless browsers that are gone (closed by hand, a reboot) are forgotten; tabs are the
     // window's to list
     let alive = |b: &Browser| {
@@ -140,7 +180,10 @@ pub fn save_browsers(home: &Path, list: &[Browser]) -> Result<()> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
     }
-    std::fs::write(&p, serde_json::to_vec_pretty(list)?)?;
+    // whole or not at all: a reader never sees half a list (and drops the rest)
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(list)?)?;
+    std::fs::rename(&tmp, &p)?;
     Ok(())
 }
 
@@ -443,14 +486,17 @@ impl Page {
             k if k.chars().count() == 1 => {
                 let c = k.chars().next().unwrap_or(' ');
                 let up = c.to_ascii_uppercase();
-                let code = if c.is_ascii_alphabetic() {
-                    format!("Key{up}")
+                // letters and digits have their own key codes; other characters (punctuation,
+                // accents) only their text: their character codes are other keys' codes ("'" is
+                // 39, ArrowRight; "." is 46, Delete)
+                let (code, vk) = if c.is_ascii_alphabetic() {
+                    (format!("Key{up}"), up as i64)
                 } else if c.is_ascii_digit() {
-                    format!("Digit{c}")
+                    (format!("Digit{c}"), c as i64)
                 } else {
-                    String::new()
+                    (String::new(), 0)
                 };
-                (code, up as i64, (mods & 2 == 0).then(|| k.to_string()))
+                (code, vk, (mods & 2 == 0).then(|| k.to_string()))
             }
             k => bail!("unknown key {k}"),
         };
@@ -583,12 +629,23 @@ pub fn open_headless(home: &Path, url: Option<&str>) -> Result<Browser> {
         .unwrap_or_default();
     let mut b = start_headless(home, &id)?;
     if let Some(u) = url {
-        let mut p = Page::of(&b)?;
-        p.navigate(u)?;
-        b.url = p
-            .eval("location.href")
-            .ok()
-            .and_then(|v| v.as_str().map(String::from));
+        let went = Page::of(&b).and_then(|mut p| {
+            p.navigate(&address_of(u))?;
+            Ok(p.eval("location.href")
+                .ok()
+                .and_then(|v| v.as_str().map(String::from)))
+        });
+        match went {
+            Ok(at) => b.url = at,
+            // never left running unlisted
+            Err(e) => {
+                if let Some(pid) = b.pid {
+                    kill_tree(pid);
+                }
+                remove_profile(home, &id);
+                return Err(e);
+            }
+        }
     }
     // read again: another one may have been added meanwhile
     let mut list = browsers(home);
@@ -600,10 +657,20 @@ pub fn open_headless(home: &Path, url: Option<&str>) -> Result<Browser> {
 /// A free name for a temporary tab the window is asked to open in `space` ("space/page-N";
 /// browser panes of the config are "space/<pane id>").
 pub fn free_tab_id(home: &Path, space: &str) -> String {
-    let list = browsers(home);
+    let list = browsers_listed(home);
+    // not the name of a pane of the space either (a browser pane whose tab is closed)
+    let panes: Vec<String> = crate::store::Home::at(home)
+        .load()
+        .ok()
+        .and_then(|c| {
+            c.space(space)
+                .map(|s| s.panes.iter().map(|p| p.id.clone()).collect())
+        })
+        .unwrap_or_default();
     (1..)
-        .map(|n| format!("{space}/page-{n}"))
-        .find(|id| !list.iter().any(|b| &b.id == id))
+        .map(|n| (n, format!("{space}/page-{n}")))
+        .find(|(n, id)| !list.iter().any(|b| &b.id == id) && !panes.contains(&format!("page-{n}")))
+        .map(|(_, id)| id)
         .unwrap_or_default()
 }
 

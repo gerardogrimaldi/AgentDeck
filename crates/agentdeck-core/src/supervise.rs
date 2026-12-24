@@ -274,7 +274,10 @@ impl Supervisor<'_> {
     }
 
     fn spawn_wait(&self, spec: &LaunchSpec, argv: &[String]) -> Result<i32> {
-        let program = which(&argv[0], &spec.cwd)
+        let Some(first) = argv.first() else {
+            bail!("nothing to run (a browser pane opens in the window)");
+        };
+        let program = which(first, &spec.cwd)
             .with_context(|| format!("'{}' was not found on PATH", argv[0]))?;
         let mut cmd = Command::new(&program);
         cmd.args(&argv[1..]).current_dir(&spec.cwd).envs(&spec.env);

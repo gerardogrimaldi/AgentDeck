@@ -144,6 +144,8 @@ pub struct GitView {
     loading: Arc<AtomicBool>,
     /// A history refresh is running.
     log_busy: Arc<AtomicBool>,
+    /// The lanes layout the last history refresh was asked for.
+    log_lanes: Option<Lanes>,
     /// Which diff was asked for last (older answers are dropped).
     diff_gen: Arc<std::sync::atomic::AtomicU64>,
     /// The file picked: its change and whether it is the staged side.
@@ -1135,14 +1137,10 @@ impl GitView {
     // ---------------------------------------------------------------- history
     fn history(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, repo: &std::path::Path) {
         // the last 300 commits of every branch, looked at again every 15 s
-        let shown_lanes = self
-            .log
-            .lock()
-            .ok()
-            .and_then(|l| l.as_ref().and_then(|(_, v)| v.as_ref().ok().map(|v| v.2)));
-        let repo_changed = self.log_repo.as_deref() != Some(repo)
-            // another lanes layout picked: lay the history out again
-            || shown_lanes.is_some_and(|l| l != self.lanes);
+        // another lanes layout picked: lay the history out again (once: compared with the one
+        // asked for, not the one shown, which a frame later is still the old one)
+        let repo_changed =
+            self.log_repo.as_deref() != Some(repo) || self.log_lanes != Some(self.lanes);
         // one refresh at a time (a slow `git log` didn't stop a new one starting every 15 s)
         if (self
             .log_at
@@ -1157,6 +1155,7 @@ impl GitView {
             busy.store(true, Ordering::Relaxed);
             let n = self.log_n.max(300);
             let lanes = self.lanes;
+            self.log_lanes = Some(lanes);
             std::thread::spawn(move || {
                 let v = gitview::log(&r, n)
                     .map(|c| {

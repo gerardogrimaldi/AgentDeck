@@ -503,7 +503,10 @@ impl Host {
             m.insert(h.target.clone(), c.clone());
         }
         // output: keep the tail, pass it on to the window
-        let c2 = c.clone();
+        // only a weak hold: while this thread waits for output, a console that was closed (its
+        // tab, a new run) is freed, which closes its pseudo console, ends its conhost.exe, and
+        // ends this read. A strong hold kept every console ever run alive until the host ended.
+        let weak = Arc::downgrade(&c);
         let (home2, target2) = (self.home.clone(), h.target.clone());
         std::thread::spawn(move || {
             let mut buf = [0u8; 16 * 1024];
@@ -516,6 +519,7 @@ impl Host {
                     Ok(0) | Err(_) => break,
                     Ok(n) => n,
                 };
+                let Some(c2) = weak.upgrade() else { break };
                 let redraw = c2
                     .resized
                     .lock()
@@ -610,10 +614,9 @@ impl Host {
                     let _ = write_frame(s, EXIT, &code.to_le_bytes());
                 }
             }
-            // the program is gone: close its pseudo console (its conhost.exe ends, the reader
-            // gets the end of the output); what it showed stays readable
-            let master = c3.master.lock().ok().and_then(|mut m| m.take());
-            drop(master);
+            // the pseudo console stays open while the console is kept (its last screen stays
+            // readable, and what the program left running in the background keeps running); it
+            // closes when the console is freed: its tab closed, or a new run replaced it
         });
         Ok(c)
     }
