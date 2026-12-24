@@ -3,7 +3,7 @@
 //! a menu or a dialog of AgentDeck covers it.
 //!
 //! All tabs share one browser profile (`state/browsers/tabs`: sign in once) and one DevTools
-//! port on this PC (127.0.0.1). `state/browsers.json` lists the tabs, so `agentdeck browser …`
+//! port on this PC (127.0.0.1). `state/browsers.json` lists the tabs, so `agentdeck browser â€¦`
 //! and the MCP's browser tools drive them like a person would; each page carries its tab's name
 //! (`window.__agentdeckTab`) to be told apart.
 
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use agentdeck_core::cdp;
-use eframe::egui::{self, Rect, Vec2};
+use eframe::egui::{self, Color32, Painter, Rect, RichText, Stroke, Vec2};
 
 use crate::theme;
 
@@ -94,6 +94,180 @@ pub fn address_of(typed: &str) -> String {
         })
         .collect();
     format!("https://duckduckgo.com/?q={q}")
+}
+
+/// What kind of page a tab shows, for its site button.
+#[derive(Clone, Copy, PartialEq)]
+enum Site {
+    Secure,
+    Plain,
+    Local,
+    Blank,
+}
+
+fn site_kind(url: &str) -> Site {
+    let host = host_of(url).unwrap_or_default();
+    if url.starts_with("about:") || url.is_empty() {
+        Site::Blank
+    } else if url.starts_with("file:")
+        || host.starts_with("localhost")
+        || host.starts_with("127.")
+        || host.starts_with("[::1]")
+    {
+        Site::Local
+    } else if url.starts_with("https:") {
+        Site::Secure
+    } else {
+        Site::Plain
+    }
+}
+
+/// "https://host:port" of an address.
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    (!host.is_empty()).then(|| format!("{scheme}://{host}"))
+}
+
+/// A square or wide toolbar button: a quiet fill, the theme's hover, and what `draw` paints.
+fn tool_button(
+    ui: &egui::Ui,
+    r: Rect,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    draw: impl FnOnce(&Painter, Rect, Color32),
+) -> egui::Response {
+    let resp = ui.interact(r, egui::Id::unique(id), egui::Sense::click());
+    let radius = theme::radius().min(8.0);
+    ui.painter()
+        .rect_filled(r, radius, ui.visuals().widgets.inactive.weak_bg_fill);
+    crate::glass::icon(ui, r, &resp, radius);
+    let ink = if resp.hovered() {
+        theme::text()
+    } else {
+        theme::muted()
+    };
+    draw(ui.painter(), r, ink);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn text_button(
+    ui: &egui::Ui,
+    r: Rect,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+) -> egui::Response {
+    tool_button(ui, r, id, |p, r, c| {
+        p.text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(crate::theme::fs(14.0)),
+            if c == theme::muted() {
+                theme::text()
+            } else {
+                c
+            },
+        );
+    })
+}
+
+/// â† or â†’: a shaft and a head.
+fn arrow(p: &Painter, r: Rect, c: Color32, left: bool) {
+    let m = r.center();
+    let s = if left { -1.0 } else { 1.0 };
+    let st = Stroke::new(1.8, c);
+    p.line_segment(
+        [m - Vec2::new(6.5 * s, 0.0), m + Vec2::new(6.5 * s, 0.0)],
+        st,
+    );
+    p.line_segment(
+        [m + Vec2::new(6.5 * s, 0.0), m + Vec2::new(1.5 * s, -5.0)],
+        st,
+    );
+    p.line_segment(
+        [m + Vec2::new(6.5 * s, 0.0), m + Vec2::new(1.5 * s, 5.0)],
+        st,
+    );
+}
+
+/// Reload: most of a circle with an arrow head at its end.
+fn reload_icon(p: &Painter, r: Rect, c: Color32) {
+    let m = r.center();
+    let rad = 6.5;
+    let pts: Vec<egui::Pos2> = (0..=24)
+        .map(|i| {
+            let a = -0.35 + i as f32 / 24.0 * 5.2;
+            m + Vec2::new(a.cos(), a.sin()) * rad
+        })
+        .collect();
+    let end = pts[0];
+    p.add(egui::Shape::line(pts, Stroke::new(1.8, c)));
+    // the head at the start of the arc (pointing on round the circle)
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            end + Vec2::new(-3.6, -4.2),
+            end + Vec2::new(3.4, -2.2),
+            end + Vec2::new(-1.0, 3.0),
+        ],
+        c,
+        Stroke::NONE,
+    ));
+}
+
+fn cross(p: &Painter, r: Rect, c: Color32) {
+    let m = r.center();
+    let st = Stroke::new(1.8, c);
+    p.line_segment([m + Vec2::new(-5.0, -5.0), m + Vec2::new(5.0, 5.0)], st);
+    p.line_segment([m + Vec2::new(5.0, -5.0), m + Vec2::new(-5.0, 5.0)], st);
+}
+
+/// The site button: a padlock (secure), an open warning mark (not secure), a house-like
+/// mark for this PC, an "i" for no page.
+fn site_icon(p: &Painter, r: Rect, c: Color32, kind: Site) {
+    let m = r.center();
+    match kind {
+        Site::Secure => {
+            let body = Rect::from_center_size(m + Vec2::new(0.0, 2.5), Vec2::new(11.0, 8.5));
+            p.rect_filled(body, 2.0, c);
+            let arc: Vec<egui::Pos2> = (0..=12)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+                    m + Vec2::new(0.0, -1.5) + Vec2::new(a.cos() * 3.5, a.sin() * 4.0)
+                })
+                .collect();
+            p.add(egui::Shape::line(arc, Stroke::new(1.6, c)));
+            p.line_segment(
+                [m + Vec2::new(-3.5, -1.5), m + Vec2::new(-3.5, -2.0)],
+                Stroke::new(1.6, c),
+            );
+            p.line_segment(
+                [m + Vec2::new(3.5, -1.5), m + Vec2::new(3.5, -2.0)],
+                Stroke::new(1.6, c),
+            );
+        }
+        Site::Plain => {
+            let warn = theme::waiting();
+            let tri = vec![
+                m + Vec2::new(0.0, -6.5),
+                m + Vec2::new(7.0, 5.5),
+                m + Vec2::new(-7.0, 5.5),
+            ];
+            p.add(egui::Shape::closed_line(tri, Stroke::new(1.6, warn)));
+            p.line_segment(
+                [m + Vec2::new(0.0, -2.5), m + Vec2::new(0.0, 1.5)],
+                Stroke::new(1.6, warn),
+            );
+            p.circle_filled(m + Vec2::new(0.0, 3.6), 1.0, warn);
+        }
+        Site::Local | Site::Blank => {
+            p.circle_stroke(m, 7.0, Stroke::new(1.5, c));
+            p.line_segment(
+                [m + Vec2::new(0.0, -0.5), m + Vec2::new(0.0, 4.0)],
+                Stroke::new(1.7, c),
+            );
+            p.circle_filled(m + Vec2::new(0.0, -3.5), 1.1, c);
+        }
+    }
 }
 
 /// Where a page not shown is put: far out of the window, which clips it.
@@ -338,19 +512,20 @@ impl Browsers {
 
     /// Draw a tab: its toolbar, and the room its page is laid over.
     pub fn draw(&mut self, ui: &mut egui::Ui, t: &str) {
+        let port = self.port;
         let Some(w) = self.tabs.get_mut(t) else {
             return;
         };
         let full = ui.available_rect_before_wrap();
         ui.allocate_rect(full, egui::Sense::hover());
-        let bar_h = 34.0;
-        let bar = Rect::from_min_size(full.min, Vec2::new(full.width(), bar_h));
-        let page = Rect::from_min_max(egui::pos2(full.left(), full.top() + bar_h + 6.0), full.max);
-        let mut bui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(bar)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        // the bar sits as far from the panel's top as the page sits from the bar
+        let bar_h = 36.0;
+        let gap = 8.0;
+        let bar = Rect::from_min_size(
+            egui::pos2(full.left(), full.top() - 6.0),
+            Vec2::new(full.width(), bar_h),
         );
+        let page = Rect::from_min_max(egui::pos2(full.left(), bar.bottom() + gap), full.max);
         let view = w.view.as_ref();
         let script = |js: &str| {
             if let Some(v) = view {
@@ -358,26 +533,151 @@ impl Browsers {
             }
         };
         // no hover cards here: they'd open under the page, which hides them
-        if crate::kit::small_button(&mut bui, "←").clicked() {
+        let mut x = bar.left();
+        let mut slot = |width: f32| {
+            let r = Rect::from_min_size(egui::pos2(x, bar.top()), Vec2::new(width, bar_h));
+            x += width + 8.0;
+            r
+        };
+        let (b_back, b_fwd, b_load) = (slot(bar_h), slot(bar_h), slot(bar_h));
+        if tool_button(ui, b_back, ("web-back", t), |p, r, c| arrow(p, r, c, true)).clicked() {
             script("history.back()");
         }
-        if crate::kit::small_button(&mut bui, "→").clicked() {
+        if tool_button(ui, b_fwd, ("web-fwd", t), |p, r, c| arrow(p, r, c, false)).clicked() {
             script("history.forward()");
         }
-        let glyph = if w.loading { "✕" } else { "⟳" };
-        if crate::kit::small_button(&mut bui, glyph).clicked() {
-            script(if w.loading {
+        let loading = w.loading;
+        let reload = tool_button(ui, b_load, ("web-load", t), |p, r, c| {
+            if loading {
+                cross(p, r, c)
+            } else {
+                reload_icon(p, r, c)
+            }
+        });
+        if reload.clicked() {
+            script(if loading {
                 "window.stop()"
             } else {
                 "location.reload()"
             });
         }
-        let right_w = 250.0;
-        let field_w = (bui.available_width() - right_w).max(120.0);
-        let field = bui.add(
+        // right: DevTools, Open in browser
+        let font = egui::FontId::proportional(crate::theme::fs(14.0));
+        let text_w = |s: &str| {
+            ui.painter()
+                .layout_no_wrap(s.into(), font.clone(), theme::text())
+                .size()
+                .x
+                + 28.0
+        };
+        let (w_open, w_dev) = (text_w("Open in browser"), text_w("DevTools"));
+        let r_open = Rect::from_min_size(
+            egui::pos2(bar.right() - w_open, bar.top()),
+            Vec2::new(w_open, bar_h),
+        );
+        let r_dev = Rect::from_min_size(
+            egui::pos2(r_open.left() - 8.0 - w_dev, bar.top()),
+            Vec2::new(w_dev, bar_h),
+        );
+        if text_button(ui, r_dev, ("web-dev", t), "DevTools").clicked() {
+            if let Some(v) = &w.view {
+                v.open_devtools();
+            }
+        }
+        if text_button(ui, r_open, ("web-open", t), "Open in browser").clicked()
+            && w.url.starts_with("http")
+        {
+            self.asks.push(Ask::External(w.url.clone()));
+        }
+        // the address box: the site's button, then the address
+        let field_box = Rect::from_min_max(
+            egui::pos2(x, bar.top()),
+            egui::pos2(r_dev.left() - 12.0, bar.bottom()),
+        );
+        ui.painter().rect_filled(
+            field_box,
+            theme::radius().min(8.0),
+            ui.visuals().extreme_bg_color,
+        );
+        let info = Rect::from_min_size(
+            field_box.min + Vec2::new(4.0, 4.0),
+            Vec2::splat(bar_h - 8.0),
+        );
+        let kind = site_kind(&w.url);
+        let info_resp = tool_button(ui, info, ("web-info", t), |p, r, c| {
+            site_icon(p, r, c, kind)
+        });
+        egui::Popup::menu(&info_resp)
+            .id(egui::Id::unique(("web-info-pop", t)))
+            .show(|ui| {
+                ui.set_min_width(300.0);
+                let host = host_of(&w.url).unwrap_or_else(|| w.url.clone());
+                ui.label(RichText::new(host).strong().size(crate::theme::fs(15.0)));
+                ui.add_space(4.0);
+                let (say, col) = match kind {
+                    Site::Secure => ("Connection is secure", theme::running()),
+                    Site::Plain => (
+                        "Not secure: what you send to this site can be read on the way",
+                        theme::waiting(),
+                    ),
+                    Site::Local => ("A page on this PC", theme::muted()),
+                    Site::Blank => ("No page", theme::muted()),
+                };
+                ui.label(RichText::new(say).color(col));
+                if !w.title.is_empty() {
+                    ui.label(RichText::new(&w.title).color(theme::muted()));
+                }
+                ui.label(RichText::new(&w.url).small().color(theme::muted()));
+                ui.separator();
+                if ui.button("Copy address").clicked() {
+                    ui.ctx().copy_text(w.url.clone());
+                    ui.close();
+                }
+                if kind != Site::Blank && ui.button("Clear this site's cookies and data").clicked()
+                {
+                    if let (Some(port), Some(origin)) = (port, origin_of(&w.url)) {
+                        let b = cdp::Browser {
+                            id: w.id.clone(),
+                            kind: "tab".into(),
+                            port,
+                            ..cdp::Browser::default()
+                        };
+                        // off the window's thread: it talks to the page's DevTools
+                        std::thread::spawn(move || {
+                            if let Ok(mut p) = cdp::Page::of(&b) {
+                                let _ = p.call(
+                                    "Storage.clearDataForOrigin",
+                                    serde_json::json!({ "origin": origin, "storageTypes": "all" }),
+                                );
+                                let _ = p.eval("location.reload()");
+                            }
+                        });
+                    }
+                    ui.close();
+                }
+                if ui.button("Page DevTools").clicked() {
+                    if let Some(v) = &w.view {
+                        v.open_devtools();
+                    }
+                    ui.close();
+                }
+            });
+        let text_rect = Rect::from_min_max(
+            egui::pos2(info.right() + 6.0, field_box.top()),
+            egui::pos2(field_box.right() - 8.0, field_box.bottom()),
+        );
+        let mut fui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(text_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let field = fui.add(
             egui::TextEdit::singleline(&mut w.address)
                 .hint_text("Type an address or search")
-                .desired_width(field_w)
+                .frame(egui::Frame::NONE)
+                .font(font.clone())
+                .align(egui::Align2::LEFT_CENTER)
+                .desired_width(text_rect.width())
                 .id(egui::Id::unique(("web-address", t))),
         );
         if w.focus_address {
@@ -385,7 +685,15 @@ impl Browsers {
             w.focus_address = false;
         }
         w.editing = field.has_focus();
-        if field.lost_focus() && bui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if field.has_focus() {
+            ui.painter().rect_stroke(
+                field_box,
+                theme::radius().min(8.0),
+                egui::Stroke::new(1.0, theme::accent()),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if field.lost_focus() && fui.input(|i| i.key_pressed(egui::Key::Enter)) {
             let url = address_of(&w.address);
             w.address = url.clone();
             if let Some(v) = &w.view {
@@ -395,16 +703,6 @@ impl Browsers {
             w.url = url;
             w.loading = true;
             self.dirty = true;
-        }
-        if crate::kit::small_button(&mut bui, "DevTools").clicked() {
-            if let Some(v) = &w.view {
-                v.open_devtools();
-            }
-        }
-        if crate::kit::small_button(&mut bui, "Open in browser").clicked()
-            && w.url.starts_with("http")
-        {
-            self.asks.push(Ask::External(w.url.clone()));
         }
         // under the page (seen while it loads, or when a menu hides it)
         ui.painter()
@@ -421,7 +719,7 @@ impl Browsers {
             ui.painter().text(
                 page.center(),
                 egui::Align2::CENTER_CENTER,
-                "Loading…",
+                "Loadingâ€¦",
                 egui::FontId::proportional(14.0),
                 theme::muted(),
             );
@@ -526,6 +824,18 @@ mod tests {
         );
         assert_eq!(address_of("a&b"), "https://duckduckgo.com/?q=a%26b");
         assert_eq!(address_of(""), "about:blank");
+    }
+
+    #[test]
+    fn the_site_button_knows_secure_pages() {
+        assert!(site_kind("https://example.com/") == Site::Secure);
+        assert!(site_kind("http://example.com/") == Site::Plain);
+        assert!(site_kind("http://localhost:3000/") == Site::Local);
+        assert!(site_kind("about:blank") == Site::Blank);
+        assert_eq!(
+            origin_of("https://a.b:8443/x?y").as_deref(),
+            Some("https://a.b:8443")
+        );
     }
 
     #[test]

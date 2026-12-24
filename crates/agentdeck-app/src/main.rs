@@ -6012,7 +6012,6 @@ impl App {
             .flatten()
             .filter(|t| self.web.has(t))
         {
-            ui.add_space(4.0);
             self.web.draw(ui, &t);
             return;
         }
