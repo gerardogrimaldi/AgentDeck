@@ -91,7 +91,7 @@ agentdeck browser log <id> | network <id>       console messages and errors | re
 agentdeck browser eval <id> "<js>" | cdp <id> <Method> '<json>' | devtools <id> | close <id>
 ```
 
-Ids: tabs are `<space>/web-N`, headless ones `headless-N`. `devtools` gives the address
+Ids: a browser pane's tab is `<space>/<pane>`, a temporary tab `<space>/page-N`, a headless browser `headless-N`. To keep a page in a space, add a browser pane: `agentdeck pane add <space> <id> --url <address>` (or upsert_pane with `kind = "web"`, `url`). `devtools` gives the address
 (`http://127.0.0.1:<port>`) for Playwright (`connectOverCDP`), Puppeteer or Chrome DevTools MCP.
 
 Editing `agentdeck.toml` by hand is fine too; run `agentdeck validate` afterwards.

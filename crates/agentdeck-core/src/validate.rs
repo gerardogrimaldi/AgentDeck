@@ -289,6 +289,28 @@ fn validate_forward(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str, f: &
 }
 
 fn validate_pane(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str) {
+    // a browser pane: a page, nothing to run
+    if p.kind == PaneKind::Web {
+        if p.url.as_deref().is_none_or(|u| u.trim().is_empty()) {
+            v.err(
+                format!("{pp}.url"),
+                "a web pane needs `url` (the page it opens)",
+            );
+        }
+        if p.command.is_some() || p.agent.is_some() || p.remote.is_some() || p.forward.is_some() {
+            v.err(
+                pp,
+                "a web pane shows a page: no `command`, `agent`, `remote` or `forward`",
+            );
+        }
+        return;
+    }
+    if p.url.is_some() {
+        v.err(
+            format!("{pp}.url"),
+            "`url` is for web panes (kind = \"web\")",
+        );
+    }
     if let Some(f) = &p.forward {
         validate_forward(v, cfg, s, p, pp, f);
     }
@@ -525,6 +547,48 @@ mod tests {
 
     fn cfg(toml_src: &str) -> Config {
         toml::from_str(toml_src).unwrap()
+    }
+
+    #[test]
+    fn a_web_pane_needs_a_page_and_runs_nothing() {
+        let ok = cfg(r#"
+            [[spaces]]
+            id = "a"
+            [[spaces.panes]]
+            id = "docs"
+            kind = "web"
+            url = "http://localhost:3000"
+        "#);
+        assert!(validate(&ok).is_empty(), "{:?}", validate(&ok));
+        let no_url = cfg(r#"
+            [[spaces]]
+            id = "a"
+            [[spaces.panes]]
+            id = "docs"
+            kind = "web"
+        "#);
+        assert!(validate(&no_url).iter().any(|p| p.path.ends_with(".url")));
+        let with_cmd = cfg(r#"
+            [[spaces]]
+            id = "a"
+            [[spaces.panes]]
+            id = "docs"
+            kind = "web"
+            url = "https://a.b"
+            command = ["npm", "start"]
+        "#);
+        assert!(!validate(&with_cmd).is_empty());
+        let url_elsewhere = cfg(r#"
+            [[spaces]]
+            id = "a"
+            [[spaces.panes]]
+            id = "api"
+            command = ["npm", "start"]
+            url = "https://a.b"
+        "#);
+        assert!(validate(&url_elsewhere)
+            .iter()
+            .any(|p| p.path.ends_with(".url")));
     }
 
     #[test]

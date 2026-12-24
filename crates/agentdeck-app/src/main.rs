@@ -1185,6 +1185,22 @@ impl App {
             if running.contains(&tgt) {
                 continue;
             }
+            // a browser pane: its tab (on the page it was on, else its own address)
+            let web_url = self
+                .cfg
+                .space(s)
+                .and_then(|sp| sp.pane(p))
+                .filter(|pn| pn.kind == PaneKind::Web)
+                .map(|pn| pn.url.clone().unwrap_or_default());
+            if let Some(url) = web_url {
+                if !self.web.has(&tgt) {
+                    self.web.open(s, &url, Some(&tgt));
+                    started += 1;
+                }
+                skip.insert(tgt.clone());
+                last = Some(tgt);
+                continue;
+            }
             let spec = match launch::resolve(&self.cfg, s, p) {
                 Ok(x) => x,
                 Err(e) => {
@@ -1281,7 +1297,9 @@ impl App {
         };
         if let Some(l) = last {
             // show the terminal of what was asked for (or the last one started)
-            let show = if t.pane.is_some() && self.sessions.contains_key(target) {
+            let show = if t.pane.is_some()
+                && (self.sessions.contains_key(target) || self.web.has(target))
+            {
                 target.to_string()
             } else {
                 l
@@ -1322,6 +1340,12 @@ impl App {
         let mut killed = 0;
         let mut asked = 0;
         for t in targets {
+            // a browser pane's tab just closes
+            if self.web.has(&t) {
+                self.web.close(&t);
+                killed += 1;
+                continue;
+            }
             let pane = t
                 .split_once('/')
                 .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)).cloned());
@@ -2384,10 +2408,24 @@ impl App {
 
     fn state_of(&self, target: &str) -> Option<State> {
         self.running.get(target).map(|l| l.state).or_else(|| {
-            self.temp_consoles
-                .contains(target)
-                .then_some(State::Running)
+            (self.temp_consoles.contains(target) || self.web.has(target)).then_some(State::Running)
         })
+    }
+
+    /// + > Browser tab: a browser pane in the space's config, its tab open in front.
+    fn new_web_pane(&mut self, sid: &str) {
+        let mut c = self.cfg.clone();
+        let Some(space) = c.space_mut(sid) else {
+            return;
+        };
+        let id = space.add_web_pane("");
+        if self.save_config(c).is_ok() {
+            let target = format!("{sid}/{id}");
+            self.start(&target, false);
+            if let Some(w) = self.web.tabs.get_mut(&target) {
+                w.focus_address();
+            }
+        }
     }
 
     // ------------------------------------------------------------ ui
@@ -4425,7 +4463,13 @@ impl App {
                         let pipe = theme::hex(space.as_ref().and_then(|s| s.color.as_deref()))
                             .unwrap_or(theme::accent());
                         for w in self.web.of_space(&sid) {
-                            let label = w.label();
+                            // a browser pane named in its config says that name; else the page
+                            let pane = space.as_ref().and_then(|s| s.pane(&w.id[sid.len() + 1..]));
+                            let label = pane
+                                .and_then(|p| p.name.clone())
+                                .unwrap_or_else(|| w.label());
+                            let pipe =
+                                theme::hex(pane.and_then(|p| p.color.as_deref())).unwrap_or(pipe);
                             tab_list.push((
                                 w.id.clone(),
                                 label.clone(),
@@ -4602,6 +4646,7 @@ impl App {
                 // "+": open a pane of this space, or make a new one in a click
                 let plus = chrome::plus_button(ui, "New pane");
                 let mut quick: Option<(agentdeck_core::model::QuickItem, String)> = None;
+                let mut add_web = false;
                 egui::Popup::menu(&plus).show(|ui| {
                     // the full form, first
                     if ui.button(RichText::new("New pane…").strong()).clicked() {
@@ -4609,21 +4654,21 @@ impl App {
                         ui.close();
                     }
                     ui.separator();
-                    // a web page beside the consoles
-                    let web = ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-                        chrome::paint_glyph(ui.painter(), r.center(), 18.0, chrome::Glyph::Web);
-                        ui.button("Browser tab")
-                    });
-                    if web.inner.clicked() {
-                        let id = self.web.open(&sid, "", None);
-                        self.tabs.insert(sid.clone(), Some(id));
-                        self.save_ui_state();
-                        ui.close();
-                    }
                     ui.label(RichText::new("New").small().color(theme::muted()));
+                    // a web page beside the consoles: after the terminals, before ssh
+                    let mut web_shown = false;
+                    let web_item = |ui: &mut egui::Ui, add_web: &mut bool| {
+                        if menu_item(ui, chrome::Glyph::Web, "Browser tab").clicked() {
+                            *add_web = true;
+                            ui.close();
+                        }
+                    };
                     for item in agentdeck_core::model::quick_items(&self.cfg.settings) {
                         let glyph = chrome::Glyph::named(item.icon_name());
+                        if item.kind == QuickKind::AskSsh && !web_shown {
+                            web_item(ui, &mut add_web);
+                            web_shown = true;
+                        }
                         if item.kind == QuickKind::AskSsh {
                             // an icon, a box for user@host, and Connect
                             ui.horizontal(|ui| {
@@ -4657,6 +4702,9 @@ impl App {
                             ui.close();
                         }
                     }
+                    if !web_shown {
+                        web_item(ui, &mut add_web);
+                    }
                     // the panes of this space that are not running: in a submenu, so the menu
                     // stays short however many there are
                     if let Some(space) = &space {
@@ -4664,10 +4712,9 @@ impl App {
                             .panes
                             .iter()
                             .filter(|p| {
-                                !self
-                                    .sessions
-                                    .get(&format!("{}/{}", space.id, p.id))
-                                    .is_some_and(|s| !s.exited())
+                                let t = format!("{}/{}", space.id, p.id);
+                                !self.sessions.get(&t).is_some_and(|s| !s.exited())
+                                    && !self.web.has(&t)
                             })
                             .collect();
                         if !closed.is_empty() {
@@ -4692,6 +4739,9 @@ impl App {
                 });
                 if let (Some((item, host)), Some(space)) = (quick, &space) {
                     self.quick_pane(&space.id, &item, &host);
+                }
+                if add_web {
+                    self.new_web_pane(&sid);
                 }
             }
             // the rest: drag area + window buttons
@@ -6751,6 +6801,15 @@ impl App {
         let color = theme::hex(pane.color.as_deref()).unwrap_or(space_color);
         let state = self.state_of(&target);
         let what = match (&pane.agent, &pane.command) {
+            _ if pane.kind == PaneKind::Web => {
+                // where its tab is now, else where it opens
+                self.web
+                    .tabs
+                    .get(&target)
+                    .map(|w| w.url.clone())
+                    .or_else(|| pane.url.clone())
+                    .unwrap_or_default()
+            }
             _ if pane.forward.is_some() => {
                 let f = pane.forward.as_ref().unwrap();
                 format!("forward localhost:{} → {} {}", f.local, f.ssh, f.remote)
@@ -8490,6 +8549,23 @@ impl eframe::App for App {
         for ask in self.web.take_asks() {
             match ask {
                 browser_ui::Ask::External(u) => ui.ctx().open_url(egui::OpenUrl::new_tab(u)),
+                // a browser pane keeps the address typed into it as its page
+                browser_ui::Ask::Typed(t, url) => {
+                    let web_pane = t.split_once('/').and_then(|(s, p)| {
+                        self.cfg
+                            .space(s)
+                            .and_then(|sp| sp.pane(p))
+                            .filter(|pn| pn.kind == PaneKind::Web)
+                            .map(|_| (s.to_string(), p.to_string()))
+                    });
+                    if let Some((s, p)) = web_pane {
+                        self.edit(|c| {
+                            if let Some(pn) = c.space_mut(&s).and_then(|sp| sp.pane_mut(&p)) {
+                                pn.url = Some(url.clone());
+                            }
+                        });
+                    }
+                }
             }
         }
         // development builds: AGENTDECK_DEV_REPAINTS=1 writes, once a second, how many frames

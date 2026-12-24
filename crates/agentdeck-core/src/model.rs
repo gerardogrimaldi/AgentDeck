@@ -429,6 +429,10 @@ impl Space {
     pub fn pane(&self, id: &str) -> Option<&Pane> {
         self.panes.iter().find(|p| p.id == id)
     }
+
+    pub fn pane_mut(&mut self, id: &str) -> Option<&mut Pane> {
+        self.panes.iter_mut().find(|p| p.id == id)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -538,6 +542,9 @@ pub struct Pane {
     /// the pane has no `command`, `agent` or `remote` of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forward: Option<Forward>,
+    /// The page a browser pane (`kind = "web"`) opens, e.g. "http://localhost:3000".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub startup: PaneStartup,
 }
@@ -649,6 +656,8 @@ pub enum PaneKind {
     Console,
     Agent,
     Server,
+    /// A web page shown in a browser tab of the window (`url`); agents can drive it.
+    Web,
 }
 
 /// A port forward over SSH.
@@ -930,6 +939,30 @@ impl Space {
     /// Add the pane an entry of the "+" menu makes, with an id that is free in the space. `host` is
     /// the machine typed for an `ask-ssh` entry. Returns the pane's id. The space's account and
     /// folder apply to it as they do to every pane.
+    pub fn add_web_pane(&mut self, url: &str) -> String {
+        let id = (1..)
+            .map(|n| {
+                if n == 1 {
+                    "web".to_string()
+                } else {
+                    format!("web-{n}")
+                }
+            })
+            .find(|id| self.pane(id).is_none())
+            .unwrap_or_default();
+        self.panes.push(Pane {
+            id: id.clone(),
+            kind: PaneKind::Web,
+            url: Some(if url.trim().is_empty() {
+                "about:blank".into()
+            } else {
+                url.trim().into()
+            }),
+            ..Pane::default()
+        });
+        id
+    }
+
     pub fn add_quick_pane(&mut self, item: &QuickItem, host: &str) -> String {
         let host = match item.kind {
             QuickKind::Ssh => item.ssh.clone().unwrap_or_default(),

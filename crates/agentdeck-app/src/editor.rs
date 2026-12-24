@@ -947,6 +947,8 @@ pub struct PaneDraft {
     name: String,
     kind: PaneKind,
     mode: Mode,
+    /// A web pane's page.
+    url: String,
     command: String,
     agent: AgentKind,
     resume: String,
@@ -1003,6 +1005,7 @@ impl PaneDraft {
             name: String::new(),
             kind: PaneKind::Server,
             mode: Mode::Command,
+            url: String::new(),
             command: String::new(),
             agent: AgentKind::Claude,
             resume: String::new(),
@@ -1139,6 +1142,7 @@ impl PaneDraft {
         d.id_touched = true;
         d.name = p.name.clone().unwrap_or_default();
         d.kind = p.kind;
+        d.url = p.url.clone().unwrap_or_default();
         match (&p.agent, &p.command) {
             (Some(a), cmd) => {
                 d.mode = Mode::Agent;
@@ -1233,6 +1237,20 @@ impl PaneDraft {
         p.kind = self.kind;
         p.command = None;
         p.agent = None;
+        p.url = None;
+        if self.kind == PaneKind::Web {
+            // a page: nothing to run, nowhere else to run it
+            let url = self.url.trim();
+            if url.is_empty() {
+                return Err(vec!["Page is empty: give the address it opens".to_string()]);
+            }
+            p.url = Some(url.to_string());
+            p.remote = None;
+            p.forward = None;
+            p.color = self.own_color.then(|| hex_of(self.color));
+            p.startup = self.startup.clone();
+            return Ok(p);
+        }
         match self.mode {
             Mode::Shell => {}
             Mode::Command => {
@@ -1418,8 +1436,15 @@ impl PaneDraft {
                         ui.selectable_value(&mut self.kind, PaneKind::Server, "server");
                         ui.selectable_value(&mut self.kind, PaneKind::Agent, "agent");
                         ui.selectable_value(&mut self.kind, PaneKind::Console, "console");
+                        ui.selectable_value(&mut self.kind, PaneKind::Web, "browser");
                     });
                 });
+                if self.kind == PaneKind::Web {
+                    row(ui, "Page", "The address its browser tab opens", |ui| {
+                        text(ui, &mut self.url, "http://localhost:3000");
+                    });
+                    return;
+                }
                 row(
                     ui,
                     "Runs",
@@ -1452,6 +1477,7 @@ impl PaneDraft {
 
         ui.add_space(4.0);
         match self.mode {
+            _ if self.kind == PaneKind::Web => {}
             Mode::Command => {
                 ui.label("Command line");
                 ui.add(

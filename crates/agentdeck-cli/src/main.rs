@@ -514,6 +514,9 @@ struct PaneAdd {
     name: Option<String>,
     #[arg(long, value_enum)]
     kind: Option<KindArg>,
+    /// A browser pane: the page it opens (makes the pane a web pane).
+    #[arg(long)]
+    url: Option<String>,
     /// Command line, e.g. "npm run dev".
     #[arg(long, allow_hyphen_values = true)]
     command: Option<String>,
@@ -553,6 +556,8 @@ enum KindArg {
     Console,
     Agent,
     Server,
+    /// A browser tab of the window showing `--url`.
+    Web,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -1591,10 +1596,13 @@ fn build_pane(a: PaneAdd) -> Result<Pane> {
             program: None,
         });
     }
+    p.url = a.url.clone();
     p.kind = match a.kind {
         Some(KindArg::Console) => PaneKind::Console,
         Some(KindArg::Agent) => PaneKind::Agent,
         Some(KindArg::Server) => PaneKind::Server,
+        Some(KindArg::Web) => PaneKind::Web,
+        None if a.url.is_some() => PaneKind::Web,
         None if p.agent.is_some() => PaneKind::Agent,
         None if p.command.is_some() => PaneKind::Server,
         None => PaneKind::Console,
@@ -1843,6 +1851,7 @@ fn space_note(s: &Space, pane: &str, exe: &std::path::Path) -> String {
                 PaneKind::Server => "server",
                 PaneKind::Agent => "agent",
                 PaneKind::Console => "console",
+                PaneKind::Web => "browser tab",
             };
             format!("{}/{} ({kind}, {what})", s.id, p.id)
         })

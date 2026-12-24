@@ -356,7 +356,7 @@ pub struct BrowserOpenArg {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct BrowserIdArg {
-    /// The browser: a tab ("space/web-1") or a headless one ("headless-1"), from browser_list.
+    /// The browser: a tab ("space/pane" or "space/page-1") or a headless one ("headless-1"), from browser_list.
     pub id: String,
 }
 

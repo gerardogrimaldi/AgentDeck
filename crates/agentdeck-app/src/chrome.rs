@@ -716,6 +716,7 @@ impl Glyph {
             (None, PaneKind::Agent) => Glyph::Agent,
             (None, PaneKind::Server) => Glyph::Server,
             (None, PaneKind::Console) => Glyph::Shell,
+            (None, PaneKind::Web) => Glyph::Web,
         }
     }
 }
@@ -883,6 +884,19 @@ fn paint_mark(p: &egui::Painter, c: Pos2, m: Mark) {
 }
 
 /// Dot, color stripe and name of a tab, inside `rect`.
+/// Where a tab's label is centred: a little above the middle (the tab runs into the panel below,
+/// and its label lines up with the bar's other buttons).
+fn tab_text_mid(rect: Rect) -> f32 {
+    rect.center().y - TAB_LIFT
+}
+
+/// Where the dot, stripe, icon and × of a tab are centred: the letters sit lower than the middle
+/// of their line (more room above than below), so the marks go down by that much to share the
+/// text's line.
+fn tab_mark_mid(rect: Rect) -> f32 {
+    tab_text_mid(rect) + theme::fs(TAB_FONT) * 0.17
+}
+
 fn paint_tab_face(
     p: &egui::Painter,
     rect: Rect,
@@ -892,17 +906,13 @@ fn paint_tab_face(
     glyph: Option<Glyph>,
     text: Color32,
 ) {
-    // a little above the middle: the tab runs into the panel below, and its label lines up
-    // with the bar's other buttons
-    let mid = rect.center().y - TAB_LIFT;
+    let mid = tab_text_mid(rect);
     let g = p.layout_no_wrap(
         label.to_string(),
         egui::FontId::proportional(theme::fs(TAB_FONT)),
         text,
     );
-    // the letters sit lower than the middle of their line (more room above than below), so the
-    // dot, stripe and icon go down by that much to share the text's line
-    let my = mid + theme::fs(TAB_FONT) * 0.17;
+    let my = tab_mark_mid(rect);
     let mut x = rect.left() + TAB_PAD;
     if let Some(d) = dot {
         paint_mark(p, Pos2::new(x + 3.5, my), d);
@@ -1294,7 +1304,7 @@ pub fn tab(
     let mut close = false;
     if closable {
         let cr = Rect::from_center_size(
-            Pos2::new(face.right() - 16.0, face.center().y - TAB_LIFT),
+            Pos2::new(face.right() - 16.0, tab_mark_mid(face)),
             Vec2::splat(18.0),
         );
         let hover_x = ui.rect_contains_pointer(cr);

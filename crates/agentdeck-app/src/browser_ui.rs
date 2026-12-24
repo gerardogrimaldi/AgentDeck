@@ -47,6 +47,11 @@ pub struct WebTab {
 }
 
 impl WebTab {
+    /// Put the keyboard in the address bar (a new, empty tab).
+    pub fn focus_address(&mut self) {
+        self.focus_address = true;
+    }
+
     /// What its tab says: the page's title, else its host.
     pub fn label(&self) -> String {
         let t = self.title.trim();
@@ -73,10 +78,11 @@ pub fn address_of(typed: &str) -> String {
         return t.to_string();
     }
     let host = t.split(['/', '?', '#']).next().unwrap_or("");
+    // this PC, and addresses by number (a LAN device, a dev server): plain http, as typed
+    let bare = host.split(':').next().unwrap_or("");
     let local = host.starts_with("localhost")
-        || host.starts_with("127.")
         || host.starts_with("[::1]")
-        || host.starts_with("0.0.0.0");
+        || bare.parse::<std::net::Ipv4Addr>().is_ok();
     if local {
         return format!("http://{t}");
     }
@@ -281,6 +287,8 @@ const PARK: i32 = -32000;
 pub enum Ask {
     /// Open this page in the person's own browser.
     External(String),
+    /// An address was typed into tab `0`: a browser pane keeps it as its page (config).
+    Typed(String, String),
 }
 
 pub struct Browsers {
@@ -331,10 +339,11 @@ impl Browsers {
         self.tabs.values().filter(move |w| w.space == space)
     }
 
-    /// A free name for a new tab of `space`: "space/web-N".
+    /// A free name for a temporary tab of `space`: "space/page-N" (browser panes are
+    /// "space/<pane id>").
     pub fn free_id(&self, space: &str) -> String {
         (1..)
-            .map(|n| format!("{space}/web-{n}"))
+            .map(|n| format!("{space}/page-{n}"))
             .find(|id| !self.tabs.contains_key(id))
             .unwrap_or_default()
     }
@@ -717,6 +726,7 @@ impl Browsers {
                 let _ = v.load_url(&url);
                 let _ = v.focus();
             }
+            self.asks.push(Ask::Typed(w.id.clone(), url.clone()));
             w.url = url;
             w.loading = true;
             self.dirty = true;
@@ -835,6 +845,11 @@ mod tests {
         assert_eq!(address_of("example.com"), "https://example.com");
         assert_eq!(address_of("localhost:3000/x"), "http://localhost:3000/x");
         assert_eq!(address_of("127.0.0.1:8080"), "http://127.0.0.1:8080");
+        assert_eq!(
+            address_of("192.168.1.5:7878/"),
+            "http://192.168.1.5:7878/"
+        );
+        assert_eq!(address_of("10.0.0.2"), "http://10.0.0.2");
         assert_eq!(address_of("http://a.b/c"), "http://a.b/c");
         assert_eq!(
             address_of("rust egui"),
@@ -860,14 +875,14 @@ mod tests {
     fn tabs_say_their_page_or_its_host() {
         let mut b = Browsers::new(None);
         let id = b.open("demo", "https://example.com/a", None);
-        assert_eq!(id, "demo/web-1");
+        assert_eq!(id, "demo/page-1");
         assert_eq!(b.tabs[&id].label(), "example.com");
         b.tabs.get_mut(&id).unwrap().title = "Example".into();
         assert_eq!(b.tabs[&id].label(), "Example");
         // a name asked for is used when free and in the space
         assert_eq!(b.open("demo", "x.org", Some("demo/docs")), "demo/docs");
-        assert_eq!(b.open("demo", "x.org", Some("other/docs")), "demo/web-2");
-        assert_eq!(b.open("demo", "", Some("demo/docs")), "demo/web-3");
-        assert_eq!(b.tabs["demo/web-3"].label(), "New tab");
+        assert_eq!(b.open("demo", "x.org", Some("other/docs")), "demo/page-2");
+        assert_eq!(b.open("demo", "", Some("demo/docs")), "demo/page-3");
+        assert_eq!(b.tabs["demo/page-3"].label(), "New tab");
     }
 }

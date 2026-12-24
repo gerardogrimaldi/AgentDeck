@@ -179,7 +179,8 @@ It applies to programs run on this PC: panes over SSH, in WSL or in Docker do no
 |---|---|---|---|
 | `id` | slug | required | unique in the space |
 | `name` | string | = id | tab title |
-| `kind` | `console`\|`agent`\|`server` | `console` | affects icon, status detection, presets |
+| `kind` | `console`\|`agent`\|`server`\|`web` | `console` | affects icon, status detection, presets; `web` is a browser tab (below) |
+| `url` | string | — | a `web` pane's page: its browser tab opens it (typing another address in the tab keeps that one) |
 | `cwd` | path | space `folder` | working directory |
 | `command` | string[] | default shell | argv; mutually exclusive with `agent` |
 | `agent` | table | — | agent preset (below) |
@@ -197,6 +198,24 @@ It applies to programs run on this PC: panes over SSH, in WSL or in Docker do no
 Spaces also have a `startup` table (autostart on app start, behavior on open/close,
 order, delay, day/hour window, skip-if-folder-missing). App-wide defaults are in
 `[settings.startup]`. Full reference: [STARTUP.md](STARTUP.md).
+
+## Browser panes
+
+A `web` pane is a browser tab of the window showing a page, like a docs site or your dev server:
+
+```toml
+[[spaces.panes]]
+id = "app"
+name = "App"
+kind = "web"
+url = "http://localhost:3000"
+startup = { autostart = true, depends_on = ["api"] }
+```
+
+It has no `command`, `agent`, `remote` or `forward`. Starting it opens its tab; stopping or
+closing the tab closes it (the pane stays). **+ → Browser tab** adds one (`web`, `web-2`…);
+`agentdeck pane add <space> <id> --url <address>` too. Agents drive its page like any browser
+tab (`browser_*` MCP tools, `agentdeck browser … <space>/<pane>`).
 
 ## Agent presets
 

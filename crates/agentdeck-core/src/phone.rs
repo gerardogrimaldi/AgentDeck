@@ -1801,7 +1801,30 @@ fn listen(addr: SocketAddr, ctx: Arc<Ctx>, stop: Arc<AtomicBool>, public: bool) 
 /// and notice changes (a setting turned on, Tailscale coming up) every half minute.
 /// Runs in threads of its own and returns at once.
 pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
-    std::thread::spawn(move || {
+    // a panic in the loop would end the page silently for as long as the host runs (its
+    // consoles keep it alive for days): say why in the log and start the loop again
+    std::thread::spawn(move || loop {
+        let (h, a) = (home.clone(), api.clone());
+        let r = std::thread::spawn(move || run_loop(h, a)).join();
+        let why = match &r {
+            Err(e) => e
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_else(|| "unknown".into()),
+            Ok(()) => "it returned".into(),
+        };
+        crate::log::write(
+            &home,
+            "phone",
+            &format!("the page stopped ({why}); starting it again"),
+        );
+        std::thread::sleep(Duration::from_secs(5));
+    });
+}
+
+fn run_loop(home: PathBuf, api: Arc<dyn Consoles>) {
+    {
         let ctx = Arc::new(Ctx::new(home.clone(), api));
         // what is being served now: its address and the flag that stops it
         let mut active: HashMap<SocketAddr, Arc<AtomicBool>> = HashMap::new();
@@ -2051,7 +2074,7 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
             // settings are read again often, so turning the page on (or off) takes effect at once
             std::thread::sleep(Duration::from_secs(2));
         }
-    });
+    }
 }
 
 #[cfg(test)]

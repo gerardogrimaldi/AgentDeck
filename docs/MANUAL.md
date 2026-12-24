@@ -114,7 +114,10 @@ bar) to read it, and **Ctrl+K** finds any section by name.
 
 ## Browser tabs
 
-A space can show web pages beside its consoles: **+ → Browser tab**. Type an address (or words
+A space can show web pages beside its consoles: **+ → Browser tab** adds a browser pane to the
+space (it is saved in the config like any pane: it shows on the Overview, starts with the space if
+set to, and the address you type is kept as its page; close its tab and *Open a pane* brings it
+back). Edit it like a pane (kind *browser*, its *Page*). Type an address (or words
 to search) in its bar; **←**, **→** and **⟳** go back, forward and reload; **DevTools** opens the
 page's DevTools; **Open in browser** opens it in your own browser. The button at the start of the address (a padlock on a secure page, a warning sign on one that isn't) shows the site: whether the connection is secure, its address to copy, and *Clear this site's cookies and data*. A link that opens a new window opens a new
 tab. Browser tabs come back after a restart.

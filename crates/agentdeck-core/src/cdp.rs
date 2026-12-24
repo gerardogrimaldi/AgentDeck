@@ -16,7 +16,7 @@ use tungstenite::{Message, WebSocket};
 /// A browser AgentDeck knows: where its DevTools listen, and what it is.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Browser {
-    /// "demo/web-1" (a tab of the space "demo"), "headless-1"…
+    /// "demo/docs" (a browser pane), "demo/page-1" (a temporary tab), "headless-1"…
     pub id: String,
     /// "tab" (shown in AgentDeck) or "headless".
     pub kind: String,
@@ -558,11 +558,12 @@ pub fn open_headless(home: &Path, url: Option<&str>) -> Result<Browser> {
     Ok(b)
 }
 
-/// A free name for a tab the window is asked to open in `space` ("space/web-N").
+/// A free name for a temporary tab the window is asked to open in `space` ("space/page-N";
+/// browser panes of the config are "space/<pane id>").
 pub fn free_tab_id(home: &Path, space: &str) -> String {
     let list = browsers(home);
     (1..)
-        .map(|n| format!("{space}/web-{n}"))
+        .map(|n| format!("{space}/page-{n}"))
         .find(|id| !list.iter().any(|b| &b.id == id))
         .unwrap_or_default()
 }

@@ -103,7 +103,12 @@ pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec
         env,
         secret_env,
         argv,
-        open_in: pane.open_in.unwrap_or(cfg.settings.open_in),
+        // a browser pane lives in the window (there is no program to put in a terminal)
+        open_in: if pane.kind == crate::model::PaneKind::Web {
+            OpenIn::Embedded
+        } else {
+            pane.open_in.unwrap_or(cfg.settings.open_in)
+        },
     })
 }
 
@@ -371,6 +376,10 @@ fn local_argv(cfg: &Config, pane: &Pane) -> Result<Vec<String>> {
     if let Some(c) = &pane.command {
         return Ok(c.iter().map(|s| expand(s)).collect());
     }
+    // a browser pane runs nothing (its tab is the window's)
+    if pane.kind == PaneKind::Web {
+        return Ok(Vec::new());
+    }
     if pane.kind != PaneKind::Console {
         bail!("pane '{}' has no command or agent", pane.id);
     }
@@ -491,7 +500,12 @@ pub fn start(
     let mut windows: Vec<WindowPlan> = Vec::new();
     for (s, p) in order {
         let spec = resolve(cfg, &s, &p)?;
-        if skip.contains(&spec.target) {
+        // browser panes are the window's: none in Windows Terminal
+        let web = cfg
+            .space(&s)
+            .and_then(|sp| sp.pane(&p))
+            .is_some_and(|pn| pn.kind == crate::model::PaneKind::Web);
+        if skip.contains(&spec.target) || web {
             continue;
         }
         match windows.iter_mut().find(|w| w.space == s) {
