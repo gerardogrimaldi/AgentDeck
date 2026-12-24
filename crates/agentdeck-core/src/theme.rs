@@ -792,7 +792,15 @@ pub fn save(home: &Path, theme: &Theme) -> Result<PathBuf> {
     std::fs::create_dir_all(dir(home))?;
     let mut t = theme.clone();
     t.extends = None;
-    let body = toml::to_string_pretty(&t)?;
+    // the window settings left at their default aren't written: an older AgentDeck (another
+    // PC syncing the folder, a rollback) refuses window settings it doesn't know, and most of
+    // them (glass, lights) are new
+    let mut table = toml::Table::try_from(&t)?;
+    let defaults = toml::Table::try_from(WindowOpts::default())?;
+    if let Some(toml::Value::Table(w)) = table.get_mut("window") {
+        w.retain(|k, v| k == "opacity" || k == "zoom" || defaults.get(k) != Some(v));
+    }
+    let body = toml::to_string_pretty(&table)?;
     let p = file_path(home, &theme.name);
     let tmp = p.with_extension("toml.tmp");
     std::fs::write(
@@ -885,6 +893,30 @@ pub fn find_font(family: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_themes_leave_default_window_settings_out() {
+        let d = std::env::temp_dir().join(format!("agentdeck-themesave-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut t = Theme {
+            name: "mine".into(),
+            ..Theme::default()
+        };
+        let p = save(&d, &t).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        // an older AgentDeck reads it: only the settings it knows
+        assert!(
+            !text.contains("glass") && !text.contains("christmas"),
+            "{text}"
+        );
+        assert!(text.contains("opacity") && text.contains("zoom"), "{text}");
+        // a changed one is written
+        t.window.glass = true;
+        let text = std::fs::read_to_string(save(&d, &t).unwrap()).unwrap();
+        assert!(text.contains("glass = true"), "{text}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn home(n: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("agentdeck-theme-{n}-{}", std::process::id()));

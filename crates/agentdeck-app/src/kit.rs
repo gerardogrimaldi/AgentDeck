@@ -121,7 +121,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &
         for (v, label) in items {
             let on = *value == *v;
             let glass = theme::pal().glass.enabled;
-            let b = egui::Button::new(RichText::new(*label).color(if on || glass {
+            let b = egui::Button::new(RichText::new(*label).color(if on {
                 theme::text()
             } else {
                 theme::muted()
@@ -207,7 +207,7 @@ pub fn segmented_small<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, it
         for (v, label) in items {
             let on = *value == *v;
             let glass = theme::pal().glass.enabled;
-            let b = egui::Button::new(RichText::new(*label).small().color(if on || glass {
+            let b = egui::Button::new(RichText::new(*label).small().color(if on {
                 theme::text()
             } else {
                 theme::muted()

@@ -109,9 +109,14 @@ impl Glass {
         if !self.lights || self.brightness <= 0.0 {
             return;
         }
+        // blinking: 10 frames a second, and none while AgentDeck isn't the window in front (the
+        // lights hold still there instead of redrawing the window for nobody)
+        let focused = ui.input(|i| i.viewport().focused) != Some(false);
         let time = if self.blink {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(50));
+            if focused {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+            }
             ui.input(|i| (i.time % 3600.0) as f32)
         } else {
             0.0

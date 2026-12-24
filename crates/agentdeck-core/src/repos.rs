@@ -95,10 +95,14 @@ fn children_repos(p: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(p) else {
         return Vec::new();
     };
-    // the listing says which entries are folders: no extra look at each one
+    // the listing says which entries are folders: no extra look at each one (but a link, a
+    // symlink or junction, says only that it's a link: those are looked at)
     let v: Vec<PathBuf> = rd
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| {
+            e.file_type()
+                .is_ok_and(|t| t.is_dir() || (t.is_symlink() && e.path().is_dir()))
+        })
         .map(|e| e.path())
         .filter(|c| is_repo(c))
         .take(MAX_REPOS)
