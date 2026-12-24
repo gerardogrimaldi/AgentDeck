@@ -328,7 +328,10 @@ impl Host {
 
     fn handle(self: &Arc<Self>, mut conn: TcpStream) -> Result<()> {
         conn.set_nodelay(true).ok();
-        let (kind, data) = read_frame(&mut conn)?;
+        // before the token is known good, a caller gets a few seconds and a bounded hello (text
+        // to type fits): anything on this PC can connect, and must not hold a thread or memory
+        conn.set_read_timeout(Some(Duration::from_secs(10))).ok();
+        let (kind, data) = agentdeck_core::console::read_frame_max(&mut conn, 16 * 1024 * 1024)?;
         if kind != HELLO {
             bail!("expected hello");
         }
@@ -336,6 +339,8 @@ impl Host {
         if hello.token != self.token {
             bail!("wrong token");
         }
+        // a window attached to a console stays for hours, quiet in between
+        conn.set_read_timeout(None).ok();
         match hello.op.as_str() {
             "ping" => write_frame(&mut conn, REPLY, &serde_json::to_vec(&PROTOCOL)?)?,
             // the window saw the phone page not answering (or it was turned on again)

@@ -221,8 +221,23 @@ impl Home {
         let Ok(rd) = fs::read_dir(&dir) else {
             return Vec::new();
         };
-        let mut files: Vec<PathBuf> = rd
-            .filter_map(|e| e.ok().map(|e| e.path()))
+        let all: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        // a request whose writing was cut short (a crash) never becomes .json: gone after a minute
+        for p in all
+            .iter()
+            .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("tmp"))
+        {
+            let old = fs::metadata(p)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > std::time::Duration::from_secs(60));
+            if old {
+                let _ = fs::remove_file(p);
+            }
+        }
+        let mut files: Vec<PathBuf> = all
+            .into_iter()
             .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
             .collect();
         files.sort();

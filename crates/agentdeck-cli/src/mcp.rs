@@ -1194,21 +1194,29 @@ impl AgentDeckMcp {
         if !args.iter().any(|x| x == "--json") {
             args.push("--json".into());
         }
-        let run = tokio::task::spawn_blocking(move || {
-            let mut c = std::process::Command::new(exe);
-            c.args(&args).stdin(std::process::Stdio::null());
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                c.creation_flags(0x0800_0000); // no console window
-            }
-            c.output()
-        });
-        let out = match tokio::time::timeout(std::time::Duration::from_secs(300), run).await {
-            Ok(Ok(Ok(o))) => o,
-            Ok(Ok(Err(e))) => return fail(format!("couldn't run it: {e}")),
-            Ok(Err(e)) => return fail(e),
-            Err(_) => return fail("it took more than 5 minutes: stopped waiting"),
+        // started here, so the time limit can end it (waiting alone left it running)
+        let mut c = tokio::process::Command::new(exe);
+        c.args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        c.creation_flags(0x0800_0000); // no console window
+        let child = match c.spawn() {
+            Ok(ch) => ch,
+            Err(e) => return fail(format!("couldn't run it: {e}")),
+        };
+        let out = match tokio::time::timeout(
+            std::time::Duration::from_secs(300),
+            child.wait_with_output(),
+        )
+        .await
+        {
+            Ok(Ok(o)) => o,
+            Ok(Err(e)) => return fail(format!("couldn't run it: {e}")),
+            // the future is dropped with the child in it: kill_on_drop ends the program
+            Err(_) => return fail("it took more than 5 minutes: stopped it"),
         };
         let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();

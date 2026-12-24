@@ -36,10 +36,15 @@ pub fn write_frame(w: &mut impl Write, kind: u8, data: &[u8]) -> std::io::Result
 }
 
 pub fn read_frame(r: &mut impl Read) -> std::io::Result<(u8, Vec<u8>)> {
+    read_frame_max(r, 64 * 1024 * 1024)
+}
+
+/// A frame of at most `max` bytes (the size is checked before anything is set aside for it).
+pub fn read_frame_max(r: &mut impl Read, max: usize) -> std::io::Result<(u8, Vec<u8>)> {
     let mut h = [0u8; 5];
     r.read_exact(&mut h)?;
     let len = u32::from_le_bytes([h[1], h[2], h[3], h[4]]) as usize;
-    if len > 64 * 1024 * 1024 {
+    if len > max {
         return Err(std::io::Error::other("frame too large"));
     }
     let mut data = vec![0u8; len];
@@ -151,7 +156,7 @@ fn op(info: &Info, name: &str) -> Result<Vec<u8>> {
 /// lives long: holding the caller's pipe open would make `agentdeck console start … | more`
 /// wait until the host ends.
 #[cfg(windows)]
-fn keep_std_handles() {
+pub fn keep_std_handles() {
     use std::ffi::c_void;
     unsafe extern "system" {
         fn GetStdHandle(n: u32) -> *mut c_void;

@@ -107,6 +107,9 @@ pub fn browsers(home: &Path) -> Vec<Browser> {
     let (keep, gone): (Vec<Browser>, Vec<Browser>) = list.into_iter().partition(alive);
     if !gone.is_empty() {
         let _ = save_browsers(home, &keep);
+        for b in &gone {
+            remove_profile(home, &b.id);
+        }
     }
     keep
 }
@@ -598,24 +601,51 @@ pub fn wait_for_tab(home: &Path, id: &str, secs: u64) -> Result<Browser> {
     bail!("the AgentDeck window didn't open the tab {id} (is the window open?)")
 }
 
-/// Stop a headless browser and forget it. (Tabs are closed by the window.)
+/// End a process and the ones it started (Edge runs as several).
+fn kill_tree(pid: u32) {
+    let mut c = std::process::Command::new("taskkill");
+    c.args(["/PID", &pid.to_string(), "/T", "/F"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    let _ = c.output();
+}
+
+/// Stop a headless browser and forget it, its profile folder too. (Tabs are closed by the
+/// window.)
 pub fn close_headless(home: &Path, id: &str) -> Result<()> {
     let b = find(home, id)?;
     if b.kind == "tab" {
         bail!("{id} is a tab: the window closes it");
     }
     if let Some(pid) = b.pid {
-        let mut c = std::process::Command::new("taskkill");
-        c.args(["/PID", &pid.to_string(), "/T", "/F"]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            c.creation_flags(0x0800_0000);
-        }
-        let _ = c.output();
+        kill_tree(pid);
     }
     let list: Vec<Browser> = browsers(home).into_iter().filter(|x| x.id != id).collect();
-    save_browsers(home, &list)
+    save_browsers(home, &list)?;
+    remove_profile(home, id);
+    Ok(())
+}
+
+/// A headless browser's own profile folder (`state/browsers/<id>`), once it is closed. Only a
+/// plain "headless-N" name, never the tabs' shared profile.
+fn remove_profile(home: &Path, id: &str) {
+    let plain = id
+        .strip_prefix("headless-")
+        .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()));
+    if !plain {
+        return;
+    }
+    let dir = home.join("state").join("browsers").join(id);
+    // Edge lets go of its files a moment after it ends
+    for _ in 0..10 {
+        if !dir.exists() || std::fs::remove_dir_all(&dir).is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
 }
 
 /// Where Edge is installed (every Windows 10/11 PC has it).
@@ -653,6 +683,10 @@ pub fn start_headless(home: &Path, id: &str) -> Result<Browser> {
     ])
     .arg(format!("--user-data-dir={}", profile.display()))
     .arg("about:blank");
+    // our own input and output must not pass to Edge: it outlives this program, and whoever
+    // reads our output (a pipe, an agent talking to the MCP server) would wait for it
+    #[cfg(windows)]
+    crate::console::keep_std_handles();
     // its own log lines go nowhere (they'd mix with what an agent reads)
     c.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -662,7 +696,7 @@ pub fn start_headless(home: &Path, id: &str) -> Result<Browser> {
         use std::os::windows::process::CommandExt;
         c.creation_flags(0x0800_0000);
     }
-    let child = c.spawn().context("starting Edge")?;
+    let mut child = c.spawn().context("starting Edge")?;
     // Edge writes the port it took to DevToolsActivePort
     let until = Instant::now() + Duration::from_secs(15);
     while Instant::now() < until {
@@ -678,8 +712,15 @@ pub fn start_headless(home: &Path, id: &str) -> Result<Browser> {
                 ..Browser::default()
             });
         }
+        // it gave up on its own (a bad profile, a policy): say so now
+        if let Ok(Some(st)) = child.try_wait() {
+            bail!("Edge ended before its DevTools answered ({st})");
+        }
         std::thread::sleep(Duration::from_millis(150));
     }
+    // never left running unlisted (nothing could close it then)
+    kill_tree(child.id());
+    let _ = child.wait();
     bail!("Edge started but its DevTools didn't answer")
 }
 
