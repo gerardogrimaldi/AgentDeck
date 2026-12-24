@@ -8218,7 +8218,7 @@ impl App {
         let built = wry::WebViewBuilder::new_with_web_context(&mut ctx)
             .with_url(&url)
             .with_bounds(bounds)
-            .with_additional_browser_args(&format!(
+            .with_additional_browser_args(format!(
                 "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
             ))
             .build_as_child(frame);
