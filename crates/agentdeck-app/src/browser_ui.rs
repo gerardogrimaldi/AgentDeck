@@ -190,24 +190,28 @@ fn arrow(p: &Painter, r: Rect, c: Color32, left: bool) {
     );
 }
 
-/// Reload: most of a circle with an arrow head at its end.
+/// Reload: a circle open at the top right, its arrow head on the line, pointing on round.
 fn reload_icon(p: &Painter, r: Rect, c: Color32) {
     let m = r.center();
-    let rad = 6.5;
-    let pts: Vec<egui::Pos2> = (0..=24)
+    let rad = 6.0;
+    // clockwise (screen angles grow clockwise) from just right of the top, 300 degrees round
+    let (a0, sweep) = (-55f32.to_radians(), 290f32.to_radians());
+    let pts: Vec<egui::Pos2> = (0..=32)
         .map(|i| {
-            let a = -0.35 + i as f32 / 24.0 * 5.2;
+            let a = a0 + sweep * i as f32 / 32.0;
             m + Vec2::new(a.cos(), a.sin()) * rad
         })
         .collect();
-    let end = pts[0];
-    p.add(egui::Shape::line(pts, Stroke::new(1.8, c)));
-    // the head at the start of the arc (pointing on round the circle)
+    let a1 = a0 + sweep;
+    let end = m + Vec2::new(a1.cos(), a1.sin()) * rad;
+    let along = Vec2::new(-a1.sin(), a1.cos()); // the way round, clockwise
+    let out = Vec2::new(a1.cos(), a1.sin());
+    p.add(egui::Shape::line(pts, Stroke::new(1.7, c)));
     p.add(egui::Shape::convex_polygon(
         vec![
-            end + Vec2::new(-3.6, -4.2),
-            end + Vec2::new(3.4, -2.2),
-            end + Vec2::new(-1.0, 3.0),
+            end + along * 4.0,
+            end - along * 1.0 + out * 3.6,
+            end - along * 1.0 - out * 3.6,
         ],
         c,
         Stroke::NONE,
@@ -516,15 +520,20 @@ impl Browsers {
         let Some(w) = self.tabs.get_mut(t) else {
             return;
         };
-        let full = ui.available_rect_before_wrap();
-        ui.allocate_rect(full, egui::Sense::hover());
-        // the bar sits as far from the panel's top as the page sits from the bar
-        let bar_h = 36.0;
-        let gap = 8.0;
-        let bar = Rect::from_min_size(
-            egui::pos2(full.left(), full.top() - 6.0),
-            Vec2::new(full.width(), bar_h),
+        let given = ui.available_rect_before_wrap();
+        ui.allocate_rect(given, egui::Sense::hover());
+        // the same room on all four sides: the panel's own margins are 22 at the sides, 14 at
+        // the top and 18 at the bottom (main.rs, the space view's frame)
+        let pad = crate::theme::m(14.0) as f32;
+        let side = crate::theme::m(22.0) as f32 - pad;
+        let below = crate::theme::m(18.0) as f32 - pad;
+        let full = Rect::from_min_max(
+            egui::pos2(given.left() - side, given.top()),
+            egui::pos2(given.right() + side, given.bottom() + below),
         );
+        let bar_h = 36.0;
+        let gap = 10.0;
+        let bar = Rect::from_min_size(full.min, Vec2::new(full.width(), bar_h));
         let page = Rect::from_min_max(egui::pos2(full.left(), bar.bottom() + gap), full.max);
         let view = w.view.as_ref();
         let script = |js: &str| {
