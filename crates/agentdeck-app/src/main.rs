@@ -237,6 +237,10 @@ pub struct App {
     /// Consoles just picked up again (after a restart, or taken over from the host): until
     /// then, an end found on their screen was there before (its replay), not news.
     quiet_until: BTreeMap<String, Instant>,
+    /// PROOF: an Edge view (WebView2) inside the window, from AGENTDECK_DEV_BROWSER=<url>.
+    #[cfg(windows)]
+    dev_browser: Option<wry::WebView>,
+    dev_browser_failed: bool,
     last_crash_scan: Instant,
     /// The main window (taskbar flash, notifications).
     hwnd: isize,
@@ -434,6 +438,9 @@ impl App {
             ready_seen: HashSet::new(),
             crash_seen: HashSet::new(),
             quiet_until: BTreeMap::new(),
+            #[cfg(windows)]
+            dev_browser: None,
+            dev_browser_failed: false,
             last_crash_scan: Instant::now(),
             hwnd: 0,
             tray: notify::Tray::default(),
@@ -8161,6 +8168,85 @@ fn short(s: &str) -> String {
     }
 }
 
+impl App {
+    /// PROOF of the browser: with AGENTDECK_DEV_BROWSER=<url>, an Edge view (WebView2) laid over
+    /// the window's main area, its DevTools on this PC on a free port, listed in
+    /// state/browsers.json as "tab-1" so `agentdeck browser …` and the MCP can drive it.
+    #[cfg(windows)]
+    fn dev_browser_frame(&mut self, ui: &egui::Ui, frame: &eframe::Frame) {
+        let Some(url) = std::env::var("AGENTDECK_DEV_BROWSER")
+            .ok()
+            .filter(|u| !u.is_empty())
+        else {
+            return;
+        };
+        let ppp = ui.ctx().pixels_per_point();
+        let area = ui.ctx().content_rect();
+        // the main area: right of the sidebar, under the top bar
+        let r = egui::Rect::from_min_max(
+            egui::pos2(area.left() + 420.0, area.top() + 120.0),
+            egui::pos2(area.right() - 40.0, area.bottom() - 60.0),
+        );
+        let bounds = wry::Rect {
+            position: wry::dpi::PhysicalPosition::new(
+                (r.left() * ppp) as i32,
+                (r.top() * ppp) as i32,
+            )
+            .into(),
+            size: wry::dpi::PhysicalSize::new((r.width() * ppp) as u32, (r.height() * ppp) as u32)
+                .into(),
+        };
+        if let Some(w) = &self.dev_browser {
+            let _ = w.set_bounds(bounds);
+            return;
+        }
+        if self.dev_browser_failed {
+            return;
+        }
+        let Some(home) = self.home.as_ref().map(|h| h.dir.clone()) else {
+            return;
+        };
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .ok()
+            .and_then(|l| l.local_addr().ok())
+            .map(|a| a.port())
+            .unwrap_or(9333);
+        let data = home.join("state").join("browsers").join("tab-1");
+        let _ = std::fs::create_dir_all(&data);
+        let mut ctx = wry::WebContext::new(Some(data));
+        use wry::WebViewBuilderExtWindows;
+        let built = wry::WebViewBuilder::new_with_web_context(&mut ctx)
+            .with_url(&url)
+            .with_bounds(bounds)
+            .with_additional_browser_args(&format!(
+                "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
+            ))
+            .build_as_child(frame);
+        match built {
+            Ok(w) => {
+                self.dev_browser = Some(w);
+                let mut list = agentdeck_core::cdp::browsers(&home);
+                list.retain(|b| b.id != "tab-1");
+                list.push(agentdeck_core::cdp::Browser {
+                    id: "tab-1".into(),
+                    kind: "tab".into(),
+                    port,
+                    pid: None,
+                });
+                let _ = agentdeck_core::cdp::save_browsers(&home, &list);
+                self.note(
+                    format!("browser tab-1: DevTools at 127.0.0.1:{port}"),
+                    false,
+                );
+            }
+            Err(e) => {
+                self.dev_browser_failed = true;
+                self.note(format!("browser: {e}"), true);
+            }
+        }
+    }
+}
+
 /// Development builds: count frames and their repaint causes, logged once a second.
 #[cfg(debug_assertions)]
 fn dev_repaints(ctx: &egui::Context, home: Option<std::path::PathBuf>) {
@@ -8359,6 +8445,8 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        self.dev_browser_frame(ui, frame);
         // development builds: AGENTDECK_DEV_REPAINTS=1 writes, once a second, how many frames
         // were drawn and what asked for them (file:line), to the log
         #[cfg(debug_assertions)]

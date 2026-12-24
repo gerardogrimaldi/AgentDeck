@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod autostart;
+pub mod cdp;
 pub mod console;
 pub mod discover;
 pub mod doctor;

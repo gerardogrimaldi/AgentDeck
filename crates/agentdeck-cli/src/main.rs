@@ -140,6 +140,10 @@ enum Cmd {
     /// background, type into it, wait until it goes quiet, read what it shows.
     #[command(subcommand)]
     Console(ConsoleCmd),
+    /// Browsers agents can drive (Edge, through its DevTools): a browser tab inside AgentDeck or a
+    /// headless one. Open, read, click, type, run JavaScript, take a picture.
+    #[command(subcommand)]
+    Browser(BrowserCmd),
     /// Run the MCP server on stdio (for Claude Code, Codex, Hermes…): `claude mcp add agentdeck -- agentdeck mcp`.
     Mcp,
     /// Internal: the supervisor that runs inside each terminal tab.
@@ -229,6 +233,32 @@ enum StarterArg {
     Claude,
     Codex,
     Shell,
+}
+
+#[derive(Subcommand)]
+enum BrowserCmd {
+    /// The browsers AgentDeck knows (tabs and headless), with their DevTools ports.
+    List,
+    /// Start a headless Edge (its own profile, DevTools on this PC only), optionally at a page.
+    Headless { url: Option<String> },
+    /// Go to a page.
+    Go { id: String, url: String },
+    /// The page as text: title, address, visible text.
+    Read { id: String },
+    /// Click the first element matching a CSS selector.
+    Click { id: String, selector: String },
+    /// Type text into the first element matching a CSS selector.
+    Type {
+        id: String,
+        selector: String,
+        text: String,
+    },
+    /// Run JavaScript in the page; prints its value.
+    Eval { id: String, js: String },
+    /// A PNG of the page.
+    Shot { id: String, file: PathBuf },
+    /// Stop a headless browser (and forget it).
+    Close { id: String },
 }
 
 #[derive(Subcommand)]
@@ -1215,6 +1245,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             ok(json, format!("stopped {n} process(es)"));
         }
         Cmd::Console(c) => return console_cmd(&home, json, c),
+        Cmd::Browser(c) => return browser_cmd(&home, json, c),
         Cmd::Manual { topic } => {
             let (intro, all) = manual::sections();
             match topic {
@@ -2011,6 +2042,84 @@ fn this_console() -> Result<String> {
         .ok()
         .filter(|s| !s.is_empty())
         .context("give a console (space/pane); this one is not inside AgentDeck")
+}
+
+fn browser_cmd(home: &Home, json: bool, c: BrowserCmd) -> Result<ExitCode> {
+    use agentdeck_core::cdp;
+    let find = |id: &str| -> Result<cdp::Browser> {
+        cdp::browsers(&home.dir)
+            .into_iter()
+            .find(|b| b.id == id)
+            .with_context(|| format!("no browser {id} (`agentdeck browser list`)"))
+    };
+    match c {
+        BrowserCmd::List => {
+            let l = cdp::browsers(&home.dir);
+            out(json, serde_json::to_value(&l)?, || {
+                if l.is_empty() {
+                    return "no browsers".into();
+                }
+                l.iter()
+                    .map(|b| format!("{:<14} {:<9} 127.0.0.1:{}", b.id, b.kind, b.port))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+        }
+        BrowserCmd::Headless { url } => {
+            let mut list = cdp::browsers(&home.dir);
+            let n = (1..)
+                .find(|n| !list.iter().any(|b| b.id == format!("headless-{n}")))
+                .unwrap_or(1);
+            let b = cdp::start_headless(&home.dir, &format!("headless-{n}"))?;
+            if let Some(u) = url {
+                cdp::Page::first(b.port)?.navigate(&u)?;
+            }
+            list.push(b.clone());
+            cdp::save_browsers(&home.dir, &list)?;
+            out(json, serde_json::to_value(&b)?, || {
+                format!("{} started, DevTools at 127.0.0.1:{}", b.id, b.port)
+            });
+        }
+        BrowserCmd::Go { id, url } => {
+            cdp::Page::first(find(&id)?.port)?.navigate(&url)?;
+            ok(json, format!("{id}: at {url}"));
+        }
+        BrowserCmd::Read { id } => {
+            let t = cdp::Page::first(find(&id)?.port)?.text()?;
+            out(json, json!({ "id": id, "text": t }), || t.clone());
+        }
+        BrowserCmd::Click { id, selector } => {
+            cdp::Page::first(find(&id)?.port)?.click(&selector)?;
+            ok(json, format!("{id}: clicked {selector}"));
+        }
+        BrowserCmd::Type { id, selector, text } => {
+            cdp::Page::first(find(&id)?.port)?.type_into(&selector, &text)?;
+            ok(json, format!("{id}: typed into {selector}"));
+        }
+        BrowserCmd::Eval { id, js } => {
+            let v = cdp::Page::first(find(&id)?.port)?.eval(&js)?;
+            out(json, json!({ "id": id, "value": v }), || v.to_string());
+        }
+        BrowserCmd::Shot { id, file } => {
+            cdp::Page::first(find(&id)?.port)?.screenshot(&file)?;
+            ok(json, format!("{id}: picture in {}", file.display()));
+        }
+        BrowserCmd::Close { id } => {
+            let b = find(&id)?;
+            if let Some(pid) = b.pid {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .output();
+            }
+            let list: Vec<_> = cdp::browsers(&home.dir)
+                .into_iter()
+                .filter(|x| x.id != id)
+                .collect();
+            cdp::save_browsers(&home.dir, &list)?;
+            ok(json, format!("{id} closed"));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn console_cmd(home: &Home, json: bool, c: ConsoleCmd) -> Result<ExitCode> {
