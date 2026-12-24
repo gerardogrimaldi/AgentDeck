@@ -1390,8 +1390,13 @@ impl PaneDraft {
             ui,
             if is_new { "New pane" } else { "Edit pane" },
             &format!(
-                "in {} — a console, agent or server that opens as a terminal tab",
-                space.display_name()
+                "in {} — {}",
+                space.display_name(),
+                if self.kind == PaneKind::Web {
+                    "a web page that opens as a browser tab"
+                } else {
+                    "a console, agent or server that opens as a terminal tab"
+                }
             ),
         );
 
@@ -1589,8 +1594,10 @@ impl PaneDraft {
         }
 
         ui.add_space(6.0);
-        section(ui, "Where & environment", true, |ui| {
-            egui::Grid::new("pane-env")
+        // a page runs nowhere and has no environment
+        if self.kind != PaneKind::Web {
+            section(ui, "Where & environment", true, |ui| {
+                egui::Grid::new("pane-env")
                 .num_columns(2)
                 .spacing([10.0, 8.0])
                 .show(ui, |ui| {
@@ -1793,19 +1800,20 @@ impl PaneDraft {
                         });
                     });
                 });
-            ui.label("Environment variables");
-            kv_table(ui, "env", &mut self.env, "NAME", "value");
-            ui.label("Secrets").on_hover_text(
+                ui.label("Environment variables");
+                kv_table(ui, "env", &mut self.env, "NAME", "value");
+                ui.label("Secrets").on_hover_text(
                 "Read from Windows Credential Manager when the pane starts; never stored here.\nAdd one with: cmdkey /generic:<credential> /user:agentdeck /pass",
             );
-            kv_table(
-                ui,
-                "secrets",
-                &mut self.secrets,
-                "ENV_NAME",
-                "credential name",
-            );
-        });
+                kv_table(
+                    ui,
+                    "secrets",
+                    &mut self.secrets,
+                    "ENV_NAME",
+                    "credential name",
+                );
+            });
+        }
 
         section(ui, "Startup", true, |ui| {
             let st = &mut self.startup;

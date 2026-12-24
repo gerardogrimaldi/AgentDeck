@@ -634,7 +634,9 @@ impl App {
                 continue;
             };
             if app.cfg.space(space).is_some() {
-                app.web.open(space, url, w["id"].as_str());
+                let id = app.web.open(space, url, w["id"].as_str());
+                // tabs from before browser panes: they become panes
+                app.ensure_web_pane(&id);
             }
         }
         let st = app.cfg.settings.startup.clone();
@@ -1458,8 +1460,9 @@ impl App {
                     if self.cfg.space(&space).is_some() {
                         let id = self.web.open(&space, &url, id.as_deref());
                         if show || self.tabs.get(&space).cloned().flatten().is_none() {
-                            self.tabs.insert(space.clone(), Some(id));
+                            self.tabs.insert(space.clone(), Some(id.clone()));
                         }
+                        self.ensure_web_pane(&id);
                         self.save_ui_state();
                     }
                 }
@@ -2410,6 +2413,34 @@ impl App {
         self.running.get(target).map(|l| l.state).or_else(|| {
             (self.temp_consoles.contains(target) || self.web.has(target)).then_some(State::Running)
         })
+    }
+
+    /// Every browser tab is a pane of its space: a tab opened another way (an agent, a link to a
+    /// new window, an older AgentDeck) gets a browser pane named like the tab, at its page.
+    fn ensure_web_pane(&mut self, target: &str) {
+        let Some((sid, pid)) = target.split_once('/') else {
+            return;
+        };
+        if self.cfg.space(sid).is_none_or(|s| s.pane(pid).is_some()) {
+            return;
+        }
+        let url = self
+            .web
+            .tabs
+            .get(target)
+            .map(|w| w.url.clone())
+            .unwrap_or_else(|| "about:blank".into());
+        let (sid, pid) = (sid.to_string(), pid.to_string());
+        self.edit(|c| {
+            if let Some(s) = c.space_mut(&sid) {
+                s.panes.push(agentdeck_core::Pane {
+                    id: pid.clone(),
+                    kind: PaneKind::Web,
+                    url: Some(url.clone()),
+                    ..agentdeck_core::Pane::default()
+                });
+            }
+        });
     }
 
     /// + > Browser tab: a browser pane in the space's config, its tab open in front.
@@ -6798,6 +6829,11 @@ impl App {
 
     fn pane_card(&mut self, ui: &mut egui::Ui, space: &Space, pane: &Pane, space_color: Color32) {
         let target = format!("{}/{}", space.id, pane.id);
+        // a browser pane without a name of its own: its page's title
+        let card_name = match (&pane.name, self.web.tabs.get(&target)) {
+            (None, Some(w)) => w.label(),
+            _ => pane.display_name().to_string(),
+        };
         let color = theme::hex(pane.color.as_deref()).unwrap_or(space_color);
         let state = self.state_of(&target);
         let what = match (&pane.agent, &pane.command) {
@@ -6906,38 +6942,68 @@ impl App {
                 // buttons on the title row; only very narrow cards put them on their own row
                 let wide = ui.available_width() > 380.0;
                 let title = |ui: &mut egui::Ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, 18.0), Sense::hover());
-                    ui.painter().rect_filled(
-                        egui::Rect::from_center_size(r.center(), Vec2::splat(10.0)),
-                        3.0,
-                        color,
-                    );
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(pane.display_name())
-                                .strong()
-                                .size(crate::theme::fs(15.0)),
-                        )
-                        .truncate(),
-                    );
-                    // what doesn't fit next to the buttons is left out, not drawn under them
-                    fit_label(
-                        ui,
-                        RichText::new(format!("{:?}", pane.kind).to_lowercase())
-                            .small()
-                            .color(theme::muted()),
-                    );
-                    if state.is_some() && ui.available_width() > 12.0 {
-                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-                        ui.painter().circle_filled(r.center(), 3.5, dot);
-                        resp.on_hover_text(tip);
+                    // one line for all: text of two sizes shares its bottom (near enough its
+                    // baseline), and the square and the dot sit on the letters' middle, which is
+                    // a little under the middle of their line
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Max), |ui| {
+                        let line_h = |ui: &egui::Ui, f: egui::FontId| {
+                            ui.painter()
+                                .layout_no_wrap("Hg".into(), f, theme::text())
+                                .size()
+                                .y
+                        };
+                        let big = crate::theme::fs(15.0);
+                        let small = ui
+                            .style()
+                            .text_styles
+                            .get(&egui::TextStyle::Small)
+                            .map_or(11.0, |f| f.size);
+                        let h = line_h(ui, egui::FontId::proportional(big));
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, h), Sense::hover());
+                        ui.painter().rect_filled(
+                            egui::Rect::from_center_size(
+                                r.center() + Vec2::new(0.0, big * 0.12),
+                                Vec2::splat(10.0),
+                            ),
+                            3.0,
+                            color,
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&card_name)
+                                    .strong()
+                                    .size(crate::theme::fs(15.0)),
+                            )
+                            .truncate(),
+                        );
+                        // what doesn't fit next to the buttons is left out, not drawn under them
                         fit_label(
                             ui,
-                            RichText::new(tip.split([' ', ':']).next().unwrap_or(tip))
-                                .small()
-                                .color(dot),
+                            RichText::new(match pane.kind {
+                                PaneKind::Web => "browser".to_string(),
+                                k => format!("{k:?}").to_lowercase(),
+                            })
+                            .small()
+                            .color(theme::muted()),
                         );
-                    }
+                        if state.is_some() && ui.available_width() > 12.0 {
+                            let sh = line_h(ui, egui::FontId::proportional(small));
+                            let (r, resp) =
+                                ui.allocate_exact_size(Vec2::new(12.0, sh), Sense::hover());
+                            ui.painter().circle_filled(
+                                r.center() + Vec2::new(0.0, small * 0.12),
+                                3.5,
+                                dot,
+                            );
+                            resp.on_hover_text(tip);
+                            fit_label(
+                                ui,
+                                RichText::new(tip.split([' ', ':']).next().unwrap_or(tip))
+                                    .small()
+                                    .color(dot),
+                            );
+                        }
+                    });
                 };
                 if wide {
                     // the buttons first: the title gets the room that is left, never more
@@ -6948,7 +7014,8 @@ impl App {
                                 state.is_some(),
                                 pane.startup.autostart,
                                 has_tab,
-                                pane.remote.is_none(),
+                                pane.remote.is_none() && pane.kind != PaneKind::Web,
+                                pane.kind == PaneKind::Web,
                                 &mut act,
                             );
                             ui.add_space(8.0);
@@ -6987,7 +7054,8 @@ impl App {
                                 state.is_some(),
                                 pane.startup.autostart,
                                 has_tab,
-                                pane.remote.is_none(),
+                                pane.remote.is_none() && pane.kind != PaneKind::Web,
+                                pane.kind == PaneKind::Web,
                                 &mut act,
                             );
                         });
@@ -8543,8 +8611,9 @@ impl eframe::App for App {
         self.web.frame_start(ui.ctx(), frame);
         for id in std::mem::take(&mut self.web.opened) {
             if let Some(w) = self.web.tabs.get(&id) {
-                self.tabs.insert(w.space.clone(), Some(id));
+                self.tabs.insert(w.space.clone(), Some(id.clone()));
             }
+            self.ensure_web_pane(&id);
         }
         for ask in self.web.take_asks() {
             match ask {
@@ -9287,6 +9356,7 @@ fn card_controls(
     autostart: bool,
     has_tab: bool,
     local: bool,
+    web: bool,
     act: &mut Option<CardAct>,
 ) {
     chrome::flat_buttons(ui);
@@ -9314,12 +9384,13 @@ fn card_controls(
         .response
     });
     // always there: shows the terminal, or starts the pane first when it has none
-    let tip = if has_tab {
-        "Show its terminal"
-    } else {
-        "Start it and show its terminal"
+    let tip = match (has_tab, web) {
+        (true, true) => "Show its page",
+        (false, true) => "Open its page",
+        (true, false) => "Show its terminal",
+        (false, false) => "Start it and show its terminal",
     };
-    if glass::button(ui, None, |ui| ui.button(">_"))
+    if glass::button(ui, None, |ui| ui.button(if web { "↗" } else { ">_" }))
         .on_hover_text(tip)
         .clicked()
     {

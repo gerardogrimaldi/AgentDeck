@@ -189,7 +189,7 @@ args = ["mcp"]
 | `git_branch` / `git_merge` | switch or make a branch; merge one in, or abort a stopped merge (`confirm`) |
 | `git_stash` | push, apply, pop or drop (`confirm`) a stash entry |
 | `git_resolve` | settle a file in conflict through the three-way merge: ours, theirs or both where both sides changed |
-| `browser_open` | a browser: a temporary tab in a space of the window (`space`; `show` brings it to the front) or headless; gives its id. To keep a page in a space, add a browser pane instead: `upsert_pane` with `kind = "web"` and `url`, then `start` it |
+| `browser_open` | a browser: a tab in a space of the window (`space`; `show` brings it to the front), saved as a browser pane of that space (`kind = "web"`, its `url`), or a headless one; gives its id. `upsert_pane` with `kind = "web"` and `url`, then `start`, does the same with a name of your choice |
 | `browser_list` | tabs and headless browsers with DevTools port, address and title |
 | `browser_go` | go to an address, or `back` / `forward` |
 | `browser_read` | the page's title, address, text (`max_chars`) and what can be clicked or filled, with selectors |

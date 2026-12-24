@@ -1759,7 +1759,7 @@ impl AgentDeckMcp {
     }
 
     #[tool(
-        description = "Open a browser: with `space`, a tab in that space of the AgentDeck window (to show the person, or test their web app); without, a headless Edge (no window). Gives its id for the other browser_ tools."
+        description = "Open a browser: with `space`, a tab in that space of the AgentDeck window (to show the person, or test their web app), kept as a browser pane of the space (kind web); without, a headless Edge (no window). Gives its id for the other browser_ tools."
     )]
     async fn browser_open(&self, Parameters(a): Parameters<BrowserOpenArg>) -> Out {
         let home = self.home.clone();
