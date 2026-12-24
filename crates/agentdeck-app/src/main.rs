@@ -234,6 +234,9 @@ pub struct App {
     ready_seen: HashSet<String>,
     /// Supervised consoles whose error ("exited with N. Press Enter…") was reported.
     crash_seen: HashSet<String>,
+    /// Consoles just picked up again (after a restart, or taken over from the host): until
+    /// then, an end found on their screen was there before (its replay), not news.
+    quiet_until: BTreeMap<String, Instant>,
     last_crash_scan: Instant,
     /// The main window (taskbar flash, notifications).
     hwnd: isize,
@@ -430,6 +433,7 @@ impl App {
             exit_seen: HashSet::new(),
             ready_seen: HashSet::new(),
             crash_seen: HashSet::new(),
+            quiet_until: BTreeMap::new(),
             last_crash_scan: Instant::now(),
             hwnd: 0,
             tray: notify::Tray::default(),
@@ -624,6 +628,14 @@ impl App {
                     Ok(mut sess) => {
                         sess.want_focus = false;
                         app.sessions.insert(c.target.clone(), sess);
+                        // one that had ended before the restart: its tab comes back to show
+                        // why, but its end was before, not news now (no "needs you" again)
+                        if c.exit.is_some() {
+                            app.exit_seen.insert(c.target.clone());
+                            app.crash_seen.insert(c.target.clone());
+                        }
+                        app.quiet_until
+                            .insert(c.target.clone(), Instant::now() + QUIET_AFTER_PICKUP);
                     }
                     Err(e) => app.note(format!("{}: {e:#}", c.target), true),
                 }
@@ -2109,6 +2121,12 @@ impl App {
             let wants = |n: &str| pane.startup.notify.iter().any(|x| x == n);
             let act = &sess.activity;
             let bell = act.bell.swap(false, std::sync::atomic::Ordering::Relaxed);
+            // picked up again a moment ago: an end on its screen was there before
+            let quiet = self.quiet_until.get(t).is_some_and(|u| now < *u);
+            if quiet && (sess.exited() || crash_code(sess).is_some()) {
+                self.exit_seen.insert(t.clone());
+                self.crash_seen.insert(t.clone());
+            }
             if sess.exited() {
                 if self.exit_seen.insert(t.clone()) {
                     // it ended on "Press Enter to close this tab" (even if Enter came before
@@ -2977,7 +2995,7 @@ impl App {
                 let live = s
                     .panes
                     .iter()
-                    .any(|p| self.running.contains_key(&format!("{}/{}", s.id, p.id)));
+                    .any(|p| self.program_runs(&format!("{}/{}", s.id, p.id)));
                 let selected = self.selected.as_deref() == Some(s.id.as_str());
                 let color = theme::hex(s.color.as_deref()).unwrap_or(theme::accent());
                 let (rect, resp) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
@@ -3209,7 +3227,7 @@ impl App {
                     let live = s
                         .panes
                         .iter()
-                        .filter(|p| self.running.contains_key(&format!("{}/{}", s.id, p.id)))
+                        .filter(|p| self.program_runs(&format!("{}/{}", s.id, p.id)))
                         .count();
                     let selected = self.selected.as_deref() == Some(s.id.as_str());
                     // pointer anywhere over the row (its gear on top included), so the gear doesn't flicker
@@ -3349,7 +3367,7 @@ impl App {
                 let live = s
                     .panes
                     .iter()
-                    .filter(|pn| self.running.contains_key(&format!("{}/{}", s.id, pn.id)))
+                    .filter(|pn| self.program_runs(&format!("{}/{}", s.id, pn.id)))
                     .count();
                 paint_space_row(ui, &painter, r, &s, false, false, live, 0);
             }
@@ -3427,6 +3445,14 @@ impl App {
             row.response.rect.left_top() + Vec2::new(0.0, -6.0),
         );
         self.handle_menu(ui.ctx(), menu);
+    }
+
+    /// A pane's program is running: its tab is open and its program hasn't ended (an ended one
+    /// keeps its tab until Enter, with "exited with…": it isn't counted as running).
+    fn program_runs(&self, target: &str) -> bool {
+        self.running
+            .get(target)
+            .is_some_and(|l| l.state == State::Running)
     }
 
     /// Number of panes running (only ones still in the config).
@@ -5259,14 +5285,28 @@ impl App {
                     self.attention.remove(&c.target);
                     self.agent_notified.remove(&c.target);
                     self.work.remove(&c.target);
-                    self.note(
-                        format!(
-                            "{}: {} from the command line",
-                            c.target,
-                            if restarted { "restarted" } else { "started" }
-                        ),
-                        false,
-                    );
+                    self.quiet_until
+                        .insert(c.target.clone(), Instant::now() + QUIET_AFTER_PICKUP);
+                    if c.exit.is_some() {
+                        // it had ended already (while the window was closed, or stopped by
+                        // the person before a restart): its tab comes back to show why, but
+                        // its end isn't news, so it doesn't ask for a look
+                        self.exit_seen.insert(c.target.clone());
+                        self.crash_seen.insert(c.target.clone());
+                        self.note(
+                            format!("{}: ended earlier, its tab is back", c.target),
+                            false,
+                        );
+                    } else {
+                        self.note(
+                            format!(
+                                "{}: {} from the command line",
+                                c.target,
+                                if restarted { "restarted" } else { "started" }
+                            ),
+                            false,
+                        );
+                    }
                 }
                 Err(e) => self.note(format!("{}: {e:#}", c.target), true),
             }
@@ -7089,6 +7129,10 @@ fn closing_veil(ui: &mut egui::Ui, area: egui::Rect) {
 
 /// An agent's reply must take this long for its end to show a Windows notification; shorter
 /// ones only badge the tab and flash the taskbar.
+/// How long after a console is picked up again (restart, takeover) an end found on its
+/// screen counts as old: its output is replayed then.
+const QUIET_AFTER_PICKUP: Duration = Duration::from_secs(6);
+
 const AGENT_TOAST_AFTER: Duration = Duration::from_secs(60);
 
 /// The exit code in a supervised console's last "exited with N. Press Enter to close this
@@ -8216,7 +8260,7 @@ impl eframe::App for App {
                 let n = s
                     .panes
                     .iter()
-                    .filter(|p| self.running.contains_key(&format!("{}/{}", s.id, p.id)))
+                    .filter(|p| self.program_runs(&format!("{}/{}", s.id, p.id)))
                     .count();
                 (s.id.clone(), s.display_name().to_string(), n)
             })
