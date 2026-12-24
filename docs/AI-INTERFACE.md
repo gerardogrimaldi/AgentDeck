@@ -44,6 +44,7 @@ agentdeck task repos <space> | init <space>                  the repos a space h
 agentdeck account list | add <name> [--agent claude|codex] | login <name> [--agent …]   logins your spaces can use
 agentdeck task list | merge <task> | pr <task> | discard <task> --yes
 agentdeck phone pair                       a one-time code and QR code for pairing a phone (5 minutes)
+agentdeck phone status | restart           whether the page answers at its addresses; start it again
 agentdeck phone list | revoke <id>           paired phones, or stop one from getting in
 agentdeck console list                       consoles running inside AgentDeck
 agentdeck console start <space>/<pane> [--prompt "…"]

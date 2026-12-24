@@ -178,6 +178,10 @@ enum PhoneCmd {
     List,
     /// Stop a paired phone from getting in (its id is in `phone list`).
     Revoke { id: String },
+    /// Whether the phone page answers at its addresses.
+    Status,
+    /// Start the phone page again (in the console host).
+    Restart,
 }
 
 #[derive(Subcommand)]
@@ -2506,6 +2510,39 @@ fn phone_cmd(home: &Home, json: bool, c: PhoneCmd) -> Result<ExitCode> {
                     .collect::<Vec<_>>()
                     .join("\n")
             });
+        }
+        PhoneCmd::Status => {
+            let cfg = home.load()?;
+            let p = &cfg.settings.phone;
+            let addrs: Vec<std::net::SocketAddr> = phone::addresses(p)
+                .into_iter()
+                .map(|ip| std::net::SocketAddr::new(ip, p.port))
+                .collect();
+            let up: Vec<String> = addrs
+                .iter()
+                .filter(|a| {
+                    std::net::TcpStream::connect_timeout(a, std::time::Duration::from_millis(400))
+                        .is_ok()
+                })
+                .map(|a| a.to_string())
+                .collect();
+            let v = json!({ "enabled": p.enabled, "addresses": addrs.iter().map(|a| a.to_string()).collect::<Vec<_>>(), "answering": up });
+            out(json, v, || match (p.enabled, up.is_empty()) {
+                (false, _) => "the phone page is off".into(),
+                (true, true) => {
+                    "the phone page is on but doesn't answer (agentdeck phone restart)".into()
+                }
+                (true, false) => format!("answering at {}", up.join(", ")),
+            });
+        }
+        PhoneCmd::Restart => {
+            agentdeck_core::console::phone_restart(&home.dir).context(
+                "the console host couldn't restart it (an older host: the window's Settings > Phone > Restart the page serves it from the window)",
+            )?;
+            ok(
+                json,
+                "asked the console host to start the phone page again".into(),
+            );
         }
         PhoneCmd::Revoke { id } => {
             if !phone::revoke(&home.dir, &id) {

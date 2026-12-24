@@ -352,6 +352,14 @@ fn last_end(home: &Path, target: &str) -> Option<String> {
     None
 }
 
+/// Start the host's phone page again (it replaces the run before). Fails with no host, or a
+/// host from before this command (it closes the connection without an answer).
+pub fn phone_restart(home: &Path) -> Result<()> {
+    let info = running(home).context("the console host isn't running")?;
+    op(&info, "phone-restart")?;
+    Ok(())
+}
+
 /// Type into a console, as if from the keyboard.
 pub fn input(home: &Path, target: &str, data: &str) -> Result<()> {
     answer(

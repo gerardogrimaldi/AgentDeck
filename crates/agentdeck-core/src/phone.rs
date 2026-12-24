@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -1800,12 +1800,21 @@ fn listen(addr: SocketAddr, ctx: Arc<Ctx>, stop: Arc<AtomicBool>, public: bool) 
 /// Keep the phone page matching the settings: listen on the chosen addresses while it is on,
 /// and notice changes (a setting turned on, Tailscale coming up) every half minute.
 /// Runs in threads of its own and returns at once.
+/// Which run of the page is the current one: `run` again replaces the one before (it stops its
+/// listeners and ends within a couple of seconds), so the page can be restarted on request.
+static RUN: AtomicU64 = AtomicU64::new(0);
+
 pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
+    let me = RUN.fetch_add(1, Ordering::SeqCst) + 1;
     // a panic in the loop would end the page silently for as long as the host runs (its
     // consoles keep it alive for days): say why in the log and start the loop again
     std::thread::spawn(move || loop {
         let (h, a) = (home.clone(), api.clone());
-        let r = std::thread::spawn(move || run_loop(h, a)).join();
+        let r = std::thread::spawn(move || run_loop(h, a, me)).join();
+        // replaced by a newer run: nothing to say
+        if RUN.load(Ordering::SeqCst) != me {
+            break;
+        }
         let why = match &r {
             Err(e) => e
                 .downcast_ref::<String>()
@@ -1823,7 +1832,8 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
     });
 }
 
-fn run_loop(home: PathBuf, api: Arc<dyn Consoles>) {
+fn run_loop(home: PathBuf, api: Arc<dyn Consoles>, me: u64) {
+    let born = Instant::now();
     {
         let ctx = Arc::new(Ctx::new(home.clone(), api));
         // what is being served now: its address and the flag that stops it
@@ -1837,6 +1847,19 @@ fn run_loop(home: PathBuf, api: Arc<dyn Consoles>) {
         let mut funnel_tried: Option<Instant> = None;
         let mut cleaned = false;
         loop {
+            // a newer run took over: let go of everything this one serves
+            if RUN.load(Ordering::SeqCst) != me {
+                for (_, stop) in active.drain() {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                if let Some((_, stop)) = public_listener.take() {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                if let Some(f) = funnel.take() {
+                    f.stop();
+                }
+                return;
+            }
             let phone = crate::store::Home::at(&home)
                 .load()
                 .map(|c| c.settings.phone)
@@ -2068,6 +2091,8 @@ fn run_loop(home: PathBuf, api: Arc<dyn Consoles>) {
                         crate::log::write(&home, "phone", &format!("listening on {a}"));
                         active.insert(a, stop);
                     }
+                    // just restarted: the run before lets go of the port within a moment
+                    Err(_) if born.elapsed() < Duration::from_secs(6) && me > 1 => {}
                     Err(e) => crate::log::write(&home, "phone", &format!("{e:#}")),
                 }
             }

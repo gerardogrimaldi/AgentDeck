@@ -338,6 +338,16 @@ impl Host {
         }
         match hello.op.as_str() {
             "ping" => write_frame(&mut conn, REPLY, &serde_json::to_vec(&PROTOCOL)?)?,
+            // the window saw the phone page not answering (or it was turned on again)
+            "phone-restart" => {
+                agentdeck_core::log::write(
+                    &self.home,
+                    "phone",
+                    "restarting the page (asked by the window)",
+                );
+                agentdeck_core::phone::run(self.home.clone(), Arc::new(PhoneApi(self.clone())));
+                write_frame(&mut conn, REPLY, b"true")?;
+            }
             "list" => {
                 let mut list: Vec<Listed> = self
                     .consoles

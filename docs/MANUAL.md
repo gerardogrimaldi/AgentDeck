@@ -360,6 +360,9 @@ serves a small web page, and the phone opens it in its browser.
   camera, or type the **6-digit code** shown under it (the Home Screen copy of the page can't scan: a
   scan opens Safari). The code works once, for five minutes, and five wrong tries throw it away. The phone keeps a long random token; only a
   hash of it is stored on the PC. Without a QR code: `agentdeck phone pair` prints it.
+- **The page stopped?** Settings → Phone checks that the page really answers at its addresses: if
+  it doesn't, it says *Not answering* with **Restart the page** (turning the switch off and on does
+  the same). `agentdeck phone status` and `agentdeck phone restart` from a terminal.
 - **Notifications on the phone.** In the page's **⋯** menu, *Turn notifications on*. The phone
   then gets a notification whenever the PC would show one while you are away from it (a console
   needs you, an agent finished a long reply, something crashed); tap it to open that console
@@ -524,6 +527,7 @@ agentdeck import launcher.bat --write
 agentdeck discover             agentdeck doctor              agentdeck update
 agentdeck manual [topic]       this manual in the terminal
 agentdeck phone pair | list | revoke <id>   the phone page: pair a phone with a QR code
+agentdeck phone status | restart            whether the page answers; start it again
 ```
 
 Full reference: [AI-INTERFACE.md](AI-INTERFACE.md), [CONFIG.md](CONFIG.md),

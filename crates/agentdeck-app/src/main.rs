@@ -19,6 +19,7 @@ mod kit;
 mod notify;
 mod osc_notify;
 mod palette;
+mod phone_revive;
 mod repos_ui;
 mod settings;
 mod shortcuts;
@@ -9128,7 +9129,20 @@ impl eframe::App for App {
             if let settings::Outcome::SavePhone(p) = &out {
                 // the Phone card applies as it is changed (the window stays open for the code)
                 let p = p.clone();
+                let turned_on = p.enabled && !self.cfg.settings.phone.enabled;
                 self.edit(|c| c.settings.phone = p);
+                // turned (back) on: start the page afresh, so a stopped one comes back too
+                if turned_on {
+                    if let Some(h) = &self.home {
+                        phone_revive::revive(&h.dir);
+                    }
+                }
+            }
+            if matches!(out, settings::Outcome::RestartPhone) {
+                if let Some(h) = &self.home {
+                    phone_revive::revive(&h.dir);
+                    self.note("restarting the phone page", false);
+                }
             }
             if let settings::Outcome::Save(new) = out {
                 let changed_login = new.startup.launch_with_windows

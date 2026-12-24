@@ -28,6 +28,8 @@ pub struct SettingsWindow {
     addrs: Addrs,
     /// Wi-Fi was picked while it was off: waits for a yes (it is not encrypted), keeping what was picked.
     wifi_ask: Option<PhoneNetwork>,
+    /// Whether the page really answers at its addresses, and when that was last tried.
+    answering: Option<(std::time::Instant, bool)>,
     /// The internet address (Funnel) was ticked: waits for a yes.
     public_ask: bool,
     /// The spaces (id, name), for choosing which notify the phones; and the phones that have
@@ -398,6 +400,8 @@ pub enum Outcome {
     Save(Box<Settings>),
     /// Only the phone settings, saved at once (the Phone card applies its changes as you make them).
     SavePhone(Phone),
+    /// The page doesn't answer: start it again.
+    RestartPhone,
     /// Add an account (a profile with a new login folder) and open its login.
     AddAccount(String, agentdeck_core::accounts::Agent),
     /// Open a terminal to log in to this account.
@@ -676,6 +680,22 @@ impl SettingsWindow {
             crate::kit::section(ui, "Phone", "Watch and answer your consoles from your phone.");
             let saved_on = self.saved_phone.enabled;
             let saved_addrs = agentdeck_core::phone::addresses(&self.saved_phone);
+                // on: ask its addresses every few seconds whether something answers there
+                let alive = if saved_on && !saved_addrs.is_empty() {
+                    let stale = self.answering.is_none_or(|(t, _)| t.elapsed().as_secs() >= 3);
+                    if stale {
+                        let at: Vec<std::net::SocketAddr> = saved_addrs
+                            .iter()
+                            .map(|ip| std::net::SocketAddr::new(*ip, self.saved_phone.port))
+                            .collect();
+                        self.answering =
+                            Some((std::time::Instant::now(), crate::phone_revive::answers(&at)));
+                    }
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs(3));
+                    self.answering.is_none_or(|(_, a)| a)
+                } else {
+                    true
+                };
             crate::kit::card().show(ui, |ui| {
                 // the switch, and what is happening now
                 ui.horizontal(|ui| {
@@ -689,12 +709,27 @@ impl SettingsWindow {
                             ("Off", theme::muted())
                         } else if saved_addrs.is_empty() {
                             ("Waiting for an address", theme::attention())
+                        } else if !alive {
+                            ("Not answering", theme::failed())
                         } else {
                             ("On", theme::running())
                         };
                         crate::kit::status_pill(ui, text, color);
                     });
                 });
+                if saved_on && !alive {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("The page is on but nothing answers at its address: it stopped.")
+                                .small()
+                                .color(theme::failed()),
+                        );
+                        if crate::kit::small_button(ui, "Restart the page").clicked() {
+                            self.answering = None;
+                            outcome = Outcome::RestartPhone;
+                        }
+                    });
+                }
                 ui.label(
                     RichText::new("Changes in this card apply at once; no need to press Save.")
                         .small()
