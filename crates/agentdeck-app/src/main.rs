@@ -42,7 +42,7 @@ use agentdeck_core::launch;
 use agentdeck_core::live::{Live, PaneLive, State};
 use agentdeck_core::*;
 use eframe::egui::{self, Color32, RichText, Sense, Vec2};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -2595,6 +2595,67 @@ impl App {
         self.acct_cache.clear();
         if let Ok(mut n) = self.mismatch.lock() {
             n.clear();
+        }
+        // panes that are gone (deleted, renamed, moved, their space removed, by anyone): what
+        // the window kept about them goes too, or a new pane with the same name inherits it
+        let mut known: BTreeSet<String> = BTreeSet::new();
+        known.extend(self.claude_ids.keys().cloned());
+        known.extend(self.font_zoom.keys().cloned());
+        known.extend(self.resume_next.keys().cloned());
+        known.extend(self.card_h.keys().cloned());
+        known.extend(self.attention.keys().cloned());
+        known.extend(self.work.keys().cloned());
+        known.extend(self.exit_seen.iter().cloned());
+        known.extend(self.crash_seen.iter().cloned());
+        let gone: Vec<String> = known
+            .into_iter()
+            .filter(|t| {
+                self.cfg.pane_at(t).is_none() && !self.sessions.contains_key(t) && !self.web.has(t)
+            })
+            .collect();
+        for t in gone {
+            self.forget_pane(&t);
+        }
+    }
+
+    /// A console's run ended (its tab closed): what the window noted about that run.
+    fn forget_run(&mut self, t: &str) {
+        self.attention.remove(t);
+        self.agent_busy.remove(t);
+        self.bell_busy.remove(t);
+        self.agent_notified.remove(t);
+        self.exit_seen.remove(t);
+        self.ready_seen.remove(t);
+        self.crash_seen.remove(t);
+        self.quiet_until.remove(t);
+        self.work.remove(t);
+        self.work_since.remove(t);
+        self.ended_at.remove(t);
+        self.link_down.remove(t);
+        self.ready_marked.remove(t);
+        self.console_started.remove(t);
+        self.claude_watch.remove(t);
+        self.codex_watch.remove(t);
+        self.color_sync.remove(t);
+        self.resumed.remove(t);
+    }
+
+    /// A pane is gone: its run, and what belonged to the pane (its Claude session to resume,
+    /// its zoom, its card's height, where its own window was).
+    fn forget_pane(&mut self, t: &str) {
+        self.forget_run(t);
+        self.resume_next.remove(t);
+        self.font_zoom.remove(t);
+        self.card_h.remove(t);
+        self.popped_at.remove(t);
+        if self.claude_ids.remove(t).is_some() {
+            if let Some(h) = &self.home {
+                write_state(
+                    &h.dir,
+                    "claude_sessions.json",
+                    &serde_json::to_value(&self.claude_ids).unwrap_or_default(),
+                );
+            }
         }
     }
 
@@ -5824,8 +5885,27 @@ impl App {
             }
         };
         let was_running = self.running.contains_key(t);
+        // what belongs to the pane goes with it (saving forgets the old name's)
+        let carried = (
+            self.claude_ids.get(t).cloned(),
+            self.font_zoom.get(t).copied(),
+        );
         if self.save_config(c).is_err() {
             return; // the reasons are shown
+        }
+        let new_t = format!("{to}/{id}");
+        if let Some(sid) = carried.0 {
+            self.claude_ids.insert(new_t.clone(), sid);
+            if let Some(h) = &self.home {
+                write_state(
+                    &h.dir,
+                    "claude_sessions.json",
+                    &serde_json::to_value(&self.claude_ids).unwrap_or_default(),
+                );
+            }
+        }
+        if let Some(z) = carried.1 {
+            self.font_zoom.insert(new_t, z);
         }
         if was_running {
             self.stop(t);
@@ -5917,6 +5997,7 @@ impl App {
         }
         self.close_when_done.remove(t);
         self.temp_consoles.remove(t);
+        self.forget_run(t);
         let sid = t.split('/').next().unwrap_or_default().to_string();
         if let Some(m) = self.broadcast.get_mut(&sid) {
             m.remove(t);
