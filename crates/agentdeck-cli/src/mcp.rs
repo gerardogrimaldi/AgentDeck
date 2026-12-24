@@ -1804,7 +1804,7 @@ impl AgentDeckMcp {
                 "forward" => p.history(false)?,
                 u => p.navigate(&cdp_address(u))?,
             }
-            Ok(p.eval("location.href")?)
+            p.eval("location.href")
         })
         .await;
         page_out(r, |u| json!({ "ok": true, "url": u }))

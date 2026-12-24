@@ -75,6 +75,25 @@ space nested under `<space>`; its consoles are `<space>-<name>/codex` (or `/clau
 log in as another account; `--repo <name>` picks the repository when the space has several
 (`agentdeck task repos <space>` lists them, `task init <space>` makes one where there is none); `agentdeck account list | add | login` manage the logins.
 
+## A browser to use
+
+AgentDeck gives agents a browser (Edge, through its DevTools): a tab in a space of the window,
+where the person sees it, or a headless one. Use it to check a web app you build.
+
+```
+agentdeck browser open --space <space> <url>    a tab in the window (the person sees it); no --space: headless
+agentdeck browser list                          tabs and headless browsers, with their DevTools ports
+agentdeck browser read <id>                     the page as text; `elements` lists what can be clicked
+agentdeck browser click <id> "Sign in"          a CSS selector or the words shown (real mouse)
+agentdeck browser type <id> "Email" "a@b.c" --submit
+agentdeck browser shot <id> page.png --full     a picture of the page
+agentdeck browser log <id> | network <id>       console messages and errors | requests, failures included
+agentdeck browser eval <id> "<js>" | cdp <id> <Method> '<json>' | devtools <id> | close <id>
+```
+
+Ids: tabs are `<space>/web-N`, headless ones `headless-N`. `devtools` gives the address
+(`http://127.0.0.1:<port>`) for Playwright (`connectOverCDP`), Puppeteer or Chrome DevTools MCP.
+
 Editing `agentdeck.toml` by hand is fine too; run `agentdeck validate` afterwards.
 
 ## MCP
@@ -85,7 +104,10 @@ AI agents can also use the MCP server: `claude mcp add agentdeck -- agentdeck mc
 Tools: get_config, list_spaces, upsert_space, upsert_pane, set, set_startup, set_profile,
 delete (confirm: true), start, stop, status, read_pane_output, show_editor, themes, validate,
 discover_sessions, add_discovered, get_manual, list_consoles, start_in_background, send_to_pane,
-wait_for_pane, create_task, list_tasks.
+wait_for_pane, create_task, list_tasks, and the browser: browser_open, browser_list,
+browser_go, browser_read, browser_click, browser_type, browser_press, browser_scroll,
+browser_wait, browser_screenshot, browser_eval, browser_console, browser_network, browser_cdp,
+browser_devtools, browser_close.
 
 ## Rules
 

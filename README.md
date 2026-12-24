@@ -33,6 +33,8 @@ an AI agent.
 - In the consoles: Ctrl+click opens links and file paths, Ctrl+Shift+F finds in the
   scrollback, and a tab's right-click menu saves the output or types into several consoles
   at once.
+- Browser tabs beside the consoles (Edge's engine, WebView2), with DevTools; agents open and
+  drive them, or a headless Edge, through the MCP's `browser_*` tools and `agentdeck browser`.
 - Claude Code panes keep their color in step with the session's `/color`, both ways.
 - Consoles keep running when the window closes and come back in their tabs; after a reboot
   they open again, and Claude Code panes resume their session.

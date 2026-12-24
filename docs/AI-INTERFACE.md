@@ -108,6 +108,34 @@ agentdeck console read my-api/review --lines 40
   `agentdeck console send $env:AGENTDECK_CONSOLE "…"` from the parent, or the parent passes
   its own name in the prompt. `console read` without a target reads the console it runs in.
 
+### A browser for agents
+
+Agents get a browser (Microsoft Edge, through the Chrome DevTools Protocol): a **tab** in a
+space of the window (WebView2; the person sees it, an agent can drive it while another tab is
+in front) or a **headless** Edge (its own profile, no window). Never the person's own Edge and
+logins: tabs share a profile in `state/browsers/tabs`, headless ones get `state/browsers/<id>`.
+DevTools listen on 127.0.0.1 only; `state/browsers.json` lists the browsers.
+
+```
+agentdeck browser open --space <space> <url>    a tab in the window (the person sees it); no --space: headless
+agentdeck browser list                          tabs and headless browsers, with their DevTools ports
+agentdeck browser read <id>                     the page as text; `elements` lists what can be clicked
+agentdeck browser click <id> "Sign in"          a CSS selector or the words shown (real mouse)
+agentdeck browser type <id> "Email" "a@b.c" --submit
+agentdeck browser shot <id> page.png --full     a picture of the page
+agentdeck browser log <id> | network <id>       console messages and errors | requests, failures included
+agentdeck browser eval <id> "<js>" | cdp <id> <Method> '<json>' | devtools <id> | close <id>
+```
+
+- `click` and `type` take a CSS selector or the words on the page (a button's text, a field's
+  label or placeholder) and use real mouse and key events; a link's next page is waited for.
+- `read --json` / `elements` give each clickable element a selector (`[data-agentdeck="3"]`).
+- Every page records its console messages, uncaught errors, failed loads and fetch/XHR calls
+  from its first line (`log`, `network`; `--clear` to start over).
+- `cdp` sends any DevTools command; `devtools` gives `http://127.0.0.1:<port>` for Playwright
+  (`chromium.connectOverCDP`), Puppeteer (`browserURL`) or Chrome DevTools MCP (`--browserUrl`).
+  Tabs share one browser: a page's `window.__agentdeckTab` says which tab it is.
+
 ## 3. MCP server
 
 `agentdeck mcp` speaks the Model Context Protocol over stdio (official Rust SDK, `rmcp`).
@@ -161,6 +189,17 @@ args = ["mcp"]
 | `git_branch` / `git_merge` | switch or make a branch; merge one in, or abort a stopped merge (`confirm`) |
 | `git_stash` | push, apply, pop or drop (`confirm`) a stash entry |
 | `git_resolve` | settle a file in conflict through the three-way merge: ours, theirs or both where both sides changed |
+| `browser_open` | a browser: a tab in a space of the window (`space`; `show` brings it to the front) or headless; gives its id |
+| `browser_list` | tabs and headless browsers with DevTools port, address and title |
+| `browser_go` | go to an address, or `back` / `forward` |
+| `browser_read` | the page's title, address, text (`max_chars`) and what can be clicked or filled, with selectors |
+| `browser_click` / `browser_type` / `browser_press` / `browser_scroll` / `browser_wait` | act like a person: by CSS selector or the words shown |
+| `browser_screenshot` | the page as an image (`full_page`; `file` saves it too) |
+| `browser_eval` | run JavaScript in the page, get its value |
+| `browser_console` / `browser_network` | console messages and errors; what it loaded and its fetch/XHR calls |
+| `browser_cdp` | any Chrome DevTools Protocol command |
+| `browser_devtools` | the DevTools address for Playwright, Puppeteer or Chrome DevTools MCP |
+| `browser_close` | close a tab or stop a headless browser |
 | `open_in_editor` | open a file in the person's editor (Settings → Editor), at a line |
 | `agentdeck` | run any other CLI command with `--json` (templates, sync, forwards, accounts, profiles, tasks, doctor…); what removes or replaces something needs `confirm`; making a phone pairing code is refused |
 

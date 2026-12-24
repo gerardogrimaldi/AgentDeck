@@ -112,6 +112,21 @@ bar) to read it, and **Ctrl+K** finds any section by name.
   opens where you let go. **Move to space** moves the pane to another space (a running one is stopped and
   started again there; what it waited for stays behind; `agentdeck pane move <space>/<pane> <to>`).
 
+## Browser tabs
+
+A space can show web pages beside its consoles: **+ → Browser tab**. Type an address (or words
+to search) in its bar; **←**, **→** and **⟳** go back, forward and reload; **DevTools** opens the
+page's DevTools; **↗** opens it in your own browser. A link that opens a new window opens a new
+tab. Browser tabs come back after a restart.
+
+The page is Microsoft Edge's engine (WebView2, part of Windows) with its own profile: sign in to
+a site once and every browser tab is signed in; your own Edge and its logins are never used.
+While a menu or a dialog of AgentDeck is over the page, the page steps aside.
+
+**Agents use it too** (see *Agents driving agents*): they open tabs in your spaces to show you
+a page or test the app they are building, and drive them like a person (read, click, type,
+pictures, the console and the network), also while you look at another tab.
+
 ## Consoles
 
 - **Copy and paste.** Select with the mouse; **Ctrl+C** copies the selection (with nothing
@@ -546,3 +561,10 @@ away, pushing, aborting a merge and dropping a stash need `confirm`), open a fil
 (`open_in_editor`), run any other AgentDeck command (`agentdeck`: templates, sync, port
 forwards, accounts, tasks, doctor…; what removes or replaces something needs `confirm`, and
 pairing a phone is left to you), plus `get_manual` to read this manual.
+
+**A browser for agents.** Agents can open a browser tab in a space (you see it) or a headless
+browser, and read, click, type, take pictures, read the console and the network, and send any
+DevTools command (`browser_open`, `browser_read`, `browser_click`, `browser_type`,
+`browser_screenshot`, `browser_console`, `browser_network`, `browser_cdp`…; from a terminal,
+`agentdeck browser …`). `browser_devtools` gives the DevTools address for Playwright or Chrome
+DevTools MCP. Its DevTools only listen on this PC.
