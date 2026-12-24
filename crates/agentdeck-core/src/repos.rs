@@ -76,16 +76,40 @@ fn repo_containing(p: &Path) -> Option<PathBuf> {
     None
 }
 
-/// The repos directly inside `p`.
+/// The repos directly inside `p`. Remembered per folder: listed again only when the folder
+/// changed (a subfolder added or removed changes its date) or a minute went by (a `.git` made
+/// inside a subfolder doesn't change it). Spaces are looked at every few seconds, and a folder
+/// with a thousand subfolders took seconds to go through each time.
 fn children_repos(p: &Path) -> Vec<PathBuf> {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+    use std::time::{Duration, Instant, SystemTime};
+    type Seen = HashMap<PathBuf, (Option<SystemTime>, Instant, Vec<PathBuf>)>;
+    static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(Default::default);
+    let changed = std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if let Some((when, at, v)) = SEEN.lock().ok().and_then(|m| m.get(p).cloned()) {
+        if when == changed && at.elapsed() < Duration::from_secs(60) {
+            return v;
+        }
+    }
     let Ok(rd) = std::fs::read_dir(p) else {
         return Vec::new();
     };
-    rd.filter_map(|e| e.ok())
+    // the listing says which entries are folders: no extra look at each one
+    let v: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path())
-        .filter(|c| c.is_dir() && is_repo(c))
+        .filter(|c| is_repo(c))
         .take(MAX_REPOS)
-        .collect()
+        .collect();
+    if let Ok(mut m) = SEEN.lock() {
+        if m.len() > 200 {
+            m.clear();
+        }
+        m.insert(p.to_path_buf(), (changed, Instant::now(), v.clone()));
+    }
+    v
 }
 
 fn name_of(p: &Path) -> String {
