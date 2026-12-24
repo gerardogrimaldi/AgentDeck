@@ -112,28 +112,21 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 
 Found by two read-only review passes; nothing here is done yet. Done already: action codes as
 enums, ui.json read once and written safely, `Config::pane_at`/`space_of`, per-console state
-forgotten on close/delete/move, accessibility names on tabs and menus.
+forgotten on close/delete/move, accessibility names on tabs and menus, the leaks of headless
+Edge / the MCP CLI tool / the host's hello / temp files, the process scan and host list off the
+window's thread.
 
 ### Leaks and bugs
-- Headless Edge left running when `cdp::start_headless` times out (the child isn't killed).
-- MCP `agentdeck` tool: after its 5-minute timeout the child process keeps running.
-- Console host: no read timeout or size cap before the token check (`handle` / `read_frame`
-  allocates from an unauthenticated length); a local process can pin threads and memory.
-- `state/browsers/<id>` profiles of closed headless browsers and `state/requests/*.tmp` left by a
-  crash are never deleted.
 - MCP confirm list may be short: `stop --all`, `console stop`, `browser close`, `space import`.
 - Git view: `load_diff` has no busy guard (spawned every 3 s), an older diff can land after a newer.
 
 ### Speed (work on the window's thread or every frame)
-- Process scan (all processes, O(n²) tree walk) on the UI thread every 1.5 s: move to a worker.
-- Console-host calls from the UI thread with a 10 s timeout (list + an extra ping every 2 s):
-  worker thread or a short timeout, drop the extra ping.
+- `Live::stop` walks the process tree in O(n²) (still on the window's thread, on Stop only).
 - Git view clones its whole log / diff / blame every frame: keep results in `Arc`s.
 - All three commit graphs computed on each log refresh, only one shown; no in-flight guard.
 - Bottom bar re-sums all Claude/Codex usage every frame: cache per watch, recompute on change.
 - Ready-pattern regexes recompiled every second; a bad pattern is skipped silently forever.
 - Settings looks for editors on disk every frame: look once when it opens.
-- `write_if_changed` reads `running.json` back on every scan: keep the last written in memory.
 - Terminal rebuilds its row buffer each frame and finds search marks linearly per cell.
 
 ### Structure

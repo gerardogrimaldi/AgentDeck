@@ -213,7 +213,8 @@ pub fn ensure(home: &Path, app_exe: &Path) -> Result<Info> {
 
 /// Consoles the host is keeping (empty when no host runs).
 pub fn list(home: &Path) -> Vec<Listed> {
-    running(home)
+    // asking for the list answers whether it runs too (no ping first: one connection, not two)
+    read_info(home)
         .and_then(|i| op(&i, "list").ok())
         .and_then(|d| serde_json::from_slice(&d).ok())
         .unwrap_or_default()

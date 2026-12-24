@@ -176,6 +176,13 @@ pub struct App {
     live: Option<Live>,
     running: BTreeMap<String, PaneLive>,
     last_scan: Instant,
+    /// The background scan's latest snapshot, when it changed (taken by `scan`).
+    scanned: std::sync::Arc<std::sync::Mutex<Option<BTreeMap<String, PaneLive>>>>,
+    /// The running set last written to state.json (written only when it changes).
+    running_saved: Vec<String>,
+    /// The console host's list of consoles, asked for every 2 seconds off the window's thread
+    /// (a host that is slow to answer could hold a frame for up to 10 seconds).
+    host_listed: std::sync::Arc<std::sync::Mutex<Vec<agentdeck_core::console::Listed>>>,
 
     selected: Option<String>,
     search: String,
@@ -406,6 +413,9 @@ impl App {
             live: Live::new().ok(),
             running: BTreeMap::new(),
             last_scan: Instant::now() - Duration::from_secs(10),
+            scanned: Default::default(),
+            running_saved: Vec::new(),
+            host_listed: Default::default(),
             selected: None,
             search: String::new(),
             palette: palette::Palette::default(),
@@ -591,6 +601,8 @@ impl App {
             app.restore_targets = h.load_running();
         }
         // browser tabs open again where they were
+        let scan_ctx = app.ctx.clone();
+        app.start_scanner(&scan_ctx);
         app.web = browser_ui::Browsers::new(app.home.as_ref().map(|h| h.dir.clone()));
         let saved_web: Vec<serde_json::Value> = Some(&ui_saved)
             .and_then(|v| serde_json::from_value(v["web_tabs"].clone()).ok())
@@ -908,21 +920,79 @@ impl App {
         }
     }
 
+    /// What runs (the exec-pane supervisors and their programs). Every frame: the background
+    /// scan's snapshot when it changed. `force`: scan now, on this thread (after a start or a
+    /// stop the window must see it at once; rare).
     fn scan(&mut self, force: bool) {
-        if !force && self.last_scan.elapsed() < Duration::from_millis(1500) {
+        if force {
+            self.last_scan = Instant::now();
+            if let Some(l) = &mut self.live {
+                self.running = l.scan();
+            }
+        } else if let Some(m) = self.scanned.lock().ok().and_then(|mut s| s.take()) {
+            self.running = m;
+        } else {
             return;
         }
-        self.last_scan = Instant::now();
-        if let Some(l) = &mut self.live {
-            self.running = l.scan();
-            // remember for on_app_start = "restore" (not before restore has run)
-            if self.pending_autostart.is_none() {
+        // remember for on_app_start = "restore" (not before restore has run), when it changed
+        if self.pending_autostart.is_none() {
+            let keys: Vec<String> = self.running.keys().cloned().collect();
+            if keys != self.running_saved {
                 if let Some(h) = &self.home {
-                    let keys: Vec<String> = self.running.keys().cloned().collect();
                     let _ = h.save_running(&keys);
                 }
+                self.running_saved = keys;
             }
         }
+    }
+
+    /// The process scan, off the window's thread: it reads every process of the PC, which took
+    /// tens of milliseconds every 1.5 seconds on the thread that draws. It hands over a snapshot
+    /// only when something changed, and only then asks for a frame.
+    fn start_scanner(&self, ctx: &egui::Context) {
+        // the console host's list, every 2 seconds
+        if let Some(home) = self.home.as_ref().map(|h| h.dir.clone()) {
+            let listed = self.host_listed.clone();
+            std::thread::Builder::new()
+                .name("console host list".into())
+                .spawn(move || loop {
+                    let l = agentdeck_core::console::list(&home);
+                    if let Ok(mut s) = listed.lock() {
+                        *s = l;
+                    }
+                    std::thread::sleep(Duration::from_secs(2));
+                })
+                .ok();
+        }
+        let slot = self.scanned.clone();
+        let ctx = ctx.clone();
+        std::thread::Builder::new()
+            .name("process scan".into())
+            .spawn(move || {
+                let Ok(mut live) = Live::new() else { return };
+                let mut last: Option<BTreeMap<String, PaneLive>> = None;
+                loop {
+                    let now = live.scan();
+                    let changed = last.as_ref().is_none_or(|l| {
+                        l.len() != now.len()
+                            || l.iter().zip(now.iter()).any(|((ka, a), (kb, b))| {
+                                ka != kb
+                                    || a.state != b.state
+                                    || a.supervisor_pid != b.supervisor_pid
+                                    || a.child_pids != b.child_pids
+                            })
+                    });
+                    if changed {
+                        if let Ok(mut s) = slot.lock() {
+                            *s = Some(now.clone());
+                        }
+                        ctx.request_repaint();
+                        last = Some(now);
+                    }
+                    std::thread::sleep(Duration::from_millis(1500));
+                }
+            })
+            .ok();
     }
 
     fn note(&mut self, msg: impl Into<String>, error: bool) {
@@ -5469,7 +5539,11 @@ impl App {
             .filter(|t| h.link_down_marker(t).is_some_and(|m| m.exists()))
             .cloned()
             .collect();
-        let listed = host::list(&h.dir);
+        let listed = self
+            .host_listed
+            .lock()
+            .map(|l| l.clone())
+            .unwrap_or_default();
         for c in &listed {
             if let Some(at) = SystemTime::now().checked_sub(Duration::from_millis(c.age_ms)) {
                 // keep the first answer: later ones only differ by rounding
