@@ -1041,6 +1041,15 @@ impl Config {
     pub fn space(&self, id: &str) -> Option<&Space> {
         self.spaces.iter().find(|s| s.id == id)
     }
+    /// The pane a target names ("space/pane").
+    pub fn pane_at(&self, target: impl AsRef<str>) -> Option<&Pane> {
+        let (s, p) = target.as_ref().split_once('/')?;
+        self.space(s)?.pane(p)
+    }
+    /// The space of a target ("space/pane", or just "space").
+    pub fn space_of(&self, target: impl AsRef<str>) -> Option<&Space> {
+        self.space(target.as_ref().split('/').next()?)
+    }
     pub fn space_mut(&mut self, id: &str) -> Option<&mut Space> {
         self.spaces.iter_mut().find(|s| s.id == id)
     }
@@ -1132,6 +1141,25 @@ impl Config {
 
 #[cfg(test)]
 mod quick_tests {
+    #[test]
+    fn targets_name_their_space_and_pane() {
+        let mut c = Config::default();
+        let mut s = Space {
+            id: "web".into(),
+            ..Space::default()
+        };
+        s.add_web_pane("https://a.b");
+        c.spaces.push(s);
+        assert_eq!(c.pane_at("web/web").map(|p| p.id.as_str()), Some("web"));
+        assert!(c.pane_at("web/nope").is_none());
+        assert!(c.pane_at("web").is_none());
+        assert_eq!(c.space_of("web/web").map(|s| s.id.as_str()), Some("web"));
+        assert_eq!(
+            c.space_of(String::from("web")).map(|s| s.id.as_str()),
+            Some("web")
+        );
+    }
+
     #[test]
     fn plain_shells() {
         let pane = |cmd: Option<&[&str]>| Pane {

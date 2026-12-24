@@ -540,13 +540,15 @@ impl App {
                 app.updater.check(ctx, up.auto_install);
             }
         }
-        // first start of a new version: show what's new in it (not on a fresh install)
-        let seen = app
+        // what the window remembers (state/ui.json), read once
+        let ui_saved: serde_json::Value = app
             .home
             .as_ref()
             .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|v| v["seen_version"].as_str().map(String::from));
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        // first start of a new version: show what's new in it (not on a fresh install)
+        let seen = Some(&ui_saved).and_then(|v| v["seen_version"].as_str().map(String::from));
         // someone who used an earlier version (a fresh install has no state yet): a version
         // seen before, or what ran last time (state.json sits in the config folder itself)
         let had_state = seen.is_some()
@@ -558,25 +560,14 @@ impl App {
             app.whats_new.open = had_state && !whats_new::NOTES.trim().is_empty();
         }
         notify::set_paused(
-            app.home
-                .as_ref()
-                .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
-                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            Some(&ui_saved)
                 .and_then(|v| v["notifications_paused"].as_bool())
                 .unwrap_or(false),
         );
-        app.sidebar_slim = app
-            .home
-            .as_ref()
-            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        app.sidebar_slim = Some(&ui_saved)
             .and_then(|v| v["sidebar_slim"].as_bool())
             .unwrap_or(false);
-        app.panes_view = match app
-            .home
-            .as_ref()
-            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        app.panes_view = match Some(&ui_saved)
             .and_then(|v| v["panes_view"].as_str().map(String::from))
             .as_deref()
         {
@@ -584,38 +575,16 @@ impl App {
             Some("git") => PanesView::Git,
             _ => PanesView::Cards,
         };
-        if let Some(t) = app
-            .home
-            .as_ref()
-            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|v| v["git_tab"].as_str().map(String::from))
-        {
+        if let Some(t) = Some(&ui_saved).and_then(|v| v["git_tab"].as_str().map(String::from)) {
             app.git.set_tab(&t);
         }
-        if let Some(l) = app
-            .home
-            .as_ref()
-            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|v| v["git_lanes"].as_str().map(String::from))
-        {
+        if let Some(l) = Some(&ui_saved).and_then(|v| v["git_lanes"].as_str().map(String::from)) {
             app.git.set_lanes(&l);
         }
-        if let Some(v) = app
-            .home
-            .as_ref()
-            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|v| v["git_split"].as_bool())
-        {
+        if let Some(v) = Some(&ui_saved).and_then(|v| v["git_split"].as_bool()) {
             app.git.set_split(v);
         }
-        app.tasks_hidden = app
-            .home
-            .as_ref()
-            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        app.tasks_hidden = Some(&ui_saved)
             .and_then(|v| serde_json::from_value(v["tasks_hidden"].clone()).ok())
             .unwrap_or_default();
         if let Some(h) = &app.home {
@@ -623,11 +592,7 @@ impl App {
         }
         // browser tabs open again where they were
         app.web = browser_ui::Browsers::new(app.home.as_ref().map(|h| h.dir.clone()));
-        let saved_web: Vec<serde_json::Value> = app
-            .home
-            .as_ref()
-            .and_then(|h| std::fs::read_to_string(h.dir.join("state").join("ui.json")).ok())
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        let saved_web: Vec<serde_json::Value> = Some(&ui_saved)
             .and_then(|v| serde_json::from_value(v["web_tabs"].clone()).ok())
             .unwrap_or_default();
         for w in saved_web {
@@ -736,9 +701,7 @@ impl App {
             OnAppStart::Restore => {
                 let targets = std::mem::take(&mut self.restore_targets);
                 for t in &targets {
-                    let exists = t
-                        .split_once('/')
-                        .is_some_and(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)).is_some());
+                    let exists = self.cfg.pane_at(t).is_some();
                     if exists {
                         self.start(t, false);
                     }
@@ -769,10 +732,7 @@ impl App {
         let list = std::mem::take(&mut self.reopen);
         let mut n = 0;
         for t in &list {
-            let Some(pane) = t
-                .split_once('/')
-                .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
-            else {
+            let Some(pane) = self.cfg.pane_at(t) else {
                 continue;
             };
             if self.sessions.get(t).is_some_and(|s| !s.exited()) {
@@ -1349,9 +1309,7 @@ impl App {
                 killed += 1;
                 continue;
             }
-            let pane = t
-                .split_once('/')
-                .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)).cloned());
+            let pane = self.cfg.pane_at(&t).cloned();
             let gentle = pane
                 .as_ref()
                 // a plain shell ignores Ctrl+C at its prompt: no point waiting for it
@@ -1427,9 +1385,9 @@ impl App {
             if self.ready_marked.contains(t) {
                 continue;
             }
-            let Some(pat) = t
-                .split_once('/')
-                .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
+            let Some(pat) = self
+                .cfg
+                .pane_at(t)
                 .and_then(|p| p.startup.ready.as_ref())
                 .and_then(|r| r.output.clone())
             else {
@@ -1621,11 +1579,7 @@ impl App {
         });
         let small = |t: String| RichText::new(t).size(theme::fs(12.5)).color(theme::muted());
         let strong = |t: String| RichText::new(t).size(theme::fs(12.5)).color(theme::text());
-        let pane_of = |t: &str| {
-            t.split_once('/')
-                .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
-                .cloned()
-        };
+        let pane_of = |t: &str| self.cfg.pane_at(t).cloned();
         let agent_front = tab
             .as_ref()
             .is_some_and(|t| spend.iter().any(|(k, _)| k == t));
@@ -1634,9 +1588,9 @@ impl App {
             .iter()
             .map(|(t, u)| {
                 let pane = pane_of(t);
-                let space = t
-                    .split_once('/')
-                    .and_then(|(s, _)| self.cfg.space(s))
+                let space = self
+                    .cfg
+                    .space_of(t)
                     .map(|s| s.display_name().to_string())
                     .unwrap_or_default();
                 let name = pane
@@ -2342,9 +2296,9 @@ impl App {
                 continue;
             }
             // for the inbox's "Recent": the last 30 things consoles wanted
-            let name = t
-                .split_once('/')
-                .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
+            let name = self
+                .cfg
+                .pane_at(&t)
                 .map(|p| p.display_name().to_string())
                 .unwrap_or_else(|| tab_fallback(&t));
             self.history.push_front((
@@ -2780,8 +2734,11 @@ impl App {
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if folder.is_some()
-                        && crate::glass::action(ui,egui::Button::new(RichText::new("Create repository").strong())
-                                    .fill(theme::darken(theme::accent())),Some(crate::theme::accent()))
+                        && crate::glass::action(
+                            ui,
+                            egui::Button::new(RichText::new("Create repository").strong()).fill(theme::darken(theme::accent())),
+                            Some(crate::theme::accent()),
+                        )
                             .clicked()
                     {
                         yes = true;
@@ -2853,13 +2810,16 @@ impl App {
                 }
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    if crate::glass::action(ui,egui::Button::new(RichText::new("Delete pane").strong())
-                                .fill(theme::failed().gamma_multiply(0.55)),Some(crate::theme::failed()))
+                    if crate::glass::action(
+                        ui,
+                        egui::Button::new(RichText::new("Delete pane").strong()).fill(theme::failed().gamma_multiply(0.55)),
+                        Some(crate::theme::failed()),
+                    )
                         .clicked()
                     {
                         yes = true;
                     }
-                    if crate::glass::action(ui,egui::Button::new("Cancel"),None).clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Cancel"), None).clicked() {
                         cancel = true;
                     }
                 });
@@ -3025,7 +2985,7 @@ impl App {
                     {
                         send = true;
                     }
-                    if crate::glass::action(ui,egui::Button::new("Cancel"),None).clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Cancel"), None).clicked() {
                         cancel = true;
                     }
                 });
@@ -3045,7 +3005,9 @@ impl App {
         self.save_ui_state();
     }
 
-    /// state/ui.json: sidebar width, and the version whose "what's new" was shown.
+    /// state/ui.json: what the window remembers between runs (slim sidebar, views, the Git
+    /// view's choices, the window's place, browser tabs, the version whose "what's new" was
+    /// shown…).
     fn save_ui_state(&self) {
         if let Some(h) = &self.home {
             let dir = h.dir.join("state");
@@ -3572,7 +3534,7 @@ impl App {
                 ui.add_space(4.0);
             }
         }
-        let mut menu: Option<&'static str> = None;
+        let mut menu: Option<MenuItem> = None;
         let row =
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("● {running} running")).small().color(
@@ -3607,16 +3569,12 @@ impl App {
         self.running
             .values()
             .filter(|l| l.state == State::Running)
-            .filter(|l| {
-                l.target
-                    .split_once('/')
-                    .is_some_and(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)).is_some())
-            })
+            .filter(|l| self.cfg.pane_at(&l.target).is_some())
             .count()
     }
 
     /// The gear button and its menu; a dot on it while an update waits.
-    fn gear_menu(&mut self, ui: &mut egui::Ui) -> Option<&'static str> {
+    fn gear_menu(&mut self, ui: &mut egui::Ui) -> Option<MenuItem> {
         let mut menu = None;
         let gear = chrome::gear_button(ui).on_hover_text("Settings and more");
         if self.update_pending() {
@@ -3628,18 +3586,20 @@ impl App {
         }
         egui::Popup::menu(&gear).show(|ui| {
             for (key, label) in [
-                ("discover", "Discover sessions"),
-                ("theme", "Theme"),
-                ("profiles", "Profiles"),
-                ("settings", "Settings"),
-                ("folder", "Open config folder"),
-                ("update", "Check for updates"),
+                (MenuItem::Discover, "Discover sessions"),
+                (MenuItem::Theme, "Theme"),
+                (MenuItem::Profiles, "Profiles"),
+                (MenuItem::Settings, "Settings"),
+                (MenuItem::Folder, "Open config folder"),
+                (MenuItem::Update, "Check for updates"),
             ]
             .into_iter()
             // the Store version is updated by the Store
-            .filter(|(k, _)| !(*k == "update" && agentdeck_core::packaged::is_packaged()))
-            .chain([("doctor", "Diagnostics"), ("logs", "Open logs")])
-            {
+            .filter(|(k, _)| !(*k == MenuItem::Update && agentdeck_core::packaged::is_packaged()))
+            .chain([
+                (MenuItem::Doctor, "Diagnostics"),
+                (MenuItem::Logs, "Open logs"),
+            ]) {
                 if ui.button(label).clicked() {
                     menu = Some(key);
                 }
@@ -3648,29 +3608,29 @@ impl App {
         menu
     }
 
-    fn handle_menu(&mut self, ctx: &egui::Context, menu: Option<&'static str>) {
+    fn handle_menu(&mut self, ctx: &egui::Context, menu: Option<MenuItem>) {
         match menu {
-            Some("discover") => self.open_discover(),
-            Some("theme") => self.open_theme_editor(),
-            Some("profiles") => {
+            Some(MenuItem::Discover) => self.open_discover(),
+            Some(MenuItem::Theme) => self.open_theme_editor(),
+            Some(MenuItem::Profiles) => {
                 self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
                     &self.cfg,
                 )))
             }
-            Some("settings") => {
+            Some(MenuItem::Settings) => {
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
                 self.settings
                     .set_accounts(agentdeck_core::accounts::list(&self.cfg));
             }
-            Some("folder") => self.open_folder(),
-            Some("update") => {
+            Some(MenuItem::Folder) => self.open_folder(),
+            Some(MenuItem::Update) => {
                 self.update_dismissed = None;
                 self.updater.check(ctx, false);
             }
-            Some("doctor") => self.run_doctor(),
-            Some("logs") => self.open_logs(),
-            _ => {}
+            Some(MenuItem::Doctor) => self.run_doctor(),
+            Some(MenuItem::Logs) => self.open_logs(),
+            None => {}
         }
     }
 
@@ -4151,7 +4111,7 @@ impl App {
         };
         let mut open_palette = false;
         let mut toggle = false;
-        let mut act: Option<(String, u8)> = None; // (target, 0 = show, 1 = close, 2 = start)
+        let mut act: Option<TabAct> = None;
         let mut add_pane = false;
         let mut jump: Option<String> = None; // picked in the inbox
                                              // the whole bar moves the window and double-click maximizes/restores; added first,
@@ -4268,7 +4228,7 @@ impl App {
                         );
                         tab_rects.push(over_resp.rect);
                         if over {
-                            act = Some((sid.clone(), 3));
+                            act = Some(TabAct::Overview(sid.clone()));
                         }
                         // tabs follow the order of the panes (drag a tab to move it)
                         let order = |t: &str| {
@@ -4421,9 +4381,9 @@ impl App {
                                 resp.scroll_to_me(None);
                             }
                             if close {
-                                act = Some((t.clone(), 1));
+                                act = Some(TabAct::Close(t.clone()));
                             } else if clicked {
-                                act = Some((t.clone(), 0));
+                                act = Some(TabAct::Show(t.clone()));
                             }
                             // right click: find, save the output, broadcast typing
                             let members = self.broadcast.get(&sid);
@@ -4536,9 +4496,9 @@ impl App {
                                 resp.scroll_to_me(None);
                             }
                             if close {
-                                act = Some((w.id.clone(), 1));
+                                act = Some(TabAct::Close(w.id.clone()));
                             } else if clicked {
-                                act = Some((w.id.clone(), 0));
+                                act = Some(TabAct::Show(w.id.clone()));
                             }
                             if self.drag_tab.is_none() {
                                 resp.on_hover_text(format!("{}\n{}", w.title, w.url));
@@ -4655,7 +4615,7 @@ impl App {
                 if let Some((t, m)) = tab_menu {
                     self.tab_menu(&sid, &t, m);
                     if m == TabMenu::Find {
-                        act = Some((t, 0));
+                        act = Some(TabAct::Show(t));
                     }
                 }
                 // tabs out of sight fade out at the edge, with how many there are (a click
@@ -4774,7 +4734,7 @@ impl App {
                                             if menu_item(ui, chrome::Glyph::of(p), p.display_name())
                                                 .clicked()
                                             {
-                                                act = Some((t, 2));
+                                                act = Some(TabAct::Start(t));
                                                 ui.close();
                                             }
                                         }
@@ -4873,17 +4833,17 @@ impl App {
             }
         }
         match act {
-            Some((sid, 3)) => {
+            Some(TabAct::Overview(sid)) => {
                 self.tabs.insert(sid, None);
             }
-            Some((t, 0)) => {
+            Some(TabAct::Show(t)) => {
                 let sid = t.split('/').next().unwrap_or_default().to_string();
                 self.tabs.insert(sid, Some(t.clone()));
                 if let Some(s) = self.sessions.get_mut(&t) {
                     s.want_focus = true;
                 }
             }
-            Some((t, 1)) if self.web.has(&t) => {
+            Some(TabAct::Close(t)) if self.web.has(&t) => {
                 self.web.close(&t);
                 let sid = t.split('/').next().unwrap_or_default().to_string();
                 if self.tabs.get(&sid).cloned().flatten().as_deref() == Some(t.as_str()) {
@@ -4891,7 +4851,7 @@ impl App {
                 }
                 self.save_ui_state();
             }
-            Some((t, 1)) => {
+            Some(TabAct::Close(t)) => {
                 // × : a finished tab closes; a running one is stopped first (Ctrl+C, then force)
                 if self.temp_consoles.contains(&t)
                     || self.sessions.get(&t).is_some_and(|s| s.exited())
@@ -4902,8 +4862,8 @@ impl App {
                     self.close_when_done.insert(t);
                 }
             }
-            Some((t, 2)) => self.start(&t, false),
-            _ => {}
+            Some(TabAct::Start(t)) => self.start(&t, false),
+            None => {}
         }
     }
 
@@ -4916,9 +4876,9 @@ impl App {
         let now = Instant::now();
         let mut seen = HashSet::new();
         for (t, sess) in &self.sessions {
-            let agent = t
-                .split_once('/')
-                .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
+            let agent = self
+                .cfg
+                .pane_at(t)
                 .is_some_and(|p| p.agent.is_some() || p.kind == PaneKind::Agent);
             if !agent || sess.exited() {
                 continue;
@@ -5788,9 +5748,9 @@ impl App {
                 }
             }
             TabMenu::Rename => {
-                let name = t
-                    .split_once('/')
-                    .and_then(|(s, p)| self.cfg.space(s).and_then(|s| s.pane(p)))
+                let name = self
+                    .cfg
+                    .pane_at(t)
                     .map(|p| p.display_name().to_string())
                     .unwrap_or_default();
                 self.renaming = Some((t.to_string(), name, true));
@@ -5893,10 +5853,7 @@ impl App {
     /// the window puts the console back in its tab.
     fn popout_windows(&mut self, ctx: &egui::Context) {
         for t in self.popped.clone() {
-            let space = t
-                .split_once('/')
-                .and_then(|(s, _)| self.cfg.space(s))
-                .cloned();
+            let space = self.cfg.space_of(&t).cloned();
             let Some(space) = space.filter(|_| self.sessions.contains_key(&t)) else {
                 self.popped.remove(&t);
                 continue;
@@ -6100,7 +6057,7 @@ impl App {
 
         // header: name + folder on the left; start / stop / ⋯ on the right
         ui.add_space(4.0);
-        let mut act: Option<&str> = None;
+        let mut act: Option<SpaceAct> = None;
         // split view from the menu: (tab, Some(side)) = split with it, (tab, None) = take it out
         let mut split_act: Option<(String, Option<split::Side>)> = None;
         let cur_tab = self
@@ -6183,7 +6140,7 @@ impl App {
                                 .button(format!("Edit pane \u{201c}{name}\u{201d}"))
                                 .clicked()
                             {
-                                act = Some("edit-pane");
+                                act = Some(SpaceAct::EditPane);
                             }
                             if !split_with.is_empty() {
                                 for (label, side) in [
@@ -6212,23 +6169,23 @@ impl App {
                             );
                         }
                         if ui.button("Start autostart panes only").clicked() {
-                            act = Some("auto");
+                            act = Some(SpaceAct::StartAuto);
                         }
                         if ui.button("+ Add pane").clicked() {
-                            act = Some("pane");
+                            act = Some(SpaceAct::NewPane);
                         }
                         if ui.button("New task…").clicked() {
-                            act = Some("task-new");
+                            act = Some(SpaceAct::NewTask);
                         }
                         if ui.button("Edit space").clicked() {
-                            act = Some("edit");
+                            act = Some(SpaceAct::EditSpace);
                         }
                         ui.separator();
                         if ui
                             .checkbox(&mut auto, "Start when AgentDeck opens")
                             .changed()
                         {
-                            act = Some("autostart");
+                            act = Some(SpaceAct::Autostart);
                         }
                     })
                     .response
@@ -6249,13 +6206,13 @@ impl App {
                             .on_hover_text("It ended. Run it again")
                             .clicked()
                         {
-                            act = Some("pane-restart");
+                            act = Some(SpaceAct::PaneRestart);
                         }
                     } else if glass::header_action(ui, "■ Stop", theme::failed(), false)
                         .on_hover_text("Stop this pane")
                         .clicked()
                     {
-                        act = Some("pane-stop");
+                        act = Some(SpaceAct::PaneStop);
                     }
                 } else {
                     let any_running = space
@@ -6267,13 +6224,13 @@ impl App {
                             .on_hover_text("Stop all its panes")
                             .clicked()
                         {
-                            act = Some("stop");
+                            act = Some(SpaceAct::Stop);
                         }
                     } else if glass::header_action(ui, "▸ Start", theme::running(), true)
                         .on_hover_text("Start the whole space")
                         .clicked()
                     {
-                        act = Some("start");
+                        act = Some(SpaceAct::Start);
                     }
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -6408,10 +6365,10 @@ impl App {
             }
         }
         match act {
-            Some("start") => self.start(&sid, false),
-            Some("auto") => self.start(&sid, true),
-            Some("stop") => self.stop(&sid),
-            Some("edit-pane") => {
+            Some(SpaceAct::Start) => self.start(&sid, false),
+            Some(SpaceAct::StartAuto) => self.start(&sid, true),
+            Some(SpaceAct::Stop) => self.stop(&sid),
+            Some(SpaceAct::EditPane) => {
                 if let Some(t) = self.tabs.get(&sid).cloned().flatten() {
                     if let Some(p) = t.split_once('/').and_then(|(_, p)| space.pane(p)) {
                         self.editor = Some(editor::Editor::Pane(Box::new(
@@ -6420,9 +6377,9 @@ impl App {
                     }
                 }
             }
-            Some("pane-stop") | Some("pane-restart") => {
+            Some(SpaceAct::PaneStop) | Some(SpaceAct::PaneRestart) => {
                 if let Some(t) = self.tabs.get(&sid).cloned().flatten() {
-                    if act == Some("pane-stop") {
+                    if matches!(act, Some(SpaceAct::PaneStop)) {
                         self.stop(&t);
                     } else {
                         if let Some(s) = self.sessions.remove(&t) {
@@ -6432,18 +6389,18 @@ impl App {
                     }
                 }
             }
-            Some("pane") => {
+            Some(SpaceAct::NewPane) => {
                 self.editor = Some(editor::Editor::Pane(Box::new(editor::PaneDraft::new_pane(
                     &space,
                 ))))
             }
-            Some("task-new") => self.open_new_task(&sid),
-            Some("edit") => {
+            Some(SpaceAct::NewTask) => self.open_new_task(&sid),
+            Some(SpaceAct::EditSpace) => {
                 self.editor = Some(editor::Editor::Space(Box::new(editor::SpaceDraft::edit(
                     &space,
                 ))))
             }
-            Some("autostart") => {
+            Some(SpaceAct::Autostart) => {
                 let id = sid.clone();
                 self.edit(|c| {
                     if let Some(s) = c.space_mut(&id) {
@@ -7163,7 +7120,7 @@ impl App {
         }
         let state = self.updater.state();
         let inside = self.sessions.values().filter(|s| !s.exited()).count();
-        let mut action: Option<&str> = None;
+        let mut action: Option<UpdateAct> = None;
         let area = egui::Area::new(egui::Id::unique("update-popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(anchor)
@@ -7188,17 +7145,20 @@ impl App {
                                     .color(theme::muted()),
                                 );
                                 ui.add_space(6.0);
-                                if crate::glass::action(ui,egui::Button::new(
+                                if crate::glass::action(
+ui,
+egui::Button::new(
                                             RichText::new(format!("Install v{}", av.version)).strong(),
-                                        )
-                                        .fill(theme::darken(theme::accent())),Some(crate::theme::accent()))
+                                        ).fill(theme::darken(theme::accent())),
+Some(crate::theme::accent()),
+)
                                     .on_hover_text(format!("Release notes: {}", av.page))
                                     .clicked()
                                 {
-                                    action = Some("install");
+                                    action = Some(UpdateAct::Install);
                                 }
                                 if crate::kit::small_button(ui, "What's new").clicked() {
-                                    action = Some("whats-new");
+                                    action = Some(UpdateAct::WhatsNew);
                                 }
                             }
                             U::Installing(done, total) => {
@@ -7224,19 +7184,22 @@ impl App {
                                     .color(theme::muted()),
                                 );
                                 ui.add_space(6.0);
-                                if crate::glass::action(ui,egui::Button::new(RichText::new("Restart to update").strong())
-                                            .fill(theme::darken(theme::running())),Some(crate::theme::running()))
+                                if crate::glass::action(
+                                    ui,
+                                    egui::Button::new(RichText::new("Restart to update").strong()).fill(theme::darken(theme::running())),
+                                    Some(crate::theme::running()),
+                                )
                                     .clicked()
                                 {
-                                    action = Some("restart");
+                                    action = Some(UpdateAct::Restart);
                                 }
                             }
                             U::Failed(e) => {
                                 ui.label(RichText::new("Update failed").strong().color(theme::failed()));
                                 ui.label(RichText::new(e).small().color(theme::muted()));
                                 ui.add_space(6.0);
-                                if crate::glass::action(ui,egui::Button::new("Retry"),None).clicked() {
-                                    action = Some("retry");
+                                if crate::glass::action(ui, egui::Button::new("Retry"), None).clicked() {
+                                    action = Some(UpdateAct::Retry);
                                 }
                             }
                             _ => {}
@@ -7251,8 +7214,8 @@ impl App {
                     && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p))
             });
         match action {
-            Some("install") => self.updater.install(ctx),
-            Some("restart") => {
+            Some(UpdateAct::Install) => self.updater.install(ctx),
+            Some(UpdateAct::Restart) => {
                 if self.sessions.values().any(|s| s.is_hosted() && !s.exited()) {
                     self.restart_dialog = true;
                 } else {
@@ -7260,9 +7223,9 @@ impl App {
                     updater::restart(ctx);
                 }
             }
-            Some("retry") => self.updater.check(ctx, false),
-            Some("whats-new") => self.whats_new.open = true,
-            _ => {
+            Some(UpdateAct::Retry) => self.updater.check(ctx, false),
+            Some(UpdateAct::WhatsNew) => self.whats_new.open = true,
+            None => {
                 if outside {
                     self.update_dismissed = Some(key);
                 }
@@ -8621,10 +8584,7 @@ impl eframe::App for App {
             .web
             .tabs
             .keys()
-            .filter(|t| {
-                t.split_once('/')
-                    .is_none_or(|(s, p)| self.cfg.space(s).and_then(|sp| sp.pane(p)).is_none())
-            })
+            .filter(|t| self.cfg.pane_at(t).is_none())
             .cloned()
             .collect();
         for t in orphans {
@@ -9366,6 +9326,56 @@ impl App {
             self.close_dialog = false;
         }
     }
+}
+
+/// What the update popover asked for.
+#[derive(Clone, Copy, PartialEq)]
+enum UpdateAct {
+    Install,
+    WhatsNew,
+    Restart,
+    Retry,
+}
+
+/// The gear menu's items.
+#[derive(Clone, Copy, PartialEq)]
+enum MenuItem {
+    Discover,
+    Theme,
+    Profiles,
+    Settings,
+    Folder,
+    Update,
+    Doctor,
+    Logs,
+}
+
+/// What the space view's header and menus asked for.
+#[derive(Clone, Copy, PartialEq)]
+enum SpaceAct {
+    Start,
+    /// Start what starts with the space.
+    StartAuto,
+    Stop,
+    EditPane,
+    PaneStop,
+    PaneRestart,
+    NewPane,
+    NewTask,
+    EditSpace,
+    Autostart,
+}
+
+/// What the top bar's tabs asked for.
+enum TabAct {
+    /// Show this tab.
+    Show(String),
+    /// Close it (a running program is stopped first).
+    Close(String),
+    /// Start this pane and show it.
+    Start(String),
+    /// Show the space's Overview.
+    Overview(String),
 }
 
 enum CardAct {

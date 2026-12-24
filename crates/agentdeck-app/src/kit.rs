@@ -151,8 +151,6 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &
     });
 }
 
-/// A small, quiet version of [`segmented`] for a switch inside a page: small text, short buttons,
-/// the chosen one lightly filled.
 /// A small button: less padding than a normal one, but as tall as it needs to be to click (egui's own
 /// `small_button` has no padding above and below, which made thin slivers of buttons).
 pub fn small_button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {

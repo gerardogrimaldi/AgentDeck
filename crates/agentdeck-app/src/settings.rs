@@ -239,11 +239,11 @@ fn public_controls(ui: &mut egui::Ui, ask: &mut bool, phone: &mut Phone) {
                     .color(theme::attention()),
                 );
                 ui.horizontal(|ui| {
-                    if crate::glass::action(ui,egui::Button::new("Turn it on"),None).clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Turn it on"), None).clicked() {
                         phone.public = true;
                         *ask = false;
                     }
-                    if crate::glass::action(ui,egui::Button::new("Not now"),None).clicked() {
+                    if crate::glass::action(ui, egui::Button::new("Not now"), None).clicked() {
                         *ask = false;
                     }
                 });
@@ -738,7 +738,11 @@ impl SettingsWindow {
                 if !d.phone.enabled {
                     ui.add_space(6.0);
                     // one step: turn it on, save, and show the code to pair with
-                    if crate::glass::action(ui,egui::Button::new(RichText::new("Turn on and pair a phone").strong()).fill(theme::accent().gamma_multiply(0.5)),Some(crate::theme::accent()))
+                    if crate::glass::action(
+                        ui,
+                        egui::Button::new(RichText::new("Turn on and pair a phone").strong()).fill(theme::accent().gamma_multiply(0.5)),
+                        Some(crate::theme::accent()),
+                    )
                         .on_hover_text("Turns the page on for Tailscale, saves, and shows the code to pair a phone with.")
                         .clicked()
                     {
@@ -785,11 +789,11 @@ impl SettingsWindow {
                                 .color(theme::attention()),
                             );
                             ui.horizontal(|ui| {
-                                if crate::glass::action(ui,egui::Button::new("Allow Wi-Fi"),None).clicked() {
+                                if crate::glass::action(ui, egui::Button::new("Allow Wi-Fi"), None).clicked() {
                                     d.phone.network = want;
                                     self.wifi_ask = None;
                                 }
-                                if crate::glass::action(ui,egui::Button::new("Keep Tailscale only"),None).clicked() {
+                                if crate::glass::action(ui, egui::Button::new("Keep Tailscale only"), None).clicked() {
                                     self.wifi_ask = None;
                                 }
                             });
@@ -1075,7 +1079,7 @@ impl SettingsWindow {
                         let b = egui::Button::new(RichText::new(text).monospace())
                             .min_size(egui::vec2(170.0, 24.0))
                             .fill(if waiting { theme::accent().gamma_multiply(0.5) } else { theme::card().gamma_multiply(1.6) });
-                        if crate::glass::action(ui, b, waiting.then(theme::accent)).clicked() {
+                        if crate::glass::action(ui,  b, waiting.then(theme::accent)).clicked() {
                             self.capturing = if waiting { None } else { Some(a.id) };
                             self.shortcut_msg = None;
                         }
@@ -1161,7 +1165,7 @@ impl SettingsWindow {
                 );
                 for (codex, label) in [(false, "Claude"), (true, "Codex")] {
                     let on = self.new_account_codex == codex;
-                    if crate::glass::action(ui,egui::Button::new(RichText::new(label).color(if on {
+                    if crate::glass::action(ui, egui::Button::new(RichText::new(label).color(if on {
                                 theme::text()
                             } else {
                                 theme::muted()
@@ -1283,8 +1287,11 @@ impl SettingsWindow {
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if crate::glass::action(ui,egui::Button::new(RichText::new("Save").strong())
-                            .fill(crate::theme::accent().gamma_multiply(0.5)),Some(crate::theme::accent()))
+                if crate::glass::action(
+                    ui,
+                    egui::Button::new(RichText::new("Save").strong()).fill(crate::theme::accent().gamma_multiply(0.5)),
+                    Some(crate::theme::accent()),
+                )
                     .clicked()
                 {
                     match parse_duration(&d.startup.startup_delay) {
@@ -1295,7 +1302,7 @@ impl SettingsWindow {
                         Err(e) => self.error = Some(e),
                     }
                 }
-                if crate::glass::action(ui,egui::Button::new("Cancel"),None).clicked() {
+                if crate::glass::action(ui, egui::Button::new("Cancel"), None).clicked() {
                     close = true;
                 }
             });
