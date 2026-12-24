@@ -22,6 +22,41 @@ fn ok(v: Value) -> Out {
     )]))
 }
 
+/// Run something on a browser's page (blocking DevTools calls, off the async threads).
+async fn on_page<T: Send + 'static>(
+    home: std::path::PathBuf,
+    id: String,
+    f: impl FnOnce(&mut cdp::Page) -> anyhow::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(move || {
+        let b = cdp::find(&home, &id)?;
+        let mut p = cdp::Page::of(&b)?;
+        f(&mut p)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
+}
+
+fn page_out<T>(r: Result<T, String>, done: impl FnOnce(T) -> Value) -> Out {
+    match r {
+        Ok(v) => ok(done(v)),
+        Err(e) => fail(e),
+    }
+}
+
+/// An address as typed ("localhost:3000", "example.com") made whole.
+fn cdp_address(u: &str) -> String {
+    let t = u.trim();
+    if t.contains("://") || t.starts_with("about:") {
+        t.to_string()
+    } else if t.starts_with("localhost") || t.starts_with("127.") {
+        format!("http://{t}")
+    } else {
+        format!("https://{t}")
+    }
+}
+
 fn fail(msg: impl std::fmt::Display) -> Out {
     Ok(CallToolResult::error(vec![ContentBlock::text(format!(
         "{msg:#}"
@@ -305,6 +340,121 @@ pub struct RepoDiffArg {
     pub path: String,
     /// The staged side (what the next commit takes) instead of what isn't staged yet.
     pub staged: Option<bool>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BrowserOpenArg {
+    /// The page to open (an address; "localhost:3000" works). Empty: a blank page.
+    pub url: Option<String>,
+    /// Open it as a tab of this space in the AgentDeck window (the person sees it). Leave out
+    /// for a headless browser (no window).
+    pub space: Option<String>,
+    /// Bring the tab to the front (default: only when the space shows nothing else).
+    #[serde(default)]
+    pub show: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BrowserIdArg {
+    /// The browser: a tab ("space/web-1") or a headless one ("headless-1"), from browser_list.
+    pub id: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BrowserGoArg {
+    pub id: String,
+    /// The address, or "back" / "forward".
+    pub url: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BrowserReadArg {
+    pub id: String,
+    /// At most this many characters of text (default 20000).
+    pub max_chars: Option<usize>,
+    /// Also list what can be clicked or filled, each with a selector (default true).
+    pub elements: Option<bool>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BrowserClickArg {
+    pub id: String,
+    /// A CSS selector (e.g. from browser_read's elements: [data-agentdeck="3"]) or the words
+    /// the element shows ("Sign in").
+    pub target: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BrowserTypeArg {
+    pub id: String,
+    /// The field: a CSS selector, or its label / placeholder.
+    pub target: String,
+    pub text: String,
+    /// Empty the field first.
+    #[serde(default)]
+    pub clear: bool,
+    /// Press Enter after.
+    #[serde(default)]
+    pub submit: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BrowserPressArg {
+    pub id: String,
+    /// "Enter", "Tab", "Escape", "ArrowDown", "PageDown", a letter, or with modifiers
+    /// "Control+a", "Shift+Tab".
+    pub key: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BrowserScrollArg {
+    pub id: String,
+    /// Pixels down (negative: up). Default 600.
+    pub by: Option<f64>,
+    /// Or scroll to this element (selector or words).
+    pub to: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BrowserWaitArg {
+    pub id: String,
+    /// A CSS selector or a text to wait for.
+    pub target: String,
+    /// Seconds (default 15, max 120).
+    pub timeout_s: Option<u64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BrowserShotArg {
+    pub id: String,
+    /// The whole page, not only what fits on screen.
+    #[serde(default)]
+    pub full_page: bool,
+    /// Also save the PNG here.
+    pub file: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BrowserEvalArg {
+    pub id: String,
+    /// JavaScript run in the page; its value comes back (promises are awaited).
+    pub js: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BrowserLogArg {
+    pub id: String,
+    /// Forget what was read, so the next call shows only new entries.
+    #[serde(default)]
+    pub clear: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BrowserCdpArg {
+    pub id: String,
+    /// A Chrome DevTools Protocol method, e.g. "Network.getCookies", "Emulation.setDeviceMetricsOverride".
+    pub method: String,
+    pub params: Option<Value>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -1601,6 +1751,241 @@ impl AgentDeckMcp {
         }
     }
 
+    #[tool(
+        description = "Browsers agents can use: tabs in the AgentDeck window (the person sees them) and headless ones. Each with its DevTools port on 127.0.0.1."
+    )]
+    async fn browser_list(&self) -> Out {
+        ok(json!({ "browsers": cdp::browsers(&self.home.dir) }))
+    }
+
+    #[tool(
+        description = "Open a browser: with `space`, a tab in that space of the AgentDeck window (to show the person, or test their web app); without, a headless Edge (no window). Gives its id for the other browser_ tools."
+    )]
+    async fn browser_open(&self, Parameters(a): Parameters<BrowserOpenArg>) -> Out {
+        let home = self.home.clone();
+        let r = tokio::task::spawn_blocking(move || -> anyhow::Result<cdp::Browser> {
+            match a.space {
+                Some(space) => {
+                    if !live::app_running() {
+                        anyhow::bail!("tabs open in the AgentDeck window, which isn't open: leave out `space` for a headless browser");
+                    }
+                    let cfg = home.load()?;
+                    if cfg.space(&space).is_none() {
+                        anyhow::bail!("no space '{space}'");
+                    }
+                    let id = cdp::free_tab_id(&home.dir, &space);
+                    home.push_request(&Request::BrowserOpen {
+                        space,
+                        url: a.url.unwrap_or_default(),
+                        id: Some(id.clone()),
+                        show: a.show,
+                    })?;
+                    cdp::wait_for_tab(&home.dir, &id, 20)
+                }
+                None => cdp::open_headless(&home.dir, a.url.as_deref()),
+            }
+        })
+        .await;
+        match r {
+            Ok(Ok(b)) => ok(json!({ "ok": true, "browser": b })),
+            Ok(Err(e)) => fail(format!("{e:#}")),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Go to an address in a browser (or \"back\" / \"forward\"); waits for the page to load."
+    )]
+    async fn browser_go(&self, Parameters(a): Parameters<BrowserGoArg>) -> Out {
+        let url = a.url.clone();
+        let r = on_page(self.home.dir.clone(), a.id, move |p| {
+            match url.as_str() {
+                "back" => p.history(true)?,
+                "forward" => p.history(false)?,
+                u => p.navigate(&cdp_address(u))?,
+            }
+            Ok(p.eval("location.href")?)
+        })
+        .await;
+        page_out(r, |u| json!({ "ok": true, "url": u }))
+    }
+
+    #[tool(
+        description = "Read the page: title, address, visible text, and what can be clicked or filled (each with a selector for browser_click / browser_type)."
+    )]
+    async fn browser_read(&self, Parameters(a): Parameters<BrowserReadArg>) -> Out {
+        let max = a.max_chars.unwrap_or(20_000).max(200);
+        let with_el = a.elements.unwrap_or(true);
+        let r = on_page(self.home.dir.clone(), a.id, move |p| {
+            let text = p.text()?;
+            let el = if with_el { p.elements()? } else { Value::Null };
+            Ok((text, el))
+        })
+        .await;
+        page_out(r, |(text, el)| {
+            let cut = text.chars().count() > max;
+            let text: String = text.chars().take(max).collect();
+            let mut v = json!({ "text": text, "truncated": cut });
+            if !el.is_null() {
+                v["elements"] = el;
+            }
+            v
+        })
+    }
+
+    #[tool(
+        description = "Click an element like a person (real mouse events): a CSS selector or the words it shows. Waits for a page it opens."
+    )]
+    async fn browser_click(&self, Parameters(a): Parameters<BrowserClickArg>) -> Out {
+        let t = a.target.clone();
+        let r = on_page(self.home.dir.clone(), a.id, move |p| {
+            let name = p.click(&t)?;
+            Ok((name, p.eval("location.href")?))
+        })
+        .await;
+        page_out(
+            r,
+            |(name, url)| json!({ "ok": true, "clicked": name, "url": url }),
+        )
+    }
+
+    #[tool(
+        description = "Type into a field like a person (a CSS selector, or its label / placeholder); `clear` empties it first, `submit` presses Enter."
+    )]
+    async fn browser_type(&self, Parameters(a): Parameters<BrowserTypeArg>) -> Out {
+        let r = on_page(self.home.dir.clone(), a.id, move |p| {
+            p.type_into(&a.target, &a.text, a.clear, a.submit)
+        })
+        .await;
+        page_out(r, |name| json!({ "ok": true, "typed_into": name }))
+    }
+
+    #[tool(
+        description = "Press a key in the page: Enter, Tab, Escape, ArrowDown, PageDown, a letter, Control+a…"
+    )]
+    async fn browser_press(&self, Parameters(a): Parameters<BrowserPressArg>) -> Out {
+        let r = on_page(self.home.dir.clone(), a.id, move |p| p.press(&a.key)).await;
+        page_out(r, |_| json!({ "ok": true }))
+    }
+
+    #[tool(description = "Scroll the page by pixels, or to an element.")]
+    async fn browser_scroll(&self, Parameters(a): Parameters<BrowserScrollArg>) -> Out {
+        let r = on_page(self.home.dir.clone(), a.id, move |p| {
+            p.scroll(a.by, a.to.as_deref())
+        })
+        .await;
+        page_out(r, |_| json!({ "ok": true }))
+    }
+
+    #[tool(description = "Wait until an element (CSS selector) or a text is on the page.")]
+    async fn browser_wait(&self, Parameters(a): Parameters<BrowserWaitArg>) -> Out {
+        let secs = a.timeout_s.unwrap_or(15).min(120);
+        let r = on_page(self.home.dir.clone(), a.id, move |p| {
+            p.wait_for(&a.target, secs)
+        })
+        .await;
+        page_out(r, |_| json!({ "ok": true }))
+    }
+
+    #[tool(
+        description = "A screenshot of the page (PNG), returned as an image; `full_page` for all of it."
+    )]
+    async fn browser_screenshot(&self, Parameters(a): Parameters<BrowserShotArg>) -> Out {
+        let full = a.full_page;
+        let r = on_page(self.home.dir.clone(), a.id, move |p| p.screenshot_png(full)).await;
+        let png = match r {
+            Ok(png) => png,
+            Err(e) => return fail(e),
+        };
+        if let Some(f) = &a.file {
+            if let Err(e) = std::fs::write(f, &png) {
+                return fail(format!("couldn't save {f}: {e}"));
+            }
+        }
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+        Ok(CallToolResult::success(vec![
+            ContentBlock::image(b64, "image/png"),
+            ContentBlock::text(match &a.file {
+                Some(f) => format!("saved to {f}"),
+                None => "screenshot".to_string(),
+            }),
+        ]))
+    }
+
+    #[tool(description = "Run JavaScript in the page; its value comes back (promises awaited).")]
+    async fn browser_eval(&self, Parameters(a): Parameters<BrowserEvalArg>) -> Out {
+        let r = on_page(self.home.dir.clone(), a.id, move |p| p.eval(&a.js)).await;
+        page_out(r, |v| json!({ "value": v }))
+    }
+
+    #[tool(
+        description = "The page's console messages and errors (uncaught errors, failed loads, rejected promises), newest last."
+    )]
+    async fn browser_console(&self, Parameters(a): Parameters<BrowserLogArg>) -> Out {
+        let r = on_page(self.home.dir.clone(), a.id, move |p| p.log(a.clear)).await;
+        page_out(r, |v| json!({ "messages": v }))
+    }
+
+    #[tool(
+        description = "The page's network: what it loaded (status, time, size) and its fetch/XHR calls, failures included."
+    )]
+    async fn browser_network(&self, Parameters(a): Parameters<BrowserLogArg>) -> Out {
+        let r = on_page(self.home.dir.clone(), a.id, move |p| p.network(a.clear)).await;
+        page_out(r, |v| v)
+    }
+
+    #[tool(
+        description = "Send any Chrome DevTools Protocol command to the page (full DevTools: cookies, emulation, performance, DOM, CSS…) and get its result."
+    )]
+    async fn browser_cdp(&self, Parameters(a): Parameters<BrowserCdpArg>) -> Out {
+        let params = a.params.unwrap_or_else(|| json!({}));
+        let r = on_page(self.home.dir.clone(), a.id, move |p| {
+            p.call(&a.method, params)
+        })
+        .await;
+        page_out(r, |v| v)
+    }
+
+    #[tool(
+        description = "Where a browser's DevTools listen, for other tools: Playwright (chromium.connectOverCDP), Puppeteer (browserURL) or Chrome DevTools MCP (--browserUrl)."
+    )]
+    async fn browser_devtools(&self, Parameters(a): Parameters<BrowserIdArg>) -> Out {
+        let b = match cdp::find(&self.home.dir, &a.id) {
+            Ok(b) => b,
+            Err(e) => return fail(e),
+        };
+        let pages =
+            tokio::task::spawn_blocking(move || cdp::targets(b.port).map(|t| (b.port, t))).await;
+        match pages {
+            Ok(Ok((port, t))) => ok(json!({
+                "devtools": format!("http://127.0.0.1:{port}"),
+                "pages": t,
+                "note": "tabs in the window share this browser; each page's window.__agentdeckTab says which tab it is",
+            })),
+            Ok(Err(e)) => fail(e),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(description = "Close a tab of the window, or stop a headless browser.")]
+    async fn browser_close(&self, Parameters(a): Parameters<BrowserIdArg>) -> Out {
+        let b = match cdp::find(&self.home.dir, &a.id) {
+            Ok(b) => b,
+            Err(e) => return fail(e),
+        };
+        let r = if b.kind == "tab" {
+            self.home
+                .push_request(&Request::BrowserClose { id: a.id.clone() })
+        } else {
+            cdp::close_headless(&self.home.dir, &a.id)
+        };
+        match r {
+            Ok(()) => ok(json!({ "ok": true })),
+            Err(e) => fail(e),
+        }
+    }
+
     #[tool(description = "Themes available (built-in and files) and which one is in use.")]
     async fn list_themes(&self) -> Out {
         let current = self.load().map(|c| c.settings.theme).unwrap_or_default();
@@ -1737,7 +2122,10 @@ impl ServerHandler for AgentDeckMcp {
                  set_startup, set_profile; run with start/stop/status/read_pane_output. Ask the \
                  person before deleting (delete needs confirm: true). Never put secrets in the \
                  config: use env_from = {NAME = \"secret:<credential>\"}. show_editor opens a form \
-                 in the AgentDeck window for the person.",
+                 in the AgentDeck window for the person. Browsers: browser_open (a tab in a space \
+                 of the window, or headless), then browser_read / browser_click / browser_type / \
+                 browser_screenshot / browser_console / browser_network / browser_cdp; \
+                 browser_devtools gives the DevTools address for Playwright or Chrome DevTools MCP.",
             )
     }
 }
