@@ -185,8 +185,17 @@ pub struct CliArg {
 
 /// Commands the `agentdeck` tool refuses: internal ones, interactive ones, and making a phone
 /// pairing code (it lets a phone into the consoles: only the person does that, at the PC).
+/// The command's words without the global flags (`--json` can come before the command too, and
+/// must not hide what it is from the checks below).
+fn command_words(args: &[String]) -> Vec<&str> {
+    args.iter()
+        .map(|s| s.as_str())
+        .filter(|s| *s != "--json")
+        .collect()
+}
+
 fn cli_refused(args: &[String]) -> Option<&'static str> {
-    let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let a = command_words(args);
     match a.as_slice() {
         ["exec-pane", ..] | ["mcp", ..] | ["statusline", ..] => Some("internal"),
         ["console", "attach", ..] => Some("interactive: it takes over a terminal"),
@@ -200,7 +209,7 @@ fn cli_refused(args: &[String]) -> Option<&'static str> {
 
 /// Commands that remove or replace something: they need confirm.
 fn cli_needs_confirm(args: &[String]) -> bool {
-    let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let a = command_words(args);
     match a.as_slice() {
         ["rm", ..] => true,
         [_, "rm", ..] => true,
@@ -1811,7 +1820,7 @@ impl AgentDeckMcp {
     }
 
     #[tool(
-        description = "Show the person a file in the AgentDeck window: a picture (a screenshot, a chart), an SVG, a PDF or an HTML page, opened as a browser tab of a space and brought to the front. Gives the tab's id (browser_close closes it)."
+        description = "Show the person a file in the AgentDeck window: a picture (a screenshot, a chart), an SVG, a PDF or an HTML page, opened as a browser tab of a space and brought to the front. Gives the tab's id (browser_close closes it; it isn't kept as a pane or reopened at the next start)."
     )]
     async fn show_image(&self, Parameters(a): Parameters<ShowImageArg>) -> Out {
         let home = self.home.clone();
@@ -1845,7 +1854,8 @@ impl AgentDeckMcp {
                         )
                     })?,
             };
-            let id = cdp::free_tab_id(&home.dir, &space);
+            // a viewer tab: not saved as a pane, gone when closed
+            let id = cdp::free_tab_id_as(&home.dir, &space, "view");
             home.push_request(&Request::BrowserOpen {
                 space,
                 url,
@@ -2245,5 +2255,9 @@ mod tests {
         assert!(!cli_needs_confirm(&a(&["forward", "list"])));
         assert!(cli_needs_confirm(&a(&["stop", "--all"])));
         assert!(!cli_needs_confirm(&a(&["stop", "web/api"])));
+        // the global --json can come first: it hides nothing
+        assert!(cli_refused(&a(&["--json", "phone", "pair"])).is_some());
+        assert!(cli_needs_confirm(&a(&["--json", "task", "discard", "t"])));
+        assert!(cli_needs_confirm(&a(&["--json", "update"])));
     }
 }

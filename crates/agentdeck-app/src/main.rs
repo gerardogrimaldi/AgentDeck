@@ -1552,7 +1552,15 @@ impl eframe::App for App {
             .web
             .tabs
             .keys()
-            .filter(|t| self.cfg.pane_at(t).is_none())
+            .filter(|t| {
+                if agentdeck_core::cdp::is_viewer(t) {
+                    // a viewer tab has no pane: it closes with its space
+                    let sid = t.split('/').next().unwrap_or_default();
+                    self.cfg.space(sid).is_none()
+                } else {
+                    self.cfg.pane_at(t).is_none()
+                }
+            })
             .cloned()
             .collect();
         for t in orphans {

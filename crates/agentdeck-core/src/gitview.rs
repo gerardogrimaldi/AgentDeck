@@ -504,13 +504,16 @@ pub fn unstage(repo: &Path, c: &Change) -> Result<()> {
     // `restore --staged` needs a first commit; `rm --cached` covers a repo without one
     let mut args = vec!["restore", "--staged", "--"];
     args.extend(&paths);
-    run(repo, None, &args)
-        .or_else(|_| {
+    match run(repo, None, &args) {
+        Ok(_) => Ok(()),
+        // only in a repo without a first commit: elsewhere `rm --cached` would stage a deletion
+        Err(_) if run(repo, None, &["rev-parse", "--verify", "-q", "HEAD"]).is_err() => {
             let mut args = vec!["rm", "--cached", "-q", "--"];
             args.push(&c.path);
-            run(repo, None, &args)
-        })
-        .map(|_| ())
+            run(repo, None, &args).map(|_| ())
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Throw away the changes to a file not staged yet: back to what is staged (or committed). An

@@ -263,6 +263,10 @@ pub fn create(cfg: &mut Config, t: &NewTask) -> Result<String> {
     } else {
         t.from.trim().to_string()
     };
+    // a detached checkout has no branch to merge back into (and "HEAD" moves with the task's own)
+    if base == "HEAD" {
+        bail!("the repo isn't on a branch (detached HEAD): say which branch the task starts from");
+    }
     let branch = format!("task/{name}");
     let id = if other_repo {
         slug(&format!("{}-{repo_name}-{name}", parent.id))
@@ -471,16 +475,14 @@ fn task_parts(cfg: &Config, id: &str) -> Result<(Space, TaskInfo, PathBuf, PathB
         .clone()
         .with_context(|| format!("{id} is not a task"))?;
     let dir = folder_of(&task).context("the task has no folder")?;
-    let parent = cfg
-        .space(&info.parent)
-        .with_context(|| format!("its space '{}' is gone", info.parent))?;
-    // its own repository, as made; tasks from before that was kept use their space's repo
+    // its own repository, as made; tasks from before that was kept use their space's repo (the
+    // space may be gone: the task can still be merged or discarded)
     let repo = info
         .repo
         .as_deref()
         .map(|r| PathBuf::from(crate::util::expand(r)))
         .filter(|r| r.is_dir())
-        .or_else(|| repo_root(parent))
+        .or_else(|| cfg.space(&info.parent).and_then(repo_root))
         .context("its repository is gone (and its space's folder is not a git repo)")?;
     Ok((task, info, dir, repo))
 }
@@ -491,6 +493,10 @@ fn task_parts(cfg: &Config, id: &str) -> Result<(Space, TaskInfo, PathBuf, PathB
 pub fn merge(cfg: &mut Config, id: &str) -> Result<String> {
     let (_, info, dir, repo) = task_parts(cfg, id)?;
     let intact = git(&dir, &["rev-parse", "--git-dir"]).is_ok();
+    // a folder git lost track of may hold work nobody committed: merging doesn't delete it
+    if !intact && dir.exists() {
+        bail!("the task's folder lost its link to the repo: discard it instead (it deletes the folder)");
+    }
     if intact && !git(&dir, &["status", "--porcelain"])?.is_empty() {
         bail!("the task has changes not committed yet: commit them (or discard the task)");
     }
@@ -523,8 +529,6 @@ pub fn merge(cfg: &mut Config, id: &str) -> Result<String> {
     }
     let gone = if intact {
         remove_worktree(&repo, &dir, false)
-    } else if dir.exists() {
-        std::fs::remove_dir_all(&dir).map_err(anyhow::Error::from)
     } else {
         Ok(())
     };
@@ -546,6 +550,16 @@ pub fn discard(cfg: &mut Config, id: &str) -> Result<String> {
             // half removed already (git lost track of it): delete what's left by hand
             if !format!("{e:#}").contains("is not a working tree") {
                 return Err(e);
+            }
+            // only a folder where tasks go (`<repo>-tasks/…`): never whatever the space points at
+            let tasks = worktree_dir(&repo, "x");
+            let tasks = tasks.parent().unwrap_or(&repo);
+            if !dir.starts_with(tasks) || dir == tasks {
+                bail!(
+                    "{} isn't in {}: delete it yourself if it should go",
+                    dir.display(),
+                    tasks.display()
+                );
             }
             std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
         }
@@ -832,6 +846,43 @@ mod tests {
         assert!(git(&repo, &["branch", "--list", "task/throwaway"])
             .unwrap()
             .is_empty());
+
+        let new = |cfg: &mut Config, name: &str| {
+            create(
+                cfg,
+                &NewTask {
+                    parent: "app",
+                    name,
+                    from: "",
+                    starter: Starter::Shell,
+                    shell: true,
+                    account: None,
+                    repo: None,
+                },
+            )
+        };
+        // a folder git lost track of, with work in it: merging refuses and deletes nothing
+        let id = new(&mut cfg, "lost").unwrap();
+        let dir = folder_of(cfg.space(&id).unwrap()).unwrap();
+        std::fs::write(dir.join("wip.txt"), "not committed\n").unwrap();
+        std::fs::remove_file(dir.join(".git")).unwrap();
+        g(&["worktree", "prune"]);
+        assert!(merge(&mut cfg, &id).is_err());
+        assert!(dir.join("wip.txt").exists());
+        discard(&mut cfg, &id).unwrap();
+        assert!(!dir.exists());
+
+        // its space deleted: the task can still be discarded
+        let id = new(&mut cfg, "orphan").unwrap();
+        let mut gone = cfg.clone();
+        gone.spaces.retain(|s| s.id != "app");
+        discard(&mut gone, &id).unwrap();
+
+        // a detached checkout: no branch to start from
+        let head = g(&["rev-parse", "HEAD"]);
+        g(&["checkout", "-q", head.trim()]);
+        assert!(new(&mut cfg, "detached").is_err());
+        g(&["checkout", "-q", "main"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

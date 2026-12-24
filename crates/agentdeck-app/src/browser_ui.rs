@@ -414,6 +414,8 @@ impl Browsers {
     pub fn saved(&self) -> Vec<serde_json::Value> {
         self.tabs
             .values()
+            // viewer tabs (show_image) don't come back at the next start
+            .filter(|w| !agentdeck_core::cdp::is_viewer(&w.id))
             .map(|w| serde_json::json!({ "id": w.id, "space": w.space, "url": w.url }))
             .collect()
     }

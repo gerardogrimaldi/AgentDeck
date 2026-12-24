@@ -700,6 +700,43 @@ pub fn open_headless(home: &Path, url: Option<&str>) -> Result<Browser> {
 /// A free name for a temporary tab the window is asked to open in `space` ("space/page-N";
 /// browser panes of the config are "space/<pane id>").
 pub fn free_tab_id(home: &Path, space: &str) -> String {
+    free_tab_id_as(home, space, "page")
+}
+
+/// A tab that only shows something (`space/view-N`, from show_image): never a pane of the
+/// config, not reopened at the next start, gone when closed.
+pub fn is_viewer(id: &str) -> bool {
+    id.split_once('/').is_some_and(|(_, p)| {
+        p.strip_prefix("view-")
+            .is_some_and(|n| n.parse::<u32>().is_ok())
+    })
+}
+
+/// Claim `id` for a moment: another caller choosing at the same time (its request not in the
+/// window yet) skips it. A claim older than 30 s is free again.
+fn claim(home: &Path, id: &str) -> bool {
+    let dir = home.join("state").join("tab-claims");
+    let _ = std::fs::create_dir_all(&dir);
+    let f = dir.join(id.replace('/', "~"));
+    let open = || {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&f)
+    };
+    if open().is_ok() {
+        return true;
+    }
+    let stale = std::fs::metadata(&f)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age > Duration::from_secs(30));
+    stale && std::fs::remove_file(&f).is_ok() && open().is_ok()
+}
+
+/// A free tab id `space/<prefix>-N`, claimed so a call at the same moment gets another.
+pub fn free_tab_id_as(home: &Path, space: &str, prefix: &str) -> String {
     let list = browsers_listed(home);
     // not the name of a pane of the space either (a browser pane whose tab is closed)
     let panes: Vec<String> = crate::store::Home::found_at(home)
@@ -711,8 +748,12 @@ pub fn free_tab_id(home: &Path, space: &str) -> String {
         })
         .unwrap_or_default();
     (1..)
-        .map(|n| (n, format!("{space}/page-{n}")))
-        .find(|(n, id)| !list.iter().any(|b| &b.id == id) && !panes.contains(&format!("page-{n}")))
+        .map(|n| (n, format!("{space}/{prefix}-{n}")))
+        .find(|(n, id)| {
+            !list.iter().any(|b| &b.id == id)
+                && !panes.contains(&format!("{prefix}-{n}"))
+                && claim(home, id)
+        })
         .map(|(_, id)| id)
         .unwrap_or_default()
 }
@@ -887,6 +928,20 @@ mod tests {
         drop(live);
         assert_eq!(browsers(&dir), list[..1].to_vec());
         let _ = std::fs::remove_file(registry_path(&dir));
+    }
+
+    #[test]
+    fn viewer_tabs_are_named_apart_and_ids_are_claimed() {
+        assert!(is_viewer("api/view-3"));
+        assert!(!is_viewer("api/page-3") && !is_viewer("api/view-notes") && !is_viewer("view-1"));
+        let home = std::env::temp_dir().join(format!("agentdeck-claims-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        // two callers at the same moment: two ids
+        let a = free_tab_id_as(&home, "api", "view");
+        let b = free_tab_id_as(&home, "api", "view");
+        assert_eq!(a, "api/view-1");
+        assert_eq!(b, "api/view-2");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

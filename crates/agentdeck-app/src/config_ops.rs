@@ -232,6 +232,10 @@ impl App {
         let Some((sid, pid)) = target.split_once('/') else {
             return;
         };
+        // a viewer tab (show_image) only shows something: not a pane
+        if agentdeck_core::cdp::is_viewer(target) {
+            return;
+        }
         if self.cfg.space(sid).is_none_or(|s| s.pane(pid).is_some()) {
             return;
         }
