@@ -94,6 +94,10 @@ pub fn address_of(typed: &str) -> String {
     if t.contains("://") || t.starts_with("about:") || t.starts_with("file:") {
         return t.to_string();
     }
+    // a file on this PC (C:\\…, \\\\server\\…, /c/…): its file:/// address
+    if let Some(u) = file_url(t) {
+        return u;
+    }
     let host = t.split(['/', '?', '#']).next().unwrap_or("");
     // this PC, and addresses by number (a LAN device, a dev server): plain http, as typed
     let bare = host.split(':').next().unwrap_or("");
@@ -117,6 +121,45 @@ pub fn address_of(typed: &str) -> String {
         })
         .collect();
     format!("https://duckduckgo.com/?q={q}")
+}
+
+/// A path on this PC as a `file:///` address (None when `t` isn't a path to something there).
+pub fn file_url(t: &str) -> Option<String> {
+    let b = t.as_bytes();
+    let drive = b.len() > 2
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && (b[2] == b'\\' || b[2] == b'/');
+    let unc = t.starts_with("\\\\");
+    if !drive && !unc {
+        return None;
+    }
+    let path = std::path::Path::new(t);
+    if !path.exists() {
+        return None;
+    }
+    let full = std::fs::canonicalize(path).ok()?;
+    let mut s = full.to_string_lossy().replace('\\', "/");
+    // canonicalize gives \\?\C:\… or \\?\UNC\server\…
+    if let Some(rest) = s.strip_prefix("//?/UNC/") {
+        s = format!("//{rest}");
+    } else if let Some(rest) = s.strip_prefix("//?/") {
+        s = rest.to_string();
+    }
+    let enc: String = s
+        .bytes()
+        .map(|c| match c {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => {
+                (c as char).to_string()
+            }
+            c => format!("%{c:02X}"),
+        })
+        .collect();
+    Some(if enc.starts_with("//") {
+        format!("file:{enc}")
+    } else {
+        format!("file:///{enc}")
+    })
 }
 
 /// What a browser is.
@@ -844,6 +887,21 @@ mod tests {
         drop(live);
         assert_eq!(browsers(&dir), list[..1].to_vec());
         let _ = std::fs::remove_file(registry_path(&dir));
+    }
+
+    #[test]
+    fn a_path_on_this_pc_becomes_a_file_address() {
+        let dir = std::env::temp_dir().join(format!("agentdeck file url {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("shot 1.png");
+        std::fs::write(&f, b"x").unwrap();
+        let u = address_of(&f.display().to_string());
+        assert!(u.starts_with("file:///"), "{u}");
+        assert!(u.ends_with("/shot%201.png"), "{u}");
+        // not a path that exists: not a file address
+        assert!(file_url("C:\\no such\\thing.png").is_none());
+        let _ = std::fs::remove_file(&f);
+        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]

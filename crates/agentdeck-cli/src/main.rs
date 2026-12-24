@@ -1881,7 +1881,7 @@ fn space_note(s: &Space, pane: &str, exe: &std::path::Path) -> String {
     }
     // a browser it can use, and show the person
     t.push_str(&format!(
-        " For web pages there is a browser you can drive (Edge): the agentdeck MCP tools browser_open (with space {} it opens as a tab of this space in the AgentDeck window, where the person sees it; without, a headless one), browser_read, browser_click, browser_type, browser_screenshot, browser_console, browser_network and browser_cdp (any DevTools command); browser_devtools gives the DevTools address for Playwright or Chrome DevTools MCP. Without the MCP: {cli} browser --help. Use it to check a web app you build (open the dev server's address) instead of asking the person to look.",
+        " For web pages there is a browser you can drive (Edge): the agentdeck MCP tools browser_open (with space {} it opens as a tab of this space in the AgentDeck window, where the person sees it; without, a headless one), browser_read, browser_click, browser_type, browser_screenshot, browser_console, browser_network and browser_cdp (any DevTools command); browser_devtools gives the DevTools address for Playwright or Chrome DevTools MCP; show_image puts a picture, SVG, PDF or HTML file you made in front of the person (a tab of this space). Without the MCP: {cli} browser --help. Use it to check a web app you build (open the dev server's address) instead of asking the person to look.",
         s.id
     ));
     if others.is_empty() {

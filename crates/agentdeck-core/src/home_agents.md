@@ -108,7 +108,8 @@ discover_sessions, add_discovered, get_manual, list_consoles, start_in_backgroun
 wait_for_pane, create_task, list_tasks, and the browser: browser_open, browser_list,
 browser_go, browser_read, browser_click, browser_type, browser_press, browser_scroll,
 browser_wait, browser_screenshot, browser_eval, browser_console, browser_network, browser_cdp,
-browser_devtools, browser_close.
+browser_devtools, browser_close, and show_image (show the person a picture, SVG, PDF or HTML
+file as a browser tab of their space).
 
 ## Rules
 

@@ -12,7 +12,6 @@ Short handover for continuing work.
   resizes, slim sidebar alignment); v0.1.48 (plan numbers and cost back for Claude tabs kept
   running over an update); v0.1.47 (narrow-window fixes, *reconnecting* status, drag a tab out, phone live
   stream, phone picture paste).
-- Open branch: `console-images` (pictures in the console; needs the ConPTY test in `tools/dev/images/README.md`).
 - New work goes on a branch; release only when the owner says so.
 
 ## Next release
@@ -25,7 +24,6 @@ Everything from the first list is done except these (details in `docs/IDEAS.md`)
 
 | # | Item | Size |
 |---|------|------|
-| 16 | Images in the console (Sixel/Kitty): built on `console-images`, waiting for the ConPTY test | L |
 | 17 | Linux/macOS builds | L |
 | 23 | A file viewer tab: pending investigation (what AgentDeck should do with files; no editor inside for now) | ? |
 | — | Code signing: skip (paid) | — |
@@ -62,7 +60,6 @@ Everything from the first list is done except these (details in `docs/IDEAS.md`)
 14. **Shortcuts**: one table of actions → default keys; `[keys]` in config overrides; Settings editor
     with conflict warning.
 15. **Windows**: egui viewports; a tab moves by handing its console id to the new viewport.
-16. **Images**: depends on alacritty_terminal support; research first, likely Kitty graphics only.
 17. **Linux/macOS**: replace ConPTY-specific bits, tray, and the named pipe with a Unix socket;
     CI matrix. Last.
 18. **Git identity per space** (decided with the maintainer):

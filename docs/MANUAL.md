@@ -574,4 +574,6 @@ browser, and read, click, type, take pictures, read the console and the network,
 DevTools command (`browser_open`, `browser_read`, `browser_click`, `browser_type`,
 `browser_screenshot`, `browser_console`, `browser_network`, `browser_cdp`…; from a terminal,
 `agentdeck browser …`). `browser_devtools` gives the DevTools address for Playwright or Chrome
-DevTools MCP. Its DevTools only listen on this PC.
+DevTools MCP. Its DevTools only listen on this PC. `show_image` puts a file in front of you: a
+screenshot, a chart, an SVG, a PDF or an HTML page an agent made opens as a browser tab of its
+space.

@@ -191,6 +191,7 @@ args = ["mcp"]
 | `git_stash` | push, apply, pop or drop (`confirm`) a stash entry |
 | `git_resolve` | settle a file in conflict through the three-way merge: ours, theirs or both where both sides changed |
 | `browser_open` | a browser: a tab in a space of the window (`space`; `show` brings it to the front), saved as a browser pane of that space (`kind = "web"`, its `url`), or a headless one; gives its id. `upsert_pane` with `kind = "web"` and `url`, then `start`, does the same with a name of your choice |
+| `show_image` | show the person a file in the window: a picture (screenshot, chart), SVG, PDF or HTML page, as a browser tab brought to the front (`space`, or the space whose folder holds it) |
 | `browser_list` | tabs and headless browsers with DevTools port, address and title |
 | `browser_go` | go to an address, or `back` / `forward` |
 | `browser_read` | the page's title, address, text (`max_chars`) and what can be clicked or filled, with selectors |

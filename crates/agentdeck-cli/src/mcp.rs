@@ -349,6 +349,14 @@ pub struct BrowserOpenArg {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct ShowImageArg {
+    /// The file: a picture (png, jpg, gif, webp, svg), a PDF or an HTML page on this PC.
+    pub path: String,
+    /// The space whose tab bar shows it (default: the space whose folder holds the file).
+    pub space: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct BrowserIdArg {
     /// The browser: a tab ("space/pane" or "space/page-1") or a headless one ("headless-1"), from browser_list.
     pub id: String,
@@ -1797,6 +1805,58 @@ impl AgentDeckMcp {
         .await;
         match r {
             Ok(Ok(b)) => ok(json!({ "ok": true, "browser": b })),
+            Ok(Err(e)) => fail(format!("{e:#}")),
+            Err(e) => fail(e),
+        }
+    }
+
+    #[tool(
+        description = "Show the person a file in the AgentDeck window: a picture (a screenshot, a chart), an SVG, a PDF or an HTML page, opened as a browser tab of a space and brought to the front. Gives the tab's id (browser_close closes it)."
+    )]
+    async fn show_image(&self, Parameters(a): Parameters<ShowImageArg>) -> Out {
+        let home = self.home.clone();
+        let r = tokio::task::spawn_blocking(move || -> anyhow::Result<cdp::Browser> {
+            if !live::app_running() {
+                anyhow::bail!("the AgentDeck window isn't open");
+            }
+            let path = std::path::PathBuf::from(&a.path);
+            let url = cdp::file_url(&a.path)
+                .ok_or_else(|| anyhow::anyhow!("no file at {} (give its full path)", a.path))?;
+            let cfg = home.load()?;
+            let space = match a.space {
+                Some(s) if cfg.space(&s).is_some() => s,
+                Some(s) => anyhow::bail!("no space '{s}'"),
+                // the space whose folder holds it (the deepest one)
+                None => cfg
+                    .spaces
+                    .iter()
+                    .filter_map(|s| {
+                        let f = s.folder.as_deref()?;
+                        let f = std::path::PathBuf::from(agentdeck_core::util::expand(f));
+                        path.starts_with(&f)
+                            .then(|| (f.components().count(), s.id.clone()))
+                    })
+                    .max()
+                    .map(|(_, id)| id)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "no space's folder holds {}: say which space (`space`)",
+                            a.path
+                        )
+                    })?,
+            };
+            let id = cdp::free_tab_id(&home.dir, &space);
+            home.push_request(&Request::BrowserOpen {
+                space,
+                url,
+                id: Some(id.clone()),
+                show: true,
+            })?;
+            cdp::wait_for_tab(&home.dir, &id, 20)
+        })
+        .await;
+        match r {
+            Ok(Ok(b)) => ok(json!({ "ok": true, "shown_as": b.id })),
             Ok(Err(e)) => fail(format!("{e:#}")),
             Err(e) => fail(e),
         }
