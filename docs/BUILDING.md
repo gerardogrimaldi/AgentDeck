@@ -118,3 +118,13 @@ To get there:
    signing policy `release-signing`, and the two artifact configurations (product name `AgentDeck`,
    product version = the release version).
 3. In GitHub: add the secret and variables above.
+
+## Browser tabs and WebView2Loader.dll
+
+Browser tabs use WebView2 through `wry`. Its bindings import `WebView2Loader.dll`, which would
+stop the program from starting without the DLL beside it. `crates/agentdeck-app/build.rs` builds
+the loader (from the `webview2-com-sys` crate in the Cargo registry) into the app, and
+`src/webview2_loader.rs` stands in for its five functions: the DLL is loaded when the first
+browser tab opens, from beside the program or else from that built-in copy (written to
+`%LOCALAPPDATA%\AgentDeck`). Check with `objdump -p agentdeck-app.exe | grep -i webview2`:
+nothing should show.

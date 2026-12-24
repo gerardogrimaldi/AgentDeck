@@ -32,6 +32,8 @@ mod theme;
 mod theme_editor;
 mod updater;
 mod usage;
+#[cfg(windows)]
+mod webview2_loader;
 mod whats_new;
 
 use agentdeck_core::launch;
