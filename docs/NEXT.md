@@ -17,7 +17,15 @@ Short handover for continuing work.
 
 ## Next release
 
-Committed on `git-view`, not released yet:
+Committed on `git-view` (and `browser`, which adds the browser), not released yet:
+
+- **Browser tabs, and a browser for agents** (branch `browser`). + → Browser tab: a web page
+  beside the consoles (Edge's engine, WebView2) with an address bar, back/forward/reload,
+  DevTools and Open in your browser; tabs come back after a restart. Agents open tabs in a
+  space or a headless Edge and drive them over DevTools: MCP `browser_*` (read, click, type,
+  screenshot, console, network, any DevTools command, the DevTools address for Playwright) and
+  `agentdeck browser …`; Claude panes are told it's there. AgentDeck starts without
+  WebView2Loader.dll (it carries its own copy, loaded with the first tab).
 
 - **Ended consoles aren't counted as running.** The sidebar, slim sidebar and tray menu count only
   consoles whose program runs (an ended one keeps its tab on "Press Enter to close this tab").
