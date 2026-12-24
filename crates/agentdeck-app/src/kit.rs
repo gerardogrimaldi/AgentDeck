@@ -159,11 +159,45 @@ pub fn small_button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egu
     let h = (ui.spacing().interact_size.y * 0.8).round();
     let text: egui::WidgetText = text.into();
     let pad = ui.spacing().button_padding;
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = egui::vec2((pad.x * 0.7).round(), 2.0);
-        ui.add(egui::Button::new(text).min_size(egui::vec2(0.0, h)))
+    crate::glass::button(ui, None, |ui| {
+        ui.scope(|ui| {
+            glass_flat(ui);
+            ui.spacing_mut().button_padding = egui::vec2((pad.x * 0.7).round(), 2.0);
+            ui.add(egui::Button::new(text).min_size(egui::vec2(0.0, h)))
+        })
+        .inner
     })
-    .inner
+}
+
+/// A button that matches the theme: with glass on, a glass surface behind a transparent button
+/// (as the header's and the cards' action buttons); else a normal one.
+pub fn button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let text: egui::WidgetText = text.into();
+    crate::glass::button(ui, None, |ui| {
+        ui.scope(|ui| {
+            glass_flat(ui);
+            ui.button(text)
+        })
+        .inner
+    })
+}
+
+/// [`button`] for a button that can be greyed out.
+pub fn button_enabled(ui: &mut egui::Ui, enabled: bool, b: egui::Button) -> egui::Response {
+    crate::glass::button(ui, None, |ui| {
+        ui.scope(|ui| {
+            glass_flat(ui);
+            ui.add_enabled(enabled, b)
+        })
+        .inner
+    })
+}
+
+/// With glass on, a button's own background goes (the glass surface is drawn behind it).
+fn glass_flat(ui: &mut egui::Ui) {
+    if crate::theme::pal().glass.enabled {
+        crate::chrome::flat_buttons(ui);
+    }
 }
 
 pub fn segmented_small<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &[(T, &str)]) {

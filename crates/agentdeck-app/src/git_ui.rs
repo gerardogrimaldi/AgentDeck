@@ -193,7 +193,8 @@ impl GitView {
     /// Unified | Side by side, saved like the tab.
     fn split_switch(&mut self, ui: &mut egui::Ui) {
         let before = self.split;
-        crate::kit::segmented_small(
+        // the normal size: it sits beside normal buttons
+        crate::kit::segmented(
             ui,
             &mut self.split,
             // listed backwards: the row it sits in runs right to left
@@ -662,7 +663,7 @@ impl GitView {
                             ui.separator();
                             ui.menu_button(format!("Merge into {}", st.branch), |ui| {
                                 for b in others {
-                                    if ui.button(&b).clicked() {
+                                    if crate::kit::button(ui, &b).clicked() {
                                         let (r, i, b2) =
                                             (repo.to_path_buf(), id.clone(), b.clone());
                                         self.act(&ctx, move || gitview::merge(&r, i.as_ref(), &b2));
@@ -678,7 +679,9 @@ impl GitView {
                                     .hint_text("new branch")
                                     .desired_width(140.0),
                             );
-                            if ui.button("Create").clicked() && !self.new_branch.trim().is_empty() {
+                            if crate::kit::button(ui, "Create").clicked()
+                                && !self.new_branch.trim().is_empty()
+                            {
                                 let (r, b) =
                                     (repo.to_path_buf(), self.new_branch.trim().to_string());
                                 self.new_branch.clear();
@@ -710,8 +713,7 @@ impl GitView {
                             "Look for new commits without changing anything",
                         ),
                     ] {
-                        if ui
-                            .add_enabled(!busy, egui::Button::new(label))
+                        if crate::kit::button_enabled(ui, !busy, egui::Button::new(label))
                             .on_hover_text(tip)
                             .clicked()
                         {
@@ -780,7 +782,7 @@ impl GitView {
                         })
                         .color(theme::attention()),
                     );
-                    if ui.button("Abort merge").on_hover_text("Back to how it was before the merge").clicked() {
+                    if crate::kit::button(ui, "Abort merge").on_hover_text("Back to how it was before the merge").clicked() {
                         let r = repo.to_path_buf();
                         self.resolving = None;
                         self.merge3 = None;
@@ -910,7 +912,7 @@ impl GitView {
                     .color(theme::attention()),
                 );
                 ui.horizontal(|ui| {
-                    if ui.button("Throw away").clicked() {
+                    if crate::kit::button(ui, "Throw away").clicked() {
                         let r = repo.to_path_buf();
                         let c2 = c.clone();
                         self.confirm = None;
@@ -918,7 +920,7 @@ impl GitView {
                             gitview::discard(&r, &c2).map(|_| format!("threw away {}", c2.path))
                         });
                     }
-                    if ui.button("Keep").clicked() {
+                    if crate::kit::button(ui, "Keep").clicked() {
                         self.confirm = None;
                     }
                 });
@@ -936,15 +938,15 @@ impl GitView {
                 .desired_width(f32::INFINITY),
         );
         let can = !st.staged.is_empty() && !self.message.trim().is_empty() && !busy;
-        if ui
-            .add_enabled(
-                can,
-                egui::Button::new(
-                    RichText::new(format!("Commit {} file(s)", st.staged.len())).strong(),
-                ),
-            )
-            .on_disabled_hover_text("Stage files and write a message first")
-            .clicked()
+        if crate::kit::button_enabled(
+            ui,
+            can,
+            egui::Button::new(
+                RichText::new(format!("Commit {} file(s)", st.staged.len())).strong(),
+            ),
+        )
+        .on_disabled_hover_text("Stage files and write a message first")
+        .clicked()
         {
             let (r, i, m) = (repo.to_path_buf(), id.cloned(), self.message.clone());
             let done = self.committed.clone();
@@ -1084,6 +1086,9 @@ impl GitView {
             );
             ui.label(RichText::new(format!("+{added}")).color(theme::running()));
             ui.label(RichText::new(format!("−{removed}")).color(theme::failed()));
+        });
+        // the actions on a row of their own: beside the name they covered it in a narrow panel
+        ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if crate::kit::small_button(ui, "Copy")
                     .on_hover_text("Copy this diff (select lines to copy only some)")
@@ -1547,12 +1552,12 @@ impl GitView {
                     .desired_width(280.0),
             );
             let n = st.staged.len() + st.unstaged.len();
-            if ui
-                .add_enabled(
-                    n > 0 && !busy,
-                    egui::Button::new(format!("Put {n} change(s) aside")),
-                )
-                .clicked()
+            if crate::kit::button_enabled(
+                ui,
+                n > 0 && !busy,
+                egui::Button::new(format!("Put {n} change(s) aside")),
+            )
+            .clicked()
             {
                 let (r, i, m) = (repo.to_path_buf(), id.cloned(), self.stash_msg.clone());
                 self.stash_msg.clear();
@@ -1928,9 +1933,12 @@ impl GitView {
             } else {
                 "Save what's picked"
             };
-            if ui
-                .add_enabled(done > 0, egui::Button::new(RichText::new(label).strong()))
-                .clicked()
+            if crate::kit::button_enabled(
+                ui,
+                done > 0,
+                egui::Button::new(RichText::new(label).strong()),
+            )
+            .clicked()
             {
                 save = true;
             }
@@ -2052,13 +2060,11 @@ impl GitView {
                 .color(theme::waiting()),
             );
             ui.horizontal(|ui| {
-                if ui
-                    .button(format!("Keep it, with {kept_name}'s changes"))
-                    .clicked()
+                if crate::kit::button(ui, format!("Keep it, with {kept_name}'s changes")).clicked()
                 {
                     pick = Some(true);
                 }
-                if ui.button("Delete it").clicked() {
+                if crate::kit::button(ui, "Delete it").clicked() {
                     pick = Some(false);
                 }
             });
@@ -2301,10 +2307,13 @@ impl GitView {
                 same(ui, merge.base_between(at, merge.base.len() + 1));
             });
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(open == 0, egui::Button::new("Save and mark resolved"))
-                .on_disabled_hover_text("Tick what to take everywhere both sides changed first")
-                .clicked()
+            if crate::kit::button_enabled(
+                ui,
+                open == 0,
+                egui::Button::new("Save and mark resolved"),
+            )
+            .on_disabled_hover_text("Tick what to take everywhere both sides changed first")
+            .clicked()
             {
                 save = true;
             }
@@ -2554,8 +2563,7 @@ impl GitView {
                             ui.label("GitHub");
                             ui.horizontal(|ui| {
                                 let can = !w.name.trim().is_empty();
-                                if ui
-                                    .add_enabled(can, egui::Button::new("Sign in to GitHub…"))
+                                if crate::kit::button_enabled(ui, can, egui::Button::new("Sign in to GitHub…"))
                                     .on_hover_text("Opens a terminal with `gh auth login` for this login's own folder; you sign in there")
                                     .on_disabled_hover_text("Give it a name first")
                                     .clicked()
@@ -2592,8 +2600,7 @@ impl GitView {
                     } else {
                         w.gh_dir.is_some()
                     };
-                if ui
-                    .add_enabled(ready, egui::Button::new(RichText::new("Save login").strong()))
+                if crate::kit::button_enabled(ui, ready, egui::Button::new(RichText::new("Save login").strong()))
                     .on_disabled_hover_text("A name, a name or email for commits, and a GitHub sign-in or key")
                     .clicked()
                 {
