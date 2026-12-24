@@ -1214,6 +1214,8 @@ pub fn tab(
     // like herdr: every tab is its own block, rounded on top, resting on the panel.
     let (slot, _) = ui.allocate_exact_size(Vec2::new(w, TAB_H), Sense::hover());
     let resp = ui.interact(slot, id, Sense::click_and_drag());
+    // its name for screen readers (and UI automation): the tab's label, selected or not
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, label));
     // tabs slide to a new place (measured from the strip, so scrolling stays instant)
     let origin = ui.min_rect().left();
     let x = ui

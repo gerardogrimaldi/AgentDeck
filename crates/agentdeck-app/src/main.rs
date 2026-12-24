@@ -2493,7 +2493,7 @@ impl App {
             .iter()
             .filter_map(|(s, t)| {
                 t.as_ref()
-                    .filter(|t| self.sessions.contains_key(*t))
+                    .filter(|t| self.sessions.contains_key(*t) || self.web.has(t))
                     .map(|t| (s, t))
             })
             .collect();
@@ -2540,7 +2540,7 @@ impl App {
                 if self.view_applied.contains(&key) {
                     continue;
                 }
-                if self.sessions.contains_key(t) {
+                if self.sessions.contains_key(t) || self.web.has(t) {
                     self.view_applied.insert(key);
                     if self.tabs.get(space).cloned().flatten().is_none() {
                         self.tabs.insert(space.clone(), Some(t.to_string()));
@@ -3275,6 +3275,11 @@ impl App {
                             Sense::click()
                         },
                     );
+                    let row_name = s.display_name().to_string();
+                    let row_on = self.selected.as_deref() == Some(s.id.as_str());
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::ListItem, true, row_on, &row_name)
+                    });
                     // right-click: a space makes tasks, a task has its own menu
                     let sid_menu = s.id.clone();
                     let n_tasks = self
@@ -3602,6 +3607,8 @@ impl App {
             ]) {
                 if ui.button(label).clicked() {
                     menu = Some(key);
+                    // also when picked by keyboard or a screen reader (no click to close it)
+                    ui.close();
                 }
             }
         });
@@ -7962,6 +7969,8 @@ fn menu_item(ui: &mut egui::Ui, glyph: chrome::Glyph, label: &str) -> egui::Resp
     // a fixed width: a menu is offered much more room than its entries need
     let w = 210.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+    // drawn by hand: its name for screen readers and UI automation
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, label));
     crate::glass::icon(ui, rect, &resp, theme::radius().min(8.0));
     chrome::paint_glyph(
         ui.painter(),

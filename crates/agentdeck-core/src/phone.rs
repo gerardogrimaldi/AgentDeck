@@ -1846,6 +1846,9 @@ fn run_loop(home: PathBuf, api: Arc<dyn Consoles>, me: u64) {
         let mut funnel: Option<crate::phone_tls::Funnel> = None;
         let mut funnel_tried: Option<Instant> = None;
         let mut cleaned = false;
+        // the last error of each address that couldn't be listened on: said once, not every
+        // two seconds while it stays the same
+        let mut failing: HashMap<SocketAddr, String> = HashMap::new();
         loop {
             // a newer run took over: let go of everything this one serves
             if RUN.load(Ordering::SeqCst) != me {
@@ -2090,10 +2093,21 @@ fn run_loop(home: PathBuf, api: Arc<dyn Consoles>, me: u64) {
                     Ok(()) => {
                         crate::log::write(&home, "phone", &format!("listening on {a}"));
                         active.insert(a, stop);
+                        failing.remove(&a);
                     }
                     // just restarted: the run before lets go of the port within a moment
                     Err(_) if born.elapsed() < Duration::from_secs(6) && me > 1 => {}
-                    Err(e) => crate::log::write(&home, "phone", &format!("{e:#}")),
+                    Err(e) => {
+                        let why = format!("{e:#}");
+                        if failing.get(&a) != Some(&why) {
+                            crate::log::write(
+                                &home,
+                                "phone",
+                                &format!("{why} (trying again every few seconds)"),
+                            );
+                            failing.insert(a, why);
+                        }
+                    }
                 }
             }
             // settings are read again often, so turning the page on (or off) takes effect at once

@@ -140,9 +140,12 @@ fn tool_button(
     ui: &egui::Ui,
     r: Rect,
     id: impl std::hash::Hash + std::fmt::Debug,
+    name: &str,
     draw: impl FnOnce(&Painter, Rect, Color32),
 ) -> egui::Response {
     let resp = ui.interact(r, egui::Id::unique(id), egui::Sense::click());
+    // drawn by hand: its name for screen readers and UI automation
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     let radius = theme::radius().min(8.0);
     ui.painter()
         .rect_filled(r, radius, ui.visuals().widgets.inactive.weak_bg_fill);
@@ -162,7 +165,7 @@ fn text_button(
     id: impl std::hash::Hash + std::fmt::Debug,
     label: &str,
 ) -> egui::Response {
-    tool_button(ui, r, id, |p, r, c| {
+    tool_button(ui, r, id, label, |p, r, c| {
         p.text(
             r.center(),
             egui::Align2::CENTER_CENTER,
@@ -566,20 +569,34 @@ impl Browsers {
             r
         };
         let (b_back, b_fwd, b_load) = (slot(bar_h), slot(bar_h), slot(bar_h));
-        if tool_button(ui, b_back, ("web-back", t), |p, r, c| arrow(p, r, c, true)).clicked() {
+        if tool_button(ui, b_back, ("web-back", t), "Back", |p, r, c| {
+            arrow(p, r, c, true)
+        })
+        .clicked()
+        {
             script("history.back()");
         }
-        if tool_button(ui, b_fwd, ("web-fwd", t), |p, r, c| arrow(p, r, c, false)).clicked() {
+        if tool_button(ui, b_fwd, ("web-fwd", t), "Forward", |p, r, c| {
+            arrow(p, r, c, false)
+        })
+        .clicked()
+        {
             script("history.forward()");
         }
         let loading = w.loading;
-        let reload = tool_button(ui, b_load, ("web-load", t), |p, r, c| {
-            if loading {
-                cross(p, r, c)
-            } else {
-                reload_icon(p, r, c)
-            }
-        });
+        let reload = tool_button(
+            ui,
+            b_load,
+            ("web-load", t),
+            if loading { "Stop" } else { "Reload" },
+            |p, r, c| {
+                if loading {
+                    cross(p, r, c)
+                } else {
+                    reload_icon(p, r, c)
+                }
+            },
+        );
         if reload.clicked() {
             script(if loading {
                 "window.stop()"
@@ -630,7 +647,7 @@ impl Browsers {
             Vec2::splat(bar_h - 8.0),
         );
         let kind = site_kind(&w.url);
-        let info_resp = tool_button(ui, info, ("web-info", t), |p, r, c| {
+        let info_resp = tool_button(ui, info, ("web-info", t), "Site information", |p, r, c| {
             site_icon(p, r, c, kind)
         });
         egui::Popup::menu(&info_resp)
