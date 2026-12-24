@@ -90,10 +90,25 @@ pub fn registry_path(home: &Path) -> PathBuf {
 }
 
 pub fn browsers(home: &Path) -> Vec<Browser> {
-    std::fs::read(registry_path(home))
+    let list: Vec<Browser> = std::fs::read(registry_path(home))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // headless browsers that are gone (closed by hand, a reboot) are forgotten; tabs are the
+    // window's to list
+    let alive = |b: &Browser| {
+        b.kind == "tab"
+            || std::net::TcpStream::connect_timeout(
+                &std::net::SocketAddr::from(([127, 0, 0, 1], b.port)),
+                Duration::from_millis(300),
+            )
+            .is_ok()
+    };
+    let (keep, gone): (Vec<Browser>, Vec<Browser>) = list.into_iter().partition(alive);
+    if !gone.is_empty() {
+        let _ = save_browsers(home, &keep);
+    }
+    keep
 }
 
 pub fn save_browsers(home: &Path, list: &[Browser]) -> Result<()> {

@@ -57,6 +57,9 @@ fn cdp_address(u: &str) -> String {
     }
 }
 
+/// The headless browsers this server (this agent's session) started.
+static HEADLESS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 fn fail(msg: impl std::fmt::Display) -> Out {
     Ok(CallToolResult::error(vec![ContentBlock::text(format!(
         "{msg:#}"
@@ -1765,6 +1768,14 @@ impl AgentDeckMcp {
         let home = self.home.clone();
         let r = tokio::task::spawn_blocking(move || -> anyhow::Result<cdp::Browser> {
             match a.space {
+                None => {
+                    let b = cdp::open_headless(&home.dir, a.url.as_deref())?;
+                    // stopped when this agent's session ends (see run)
+                    if let Ok(mut l) = HEADLESS.lock() {
+                        l.push(b.id.clone());
+                    }
+                    Ok(b)
+                }
                 Some(space) => {
                     if !live::app_running() {
                         anyhow::bail!("tabs open in the AgentDeck window, which isn't open: leave out `space` for a headless browser");
@@ -1782,7 +1793,6 @@ impl AgentDeckMcp {
                     })?;
                     cdp::wait_for_tab(&home.dir, &id, 20)
                 }
-                None => cdp::open_headless(&home.dir, a.url.as_deref()),
             }
         })
         .await;
@@ -2134,11 +2144,16 @@ pub fn run(home: Home) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
+    let home_dir = home.dir.clone();
     rt.block_on(async move {
         let server = AgentDeckMcp::new(home)
             .serve(rmcp::transport::stdio())
             .await?;
         server.waiting().await?;
+        // the agent is gone: the headless browsers it opened (and didn't close) go too
+        for id in HEADLESS.lock().map(|l| l.clone()).unwrap_or_default() {
+            let _ = cdp::close_headless(&home_dir, &id);
+        }
         Ok(())
     })
 }

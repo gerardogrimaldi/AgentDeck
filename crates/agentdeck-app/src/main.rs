@@ -8616,6 +8616,25 @@ impl eframe::App for App {
             }
             self.ensure_web_pane(&id);
         }
+        // a browser tab whose pane is gone (deleted, renamed, its space removed) closes: kept
+        // open, it would come back as a pane at the next start
+        let orphans: Vec<String> = self
+            .web
+            .tabs
+            .keys()
+            .filter(|t| {
+                t.split_once('/')
+                    .is_none_or(|(s, p)| self.cfg.space(s).and_then(|sp| sp.pane(p)).is_none())
+            })
+            .cloned()
+            .collect();
+        for t in orphans {
+            self.web.close(&t);
+            let sid = t.split('/').next().unwrap_or_default().to_string();
+            if self.tabs.get(&sid).cloned().flatten().as_deref() == Some(t.as_str()) {
+                self.tabs.insert(sid, None);
+            }
+        }
         for ask in self.web.take_asks() {
             match ask {
                 browser_ui::Ask::External(u) => ui.ctx().open_url(egui::OpenUrl::new_tab(u)),
