@@ -107,3 +107,56 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 
 - **Code signing**, so SmartScreen stops warning on install (needs a paid certificate).
 - **Linux / macOS** builds (the core is portable Rust; the window and consoles are the work).
+
+## Code health (from the code review, Dec 24 2026)
+
+Found by two read-only review passes; nothing here is done yet. Done already: action codes as
+enums, ui.json read once and written safely, `Config::pane_at`/`space_of`, per-console state
+forgotten on close/delete/move, accessibility names on tabs and menus.
+
+### Leaks and bugs
+- Headless Edge left running when `cdp::start_headless` times out (the child isn't killed).
+- MCP `agentdeck` tool: after its 5-minute timeout the child process keeps running.
+- Console host: no read timeout or size cap before the token check (`handle` / `read_frame`
+  allocates from an unauthenticated length); a local process can pin threads and memory.
+- `state/browsers/<id>` profiles of closed headless browsers and `state/requests/*.tmp` left by a
+  crash are never deleted.
+- MCP confirm list may be short: `stop --all`, `console stop`, `browser close`, `space import`.
+- Git view: `load_diff` has no busy guard (spawned every 3 s), an older diff can land after a newer.
+
+### Speed (work on the window's thread or every frame)
+- Process scan (all processes, O(n²) tree walk) on the UI thread every 1.5 s: move to a worker.
+- Console-host calls from the UI thread with a 10 s timeout (list + an extra ping every 2 s):
+  worker thread or a short timeout, drop the extra ping.
+- Git view clones its whole log / diff / blame every frame: keep results in `Arc`s.
+- All three commit graphs computed on each log refresh, only one shown; no in-flight guard.
+- Bottom bar re-sums all Claude/Codex usage every frame: cache per watch, recompute on change.
+- Ready-pattern regexes recompiled every second; a bad pattern is skipped silently forever.
+- Settings looks for editors on disk every frame: look once when it opens.
+- `write_if_changed` reads `running.json` back on every scan: keep the last written in memory.
+- Terminal rebuilds its row buffer each frame and finds search marks linearly per cell.
+
+### Structure
+- Split `main.rs` (~9,700 lines) into modules (app state, lifecycle, attention, config ops,
+  dialogs, sidebar, top bar, bottom bar, space view, board, tasks, update UI).
+- One state record per console instead of ~30 maps keyed by name (now cleaned up by hand in
+  `forget_run` / `forget_pane`).
+- Split `settings.rs` (`show` ~830 lines: one method per section, phone helpers apart),
+  `editor.rs` (by draft type), `git_ui.rs` (changes, history, merge, stash, blame),
+  `phone.rs` (pairing, http, routes), terminal `Session::ui` (input / paint), `glass` backdrop.
+- A small `Job<T>` helper for the background jobs repeated by hand in git_ui, repos_ui, browser.
+- `claude_color.rs` and `codex_usage.rs` share one JSONL tailer.
+- One process helper in core: hidden commands (`CREATE_NO_WINDOW` named), one `git` runner,
+  `open_in_explorer` (copied ~7 times).
+- UI modules get `&Home` / `&Config` passed in instead of `Home::locate()` and reloading config.
+- String fields as enums: `cdp::Browser.kind`, gitview `Change.kind`.
+- MCP tools: one blocking wrapper that also turns errors into results (replaces ~50 repeated
+  `match … { Err(e) => return fail(e) }`); move config reordering into core (`Config::move_*`).
+- One button API (`kit` over `glass`), a type scale and spacing constants in theme, named window
+  minimums; terminal search colors from the theme.
+- Smaller things: boolean-heavy parameters (`card_controls`, `chrome::tab` tuple) as structs;
+  explicit imports instead of `use agentdeck_core::*`; `AgentKind::is_claude()`; core uses anyhow
+  inside, strings only at the edges; ignored state-write errors logged; inline JS in `cdp.rs` in
+  `.js` files; misplaced doc comment in `claude_color.rs` (`session()`); `theme::m` returning what
+  egui margins take; a rustfmt check in CI.
+
