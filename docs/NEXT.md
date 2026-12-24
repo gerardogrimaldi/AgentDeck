@@ -19,6 +19,11 @@ Short handover for continuing work.
 
 Committed on `git-view` (and `browser`, which adds the browser), not released yet:
 
+- **The console host no longer leaks.** Every console it ever ran left a `conhost.exe` behind until
+  the host stopped; now it goes when the program ends.
+- **The phone page restarts itself** if its loop ever stops, and logs why (it could stop silently
+  at boot and stay off while the host ran).
+
 - **Browser tabs, and a browser for agents** (branch `browser`). + → Browser tab: a web page
   beside the consoles (Edge's engine, WebView2) with an address bar, back/forward/reload,
   DevTools and Open in your browser; tabs come back after a restart. Agents open tabs in a
