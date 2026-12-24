@@ -218,6 +218,8 @@ fn cli_needs_confirm(args: &[String]) -> bool {
         ["task", "merge" | "discard" | "pr", ..] => true,
         ["sync", "use" | "off", ..] => true,
         ["phone", "revoke", ..] => true,
+        // every console, agents included, ends
+        ["stop", rest @ ..] => rest.contains(&"--all"),
         ["update", rest @ ..] => !rest.contains(&"--check"),
         _ => false,
     }
@@ -2183,5 +2185,7 @@ mod tests {
         assert!(cli_needs_confirm(&a(&["update"])));
         assert!(!cli_needs_confirm(&a(&["update", "--check"])));
         assert!(!cli_needs_confirm(&a(&["forward", "list"])));
+        assert!(cli_needs_confirm(&a(&["stop", "--all"])));
+        assert!(!cli_needs_confirm(&a(&["stop", "web/api"])));
     }
 }

@@ -202,7 +202,7 @@ args = ["mcp"]
 | `browser_devtools` | the DevTools address for Playwright, Puppeteer or Chrome DevTools MCP |
 | `browser_close` | close a tab or stop a headless browser |
 | `open_in_editor` | open a file in the person's editor (Settings → Editor), at a line |
-| `agentdeck` | run any other CLI command with `--json` (templates, sync, forwards, accounts, profiles, tasks, doctor…); what removes or replaces something needs `confirm`; making a phone pairing code is refused |
+| `agentdeck` | run any other CLI command with `--json` (templates, sync, forwards, accounts, profiles, tasks, doctor…); what removes or replaces something (and `stop --all`) needs `confirm`; making a phone pairing code is refused |
 
 Safety rules built into the server:
 - secrets (`env_from`, and env names that look like keys/tokens) are never returned;

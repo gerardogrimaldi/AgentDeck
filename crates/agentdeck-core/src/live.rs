@@ -91,15 +91,33 @@ impl Live {
         let Some(info) = self.scan().remove(target) else {
             return 0;
         };
-        let root = Pid::from_u32(info.supervisor_pid);
-        // collect the whole tree before killing anything
+        let children = self.children();
+        self.kill_tree(Pid::from_u32(info.supervisor_pid), &children)
+    }
+
+    /// Each process's children, from the last refresh.
+    fn children(&self) -> HashMap<Pid, Vec<Pid>> {
+        let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
+        for (pid, p) in self.sys.processes() {
+            if let Some(parent) = p.parent() {
+                children.entry(parent).or_default().push(*pid);
+            }
+        }
+        children
+    }
+
+    /// End `root` (the supervisor first, so it can't restart anything), then every process it
+    /// started, deepest first. Returns how many were ended.
+    fn kill_tree(&self, root: Pid, children: &HashMap<Pid, Vec<Pid>>) -> usize {
+        // the whole tree before killing anything (each process looked up once, not every
+        // process once per level)
         let mut tree = vec![root];
+        let mut seen: std::collections::HashSet<Pid> = [root].into();
         let mut i = 0;
         while i < tree.len() {
-            let parent = tree[i];
-            for (pid, p) in self.sys.processes() {
-                if p.parent() == Some(parent) && !tree.contains(pid) {
-                    tree.push(*pid);
+            for kid in children.get(&tree[i]).into_iter().flatten() {
+                if seen.insert(*kid) {
+                    tree.push(*kid);
                 }
             }
             i += 1;
@@ -116,14 +134,20 @@ impl Live {
         n
     }
 
-    /// Stop every running pane of a space (or everything with `None`).
+    /// Stop every running pane of a space (or everything with `None`): one look at the
+    /// processes for all of them (it was one per pane).
     pub fn stop_space(&mut self, space: Option<&str>) -> usize {
-        let targets: Vec<String> = self
+        let roots: Vec<Pid> = self
             .scan()
-            .into_keys()
-            .filter(|t| space.is_none_or(|s| t.split('/').next() == Some(s)))
+            .into_iter()
+            .filter(|(t, _)| space.is_none_or(|s| t.split('/').next() == Some(s)))
+            .map(|(_, l)| Pid::from_u32(l.supervisor_pid))
             .collect();
-        targets.iter().map(|t| self.stop(t)).sum()
+        let children = self.children();
+        roots
+            .into_iter()
+            .map(|r| self.kill_tree(r, &children))
+            .sum()
     }
 }
 

@@ -70,8 +70,9 @@ enum Tab {
     Stash,
 }
 
-/// The history: its commits and its layouts (compact, one lane per branch, VS Code's).
-type Layouts = (Vec<Commit>, Vec<Row>, Vec<Row>, Vec<Row>);
+/// The history: its commits, and their lanes laid out the way that is shown (only that one is
+/// worked out; picking another lays it out again).
+type Layouts = (Vec<Commit>, Vec<Row>, Lanes);
 /// Kept behind an `Arc`: every frame reads it, and a frame must not copy 300 commits.
 type LogSlot = Shared<Option<(PathBuf, Result<Arc<Layouts>, String>)>>;
 
@@ -1134,7 +1135,14 @@ impl GitView {
     // ---------------------------------------------------------------- history
     fn history(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, repo: &std::path::Path) {
         // the last 300 commits of every branch, looked at again every 15 s
-        let repo_changed = self.log_repo.as_deref() != Some(repo);
+        let shown_lanes = self
+            .log
+            .lock()
+            .ok()
+            .and_then(|l| l.as_ref().and_then(|(_, v)| v.as_ref().ok().map(|v| v.2)));
+        let repo_changed = self.log_repo.as_deref() != Some(repo)
+            // another lanes layout picked: lay the history out again
+            || shown_lanes.is_some_and(|l| l != self.lanes);
         // one refresh at a time (a slow `git log` didn't stop a new one starting every 15 s)
         if (self
             .log_at
@@ -1148,13 +1156,16 @@ impl GitView {
             let busy = self.log_busy.clone();
             busy.store(true, Ordering::Relaxed);
             let n = self.log_n.max(300);
+            let lanes = self.lanes;
             std::thread::spawn(move || {
                 let v = gitview::log(&r, n)
                     .map(|c| {
-                        let g = gitview::graph(&c);
-                        let b = gitview::graph_by_branch(&c);
-                        let v = gitview::graph_vscode(&c);
-                        Arc::new((c, g, b, v))
+                        let rows = match lanes {
+                            Lanes::Compact => gitview::graph(&c),
+                            Lanes::Branch => gitview::graph_by_branch(&c),
+                            Lanes::VsCode => gitview::graph_vscode(&c),
+                        };
+                        Arc::new((c, rows, lanes))
                     })
                     .map_err(|e| format!("{e:#}"));
                 if let Ok(mut o) = out.lock() {
@@ -1182,8 +1193,7 @@ impl GitView {
             }
             Some(Ok(v)) => v,
         };
-        let (commits, compact, by_branch, vscode) =
-            (&layouts.0, &layouts.1, &layouts.2, &layouts.3);
+        let (commits, rows) = (&layouts.0, &layouts.1);
         // how the lanes are given: as they free up (compact), one per branch for its life, or
         // VS Code's way
         ui.horizontal(|ui| {
@@ -1202,11 +1212,6 @@ impl GitView {
                 self.tab_changed = true;
             }
         });
-        let rows = match self.lanes {
-            Lanes::Compact => compact,
-            Lanes::Branch => by_branch,
-            Lanes::VsCode => vscode,
-        };
         if commits.is_empty() {
             ui.label(RichText::new("No commits yet.").color(theme::muted()));
             return;

@@ -119,11 +119,8 @@ change, editors looked up once, ready patterns compiled once (and checked when s
 terminal's row buffer kept.
 
 ### Leaks and bugs
-- MCP confirm list may be short: `stop --all`, `console stop`, `browser close`, `space import`.
 
 ### Speed (work on the window's thread or every frame)
-- `Live::stop` walks the process tree in O(n²) (still on the window's thread, on Stop only).
-- All three commit graphs computed on each log refresh, only one shown (now one refresh at a time).
 
 ### Structure
 - Split `main.rs` (~9,700 lines) into modules (app state, lifecycle, attention, config ops,
