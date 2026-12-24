@@ -842,8 +842,12 @@ fn paint_mark(p: &egui::Painter, c: Pos2, m: Mark) {
             p.circle_filled(c, 3.5, d);
         }
         Mark::Spin(col) => {
-            let t = p.ctx().input(|i| i.time) as f32;
-            let start = t * 5.0;
+            // a step spinner: 8 steps a second, the window redrawn only when it moves (a smooth
+            // one redrew the whole window 30 times a second for as long as an agent worked)
+            const STEPS_PER_SEC: f64 = 8.0;
+            let t = p.ctx().input(|i| i.time);
+            let step = (t * STEPS_PER_SEC).floor();
+            let start = (step / STEPS_PER_SEC) as f32 * std::f32::consts::TAU * 0.75;
             let pts: Vec<Pos2> = (0..=16)
                 .map(|i| {
                     let a = start + i as f32 / 16.0 * std::f32::consts::PI * 1.4;
@@ -851,8 +855,9 @@ fn paint_mark(p: &egui::Painter, c: Pos2, m: Mark) {
                 })
                 .collect();
             p.add(egui::Shape::line(pts, Stroke::new(1.8, col)));
+            let next = (step + 1.0) / STEPS_PER_SEC - t;
             p.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(33));
+                .request_repaint_after(std::time::Duration::from_secs_f64(next.max(0.01)));
         }
         Mark::Done(col) => {
             let s = Stroke::new(2.0, col);
