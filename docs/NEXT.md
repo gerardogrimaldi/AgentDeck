@@ -17,27 +17,9 @@ Short handover for continuing work.
 
 ## Next release
 
-Committed on `git-view` (and `browser`, which adds the browser), not released yet:
-
-- **The console host no longer leaks.** Every console it ever ran left a `conhost.exe` behind until
-  the host stopped; now it goes when the program ends.
-- **The phone page restarts itself** if its loop ever stops, and logs why (it could stop silently
-  at boot and stay off while the host ran).
-
-- **Browser tabs, and a browser for agents** (branch `browser`). + → Browser tab: a web page
-  beside the consoles (Edge's engine, WebView2) with an address bar, back/forward/reload,
-  DevTools and Open in your browser; tabs come back after a restart. Agents open tabs in a
-  space or a headless Edge and drive them over DevTools: MCP `browser_*` (read, click, type,
-  screenshot, console, network, any DevTools command, the DevTools address for Playwright) and
-  `agentdeck browser …`; Claude panes are told it's there. AgentDeck starts without
-  WebView2Loader.dll (it carries its own copy, loaded with the first tab).
-
-- **Ended consoles aren't counted as running.** The sidebar, slim sidebar and tray menu count only
-  consoles whose program runs (an ended one keeps its tab on "Press Enter to close this tab").
-- **No notification for consoles that had already ended.** After a window restart (an update) or a
-  takeover from the host, a console or agent that had ended before comes back to its tab quietly:
-  no "needs you" dot, inbox count or notification, and an agent's replayed bell isn't news either.
-- **"Liquid glass" is called Glass panels** (theme editor, manual).
+v0.1.60, on branch `browser` (it contains `git-view`); the notes are `docs/releases/v0.1.60.md`.
+Before releasing: bump the versions, run the checks, and let CI (MSVC) build it once; the GNU build
+here can't check the MSVC-only WebView2 link.
 
 ## The list
 
@@ -47,7 +29,6 @@ Everything from the first list is done except these (details in `docs/IDEAS.md`)
 |---|------|------|
 | 16 | Images in the console (Sixel/Kitty): built on `console-images`, waiting for the ConPTY test | L |
 | 17 | Linux/macOS builds | L |
-| 22 | A web browser tab (Servo, the embeddable Rust engine; WebView2 as fallback) | L |
 | 23 | A file viewer tab (parts of RSCode, VS Code rebuilt in Rust; syntect as fallback) | L |
 | — | Code signing: skip (paid) | — |
 
