@@ -48,7 +48,10 @@ fn random_token() -> String {
 type Out = (Vec<u8>, Option<(u64, TcpStream)>);
 
 struct Console {
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    /// The pseudo console; closed (taken) once the program ends, so its conhost.exe ends too
+    /// (the output reader then gets its end and lets go: an ended console that stayed open
+    /// kept its conhost, and the reader thread, until the host stopped).
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     /// Recent output, and the window connected to it (id, stream) — one lock for both, so
@@ -470,7 +473,7 @@ impl Host {
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let c = Arc::new(Console {
             killer: Mutex::new(child.clone_killer()),
-            master: Mutex::new(pair.master),
+            master: Mutex::new(Some(pair.master)),
             writer: Mutex::new(writer),
             out: Mutex::new((Vec::new(), None)),
             exit: Mutex::new(None),
@@ -592,6 +595,10 @@ impl Host {
                     let _ = write_frame(s, EXIT, &code.to_le_bytes());
                 }
             }
+            // the program is gone: close its pseudo console (its conhost.exe ends, the reader
+            // gets the end of the output); what it showed stays readable
+            let master = c3.master.lock().ok().and_then(|mut m| m.take());
+            drop(master);
         });
         Ok(c)
     }
@@ -625,7 +632,7 @@ impl Host {
                     if let Ok(mut r) = c.resized.lock() {
                         *r = Some(Instant::now());
                     }
-                    if let Ok(m) = c.master.lock() {
+                    if let Some(m) = c.master.lock().ok().as_ref().and_then(|m| m.as_ref()) {
                         let _ = m.resize(PtySize {
                             rows: rows.max(3),
                             cols: cols.max(10),
