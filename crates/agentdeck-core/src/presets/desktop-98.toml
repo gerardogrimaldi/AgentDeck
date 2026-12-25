@@ -1,0 +1,34 @@
+extends = "daylight"
+[colors]
+bg = "#86CECB"
+bg_alt = "#C0C0C0"
+surface = "#E2E2E2"
+input = "#FFFFFF"
+border = "#686868"
+hover = "#D7E8F6"
+selected = "#B0C1E7"
+text = "#121217"
+text_dim = "#252537"
+text_muted = "#424255"
+accent = "#5366CF"
+button = "#B0C1E7"
+button_hover = "#D7E8F6"
+selection = "#00008055"
+[colors.terminal]
+background = "#000000"
+foreground = "#C0FFCA"
+cursor = "#C0FFCA"
+[layout]
+scene = "arcade"
+comic_cards = true
+pattern = "plain"
+pattern_strength = 0.32
+tab_style = "block"
+density = "compact"
+workspace_padding = 8
+card_gap = 4
+board_gap = 4
+sidebar_row = 36
+[shape]
+radius_panel = 0
+radius_button = 0

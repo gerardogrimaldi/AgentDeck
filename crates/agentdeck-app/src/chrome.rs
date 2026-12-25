@@ -1236,7 +1236,22 @@ pub fn tab(
     // until the mouse is over them
     let glass = theme::pal().glass;
     let strength = crate::glass::hover(ui, id, resp.hovered() && !active);
-    if glass.enabled {
+    if active && theme::pal().layout.tab_style != agentdeck_core::theme::TabStyle::Pill {
+        let block = theme::pal().layout.tab_style == agentdeck_core::theme::TabStyle::Block;
+        if block {
+            p.rect_filled(rect, 0., theme::selected());
+        }
+        let y = if block {
+            rect.top()
+        } else {
+            rect.bottom() - 3.
+        };
+        p.rect_filled(
+            Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(rect.width(), 3.)),
+            0.,
+            theme::accent(),
+        );
+    } else if glass.enabled {
         if active {
             ui.data_mut(|d| {
                 d.get_temp_mut_or_default::<Vec<(Rect, Rect)>>(egui::Id::unique("glass-tab"))

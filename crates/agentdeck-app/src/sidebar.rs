@@ -298,6 +298,7 @@ impl App {
                         .color(theme::muted()),
                     );
                 }
+                theme::scene(ui);
             });
         // the dragged space floats under the pointer, above everything
         if let (Some((slot, id)), Some(p)) = (float, ptr) {

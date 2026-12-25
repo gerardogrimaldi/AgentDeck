@@ -1,0 +1,34 @@
+extends = "daylight"
+[colors]
+bg = "#FFF2DA"
+bg_alt = "#FFDAE2"
+surface = "#FFFFF9"
+input = "#FFFFFF"
+border = "#EEB8BD"
+hover = "#FFC9BD"
+selected = "#FFB8D0"
+text = "#411535"
+text_dim = "#622D50"
+text_muted = "#81415D"
+accent = "#B90E59"
+button = "#FFB8D0"
+button_hover = "#FFC9BD"
+selection = "#B90E5955"
+[colors.terminal]
+background = "#341630"
+foreground = "#FFD9E4"
+cursor = "#FFD9E4"
+[layout]
+scene = "beach"
+comic_cards = true
+pattern = "confetti"
+pattern_strength = 0.32
+tab_style = "pill"
+density = "spacious"
+workspace_padding = 22
+card_gap = 13
+board_gap = 14
+sidebar_row = 46
+[shape]
+radius_panel = 22
+radius_button = 14

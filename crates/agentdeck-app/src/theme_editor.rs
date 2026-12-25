@@ -101,6 +101,62 @@ impl ThemeDraft {
             ui.add(egui::TextEdit::singleline(&mut self.save_name).desired_width(200.0));
         });
 
+        section(ui, "Workspace gallery", true, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for name in [
+                    "desktop-98",
+                    "outrun",
+                    "mission-control",
+                    "blueprint",
+                    "soda-pop",
+                    "lunar",
+                    "midnight",
+                ] {
+                    if ui.selectable_label(self.draft.name == name, name).clicked() {
+                        match th::load(&self.home, name) {
+                            Ok(t) => {
+                                self.draft = t;
+                                self.save_name = format!("{name}-custom");
+                                self.problems.clear();
+                            }
+                            Err(e) => self.problems = vec![format!("{e:#}")],
+                        }
+                    }
+                }
+            });
+            let l = &mut self.draft.layout;
+            ui.horizontal_wrapped(|ui| {
+                use th::Scene::*;
+                ui.label("Sidebar art");
+                for scene in [Off, Skyline, Saturn, Peaks, Radar, Arcade, Beach] {
+                    ui.selectable_value(&mut l.scene, scene, format!("{scene:?}"));
+                }
+            });
+            ui.checkbox(&mut l.comic_cards, "Bold cards with offset shadows");
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Tabs");
+                for style in [
+                    th::TabStyle::Pill,
+                    th::TabStyle::Underline,
+                    th::TabStyle::Block,
+                ] {
+                    ui.selectable_value(&mut l.tab_style, style, format!("{style:?}"));
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                use th::Pattern::*;
+                for pattern in [Plain, Blueprint, Orbit, Horizon, Confetti, Circuit] {
+                    ui.selectable_value(&mut l.pattern, pattern, format!("{pattern:?}"));
+                }
+            });
+            egui::Grid::new("workspace-settings").show(ui, |ui| {
+                slider(ui, "Pattern intensity", &mut l.pattern_strength, 0.0..=1.0);
+                slider(ui, "Pattern scale", &mut l.pattern_scale, 0.5..=3.0);
+                slider(ui, "Side padding", &mut l.workspace_padding, 0.0..=48.0);
+                slider(ui, "Card gap", &mut l.card_gap, 0.0..=32.0);
+                slider(ui, "Board gap", &mut l.board_gap, 0.0..=32.0);
+            });
+        });
         let d = &mut self.draft;
         section(ui, "Christmas season decorations", true, |ui| {
             use th::Decoration::*;

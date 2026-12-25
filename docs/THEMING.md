@@ -16,6 +16,12 @@ Three ways to change the look:
 - **The file**: edit it by hand (or let an AI do it); the window picks it up within a second.
   The full list of tokens is `schema\theme.schema.json` next to your config.
 
+## Workspace gallery
+
+Open Theme and choose a preset in Workspace gallery. Preview changes live, then save a custom copy or close to discard. The built-ins also include desktop-98 (classic teal), outrun (violet sunset), mission-control (phosphor circuits), blueprint (drafting grid), soda-pop (pink confetti) and lunar (orbital rings).
+
+Under [layout], tab_style accepts pill, underline or block. pattern accepts plain, horizon, circuit, blueprint, confetti or orbit. Set pattern_strength from 0 to 1 and pattern_scale from 0.5 to 3. workspace_padding controls horizontal inset (0 to 48). card_gap and board_gap range from 0 to 32. The artwork sits behind the workspace, so opaque terminals cover it.
+
 ## Example
 
 Only set what differs; everything else comes from `extends` (or `midnight`).
@@ -84,3 +90,7 @@ A space's `color` tints its sidebar entry, tab bar underline and pane borders; a
 
 Theme > Console sets the font and size of every console (`font.mono`). A pane can use its own size
 (pane editor > Console size > own size), or `agentdeck set <space>/<pane> font_size=16`.
+
+### Sidebar scenes
+
+Set layout.scene to off, skyline, saturn, peaks, radar, arcade or beach. Artwork fits the free space below the list and hides when there is no room. Enable layout.comic_cards for ink outlines and hard shadows on overview cards and the active space.

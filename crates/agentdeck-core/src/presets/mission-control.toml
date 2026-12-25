@@ -1,0 +1,34 @@
+extends = "midnight"
+[colors]
+bg = "#071910"
+bg_alt = "#06100D"
+surface = "#102A20"
+input = "#071810"
+border = "#26523A"
+hover = "#153E2B"
+selected = "#1D5034"
+text = "#D9FFE4"
+text_dim = "#B4E6BF"
+text_muted = "#84B89A"
+accent = "#63FF96"
+button = "#1D5034"
+button_hover = "#153E2B"
+selection = "#63FF9655"
+[colors.terminal]
+background = "#030D08"
+foreground = "#80FF95"
+cursor = "#80FF95"
+[layout]
+scene = "radar"
+comic_cards = false
+pattern = "circuit"
+pattern_strength = 0.32
+tab_style = "block"
+density = "compact"
+workspace_padding = 8
+card_gap = 4
+board_gap = 4
+sidebar_row = 36
+[shape]
+radius_panel = 2
+radius_button = 2

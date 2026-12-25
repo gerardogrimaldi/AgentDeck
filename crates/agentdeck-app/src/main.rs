@@ -1994,9 +1994,10 @@ impl eframe::App for App {
               egui::Frame::new()
                 .fill(glass.panel())
                 .corner_radius(theme::panel_radius())
-                .inner_margin(egui::Margin { left: theme::m(22.0), right: theme::m(22.0), top: theme::m(14.0), bottom: theme::m(18.0) })
+                .inner_margin(egui::Margin { left: theme::m(shown.layout.workspace_padding), right: theme::m(shown.layout.workspace_padding), top: theme::m(14.0), bottom: theme::m(18.0) })
                 .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
+                theme::wallpaper(ui);
                 if let Some(e) = self.load_error.clone() {
                     egui::Frame::new().fill(theme::darken(theme::failed())).corner_radius(6.0).inner_margin(10).show(ui, |ui| {
                         ui.label(RichText::new("The config file has a problem — showing the last good version.").strong());

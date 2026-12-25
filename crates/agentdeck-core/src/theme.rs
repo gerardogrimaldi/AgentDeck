@@ -120,7 +120,7 @@ pub struct ShadowSpec {
     pub color: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Layout {
     pub sidebar_width: f32,
@@ -128,7 +128,15 @@ pub struct Layout {
     pub density: Density,
     /// Base gap between items (multiplied by density).
     pub spacing: f32,
-    /// Not used (tabs have one style). Kept so theme files load.
+    pub pattern: Pattern,
+    pub scene: Scene,
+    pub comic_cards: bool,
+    pub pattern_strength: f32,
+    pub pattern_scale: f32,
+    pub workspace_padding: f32,
+    pub card_gap: f32,
+    pub board_gap: f32,
+    /// Selected tab treatment.
     pub tab_style: TabStyle,
     /// Height of a space row in the sidebar.
     pub sidebar_row: f32,
@@ -167,6 +175,30 @@ impl Density {
             Density::Spacious => 1.3,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Scene {
+    #[default]
+    Off,
+    Skyline,
+    Saturn,
+    Peaks,
+    Radar,
+    Arcade,
+    Beach,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Pattern {
+    #[default]
+    Plain,
+    Blueprint,
+    Orbit,
+    Horizon,
+    Confetti,
+    Circuit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -346,6 +378,14 @@ impl Default for Layout {
             editor_width: 500.0,
             density: Density::Comfortable,
             spacing: 10.0,
+            pattern: Pattern::Plain,
+            scene: Scene::Off,
+            comic_cards: false,
+            pattern_strength: 0.22,
+            pattern_scale: 1.0,
+            workspace_padding: 22.,
+            card_gap: 8.,
+            board_gap: 10.,
             tab_style: TabStyle::Pill,
             sidebar_row: 42.0,
         }
@@ -380,6 +420,15 @@ impl Default for WindowOpts {
 
 pub const BUILTIN: &[(&str, &str)] = &[
     ("midnight", ""),
+    ("desktop-98", include_str!("presets/desktop-98.toml")),
+    ("outrun", include_str!("presets/outrun.toml")),
+    (
+        "mission-control",
+        include_str!("presets/mission-control.toml"),
+    ),
+    ("blueprint", include_str!("presets/blueprint.toml")),
+    ("soda-pop", include_str!("presets/soda-pop.toml")),
+    ("lunar", include_str!("presets/lunar.toml")),
     (
         "daylight",
         r##"
@@ -760,6 +809,20 @@ pub fn validate(t: &Theme) -> Vec<String> {
         20.0,
         80.0,
     );
+    for (key, value, min, max) in [
+        ("layout.pattern_strength", t.layout.pattern_strength, 0., 1.),
+        ("layout.pattern_scale", t.layout.pattern_scale, 0.5, 3.),
+        (
+            "layout.workspace_padding",
+            t.layout.workspace_padding,
+            0.,
+            48.,
+        ),
+        ("layout.card_gap", t.layout.card_gap, 0., 32.),
+        ("layout.board_gap", t.layout.board_gap, 0., 32.),
+    ] {
+        range(&mut p, key, value, min, max);
+    }
     for (key, value) in [
         ("window.glass_opacity", t.window.glass_opacity),
         ("window.light_brightness", t.window.light_brightness),
@@ -923,6 +986,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(dir(&d)).unwrap();
         d
+    }
+
+    #[test]
+    fn gallery_presets_round_trip() {
+        let h = home("gallery");
+        for name in [
+            "desktop-98",
+            "outrun",
+            "mission-control",
+            "blueprint",
+            "soda-pop",
+            "lunar",
+        ] {
+            let t = load(&h, name).unwrap();
+            assert!(validate(&t).is_empty());
+            let saved = toml::to_string(&t).unwrap();
+            assert_eq!(toml::from_str::<Theme>(&saved).unwrap(), t);
+        }
+        let mut t = Theme::default();
+        t.layout.pattern_strength = 1.1;
+        assert!(!validate(&t).is_empty());
     }
 
     #[test]

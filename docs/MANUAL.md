@@ -577,3 +577,7 @@ DevTools command (`browser_open`, `browser_read`, `browser_click`, `browser_type
 DevTools MCP. Its DevTools only listen on this PC. `show_image` puts a file in front of you: a
 screenshot, a chart, an SVG, a PDF or an HTML page an agent made opens as a browser tab of its
 space.
+
+### Workspace gallery
+
+Open Theme and choose a look under Workspace gallery. Change tabs, background art, spacing and colors independently. Save a named copy to keep it. Close without saving to revert. See [Theming](THEMING.md#workspace-gallery).

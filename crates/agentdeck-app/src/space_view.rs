@@ -417,7 +417,7 @@ impl App {
             // where consoles are (a drop elsewhere imports instead of typing a path)
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::unique("agentdeck-console-area"), area));
-            let gap = 10.0;
+            let gap = theme::pal().layout.board_gap;
             let cols = layout.len() as f32;
             let col_w = (area.width() - gap * (cols - 1.0)) / cols;
             let mut cells: Vec<(String, egui::Rect)> = Vec::new();
@@ -585,7 +585,7 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 // cards can be dragged by their grip; the others slide to make room
-                let gap = 8.0;
+                let gap = theme::pal().layout.card_gap;
                 let grip_w = 0.0;
                 let dragging = self
                     .drag_pane
@@ -1678,6 +1678,21 @@ pub(crate) fn pane_surface(ui: &egui::Ui, hot: bool) -> egui::Frame {
             spread: 0,
             color,
         });
+    }
+    if theme::pal().layout.comic_cards {
+        let ink = if ui.visuals().dark_mode {
+            theme::accent()
+        } else {
+            theme::text()
+        };
+        frame = frame
+            .stroke(egui::Stroke::new(1.5, ink))
+            .shadow(egui::Shadow {
+                offset: [3, 3],
+                blur: 0,
+                spread: 0,
+                color: ink.gamma_multiply(0.68),
+            });
     }
     frame
 }

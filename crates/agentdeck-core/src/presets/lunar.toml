@@ -1,0 +1,34 @@
+extends = "midnight"
+[colors]
+bg = "#100E1F"
+bg_alt = "#16132B"
+surface = "#211E37"
+input = "#100F21"
+border = "#403762"
+hover = "#342D55"
+selected = "#413A67"
+text = "#F7F6FF"
+text_dim = "#DBD4FC"
+text_muted = "#A79ECC"
+accent = "#B7A0FF"
+button = "#413A67"
+button_hover = "#342D55"
+selection = "#B7A0FF55"
+[colors.terminal]
+background = "#0F0C1C"
+foreground = "#E7DCFF"
+cursor = "#E7DCFF"
+[layout]
+scene = "saturn"
+comic_cards = false
+pattern = "orbit"
+pattern_strength = 0.32
+tab_style = "pill"
+density = "comfortable"
+workspace_padding = 22
+card_gap = 13
+board_gap = 14
+sidebar_row = 46
+[shape]
+radius_panel = 18
+radius_button = 14
