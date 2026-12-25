@@ -19,6 +19,7 @@ background = "#0F0C1C"
 foreground = "#E7DCFF"
 cursor = "#E7DCFF"
 [layout]
+status_position = "hidden"
 scene = "saturn"
 comic_cards = false
 pattern = "orbit"

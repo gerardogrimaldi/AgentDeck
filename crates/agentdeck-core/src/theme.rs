@@ -130,6 +130,9 @@ pub struct Layout {
     pub spacing: f32,
     pub pattern: Pattern,
     pub scene: Scene,
+    pub sidebar_right: bool,
+    pub editor_left: bool,
+    pub status_position: StatusPosition,
     pub comic_cards: bool,
     pub pattern_strength: f32,
     pub pattern_scale: f32,
@@ -177,6 +180,14 @@ impl Density {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum StatusPosition {
+    #[default]
+    Bottom,
+    Top,
+    Hidden,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Scene {
@@ -380,6 +391,9 @@ impl Default for Layout {
             spacing: 10.0,
             pattern: Pattern::Plain,
             scene: Scene::Off,
+            sidebar_right: false,
+            editor_left: false,
+            status_position: StatusPosition::Bottom,
             comic_cards: false,
             pattern_strength: 0.22,
             pattern_scale: 1.0,

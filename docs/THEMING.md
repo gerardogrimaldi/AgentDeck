@@ -94,3 +94,13 @@ Theme > Console sets the font and size of every console (`font.mono`). A pane ca
 ### Sidebar scenes
 
 Set layout.scene to off, skyline, saturn, peaks, radar, arcade or beach. Artwork fits the free space below the list and hides when there is no room. Enable layout.comic_cards for ink outlines and hard shadows on overview cards and the active space.
+
+### Workspace controls over MCP
+
+Call `list_themes`, then `use_theme` with a name such as mission-control, lunar, blueprint, desktop-98, outrun or soda-pop. Read `get_theme_tokens` and send only changes to `set_theme_tokens`. For example:
+
+```json
+{"tokens":["layout.sidebar_right=true","layout.editor_left=true","layout.status_position=top","layout.scene=saturn","layout.pattern=orbit","layout.pattern_strength=0.25","layout.pattern_scale=1.2","layout.comic_cards=true","layout.tab_style=underline","layout.card_gap=10","layout.board_gap=8","layout.workspace_padding=20"]}
+```
+
+The global settings.bottom_bar switch must be on for top or bottom placement. Choose hidden to suppress it just for this theme. Close unsaved previews first. Read back tokens.layout to verify.

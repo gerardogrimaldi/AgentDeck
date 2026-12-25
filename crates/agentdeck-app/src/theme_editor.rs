@@ -126,6 +126,25 @@ impl ThemeDraft {
             });
             let l = &mut self.draft.layout;
             ui.horizontal_wrapped(|ui| {
+                ui.label("Spaces");
+                ui.selectable_value(&mut l.sidebar_right, false, "Left");
+                ui.selectable_value(&mut l.sidebar_right, true, "Right");
+                ui.separator();
+                ui.label("Editor");
+                ui.selectable_value(&mut l.editor_left, true, "Left");
+                ui.selectable_value(&mut l.editor_left, false, "Right");
+            });
+            ui.horizontal_wrapped(|ui| {
+                use th::StatusPosition::*;
+                ui.label("Status bar");
+                for position in [Bottom, Top, Hidden] {
+                    ui.selectable_value(&mut l.status_position, position, format!("{position:?}"));
+                }
+            })
+            .response
+            .on_hover_text("Requires the Bottom bar option in Settings.");
+
+            ui.horizontal_wrapped(|ui| {
                 use th::Scene::*;
                 ui.label("Sidebar art");
                 for scene in [Off, Skyline, Saturn, Peaks, Radar, Arcade, Beach] {

@@ -8,6 +8,8 @@ impl App {
     pub(crate) fn top_bar(&mut self, ui: &mut egui::Ui) {
         let left_w = if self.sidebar_slim {
             52.0
+        } else if theme::pal().layout.sidebar_right {
+            190.0
         } else {
             self.sidebar_w
         };

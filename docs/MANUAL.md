@@ -581,3 +581,5 @@ space.
 ### Workspace gallery
 
 Open Theme and choose a look under Workspace gallery. Change tabs, background art, spacing and colors independently. Save a named copy to keep it. Close without saving to revert. See [Theming](THEMING.md#workspace-gallery).
+
+In Workspace gallery, place Spaces and the editor independently on either side. Set the status bar to Top, Bottom or Hidden. The Bottom bar option in Settings controls whether it can appear. Mission Control demonstrates a right sidebar and top bar. Lunar hides the status bar.

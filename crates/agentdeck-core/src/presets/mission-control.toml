@@ -19,6 +19,9 @@ background = "#030D08"
 foreground = "#80FF95"
 cursor = "#80FF95"
 [layout]
+sidebar_right = true
+editor_left = true
+status_position = "top"
 scene = "radar"
 comic_cards = false
 pattern = "circuit"

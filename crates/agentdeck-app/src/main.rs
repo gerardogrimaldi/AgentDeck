@@ -1783,8 +1783,22 @@ impl eframe::App for App {
             v.hovered.fg_stroke = egui::Stroke::NONE;
             v.active.fg_stroke = egui::Stroke::NONE;
         }
+        use agentdeck_core::theme::StatusPosition;
+        let right = shown.layout.sidebar_right;
+        let status = if self.cfg.settings.bottom_bar {
+            shown.layout.status_position
+        } else {
+            StatusPosition::Hidden
+        };
+        let spaces = |id: &'static str| {
+            if right {
+                egui::Panel::right(id)
+            } else {
+                egui::Panel::left(id)
+            }
+        };
         if self.sidebar_slim {
-            egui::Panel::left("spaces-slim")
+            spaces("spaces-slim")
                 .resizable(false)
                 .exact_size(52.0)
                 .show_separator_line(false)
@@ -1798,7 +1812,7 @@ impl eframe::App for App {
                     self.sidebar_rail(ui)
                 });
         } else {
-            egui::Panel::left("spaces")
+            spaces("spaces")
                 .resizable(true)
                 .default_size(theme::sidebar_width())
                 .size_range(180.0..=600.0)
@@ -1811,7 +1825,7 @@ impl eframe::App for App {
                             right: theme::m(12.0),
                             top: theme::m(10.0),
                             // with the bottom bar, its footer row sits on the bar's line
-                            bottom: if self.cfg.settings.bottom_bar {
+                            bottom: if status == StatusPosition::Bottom {
                                 bar_bottom() - 2
                             } else {
                                 theme::m(16.0)
@@ -1825,82 +1839,86 @@ impl eframe::App for App {
         }
         if self.editor.is_some() {
             let mut outcome = editor::Outcome::Keep;
-            egui::Panel::right("editor")
-                .resizable(true)
-                .default_size(theme::editor_width())
-                // never squeeze the console or the cards into a sliver
-                .size_range(320.0..=(ui.ctx().content_rect().width() * 0.5).max(340.0))
-                .show_separator_line(false)
-                .frame(
-                    egui::Frame::new()
-                        .fill(glass.tint(theme::chrome(), 0.0))
-                        .inner_margin(egui::Margin {
-                            left: 0,
-                            right: theme::m(14.0),
-                            top: 0,
-                            bottom: theme::m(14.0),
-                        }),
-                )
-                .show(ui, |ui| {
-                    ui.set_style(normal_style.clone());
-                    egui::Frame::new()
-                        .fill(glass.tint(theme::panel(), 1.0))
-                        .corner_radius(theme::panel_radius())
-                        .inner_margin(egui::Margin::symmetric(theme::m(20.0), theme::m(8.0)))
-                        .show(ui, |ui| {
-                            ui.set_min_size(ui.available_size());
-                            // title and close button pinned at the top, outside the scrolling content
-                            let mut close = false;
-                            let title = editor::take_pinned_title(ui.ctx());
-                            ui.add_space(8.0);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(ui.available_width(), 30.0),
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if chrome::close_x(ui).clicked() {
-                                        close = true;
-                                    }
-                                    // the title takes the rest of the row, cut with "…" if long
-                                    ui.with_layout(
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(title)
-                                                        .size(crate::theme::fs(18.0))
-                                                        .strong(),
-                                                )
-                                                .truncate(),
-                                            );
-                                        },
-                                    );
-                                },
-                            );
-                            ui.add_space(4.0);
-                            if close {
-                                outcome = editor::Outcome::Close;
-                                return;
-                            }
-                            egui::ScrollArea::vertical()
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    // leave room for the scrollbar so it never covers buttons or fields
-                                    ui.set_max_width(ui.available_width() - 16.0);
-                                    let cfg = self.cfg.clone();
-                                    if let Some(ed) = &mut self.editor {
-                                        outcome = match ed {
-                                            editor::Editor::Space(d) => d.ui(ui, &cfg),
-                                            editor::Editor::Pane(d) => d.ui(ui, &cfg),
-                                            editor::Editor::Profiles(d) => d.ui(ui, &cfg),
-                                            editor::Editor::Theme(d) => d.ui(ui),
-                                            editor::Editor::Discover(d) => d.ui(ui, &cfg),
-                                        };
-                                    }
-                                    // breathing room below the buttons at the end of the panel
-                                    ui.add_space(24.0);
-                                });
-                        });
-                });
+            (if shown.layout.editor_left {
+                egui::Panel::left("editor")
+            } else {
+                egui::Panel::right("editor")
+            })
+            .resizable(true)
+            .default_size(theme::editor_width())
+            // never squeeze the console or the cards into a sliver
+            .size_range(320.0..=(ui.ctx().content_rect().width() * 0.5).max(340.0))
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(glass.tint(theme::chrome(), 0.0))
+                    .inner_margin(egui::Margin {
+                        left: 0,
+                        right: theme::m(14.0),
+                        top: 0,
+                        bottom: theme::m(14.0),
+                    }),
+            )
+            .show(ui, |ui| {
+                ui.set_style(normal_style.clone());
+                egui::Frame::new()
+                    .fill(glass.tint(theme::panel(), 1.0))
+                    .corner_radius(theme::panel_radius())
+                    .inner_margin(egui::Margin::symmetric(theme::m(20.0), theme::m(8.0)))
+                    .show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        // title and close button pinned at the top, outside the scrolling content
+                        let mut close = false;
+                        let title = editor::take_pinned_title(ui.ctx());
+                        ui.add_space(8.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), 30.0),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if chrome::close_x(ui).clicked() {
+                                    close = true;
+                                }
+                                // the title takes the rest of the row, cut with "…" if long
+                                ui.with_layout(
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(title)
+                                                    .size(crate::theme::fs(18.0))
+                                                    .strong(),
+                                            )
+                                            .truncate(),
+                                        );
+                                    },
+                                );
+                            },
+                        );
+                        ui.add_space(4.0);
+                        if close {
+                            outcome = editor::Outcome::Close;
+                            return;
+                        }
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                // leave room for the scrollbar so it never covers buttons or fields
+                                ui.set_max_width(ui.available_width() - 16.0);
+                                let cfg = self.cfg.clone();
+                                if let Some(ed) = &mut self.editor {
+                                    outcome = match ed {
+                                        editor::Editor::Space(d) => d.ui(ui, &cfg),
+                                        editor::Editor::Pane(d) => d.ui(ui, &cfg),
+                                        editor::Editor::Profiles(d) => d.ui(ui, &cfg),
+                                        editor::Editor::Theme(d) => d.ui(ui),
+                                        editor::Editor::Discover(d) => d.ui(ui, &cfg),
+                                    };
+                                }
+                                // breathing room below the buttons at the end of the panel
+                                ui.add_space(24.0);
+                            });
+                    });
+            });
             match outcome {
                 editor::Outcome::Keep => {}
                 editor::Outcome::Close => {
@@ -1970,25 +1988,29 @@ impl eframe::App for App {
             }
         }
         ui.set_style(normal_style);
-        if self.cfg.settings.bottom_bar {
+        if status != StatusPosition::Hidden {
             // off the window's bottom edge by the same margin the panels keep
-            egui::Panel::bottom("bottombar")
-                .exact_size(30.0 + f32::from(bar_bottom()))
-                .show_separator_line(false)
-                .frame(
-                    egui::Frame::new()
-                        .fill(glass.tint(theme::chrome(), 1.0))
-                        .inner_margin(egui::Margin {
-                            left: 4,
-                            right: theme::m(14.0),
-                            top: 2,
-                            bottom: bar_bottom(),
-                        }),
-                )
-                .show(ui, |ui| self.bottom_bar(ui));
+            (if status == StatusPosition::Top {
+                egui::Panel::top("status-top")
+            } else {
+                egui::Panel::bottom("bottombar")
+            })
+            .exact_size(30.0 + f32::from(bar_bottom()))
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(glass.tint(theme::chrome(), 1.0))
+                    .inner_margin(egui::Margin {
+                        left: 4,
+                        right: theme::m(14.0),
+                        top: 2,
+                        bottom: bar_bottom(),
+                    }),
+            )
+            .show(ui, |ui| self.bottom_bar(ui));
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(glass.tint(theme::chrome(), 0.0)).inner_margin(egui::Margin { left: 0, right: theme::m(14.0), top: 0, bottom: theme::m(14.0) }))
+            .frame(egui::Frame::new().fill(glass.tint(theme::chrome(), 0.0)).inner_margin(egui::Margin { left: if right {theme::m(14.)}else{0}, right: if right {0}else{theme::m(14.)}, top: 0, bottom: theme::m(14.0) }))
             .show(ui, |ui| {
               glass.panel_corner(ui);
               egui::Frame::new()
