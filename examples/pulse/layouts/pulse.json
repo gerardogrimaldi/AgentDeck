@@ -1,0 +1,28 @@
+{
+  "id": "root",
+  "type": "row",
+  "gap": 12,
+  "padding": 10,
+  "children": [
+    {
+      "id": "work",
+      "type": "column",
+      "gap": 6,
+      "children": [
+        {"id":"tabs","type":"block","size":{"px":32},"content":{"mod":"tabs"}},
+        {"id":"terminal","type":"block","content":{"tab":"active"}},
+        {"id":"status","type":"block","size":{"px":30},"content":{"mod":"status"}}
+      ]
+    },
+    {
+      "id": "right",
+      "type": "column",
+      "size": {"px": 280},
+      "gap": 10,
+      "children": [
+        {"id":"summary","type":"block","size":{"weight":2},"content":{"mod":"pulse","props":{"title":"Session pulse"}}},
+        {"id":"projects","type":"block","size":{"weight":1},"content":{"mod":"spaces"}}
+      ]
+    }
+  ]
+}

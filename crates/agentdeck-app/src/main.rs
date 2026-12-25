@@ -22,6 +22,7 @@ mod glass;
 mod help;
 mod host;
 mod kit;
+mod layout_engine;
 mod lifecycle;
 mod notify;
 mod osc_notify;
@@ -180,6 +181,7 @@ fn main() -> eframe::Result {
 }
 
 pub struct App {
+    engine: layout_engine::Engine,
     home: Option<Home>,
     cfg: Config,
     load_error: Option<String>,
@@ -421,6 +423,7 @@ impl App {
             Err(e) => (None, Some(format!("{e:#}"))),
         };
         let mut app = App {
+            engine: Default::default(),
             home,
             cfg: Config::default(),
             load_error: err,
@@ -1748,7 +1751,25 @@ impl eframe::App for App {
             self.palette.toggle();
         }
 
-        if shown.layout.phone_inbox && self.editor.is_none() && !self.phone.desktop {
+        if let Some(h) = &self.home {
+            self.engine.poll(h.shared_dir());
+        }
+        self.layout_installer(ui.ctx());
+        if self.engine.enabled() && self.editor.is_none() {
+            let mut overlay = self.engine.overlay(&shown);
+            if self.engine.palette.as_ref() != Some(&overlay) {
+                theme::apply(ui.ctx(), &overlay);
+                self.engine.palette = Some(overlay.clone());
+            }
+            std::mem::swap(&mut self.theme, &mut overlay);
+            let active = self.theme.clone();
+            self.layout_view(ui, &active);
+            std::mem::swap(&mut self.theme, &mut overlay);
+        } else if self.engine.palette.take().is_some() {
+            theme::apply(ui.ctx(), &shown);
+            ui.ctx().request_repaint();
+            self.standard_view(ui, &shown);
+        } else if shown.layout.phone_inbox && self.editor.is_none() && !self.phone.desktop {
             self.phone_view(ui);
         } else {
             self.standard_view(ui, &shown);

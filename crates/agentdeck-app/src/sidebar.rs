@@ -530,6 +530,7 @@ impl App {
             );
         }
         egui::Popup::menu(&gear).show(|ui| {
+            self.layout_menu(ui);
             if self.theme.layout.phone_inbox
                 && self.phone.desktop
                 && ui.button("Return to phone inbox").clicked()

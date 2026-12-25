@@ -14,6 +14,7 @@ pub mod gitview;
 pub mod identity;
 pub mod import;
 pub mod launch;
+pub mod layouts;
 pub mod live;
 pub mod log;
 pub mod logins;

@@ -239,3 +239,8 @@ Use get_theme_tokens to check tokens.artwork. For files already in themes/artwor
 Use set_theme_tokens with layout.phone_inbox=true for a portrait inbox. If the Nightglass palettes are installed, use_theme accepts nightglass-phone-dark and nightglass-phone-light. No Herdr mods run inside AgentDeck.
 
 Use set_theme_tokens with layout.quest_roster=true, layout.quest_motion=true and layout.terminal_opacity=0.5 for animated companions and transparent terminal backgrounds. After importing the optional palettes, use_theme accepts quest-light and quest-dark.
+
+
+## Layout packages
+
+Use list_layouts before changing a layout. install_layout takes name and source (absolute folder, JSON or ZIP path, or GitHub URL). Inspect the returned component report. Installation leaves the layout inactive. Only activate trusted scripts. use_layout takes name and switches the running UI. Use default to restore the standard desktop. Layouts share the configured home.

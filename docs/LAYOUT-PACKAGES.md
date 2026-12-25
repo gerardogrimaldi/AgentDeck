@@ -1,0 +1,36 @@
+# Layout packages
+
+## Try one
+
+1. Open the gear menu, then Layouts and Install layout. An active package also has a Layouts menu at the top.
+2. Enter the layout filename without its extension. Choose a package folder, ZIP, standalone JSON file or paste a GitHub URL. For the bundled example use name `pulse` and select the whole [Pulse folder](../examples/pulse). Selecting its raw JSON alone omits the JS.
+3. Install without activating. Review the component report and source before selecting the package under Layouts. Missing components and JS runtime errors can leave individual blocks unusable.
+4. Switch back with Layouts → default. If necessary, close the demo and write `default` into the shared home's active-layout.txt.
+
+## MCP
+
+Send the following tool names and arguments to the CLI MCP server that shares the demo home.
+
+- `list_layouts {}`
+- `install_layout {"name":"middle-earth","source":"https://github.com/joaovitorwoliveira/herdr-middle-earth"}`
+- `install_layout {"name":"nightglass-phone","source":"https://github.com/PickleHik3/herdr-nightglass/tree/main/nightglass-phone"}`
+- `use_layout {"name":"middle-earth"}`
+- `use_layout {"name":"default"}`
+
+Repo URLs use main. A tree URL can specify a branch and subfolder. Names and URL segments support ASCII letters, digits, underscores and hyphens. Downloads and ZIPs are limited to 32 MB. Import reads layouts/NAME.json, JS under mods, matching JSON palettes under themes and license text when available. It runs no installer scripts. The shared home stores a snapshot under layouts/NAME.json and rejects duplicate installs. Back up that file before replacing it. Changes to the installed snapshot reload live. Editing the original source folder does not update the snapshot.
+
+## Author a layout
+
+Start with [pulse.json](../examples/pulse/layouts/pulse.json). Nest row, column and stack containers with unique IDs, children, padding and gap. Give children size.px or size.weight and use hidden to omit nodes. A block with content.tab set to active hosts the existing workspace including splits. Only one workspace host is supported. The tree allows 256 nodes and up to 12 script blocks.
+
+Native blocks include spaces, agents, tabs, status, workspace, terminal, workspace-chrome, files, changes, fellowship, realms, fellowship-status, terminals-bar and nightglass-phone. Native adapters take precedence over same-named scripts. The base AgentDeck theme supplies remaining appearance and artwork.
+
+For a new content.mod called pulse, export a default class with render() or a function from [mods/pulse/main.js](../examples/pulse/mods/pulse/main.js). Relative imports stay within the module. The embedded QuickJS context provides these imports.
+
+- gpui-kit exports View and div. gpui-base exports h_flex and v_flex. See [the view builder](../crates/agentdeck-app/src/layout-kit.js) for chainable methods.
+- herdr provides props(), panes(), spaces(), theme(), window() and run(). Click callbacks can request pane.focus or space.focus with an id, or app.palette.
+- Snapshots refresh about twice a second. Each runtime has an 8 MiB memory budget and a 15 ms render budget. Use trusted code only. The engine runs in the app process without a Node, shell, network or filesystem bridge.
+
+## Compatibility boundary
+
+Middle-earth and Nightglass Phone load their package JSON and use native adapters for their specialized UI. The original Herdr JavaScript for those adapters does not execute. Pulse exercises the actual embedded JS path. Unimplemented GPUI methods, provider services, arbitrary Herdr commands and external art pipelines require additional support. Check visuals and behavior before adopting a third-party layout. Installation alone only verifies package structure.

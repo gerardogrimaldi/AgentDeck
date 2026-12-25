@@ -595,3 +595,7 @@ Choose Phone inbox in the Workspace gallery, save and close the editor. Search o
 The native Quest roster adds animated companions above Spaces. Select a companion to focus its console. Names and colors derive from pane IDs, so the same ID gets the same look across restarts. Different IDs can share a look. Recent terminal output animates the staff. Quiet sessions rest, sessions needing attention show an exclamation mark and ended sessions show a star. An ended process may have failed. Hover for details.
 
 Open Theme > Workspace gallery to toggle Quest roster, motion or terminal opacity. The [import instructions](THEMING.md#wayfarers-import) describe the optional palettes.
+
+## Layouts
+
+Open the gear menu and choose Layouts to install or switch [layout packages](LAYOUT-PACKAGES.md). Choose default to return to the standard desktop.

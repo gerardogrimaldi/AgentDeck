@@ -538,6 +538,12 @@ pub struct BackgroundArg {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct LayoutSource {
+    pub name: String,
+    /// Package directory, ZIP, JSON or GitHub main/tree URL.
+    pub source: String,
+}
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct ThemeArg {
     pub name: String,
 }
@@ -2068,6 +2074,33 @@ impl AgentDeckMcp {
         }
     }
 
+    #[tool(
+        description = "Inspect installed layouts and the active layout. Default restores the original UI."
+    )]
+    async fn list_layouts(&self) -> Out {
+        let h = self.home.shared_dir();
+        ok(json!({"active":layouts::active(h),"installed":layouts::list(h)}))
+    }
+    #[tool(
+        description = "Import a layout without activating it. Name must match layouts/name.json for folders and archives. Returns component compatibility."
+    )]
+    async fn install_layout(&self, Parameters(a): Parameters<LayoutSource>) -> Out {
+        let h = self.home.shared_dir().to_owned();
+        match tokio::task::spawn_blocking(move || layouts::install(&h, &a.name, &a.source)).await {
+            Ok(Ok(v)) => ok(v),
+            Ok(Err(e)) => fail(e),
+            Err(e) => fail(e),
+        }
+    }
+    #[tool(
+        description = "Activate a trusted layout and its embedded JavaScript, or use default to reset."
+    )]
+    async fn use_layout(&self, Parameters(a): Parameters<ThemeArg>) -> Out {
+        match layouts::select(self.home.shared_dir(), &a.name) {
+            Ok(()) => ok(json!({"active":a.name})),
+            Err(e) => fail(e),
+        }
+    }
     #[tool(description = "Themes available (built-in and files) and which one is in use.")]
     async fn list_themes(&self) -> Out {
         let current = self.load().map(|c| c.settings.theme).unwrap_or_default();
