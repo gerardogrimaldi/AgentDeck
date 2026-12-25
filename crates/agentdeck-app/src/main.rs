@@ -24,6 +24,7 @@ mod host;
 mod kit;
 mod layout_engine;
 mod lifecycle;
+mod monitor;
 mod notify;
 mod osc_notify;
 mod palette;
@@ -326,6 +327,7 @@ pub struct App {
     work: std::collections::HashMap<String, Work>,
     /// This PC's load and each console's, for the bottom bar.
     sysstats: sysstats::SysStats,
+    monitor: monitor::Monitor,
     /// The Spending card (from the bottom bar's cost) is open.
     /// The meter is rolling to its next value: what it showed, and since when.
     meter_roll: Option<(String, Instant)>,
@@ -500,6 +502,7 @@ impl App {
             tasks_hidden: HashSet::new(),
             work: Default::default(),
             sysstats: Default::default(),
+            monitor: Default::default(),
             meter_roll: None,
             chip_roll: None,
             work_since: Default::default(),
@@ -1753,6 +1756,10 @@ impl eframe::App for App {
 
         if let Some(h) = &self.home {
             self.engine.poll(h.shared_dir());
+            if self.engine.enabled() || h.dir.join("telemetry").is_dir() {
+                self.monitor.tick(&h.dir, &self.cfg);
+                ui.ctx().request_repaint_after(Duration::from_millis(500));
+            }
         }
         self.layout_installer(ui.ctx());
         if self.engine.enabled() && self.editor.is_none() {

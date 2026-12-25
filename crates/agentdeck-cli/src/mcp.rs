@@ -538,6 +538,11 @@ pub struct BackgroundArg {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct CollectionTarget {
+    pub id: String,
+    pub enabled: bool,
+}
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct LayoutSource {
     pub name: String,
     /// Package directory, ZIP, JSON or GitHub main/tree URL.
@@ -2074,6 +2079,39 @@ impl AgentDeckMcp {
         }
     }
 
+    #[tool(
+        description = "List opaque machine IDs and the running app's latest CPU percent, byte counters, Unix timestamp, stale and failed states."
+    )]
+    async fn machine_telemetry(&self) -> Out {
+        match self.load() {
+            Ok(cfg) => ok(telemetry::report(&self.home.dir, &cfg)),
+            Err(e) => fail(e),
+        }
+    }
+    #[tool(
+        description = "Enable or disable fixed read-only periodic sampling on one configured remote target by ID. Requires user approval to contact the target."
+    )]
+    async fn set_machine_telemetry(&self, Parameters(a): Parameters<CollectionTarget>) -> Out {
+        let cfg = match self.load() {
+            Ok(v) => v,
+            Err(e) => return fail(e),
+        };
+        match telemetry::configure(&self.home.dir, &cfg, &a.id, a.enabled) {
+            Ok(()) => ok(telemetry::report(&self.home.dir, &cfg)),
+            Err(e) => fail(e),
+        }
+    }
+    #[tool(
+        description = "Ask the running app to refresh local and already enabled remote telemetry."
+    )]
+    async fn refresh_machine_telemetry(&self) -> Out {
+        let dir = self.home.dir.join("telemetry");
+        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("refresh"), b"1"))
+        {
+            Ok(()) => ok(json!({"queued":true})),
+            Err(e) => fail(e),
+        }
+    }
     #[tool(
         description = "Inspect installed layouts and the active layout. Default restores the original UI."
     )]

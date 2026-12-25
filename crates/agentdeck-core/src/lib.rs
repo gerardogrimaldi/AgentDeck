@@ -35,6 +35,7 @@ pub mod store;
 pub mod supervise;
 pub mod sync;
 pub mod task;
+pub mod telemetry;
 pub mod theme;
 pub mod update;
 pub mod util;

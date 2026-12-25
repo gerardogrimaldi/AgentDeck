@@ -601,3 +601,9 @@ Open Theme > Workspace gallery to toggle Quest roster, motion or terminal opacit
 Open the gear menu and choose Layouts to install or switch [layout packages](LAYOUT-PACKAGES.md). Choose default to return to the standard desktop.
 
 In a package layout, open Machines to manage configured SSH, Docker and WSL sessions. A package composer requires review before sending terminal input. See the [layout runtime notes](LAYOUT-PACKAGES.md#compatibility-boundary) for details.
+
+## Machine monitoring in layout packages
+
+Open Machines and enable telemetry for a configured target. This makes periodic connections even when its panes are stopped. Disable it there to stop probing. Panes with matching connection settings share readings. Local metrics cover the computer and system drive.
+
+The normal interval is five seconds. Samples expire after ten seconds. Linux SSH and WSL targets need sh, awk, df and procfs. SSH requires an already trusted host and noninteractive authentication. WSL can start the selected distribution and reports its Linux environment. Docker needs a running Linux container with cgroup v2, sh, awk, cut, sleep and df. Docker CPU is relative to the configured quota. Memory includes cgroup cache. Unlimited CPU or memory limits yield unavailable metrics. Remote disk figures refer to the filesystem at /, which may be shared.

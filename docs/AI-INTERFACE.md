@@ -244,3 +244,9 @@ Use set_theme_tokens with layout.quest_roster=true, layout.quest_motion=true and
 ## Layout packages
 
 Use list_layouts before changing a layout. install_layout takes name and source (absolute folder, JSON or ZIP path, or GitHub URL). Inspect the returned component report. Installation leaves the layout inactive. Only activate trusted scripts. use_layout takes name and switches the running UI. Use default to restore the standard desktop. Layouts share the configured home.
+
+## Machine telemetry
+
+Call `machine_telemetry` with {} to list the local machine (@local) and unique configured targets. Match opaque IDs in Machines. Call `set_machine_telemetry` with {"id":"<remote id>","enabled":true} only when the user wants periodic connections to that target. Use false to disable. Call `refresh_machine_telemetry` with {} to request an asynchronous poll. The GUI must be running. A queued refresh does not imply a successful reading.
+
+Each machine has id, transport, enabled, failed, stale, age_seconds and a nullable sample. Sample at is Unix seconds, cpu is percent, memory_used, memory_total, disk_available and disk_total are bytes. Missing readings are null. A failed poll can retain the last valid sample. Check both failed and stale before reporting current values. Remote settings are local to this AgentDeck home.

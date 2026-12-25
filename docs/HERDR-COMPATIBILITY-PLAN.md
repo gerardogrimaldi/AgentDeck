@@ -25,13 +25,15 @@ Exit when a repeatable report lists every known API and every missing test. Run 
 
 Exit when every supported declaration has passing behavior tests and every visual difference has a recorded disposition. Publish remaining restrictions. If egui cannot reproduce a required behavior, prototype a native GPUI host and compare it against the same fixtures before choosing a migration.
 
+See [the handoff](HERDR-HANDOFF.md) for measured results and open work.
+
 ## 3. Collect real telemetry
 
 - [ ] Define a shared sample with an opaque machine ID, scope, sample time, CPU percentage, memory used and total, disk free and total, units, age and error state. Distinguish host, WSL distribution and container limits. Unknown values stay unavailable.
 - [ ] Reuse local sysstats.rs where appropriate. Add a collector per remote transport using validated settings from model.rs and launch.rs. Use fixed read-only probes owned by AgentDeck and existing transport credentials. Keep package-provided shell code out of the collector.
 - [ ] Use one background poller per configured target across all panes. Start with a five-second interval, a ten-second timeout and bounded retries. Cancel on disconnect or removal. Display stale data after two missed intervals and show when it was last valid.
 - [ ] Map samples into the Nightglass data format using its parser and units as fixtures. Its current pollStats calls exec with a shell script. Provide the equivalent result from the host collector. Test local, remote and mixed spaces, including identical host labels.
-- [ ] Add read-only MCP machine and sample queries, refresh and collection settings. Redact credentials, connection strings and terminal content. Document the schema in AI-INTERFACE.md and home_agents.md.
+- [x] Add read-only MCP machine and sample queries, refresh and collection settings. Redact credentials, connection strings and terminal content. Document the schema in AI-INTERFACE.md and home_agents.md.
 
 Exit when two panes on one machine share one collector, unavailable metrics never appear as zero, and the UI and MCP agree on the same timestamped sample.
 
@@ -42,7 +44,7 @@ Exit when two panes on one machine share one collector, unavailable metrics neve
 | Local Windows | Compare against local counters, verify baseline UI responsiveness | Pending |
 | SSH | Connect with an existing trusted identity, open two panes, disconnect and reconnect, verify host key or authentication failure handling | Untested |
 | WSL | Start the chosen distribution, compare Linux counters and recover after shutdown | Untested |
-| Docker | Compare container limits and filesystem scope, stop and restart the disposable container | Untested |
+| Docker | Compare container limits and filesystem scope, stop and restart the disposable container | Limits, disk, pause and recovery verified. Restart pending |
 
 - [ ] For every transport, start, focus, edit and stop a test pane. Verify the correct destination and confirm unrelated sessions survive. Never auto-accept trust prompts.
 - [ ] Compare synchronized CPU samples over 60 seconds and memory and disk readings against independent OS tools using the same scope. Proposed tolerances are five percentage points for average CPU and 5% for memory and disk. Investigate differences before accepting them.

@@ -1,5 +1,6 @@
 use super::*;
 use agentdeck_core::layouts::{self, Package};
+use agentdeck_core::telemetry;
 use egui::{vec2, Rect};
 use rquickjs::{
     loader::{BuiltinLoader, BuiltinResolver},
@@ -15,7 +16,7 @@ use std::{
 const KIT: &str = "export class View {} export const svg=picture,image=picture; export const div=()=>element('column');";
 const BASE: &str = "export const Input=TextField,InputState=TextState;export class ScrollHandle {static new(){return new ScrollHandle()} scroll_to_item(i){this.index=i}} export const h_flex=()=>element('row'), v_flex=()=>element('column');";
 const HERDR: &str = r#"export const home=()=>null,notify=()=>{},knownAgents=()=>[],agents=()=>snapshot.panes.slice(), terminals=()=>snapshot.panes.slice(), focused=()=>{const p=snapshot.panes.find(p=>p.focused);return {agent:p?.address,terminal:p?.address,space:p?.space,tab:p?.tab,pane:p?.id}},
-keys=()=>[], setBadge=()=>{}, layoutOptions=()=>snapshot.options??{}, setAgentOrder=ids=>store.set("order",ids),closeOverlay=dismissOverlay,
+keys=()=>snapshot.shortcuts??[], setBadge=()=>{}, layoutOptions=()=>snapshot.options??{}, setAgentOrder=ids=>store.set("order",ids),closeOverlay=dismissOverlay,
 machines=()=>snapshot.machines??[], layout=()=>snapshot.layout, settings=()=>({dark:snapshot.dark}), checking=()=>false,
 shared=k=>store.get(k),setShared=setValue,openOverlay=makeOverlay,exec=undefined,hc=requestHost,watchFolder=undefined;
 export const spaces=()=>snapshot.spaces, panes=()=>snapshot.panes, theme=()=>({...snapshot.theme,foreground:snapshot.theme.text,dim:snapshot.theme.text_muted,muted:snapshot.theme.text_dim,canvas:snapshot.theme.bg_alt,chrome:snapshot.theme.bg,working:snapshot.theme.running,blocked:snapshot.theme.failed,idle:snapshot.theme.text_muted,done:snapshot.theme.accent}), props=()=>snapshot.props, window=()=>snapshot.window, run=dispatch;"#;
@@ -186,6 +187,8 @@ impl App {
             .open(&mut open)
             .resizable(true)
             .show(ctx, |ui| {
+                ui.label("This computer");
+                ui.label(self.monitor.label("@local"));
                 ui.label("Manage SSH, WSL and Docker panes in your spaces.");
                 if let Some(sid) = &self.selected {
                     if ui.button("Add pane in selected space").clicked() {
@@ -198,8 +201,29 @@ impl App {
                             let Some(r) = &p.remote else { continue };
                             let target = format!("{}/{}", s.id, p.id);
                             let running = self.running.contains_key(&target);
+                            let id = telemetry::machine_id(r);
                             ui.separator();
                             ui.label(format!("{} / {}", s.display_name(), p.display_name()));
+                            if let Some(home) = &self.home {
+                                ui.small(format!("Machine {id}"));
+                                let mut on = telemetry::enabled(&home.dir, &id);
+                                if ui
+                                    .checkbox(
+                                        &mut on,
+                                        "Collect CPU, memory and disk every 5 seconds",
+                                    )
+                                    .changed()
+                                {
+                                    if let Err(e) =
+                                        telemetry::configure(&home.dir, &self.cfg, &id, on)
+                                    {
+                                        ui.label(e.to_string());
+                                    }
+                                }
+                                if on {
+                                    ui.label(self.monitor.label(&id));
+                                }
+                            }
                             ui.label(
                                 r.ssh
                                     .as_deref()
@@ -1268,17 +1292,25 @@ impl App {
             })
         });
         let mut snapshot=refresh.then(||{
-        let mut machines = std::collections::BTreeSet::new();
+        let targets=telemetry::targets(&self.cfg);
+        let machines:std::collections::BTreeMap<_,_>=targets.iter().map(|(id,r)|(id.clone(),format!("{}-{}",telemetry::transport(r),&id[..10]))).collect();
+        let mut stats=serde_json::Map::new();
+        for (id,entry) in &self.monitor.data{
+            let Some(sample)=entry.sample.as_ref().filter(|s|!s.stale(telemetry::now())&&!entry.failed)else{continue};
+            let key=if id=="@local"{id}else if let Some(m)=machines.get(id){m}else{continue};
+            stats.insert(key.clone(),sample.nightglass());
+        }
+        let mut shared=self.engine.shared.clone();
+        shared.insert("nightglass-phone.stats-all".into(),Value::Object(stats.clone()));
         let mut panes_with_id=HashMap::new();
         for id in self.sessions.keys().filter_map(|t|t.split_once('/').map(|(_,p)|p)){*panes_with_id.entry(id).or_insert(0)+=1;}
         let panes:Vec<_>=self.layout_panes().into_iter().map(|i|{
             let (space,pid)=i.target.split_once('/').unwrap_or_default();
             let remote=self.cfg.space(space).and_then(|s|s.pane(pid)).and_then(|p|p.remote.as_ref());
-            let machine=remote.and_then(|r|r.ssh.as_ref().map(|s|s.rsplit('@').next().unwrap_or_default().to_string()).or_else(||r.wsl.as_ref().map(|w|format!("WSL {w}"))).or_else(||r.docker.as_ref().map(|d|format!("Docker {d}"))));
-            if let Some(m)=&machine {machines.insert(m.clone());}
+            let machine=remote.and_then(|r|machines.get(&telemetry::machine_id(r)));
             let selected=self.selected.as_deref()==Some(space)&&self.tabs.get(space).and_then(|t|t.as_ref())==Some(&i.target);
             let local=if panes_with_id.get(pid)==Some(&1){pid.to_string()}else{format!("{space}:{pid}")};
-            let address=machine.as_ref().map(|m|format!("{m}/{local}")).unwrap_or(local);
+            let address=machine.map(|m|format!("{m}/{local}")).unwrap_or(local);
             json!({"id":i.target,"name":i.name,"title":i.name,"tab":i.target,"address":address,"pane":i.target,"terminal":address,"space":space,"space_name":i.space,"machine":machine,"focused":selected,"program":{"agent":i.agent,"name":i.name},"state":"live","status":match i.group{Inbox::Working=>"working",Inbox::Quiet=>"idle",Inbox::NeedsYou=>"blocked",Inbox::Ended=>"done"}})
         }).collect();
         let spaces:Vec<_>=self.cfg.spaces.iter().map(|s|{
@@ -1288,9 +1320,13 @@ impl App {
         }).collect();
         let machines: Vec<_> = machines
             .iter()
-            .map(|m| json!({"name":m,"layout":"ready"}))
+            .map(|(id,m)| json!({"name":m,"layout":"ready","id":id,"telemetry":stats.get(m)}))
             .collect();
-        json!({"shared":self.engine.shared,"module":k,"machines":machines,"layout":pkg.layout,"dark":theme::is_dark(&self.theme),"panes":panes,"spaces":spaces,"theme":self.theme.colors,"props":v["content"]["props"],"window":{"width":ui.available_width(),"height":ui.available_height(),"platform":std::env::consts::OS,"active":ui.input(|i|i.focused)}})
+        let shortcuts: Vec<_> = agentdeck_core::shortcuts::ACTIONS.iter().map(|a|{
+            let text=crate::shortcuts::text(a.id);
+            json!({"section":"global","action":a.id,"keys":if text=="\u{2014}"{""}else{&text}})
+        }).collect();
+        json!({"shortcuts":shortcuts,"shared":shared,"module":k,"machines":machines,"layout":pkg.layout,"dark":theme::is_dark(&self.theme),"panes":panes,"spaces":spaces,"theme":self.theme.colors,"props":v["content"]["props"],"window":{"width":ui.available_width(),"height":ui.available_height(),"platform":std::env::consts::OS,"active":ui.input(|i|i.focused)}})
         });
         let slot = self
             .engine
@@ -1764,6 +1800,26 @@ mod tests {
             script.update(json!({"spaces":[]})).unwrap(),
             json!({"name":"space.select","args":{"id":"garden"}})
         );
+    }
+    #[test]
+    fn shortcuts_follow_snapshot() {
+        let mut script = Script::new(
+            &module(
+                r#"import {keys} from 'herdr';
+        import {div} from 'gpui-kit';
+        export default () => div().child(keys()[0]?.keys ?? "empty");"#,
+            ),
+            "custom",
+        )
+        .unwrap();
+        for binding in ["Ctrl+K", "Alt+V"] {
+            script
+                .update(
+                    json!({"shortcuts":[{"section":"global","action":"palette","keys":binding}]}),
+                )
+                .unwrap();
+            assert!(script.tree.to_string().contains(binding));
+        }
     }
     #[test]
     fn render_and_dispatch_click() {
