@@ -1,6 +1,27 @@
 // Small GPUI-style view vocabulary for embedded packages.
 globalThis.handlers = [];
 const timers = [];
+const inputs=new Map();
+let nextInput=0;
+globalThis.TextState=class {
+    static new(options){return new this(options)}
+    constructor(options){this.id=++nextInput;this.text="";this.placeholder=options?.placeholder;this.events={};inputs.set(this.id,this);}
+    value(){return this.text}
+    set_value(s){this.text=String(s)}
+    on(name,callback){this.events[name]=callback}
+    release(){inputs.delete(this.id)}
+};
+globalThis.TextField=class {
+    static new(state){const field=element("input");field.node.input=state.id;field.node.value=state.text;field.node.placeholder=state.placeholder;return field;}
+};
+globalThis.actions=[];
+globalThis.changes=new Map();
+globalThis.setValue=(k,v)=>{store.set(k,v);changes.set(k,v??null);};
+globalThis.requestHost=(args)=>{
+    if(args[0]==="send") dispatch("compose.preview",{terminal:args[1],text:args[2]});
+    return Promise.resolve({code:1,stdout:"",stderr:"No direct command access"});
+};
+
 let sizes = new Map();
 let dragSources = new Map();
 let dragTargets = new Map();
@@ -14,14 +35,14 @@ const storage = new Map();
 globalThis.localStorage = {getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)};
 globalThis.overlaySpec = null;
 globalThis.makeOverlay = spec => {
-    if(spec.mod!==snapshot.module){unsupported.add("external overlay");return;}
+    if(spec.mod!==snapshot.module){dispatch("overlay.open",spec);return;}
     overlaySpec=spec;
 };
-globalThis.dismissOverlay = ()=>{overlaySpec=null;};
+globalThis.dismissOverlay = ()=>{if(!overlaySpec)dispatch("overlay.close");overlaySpec=null;};
 globalThis.pins = new Set();
 globalThis.dispatch = (name,args={})=>{
     if(name==="terminal.pin") {if(args.pinned)pins.add(args.terminal);else pins.delete(args.terminal);return;}
-    action={name,args};
+    action={name,args}; if(actions.length<32) actions.push(action);
 };
 
 globalThis.picture = path => new Element("image").source(path);
@@ -81,6 +102,22 @@ class Element {
     top(y){this.node.y=y;return this;}
     loop(property,options){if(property==="opacity") this.node.fade=options;else unsupported.add("loop:"+property);return this;}
     spin(ms){this.node.spin=ms;return this;}
+    py(v){return this.pt(v).pb(v);}
+    max_h(v){this.node.maxHeight=v;return this;}
+    ml(v){this.node.ml=v;return this;}
+    right(v){this.node.rightOffset=v;return this;}
+    opacity(v){this.node.opacity=v;return this;}
+    font_family(v){this.node.family=v;return this;}
+    line_height(v){this.node.lineHeight=v;return this;}
+    overflow_hidden(){this.node.clip=true;return this;}
+    overflow_x_scroll(){this.node.scrollX=true;return this;}
+    overflow_y_scroll(){this.node.scroll=true;return this;}
+    whitespace_nowrap(){this.node.shrink=false;return this;}
+    text_right(){this.node.textRight=true;return this;}
+    shadow_md(){this.node.shadow=4;return this;}
+    shadow_xl(){this.node.shadow=9;return this;}
+    transition(key,spec){(this.node.transition??={})[key]=spec;return this;}
+    on_scroll_wheel(f){this.node.wheel=handlers.push(f)-1;return this;}
     pt(v){this.node.padTop=v;return this;}
     mx(v){this.node.mx=v;return this;}
     my(v){this.node.my=v;return this;}
@@ -123,17 +160,26 @@ globalThis.element = type => new Element(type);
 globalThis.renderComponent = function(json, click) {
     snapshot = JSON.parse(json);
     action = null;
+    actions=[];changes.clear();
+    for(const [key,value] of Object.entries(snapshot.shared??{}))store.set(key,value);
+    const edit=snapshot.edit;
+    if(edit && inputs.has(edit.id)){
+        const input=inputs.get(edit.id);input.text=edit.text;
+        input.events[edit.event]?.({},cx);
+    }
     for(const p of snapshot.panes??[])p.pinned=pins.has(p.address);
     if(!initialized){ component.init?.(snapshot.props ?? {},cx); initialized=true; }
     for(const t of timers) if(Date.now()>=t.next){t.next=Date.now()+t.ms;t.f(cx);}
+    actions=[];
     if(snapshot.drag){
         const [from,to]=snapshot.drag;
         const down=dragSources.get(from),up=dragTargets.get(to);
         if(down && up){down({},cx);up({},cx);}
     } else if (click >= 0) handlers[click]?.({},cx);
-    const command = action;
+    const command = actions.length>1?{name:"batch",commands:actions.slice()}:action;
     handlers = [];dragSources.clear();dragTargets.clear();
     const root = component.render(cx);
+    root?.notifySize?.();
     let popup;
     if(overlaySpec){
         const before=snapshot.props;
@@ -142,7 +188,7 @@ globalThis.renderComponent = function(json, click) {
         popup={tree:view?.node??view,width:overlaySpec.width,height:overlaySpec.height,close:handlers.push(dismissOverlay)-1};
         snapshot.props=before;
     }
-    const result = JSON.stringify({popup,tree: root?.node ?? root, command, unsupported:[...unsupported]});
+    const result = JSON.stringify({writes:Object.fromEntries(changes),popup,tree: root?.node ?? root, command, unsupported:[...unsupported]});
     if (result.length > 65536) throw Error("Component too large");
     return result;
 };

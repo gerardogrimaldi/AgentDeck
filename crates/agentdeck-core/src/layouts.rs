@@ -55,13 +55,12 @@ pub fn native(k: &str) -> bool {
             | "fellowship"
             | "fellowship-status"
             | "terminals-bar"
-            | "nightglass-phone"
     )
 }
 impl Package {
-    /// Reserve the live terminal and the phone adapter for the host.
+    /// Reserve the live terminal for the host.
     pub fn runs_script(&self, key: &str) -> bool {
-        !matches!(key, "workspace" | "terminal" | "nightglass-phone")
+        !matches!(key, "workspace" | "terminal")
             && self.modules.contains_key(&format!("{key}/main.js"))
     }
 
@@ -172,7 +171,9 @@ fn collect(
         let key = format!("{prefix}{name}");
         if ty.is_dir() {
             collect(&e.path(), &format!("{key}/"), files, depth + 1)?;
-        } else if ty.is_file() && (name.ends_with(".js") || name.ends_with(".svg")) {
+        } else if ty.is_file()
+            && (name.ends_with(".js") || name.ends_with(".svg") || name.ends_with(".png"))
+        {
             ensure!(
                 files.len() < 256
                     && e.metadata()?.len() < 1_000_000
@@ -181,7 +182,11 @@ fn collect(
                         <= 4_000_000,
                 "script size limit"
             );
-            files.insert(key, fs::read_to_string(e.path())?);
+            if name.ends_with(".png") {
+                files.insert(key, STANDARD.encode(fs::read(e.path())?));
+            } else {
+                files.insert(key, fs::read_to_string(e.path())?);
+            }
         }
     }
     Ok(())
@@ -238,7 +243,8 @@ fn archive(bytes: Vec<u8>, name: &str, sub: &str) -> Result<Package> {
         else {
             continue;
         };
-        if path.starts_with("backgrounds/") && path.ends_with(".png") {
+        if (path.starts_with("backgrounds/") || path.starts_with("mods/")) && path.ends_with(".png")
+        {
             ensure!(
                 item.size() <= 3_000_000 && item.enclosed_name().is_some(),
                 "invalid wallpaper"

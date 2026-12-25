@@ -599,3 +599,5 @@ Open Theme > Workspace gallery to toggle Quest roster, motion or terminal opacit
 ## Layouts
 
 Open the gear menu and choose Layouts to install or switch [layout packages](LAYOUT-PACKAGES.md). Choose default to return to the standard desktop.
+
+In a package layout, open Machines to manage configured SSH, Docker and WSL sessions. A package composer requires review before sending terminal input. See the [layout runtime notes](LAYOUT-PACKAGES.md#compatibility-boundary) for details.
