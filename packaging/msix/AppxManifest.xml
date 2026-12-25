@@ -9,9 +9,9 @@
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
-  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap3 desktop desktop6 rescap">
+  xmlns:virtualization="http://schemas.microsoft.com/appx/manifest/virtualization/windows10"
+  IgnorableNamespaces="uap uap3 desktop rescap virtualization">
 
   <Identity Name="__IDENTITY_NAME__" Publisher="__PUBLISHER__" Version="__VERSION__" ProcessorArchitecture="x64" />
 
@@ -19,10 +19,34 @@
     <DisplayName>__DISPLAY_NAME__</DisplayName>
     <PublisherDisplayName>__PUBLISHER_DISPLAY_NAME__</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <!-- AgentDeck launches your own tools (shells, Claude Code, npm, ...). Their files and
-         settings must land in the normal places, not in a private copy for the package. -->
-    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
-    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+    <!-- AgentDeck launches the user's own developer tools. These AppData folders are theirs: what
+         a tool writes there from inside AgentDeck (a global npm install, a GitHub CLI login,
+         editor settings) must be the same as from any other terminal, not a private copy for the
+         package. Only these folders: the rest of AppData, and the registry, stay virtualized. -->
+    <virtualization:FileSystemWriteVirtualization>
+      <virtualization:ExcludedDirectories>
+        <!-- Node.js: global packages and their commands (Claude Code, Codex installed with npm),
+             the download cache, and the Node version managers -->
+        <virtualization:ExcludedDirectory>$(KnownFolder:RoamingAppData)\npm</virtualization:ExcludedDirectory>
+        <virtualization:ExcludedDirectory>$(KnownFolder:LocalAppData)\npm-cache</virtualization:ExcludedDirectory>
+        <virtualization:ExcludedDirectory>$(KnownFolder:LocalAppData)\pnpm</virtualization:ExcludedDirectory>
+        <virtualization:ExcludedDirectory>$(KnownFolder:LocalAppData)\Yarn</virtualization:ExcludedDirectory>
+        <virtualization:ExcludedDirectory>$(KnownFolder:RoamingAppData)\nvm</virtualization:ExcludedDirectory>
+        <!-- GitHub CLI: its login and settings (`gh auth login` run in a console) -->
+        <virtualization:ExcludedDirectory>$(KnownFolder:RoamingAppData)\GitHub CLI</virtualization:ExcludedDirectory>
+        <!-- Python: pip's user packages and cache, uv -->
+        <virtualization:ExcludedDirectory>$(KnownFolder:RoamingAppData)\Python</virtualization:ExcludedDirectory>
+        <virtualization:ExcludedDirectory>$(KnownFolder:LocalAppData)\pip</virtualization:ExcludedDirectory>
+        <virtualization:ExcludedDirectory>$(KnownFolder:LocalAppData)\uv</virtualization:ExcludedDirectory>
+        <!-- PowerShell: command history and modules installed for the user -->
+        <virtualization:ExcludedDirectory>$(KnownFolder:RoamingAppData)\Microsoft\Windows\PowerShell</virtualization:ExcludedDirectory>
+        <!-- code editors AgentDeck opens files in: their settings and extensions -->
+        <virtualization:ExcludedDirectory>$(KnownFolder:RoamingAppData)\Code</virtualization:ExcludedDirectory>
+        <virtualization:ExcludedDirectory>$(KnownFolder:RoamingAppData)\Cursor</virtualization:ExcludedDirectory>
+        <virtualization:ExcludedDirectory>$(KnownFolder:RoamingAppData)\Windsurf</virtualization:ExcludedDirectory>
+        <virtualization:ExcludedDirectory>$(KnownFolder:RoamingAppData)\Zed</virtualization:ExcludedDirectory>
+      </virtualization:ExcludedDirectories>
+    </virtualization:FileSystemWriteVirtualization>
   </Properties>
 
   <Dependencies>

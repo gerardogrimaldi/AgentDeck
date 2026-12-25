@@ -13,10 +13,15 @@ and zip) is unchanged.
 | `agentdeck` command | added to `PATH` by the installer | app execution alias `agentdeck.exe` (the window opens from the Start menu) |
 | Configuration | `Documents\AgentDeck` | the same folder |
 
-AgentDeck detects the package at run time (`agentdeck_core::packaged::is_packaged`). The package
-turns off file-system and registry write virtualization (`unvirtualizedResources`), so the tools
-AgentDeck launches (shells, Claude Code, npm…) read and write their usual files instead of a
-private copy.
+AgentDeck detects the package at run time (`agentdeck_core::packaged::is_packaged`). Windows
+redirects a packaged app's writes to AppData and HKCU into a private copy, and that covers the
+tools AgentDeck launches. The manifest excludes only the AppData folders of common developer
+tools from that (`virtualization:ExcludedDirectories`: npm, pnpm, Yarn, nvm, GitHub CLI, pip, uv,
+PowerShell, VS Code, Cursor, Windsurf, Zed), so a global npm install or a `gh auth login` in a
+console is the same as in any other terminal. The rest of AppData and the registry stay
+virtualized. This uses the restricted capability `unvirtualizedResources`; a first request that
+turned virtualization off entirely (Dec 2026) was denied for not naming the folders. The
+justification for the submission is in `packaging/msix/justification.md`.
 
 ## Building
 
