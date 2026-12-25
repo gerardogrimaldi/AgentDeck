@@ -34,3 +34,7 @@ For a new content.mod called pulse, export a default class with render() or a fu
 ## Compatibility boundary
 
 The original Middle-earth realms component runs in QuickJS with its packaged SVGs. Its Git probes, drag reorder and remote-machine services are unavailable. Fellowship, status and the Nightglass Phone inbox still use native adapters. Some styling and scrolling methods are accepted without implementing their full behavior. Reimport older packages for embedded artwork. Unimplemented GPUI methods, provider services, arbitrary Herdr commands and external art pipelines require additional support. Check visuals and behavior before adopting a third-party layout. Installation alone only verifies package structure.
+
+## Visual checks
+
+Check at 800 × 540 and 1100 × 720 logical pixels with 150% display scaling. Inspect the top and bottom of toolbar controls, sidebar heading padding, active tab clearance above the scrollbar and the right edge of CPU and RAM readings.

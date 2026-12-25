@@ -220,9 +220,14 @@ fn render_element(
         return;
     }
     let mut margin = egui::Margin::same(number(&v["padding"], 48.) as i8);
-    if v["px"].is_number() {
-        margin.left = number(&v["px"], 48.) as i8;
-        margin.right = margin.left;
+    for (side, field) in [
+        (&mut margin.left, "left"),
+        (&mut margin.right, "right"),
+        (&mut margin.bottom, "bottom"),
+    ] {
+        if v[field].is_number() {
+            *side = number(&v[field], 48.) as i8;
+        }
     }
     let hover = ui
         .scope_id()
@@ -369,12 +374,21 @@ impl App {
     }
     pub fn layout_view(&mut self, ui: &mut egui::Ui, shown: &agentdeck_core::theme::Theme) {
         let ctx = ui.ctx().clone();
+        // Include both vertical margins in the panel height, even at larger text scales.
+        let control_h = (ui.text_style_height(&egui::TextStyle::Button) + 8.).max(26.);
         egui::Panel::top("package-bar")
-            .exact_size(34.)
+            .exact_size(control_h + 12.)
             .show_separator_line(false)
-            .frame(egui::Frame::new().fill(theme::chrome()).inner_margin(6))
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::chrome())
+                    .inner_margin(egui::Margin::symmetric(12, 6)),
+            )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().button_padding = vec2(9., 3.);
+                    ui.spacing_mut().interact_size.y = control_h;
+                    ui.spacing_mut().item_spacing.x = 6.;
                     self.layout_menu(ui);
                     if ui.button("Theme").clicked() {
                         self.open_theme_editor();
@@ -382,7 +396,12 @@ impl App {
                     if ui.button("Search").clicked() {
                         self.palette.toggle();
                     }
-                    let drag = ui.add(egui::Label::new(&self.engine.name).sense(Sense::drag()));
+                    let drag = ui.add_sized(
+                        [(ui.available_width() - 118.).max(0.), control_h],
+                        egui::Label::new(RichText::new(&self.engine.name).color(theme::muted()))
+                            .truncate()
+                            .sense(Sense::drag()),
+                    );
                     if drag.drag_started() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                     }
@@ -453,7 +472,8 @@ impl App {
         };
         let inset = match layouts::kind(v) {
             "fellowship" | "agents" | "spaces" | "workspace-chrome" => vec2(10., 2.),
-            "tabs" | "terminals-bar" => vec2(8., ((rect.height() - 27.) * 0.5).max(0.)),
+            "status" | "fellowship-status" => vec2(14., 0.),
+            "tabs" | "terminals-bar" => vec2(8., ((rect.height() - 34.) * 0.5).max(0.)),
             _ => Vec2::ZERO,
         };
         let area = rect.shrink2(margin + inset);
@@ -538,6 +558,9 @@ impl App {
                 }
             }
             "tabs" | "terminals-bar" => {
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
+                ui.spacing_mut().button_padding.y = 3.;
+                ui.spacing_mut().interact_size.y = area.height().min(28.);
                 if let Some(sid) = self.selected.clone() {
                     egui::ScrollArea::horizontal().show(ui, |ui| {
                         ui.horizontal(|ui| {

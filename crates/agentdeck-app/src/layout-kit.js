@@ -29,7 +29,10 @@ class Element {
     w(w) { this.node.width=w; return this; }
     h(h) { this.node.height=h; return this; }
     size(s) { return this.w(s).h(s); }
-    px(x) { this.node.px=x; return this; }
+    px(x) { return this.pl(x).pr(x); }
+    pl(x) { this.node.left=x; return this; }
+    pr(x) { this.node.right=x; return this; }
+    pb(x) { this.node.bottom=x; return this; }
     hover(f) { this.node.hover=f(new Element()).node.background; return this; }
     on_mouse_down(key, f) { if(key==="left") this.down=f; return this; }
     on_mouse_up(key, f) {
@@ -45,7 +48,7 @@ class Element {
     cursor_pointer() { return this; }
     on_click(f) { this.node.click = handlers.push(f)-1; return this; }
 }
-for(const name of "relative flex_none flex_initial min_w min_h flex_1 truncate size_full pl pr pb overflow_y_scrollbar mode track_scroll on_size_change on_mouse_move tooltip".split(" "))
+for(const name of "relative flex_none flex_initial min_w min_h flex_1 truncate size_full overflow_y_scrollbar mode track_scroll on_size_change on_mouse_move tooltip".split(" "))
     Element.prototype[name]=function(){return this};
 globalThis.element = type => new Element(type);
 globalThis.renderComponent = function(json, click) {
