@@ -13,15 +13,19 @@ use std::{
 };
 
 const KIT: &str = "export class View {} export const svg=picture,image=picture; export const div=()=>element('column');";
-const BASE: &str = "export class ScrollHandle {static new(){return new ScrollHandle()} scroll_to_item(){}} export const h_flex=()=>element('row'), v_flex=()=>element('column');";
-const HERDR: &str = r#"export const machines=()=>[], layout=()=>snapshot.layout, settings=()=>({dark:snapshot.dark}), checking=()=>false,
-shared=k=>store.get(k),setShared=(k,v)=>store.set(k,v),openOverlay=()=>{},exec=undefined,hc=undefined,watchFolder=undefined;
-export const spaces=()=>snapshot.spaces, panes=()=>snapshot.panes, theme=()=>({...snapshot.theme,foreground:snapshot.theme.text,dim:snapshot.theme.text_muted,muted:snapshot.theme.text_dim,chrome:snapshot.theme.bg}), props=()=>snapshot.props, window=()=>snapshot.window, run=(name,args)=>{action={name,args}};"#;
+const BASE: &str = "export class ScrollHandle {static new(){return new ScrollHandle()} scroll_to_item(i){this.index=i}} export const h_flex=()=>element('row'), v_flex=()=>element('column');";
+const HERDR: &str = r#"export const agents=()=>snapshot.panes.slice(), terminals=()=>snapshot.panes.slice(), focused=()=>({agent:snapshot.panes.find(p=>p.focused)?.address}),
+keys=()=>[], setBadge=()=>{}, layoutOptions=()=>snapshot.options??{}, setAgentOrder=ids=>store.set("order",ids),closeOverlay=dismissOverlay,
+machines=()=>snapshot.machines??[], layout=()=>snapshot.layout, settings=()=>({dark:snapshot.dark}), checking=()=>false,
+shared=k=>store.get(k),setShared=(k,v)=>store.set(k,v),openOverlay=makeOverlay,exec=undefined,hc=undefined,watchFolder=undefined;
+export const spaces=()=>snapshot.spaces, panes=()=>snapshot.panes, theme=()=>({...snapshot.theme,foreground:snapshot.theme.text,dim:snapshot.theme.text_muted,muted:snapshot.theme.text_dim,chrome:snapshot.theme.bg,working:snapshot.theme.running,blocked:snapshot.theme.failed,idle:snapshot.theme.text_muted,done:snapshot.theme.accent}), props=()=>snapshot.props, window=()=>snapshot.window, run=dispatch;"#;
 
 struct Script {
     ctx: Context,
     deadline: Arc<Mutex<Instant>>,
     tree: Value,
+    popup: Value,
+    drag: Option<(String, String)>,
     unsupported: Vec<String>,
     last: Option<Instant>,
     click: i32,
@@ -65,12 +69,15 @@ impl Script {
             ctx,
             deadline,
             tree: Value::Null,
+            popup: Value::Null,
+            drag: None,
             unsupported: Vec::new(),
             last: None,
             click: -1,
         })
     }
-    fn update(&mut self, data: Value) -> Result<Value, String> {
+    fn update(&mut self, data: impl std::borrow::Borrow<Value>) -> Result<Value, String> {
+        let data = data.borrow();
         *self.deadline.lock().unwrap() = Instant::now() + Duration::from_millis(15);
         let raw = self.ctx.with(|c| {
             let f: rquickjs::Function = c
@@ -85,9 +92,11 @@ impl Script {
         }
         let mut result: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
         self.unsupported = serde_json::from_value(result["unsupported"].take()).unwrap_or_default();
+        self.popup = result["popup"].take();
         self.tree = result["tree"].take();
         self.last = Some(Instant::now());
-        let clicked = self.click >= 0;
+        let clicked = self.click >= 0 || self.drag.is_some();
+        self.drag = None;
         self.click = -1;
         Ok(if clicked {
             result["command"].take()
@@ -166,10 +175,61 @@ fn number(v: &Value, max: f32) -> f32 {
 fn color(v: &Value) -> Option<Color32> {
     theme::hex(v.as_str())
 }
+struct BlockDrag(egui::Id, String);
 struct Icons<'a> {
+    scope: egui::Id,
+    drag: &'a mut Option<(String, String)>,
     pkg: &'a Package,
     cache: &'a mut HashMap<String, Option<egui::TextureHandle>>,
 }
+fn opacity_at(f: &Value, time: f64) -> f32 {
+    let period = number(&f["period"], 60000.);
+    if period < 16. {
+        return 1.;
+    }
+    let phase = ((time * 1000. / period as f64) % 1.) as f32;
+    let t = 1. - (phase * 2. - 1.).abs();
+    let a = f["from"].as_f64().unwrap_or(1.) as f32;
+    let b = f["to"].as_f64().unwrap_or(1.) as f32;
+    (a + (b - a) * t).clamp(0., 1.)
+}
+fn natural_width(ui: &egui::Ui, node: &Value, font: f32) -> f32 {
+    if let Some(text) = node.as_str() {
+        return 3.
+            + ui.painter()
+                .layout_no_wrap(
+                    text.to_owned(),
+                    egui::FontId::proportional(font),
+                    Color32::WHITE,
+                )
+                .size()
+                .x;
+    }
+    if node["width"].is_number() {
+        return number(&node["width"], 512.);
+    }
+    let font = if node["font"].is_number() {
+        number(&node["font"], 64.).max(8.)
+    } else {
+        font
+    };
+    let mut width = 0_f32;
+    if let Some(kids) = node["children"].as_array() {
+        for child in kids.iter().take(128) {
+            if node["type"] == "row" {
+                width += natural_width(ui, child, font) + number(&node["gap"], 40.);
+            } else {
+                width = width.max(natural_width(ui, child, font));
+            }
+        }
+    }
+    (width
+        + number(&node["left"], 48.)
+        + number(&node["right"], 48.)
+        + 2. * number(&node["padding"], 48.))
+    .max(number(&node["minWidth"], 512.))
+}
+struct PaneDrag(String);
 fn render_element(
     icons: &mut Icons<'_>,
     ui: &mut egui::Ui,
@@ -208,13 +268,34 @@ fn render_element(
                     Some(ui.ctx().load_texture(path, pixels, Default::default()))
                 });
                 if let Some(icon) = icon {
-                    ui.image((icon.id(), size));
+                    let alpha = opacity_at(&v["fade"], ui.input(|i| i.time));
+                    if v["fade"].is_object() {
+                        ui.ctx().request_repaint_after(Duration::from_millis(50));
+                    }
+                    ui.add(
+                        egui::Image::new((icon.id(), size))
+                            .tint(Color32::WHITE.gamma_multiply(alpha)),
+                    );
                     return;
                 }
             }
         }
-        if path.ends_with("plus.svg") {
-            ui.label("+");
+        if v["spin"].is_number() {
+            ui.add(egui::Spinner::new().size(size.x));
+        } else {
+            let label = match path.rsplit('/').next().unwrap_or_default() {
+                "plus.svg" => "+",
+                "monitor.svg" => ">_",
+                "server.svg" => "SSH",
+                "check.svg" => "\u{2713}",
+                "pin.svg" => "+",
+                "pin-off.svg" => "-",
+                "chevron-right.svg" => ">",
+                "chevron-down.svg" => "v",
+                "branch.svg" => "Y",
+                _ => "\u{2261}",
+            };
+            ui.label(RichText::new(label).size(size.y));
         }
         return;
     }
@@ -228,6 +309,9 @@ fn render_element(
             *side = number(&v[field], 48.) as i8;
         }
     }
+    if v["padTop"].is_number() {
+        margin.top = number(&v["padTop"], 48.) as i8;
+    }
     let hover = ui
         .scope_id()
         .with(("hover", v["id"].as_str().unwrap_or_default(), depth));
@@ -237,7 +321,13 @@ fn render_element(
     if v["center"] == true && v["type"] != "row" {
         margin.top = ((number(&v["height"], 256.) - 20.) / 2.).max(0.) as i8;
     }
+    let line = color(&v["line"]).unwrap_or(theme::pal().border);
     let frame = egui::Frame::new()
+        .outer_margin(egui::Margin::symmetric(
+            number(&v["mx"], 24.) as i8,
+            number(&v["my"], 24.) as i8,
+        ))
+        .stroke(egui::Stroke::new(number(&v["border"], 4.), line))
         .corner_radius(number(&v["radius"], 32.) as u8)
         .inner_margin(margin)
         .fill(
@@ -261,15 +351,18 @@ fn render_element(
                 number(&v["minHeight"], 4096.),
             );
             for axis in 0..2 {
-                if available[axis].is_finite()
+                if (v[if axis == 0 { "fullWidth" } else { "fullHeight" }] == true
+                    || v["full"] == true)
+                    && available[axis].is_finite()
                     && available[axis] < 16384.
-                    && (v["full"] == true
-                        || v["grow"] == true && (axis == 0) == ui.layout().main_dir.is_horizontal())
                 {
                     min[axis] = available[axis].max(0.);
                 }
             }
             ui.set_min_size(min);
+            if v["medium"] == true {
+                ui.visuals_mut().override_text_color = Some(theme::muted());
+            }
             if v["truncate"] == true || v["shrink"] == true {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             } else if v["shrink"] == false {
@@ -300,32 +393,114 @@ fn render_element(
                 if let Some(text) = v["text"].as_str() {
                     ui.label(text);
                 }
-                if let Some(children) = v["children"].as_array() {
-                    for (index, child) in children.iter().take(128).enumerate() {
-                        if index > 0 && v["between"] == true {
-                            ui.add_space((ui.available_width() - 46.).max(0.));
-                        }
-                        if let Some(text) = child.as_str().filter(|_| v["bold"] == true) {
-                            ui.strong(text);
+                let Some(children) = v["children"].as_array() else {
+                    return;
+                };
+                let origin = ui.next_widget_position();
+                let row = v["type"] == "row";
+                let gap = number(&v["gap"], 40.);
+                let count = children.len().min(128);
+                let width = ui.available_width().max(0.);
+                let font = ui.style().override_font_id.as_ref().map_or(14., |f| f.size);
+                let fixed = children
+                    .iter()
+                    .take(count)
+                    .filter(|n| n["grow"] != true && n["absolute"] != true)
+                    .map(|c| natural_width(ui, c, font))
+                    .sum::<f32>();
+                let grow = children
+                    .iter()
+                    .take(count)
+                    .filter(|n| n["grow"] == true)
+                    .count();
+                let remain = (width - fixed - gap * count.saturating_sub(1) as f32).max(0.);
+                let mut x = if v["end"] == true { remain } else { 0. };
+                let height = if v["height"].is_number() {
+                    (number(&v["height"], 256.) - margin.top as f32 - margin.bottom as f32).max(1.)
+                } else if v["full"] == true && ui.available_height().is_finite() {
+                    ui.available_height().clamp(1., 256.)
+                } else {
+                    ui.text_style_height(&egui::TextStyle::Body).max(15.)
+                };
+                if row {
+                    ui.set_min_height(height);
+                }
+                for (index, child) in children.iter().take(count).enumerate() {
+                    let absolute = child["absolute"] == true;
+                    if row || absolute {
+                        let w = if child["grow"] == true {
+                            remain / grow.max(1) as f32
                         } else {
-                            render_element(icons, ui, child, click, depth + 1);
+                            natural_width(ui, child, font)
+                        };
+                        let mut pos = origin + vec2(x, 0.);
+                        if absolute {
+                            pos = origin
+                                + vec2(number(&child["x"], 1024.), number(&child["y"], 1024.));
+                        }
+                        let rect = Rect::from_min_size(pos, vec2(w.max(1.), height));
+                        let mut slot = ui.new_child(
+                            egui::UiBuilder::new()
+                                .id_salt(index)
+                                .max_rect(rect)
+                                .layout(egui::Layout::top_down(egui::Align::Min)),
+                        );
+                        if row && v["alignCenter"] == true && !absolute {
+                            let h = number(&child["height"], 256.).max(
+                                if child["children"].as_array().is_some_and(|c| c.len() > 1)
+                                    && child["type"] == "column"
+                                {
+                                    height - 10.
+                                } else {
+                                    16.
+                                },
+                            );
+                            slot.add_space(((height - h) * 0.5).max(0.));
+                        }
+                        render_element(icons, &mut slot, child, click, depth + 1);
+                        if !absolute {
+                            x += w + gap;
+                            if v["between"] == true && grow == 0 {
+                                x += remain / count.saturating_sub(1).max(1) as f32;
+                            }
+                        }
+                    } else if let Some(text) = child.as_str().filter(|_| v["bold"] == true) {
+                        ui.strong(text);
+                    } else {
+                        let before = ui.next_widget_position();
+                        render_element(icons, ui, child, click, depth + 1);
+                        if v["track"].as_u64() == Some(index as u64) {
+                            ui.scroll_to_rect(
+                                Rect::from_two_pos(before, ui.next_widget_position()),
+                                None,
+                            );
                         }
                     }
                 }
+                if row {
+                    ui.set_min_width((x - gap).clamp(0., width));
+                }
             };
-            if v["type"] == "row" && v["alignCenter"] == true && v["height"].is_number() {
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), number(&v["height"], 256.)),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    body,
-                );
-            } else if v["type"] == "row" {
-                ui.horizontal(body);
+            if v["scroll"] == true {
+                egui::ScrollArea::vertical()
+                    .id_salt((depth, v["id"].as_str()))
+                    .auto_shrink([false, false])
+                    .show(ui, body);
             } else {
                 body(ui);
             }
         })
         .response;
+    for (key, edge) in [
+        ("bt", [r.rect.left_top(), r.rect.right_top()]),
+        ("bb", [r.rect.left_bottom(), r.rect.right_bottom()]),
+        ("bl", [r.rect.left_top(), r.rect.left_bottom()]),
+    ] {
+        if v[key].is_number() {
+            ui.painter()
+                .line_segment(edge, egui::Stroke::new(number(&v[key], 4.), line));
+        }
+    }
     if let Some(text) = v["tooltip"].as_str() {
         r.clone().on_hover_text(text);
     }
@@ -333,12 +508,48 @@ fn render_element(
         r.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
     }
     if let Some(n) = v["click"].as_i64() {
+        let draggable = v["drag"] == true;
         let response = ui
-            .interact(r.rect, r.id.with(n), Sense::click())
+            .interact(
+                r.rect,
+                r.id.with(n),
+                if draggable {
+                    Sense::click_and_drag()
+                } else {
+                    Sense::click()
+                },
+            )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if draggable {
+            if let Some(id) = v["id"].as_str() {
+                response.dnd_set_drag_payload(BlockDrag(icons.scope, id.into()));
+                if response
+                    .dnd_hover_payload::<BlockDrag>()
+                    .is_some_and(|d| d.0 == icons.scope)
+                {
+                    ui.painter().hline(
+                        r.rect.x_range(),
+                        r.rect.top(),
+                        egui::Stroke::new(2., theme::accent()),
+                    );
+                }
+                if let Some(source) = response
+                    .dnd_release_payload::<BlockDrag>()
+                    .filter(|d| d.0 == icons.scope && d.1 != id)
+                {
+                    *icons.drag = Some((source.1.clone(), id.into()));
+                }
+            }
+        }
         if response.hovered() != hovered && v["hover"].is_string() {
             ui.ctx()
                 .data_mut(|d| d.insert_temp(hover, response.hovered()));
+            if let Some(event) = v[if response.hovered() { "enter" } else { "leave" }]
+                .as_i64()
+                .filter(|_| *click < 0)
+            {
+                *click = event as i32;
+            }
             ui.ctx().request_repaint();
         }
         if response.clicked() {
@@ -352,32 +563,46 @@ fn split_rects(area: Rect, nodes: &[&Value], row: bool, gap: f32) -> Vec<Rect> {
     let span = area.size()[axis].max(0.);
     let gap = gap.min(span / nodes.len().max(1) as f32);
     let usable = (span - gap * nodes.len().saturating_sub(1) as f32).max(0.);
-    let mut weight = 0.;
-    let mut fixed = 0.;
-    let sizes: Vec<_> = nodes
-        .iter()
-        .map(|n| {
-            let size = &n["size"];
-            let base = number(&size["px"], 16384.).max(number(&n["min"], 16384.));
-            let w = if size["px"].is_number() {
-                0.
-            } else {
-                size["weight"].as_f64().unwrap_or(1.) as f32
-            };
-            weight += w;
-            fixed += base;
-            (base, w)
-        })
-        .collect();
+    let mut lengths = Vec::new();
+    let mut flexible = Vec::new();
+    for (index, n) in nodes.iter().enumerate() {
+        let max = n["max"].as_f64().unwrap_or(16384.) as f32;
+        let base = number(&n["size"]["px"], 16384.)
+            .max(number(&n["min"], 16384.))
+            .min(max);
+        lengths.push(base);
+        if n["size"]["px"].is_null() {
+            let weight = n["size"]["weight"].as_f64().unwrap_or(1.) as f32;
+            if weight > 0. {
+                flexible.push((index, weight, max));
+            }
+        }
+    }
+    let total: f32 = lengths.iter().sum();
+    if total > usable {
+        for length in &mut lengths {
+            *length *= usable / total;
+        }
+    }
+    let mut free = usable - total;
+    while free > 0.001 && !flexible.is_empty() {
+        let weight: f32 = flexible.iter().map(|x| x.1).sum();
+        let round = free;
+        let before = flexible.len();
+        flexible.retain(|&(index, w, max)| {
+            let added = (round * w / weight).min(max - lengths[index]);
+            lengths[index] += added;
+            free -= added;
+            lengths[index] < max
+        });
+        if before == flexible.len() {
+            break;
+        }
+    }
     let mut cursor = area.min[axis];
-    sizes
+    lengths
         .into_iter()
-        .map(|(base, w)| {
-            let len = if fixed > usable {
-                base * usable / fixed
-            } else {
-                base + (usable - fixed) * w / weight.max(0.001)
-            };
+        .map(|len| {
             let mut r = area;
             r.min[axis] = cursor;
             r.max[axis] = (cursor + len).min(area.max[axis]);
@@ -537,11 +762,15 @@ impl App {
         } else {
             Vec2::splat(number(pad, 128.))
         };
-        let inset = match layouts::kind(v) {
-            "fellowship" | "agents" | "spaces" | "workspace-chrome" => vec2(10., 2.),
-            "status" | "fellowship-status" => vec2(14., 0.),
-            "tabs" | "terminals-bar" => vec2(8., ((rect.height() - 34.) * 0.5).max(0.)),
-            _ => Vec2::ZERO,
+        let inset = if pkg.runs_script(layouts::kind(v)) {
+            Vec2::ZERO
+        } else {
+            match layouts::kind(v) {
+                "fellowship" | "agents" | "spaces" | "workspace-chrome" => vec2(10., 2.),
+                "status" | "fellowship-status" => vec2(14., 0.),
+                "tabs" | "terminals-bar" => vec2(8., ((rect.height() - 34.) * 0.5).max(0.)),
+                _ => Vec2::ZERO,
+            }
         };
         let area = rect.shrink2(margin + inset);
         if !area.is_positive() {
@@ -568,6 +797,10 @@ impl App {
         block.shrink_clip_rect(area);
         let ui = &mut block;
         let k = layouts::kind(v);
+        if pkg.runs_script(k) {
+            self.js_component(ui, pkg, v, id, k);
+            return;
+        }
         match k {
             "workspace" | "terminal" => {
                 if area.width() < 140. || area.height() < 100. {
@@ -643,12 +876,50 @@ impl App {
                                 .into_iter()
                                 .filter(|i| i.target.split_once('/').is_some_and(|(s, _)| s == sid))
                             {
-                                if ui
-                                    .selectable_label(cur.as_ref() == Some(&row.target), row.name)
-                                    .clicked()
-                                {
+                                let tab = ui.add(
+                                    egui::Button::selectable(
+                                        cur.as_ref() == Some(&row.target),
+                                        row.name,
+                                    )
+                                    .sense(Sense::click_and_drag()),
+                                );
+                                tab.dnd_set_drag_payload(PaneDrag(row.target.clone()));
+                                if tab.dnd_hover_payload::<PaneDrag>().is_some() {
+                                    ui.painter().vline(
+                                        tab.rect.left(),
+                                        tab.rect.y_range(),
+                                        egui::Stroke::new(2., theme::accent()),
+                                    );
+                                }
+                                if let Some(source) = tab.dnd_release_payload::<PaneDrag>() {
+                                    if let Some((s, pid)) =
+                                        source.0.split_once('/').filter(|(s, _)| *s == sid)
+                                    {
+                                        if let Some(to) = self.cfg.space(s).and_then(|sp| {
+                                            sp.panes
+                                                .iter()
+                                                .position(|p| row.target == format!("{s}/{}", p.id))
+                                        }) {
+                                            self.move_pane_to(s, pid, to);
+                                        }
+                                    }
+                                }
+                                if tab.clicked() {
                                     self.tabs.insert(sid.clone(), Some(row.target));
                                     self.go_to_space(&sid);
+                                }
+                            }
+                            let browser: Vec<_> = self
+                                .web
+                                .of_space(&sid)
+                                .map(|w| (w.id.clone(), w.label()))
+                                .collect();
+                            for (id, label) in browser {
+                                if ui
+                                    .selectable_label(cur.as_ref() == Some(&id), label)
+                                    .clicked()
+                                {
+                                    self.tabs.insert(sid.clone(), Some(id));
                                 }
                             }
                         });
@@ -719,8 +990,38 @@ impl App {
             ui.colored_label(theme::failed(), format!("Missing: {k}"));
             return;
         }
-        let panes:Vec<_>=self.layout_panes().into_iter().map(|i|json!({"id":i.target,"name":i.name,"space":i.space,"status":match i.group{Inbox::Working=>"working",Inbox::Quiet=>"idle",Inbox::NeedsYou=>"blocked",Inbox::Ended=>"done"}})).collect();
-        let spaces:Vec<_>=self.cfg.spaces.iter().map(|s|json!({"id":s.id,"name":s.display_name(),"active":self.selected.as_ref()==Some(&s.id)})).collect();
+        let refresh = self.engine.scripts.get(id).is_none_or(|entry| {
+            entry.as_ref().is_ok_and(|script| {
+                script.drag.is_some()
+                    || script.click >= 0
+                    || script
+                        .last
+                        .is_none_or(|t| t.elapsed() >= Duration::from_millis(500))
+            })
+        });
+        let mut snapshot=refresh.then(||{
+        let mut machines = std::collections::BTreeSet::new();
+        let panes:Vec<_>=self.layout_panes().into_iter().map(|i|{
+            let (space,pid)=i.target.split_once('/').unwrap_or_default();
+            let remote=self.cfg.space(space).and_then(|s|s.pane(pid)).and_then(|p|p.remote.as_ref());
+            let machine=remote.and_then(|r|r.ssh.as_ref().map(|s|s.rsplit('@').next().unwrap_or_default().to_string()).or_else(||r.wsl.as_ref().map(|w|format!("WSL {w}"))).or_else(||r.docker.as_ref().map(|d|format!("Docker {d}"))));
+            if let Some(m)=&machine {machines.insert(m.clone());}
+            let selected=self.selected.as_deref()==Some(space)&&self.tabs.get(space).and_then(|t|t.as_ref())==Some(&i.target);
+            let local=i.target.replace('%',"%25").replace('/',"%2F");
+            let address=machine.as_ref().map(|m|format!("{m}/{local}")).unwrap_or(local);
+            json!({"id":i.target,"name":i.name,"title":i.name,"tab":i.target,"address":address,"pane":i.target,"terminal":i.target,"space":space,"space_name":i.space,"machine":machine,"focused":selected,"program":{"agent":i.agent,"name":i.name},"state":"live","status":match i.group{Inbox::Working=>"working",Inbox::Quiet=>"idle",Inbox::NeedsYou=>"blocked",Inbox::Ended=>"done"}})
+        }).collect();
+        let spaces:Vec<_>=self.cfg.spaces.iter().map(|s|{
+            let tabs:Vec<_>=panes.iter().filter(|p|p["space"]==s.id).map(|p|json!({"name":p["name"],"id":p["id"],"named":true})).collect();
+            let machine=panes.iter().find(|p|p["space"]==s.id&&p["focused"]==true).map(|p|&p["machine"]);
+            json!({"id":s.id,"name":s.display_name(),"active":self.selected.as_ref()==Some(&s.id),"tabs":tabs,"machine":machine})
+        }).collect();
+        let machines: Vec<_> = machines
+            .iter()
+            .map(|m| json!({"name":m,"layout":"ready"}))
+            .collect();
+        json!({"module":k,"machines":machines,"layout":pkg.layout,"dark":theme::is_dark(&self.theme),"panes":panes,"spaces":spaces,"theme":self.theme.colors,"props":v["content"]["props"],"window":{"width":ui.available_width(),"height":ui.available_height(),"platform":std::env::consts::OS,"active":ui.input(|i|i.focused)}})
+        });
         let slot = self
             .engine
             .scripts
@@ -728,13 +1029,9 @@ impl App {
             .or_insert_with(|| Script::new(pkg, k));
         let mut cmd = Value::Null;
         if let Ok(script) = slot {
-            if script.click >= 0
-                || script
-                    .last
-                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(500))
-            {
-                let data = json!({"layout":pkg.layout,"dark":theme::is_dark(&self.theme),"panes":panes,"spaces":spaces,"theme":self.theme.colors,"props":v["content"]["props"],"window":{"width":ui.available_width(),"height":ui.available_height()}});
-                match script.update(data) {
+            if let Some(data) = snapshot.as_mut() {
+                data["drag"] = json!(script.drag);
+                match script.update(&*data) {
                     Ok(c) => cmd = c,
                     Err(e) => *slot = Err(e),
                 }
@@ -745,33 +1042,88 @@ impl App {
                 ui.colored_label(theme::failed(), format!("{k}: {e}"));
             }
             Ok(script) => {
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                let mut render = |ui: &mut egui::Ui| {
                     render_element(
                         &mut Icons {
                             pkg,
                             cache: &mut self.engine.icons,
+                            scope: egui::Id::unique(("component", id)),
+                            drag: &mut script.drag,
                         },
                         ui,
                         &script.tree,
                         &mut script.click,
                         0,
                     )
-                });
-                ui.ctx()
-                    .request_repaint_after(Duration::from_millis(if script.click >= 0 {
+                };
+                if script.tree["full"] == true {
+                    render(ui);
+                } else {
+                    egui::ScrollArea::vertical().show(ui, render);
+                }
+                if !script.popup.is_null() {
+                    let mut open = true;
+                    egui::Window::new(k)
+                        .id(egui::Id::unique(("layout-popup", id)))
+                        .open(&mut open)
+                        .default_size(vec2(
+                            number(&script.popup["width"], 600.).max(160.),
+                            number(&script.popup["height"], 500.).max(80.),
+                        ))
+                        .show(ui.ctx(), |ui| {
+                            render_element(
+                                &mut Icons {
+                                    pkg,
+                                    cache: &mut self.engine.icons,
+                                    scope: egui::Id::unique(("component", id)),
+                                    drag: &mut script.drag,
+                                },
+                                ui,
+                                &script.popup["tree"],
+                                &mut script.click,
+                                0,
+                            );
+                        });
+                    if !open {
+                        script.click = script.popup["close"].as_i64().unwrap_or(-1) as i32;
+                    }
+                }
+                ui.ctx().request_repaint_after(Duration::from_millis(
+                    if script.drag.is_some() || script.click >= 0 {
                         0
                     } else {
                         500
-                    }));
+                    },
+                ));
             }
         }
-        let arg = cmd["args"]["id"].as_str().unwrap_or_default();
+        let arg = ["id", "pane", "terminal"]
+            .iter()
+            .find_map(|key| cmd["args"][*key].as_str())
+            .unwrap_or_default();
+        let arg = snapshot
+            .as_ref()
+            .and_then(|s| s["panes"].as_array())
+            .into_iter()
+            .flatten()
+            .find(|p| p["address"] == arg)
+            .and_then(|p| p["id"].as_str())
+            .unwrap_or(arg);
         match cmd["name"].as_str() {
+            Some("space.move") if self.cfg.space(arg).is_some() => {
+                if let Some(to) = cmd["args"]["index"]
+                    .as_u64()
+                    .and_then(|v| v.checked_sub(1))
+                    .filter(|v| *v < self.cfg.spaces.len() as u64)
+                {
+                    self.move_space_to(arg, to as usize);
+                }
+            }
             Some("space.new") => self.new_space(),
             Some("space.focus" | "space.select") if self.cfg.space(arg).is_some() => {
                 self.go_to_space(arg)
             }
-            Some("pane.focus") if self.sessions.contains_key(arg) => {
+            Some("pane.focus" | "terminal.peek") if self.sessions.contains_key(arg) => {
                 if let Some((s, _)) = arg.split_once('/') {
                     self.tabs.insert(s.to_owned(), Some(arg.to_owned()));
                     self.go_to_space(s);
@@ -967,6 +1319,47 @@ mod tests {
         }
     }
     #[test]
+    fn overlays_and_drag_handlers_are_package_independent() {
+        let p = module(
+            r#"import {div} from "gpui-kit"; import {run,openOverlay,closeOverlay,props} from "herdr";
+            let from;
+            export default ()=>props()?.menu?div().on_click(closeOverlay).child("Menu"):
+                div().child(div().on_click(()=>openOverlay({mod:"custom",props:{menu:true}})))
+                .children(["a","b"].map(id=>div().id(id).on_mouse_down("left",()=>from=id).on_mouse_move(()=>{}).on_mouse_up("left",()=>run("space.move",{id:from,to:id}))));"#,
+        );
+        let mut script = Script::new(&p, "custom").unwrap();
+        let data = json!({"module":"custom"});
+        script.update(data.clone()).unwrap();
+        script.click = 0;
+        script.update(data.clone()).unwrap();
+        assert_eq!(script.popup["tree"]["children"][0], "Menu");
+        script.click = script.popup["close"].as_i64().unwrap() as i32;
+        script.update(data).unwrap();
+        assert!(script.popup.is_null());
+        script.drag = Some(("a".into(), "b".into()));
+        let cmd = script
+            .update(json!({"module":"custom","drag":["a","b"]}))
+            .unwrap();
+        assert_eq!(cmd["args"], json!({"id":"a","to":"b"}));
+    }
+    #[test]
+    fn animation_and_flex_bounds() {
+        let fade = json!({"period":800,"from":7,"to":-6});
+        assert_eq!(opacity_at(&fade, 0.), 1.);
+        assert_eq!(opacity_at(&fade, 0.4), 0.);
+        assert_eq!(opacity_at(&fade, 0.8), 1.);
+        let a = json!({"max":100});
+        let b = json!({});
+        let rects = split_rects(
+            Rect::from_min_size(egui::Pos2::ZERO, vec2(600., 100.)),
+            &[&a, &b],
+            true,
+            0.,
+        );
+        assert_eq!(rects[0].width(), 100.);
+        assert_eq!(rects[1].width(), 500.);
+    }
+    #[test]
     fn nested_bounds() {
         let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(820., 300.));
         let a = json!({"size":{"px":200}});
@@ -988,7 +1381,7 @@ mod tests {
     fn styling_and_diagnostics() {
         let p = module(
             r#"import {div} from "gpui-kit";
-        export default ()=>div().min_w(90).min_h(24).max_w(160).truncate().tooltip("Details").relative().child("Hello");"#,
+        export default ()=>div().min_w(90).min_h(24).max_w(160).truncate().tooltip("Details").relative().self_start().child("Hello");"#,
         );
         let mut script = Script::new(&p, "custom").unwrap();
         script.update(json!({})).unwrap();
@@ -997,7 +1390,8 @@ mod tests {
         assert_eq!(script.tree["maxWidth"], 160);
         assert_eq!(script.tree["truncate"], true);
         assert_eq!(script.tree["tooltip"], "Details");
-        assert_eq!(script.unsupported, ["relative"]);
+        assert_eq!(script.tree["relative"], true);
+        assert_eq!(script.unsupported, ["self_start"]);
     }
     #[test]
     fn lifecycle_and_space_event() {

@@ -59,6 +59,12 @@ pub fn native(k: &str) -> bool {
     )
 }
 impl Package {
+    /// Reserve the live terminal and the phone adapter for the host.
+    pub fn runs_script(&self, key: &str) -> bool {
+        !matches!(key, "workspace" | "terminal" | "nightglass-phone")
+            && self.modules.contains_key(&format!("{key}/main.js"))
+    }
+
     pub fn background(&self, dark: bool) -> Option<(&str, &str)> {
         let path = self.layout["background"]["image"].as_str()?;
         let mut key = path.to_owned();
@@ -84,13 +90,22 @@ impl Package {
             ensure!(d <= 20 && ids.len() < 256, "layout too complex");
             let id = v["id"].as_str().context("each node needs an id")?;
             ensure!(valid(id) && ids.insert(id), "invalid or duplicate id {id}");
-            for n in [&v["gap"], &v["min"], &v["size"]["px"], &v["size"]["weight"]] {
+            for n in [
+                &v["gap"],
+                &v["min"],
+                &v["max"],
+                &v["size"]["px"],
+                &v["size"]["weight"],
+            ] {
                 if !n.is_null() {
                     ensure!(
                         n.as_f64().is_some_and(|x| (0.0..=16384.).contains(&x)),
                         "invalid geometry on {id}"
                     );
                 }
+            }
+            if let (Some(lo), Some(hi)) = (v["min"].as_f64(), v["max"].as_f64()) {
+                ensure!(lo <= hi, "invalid min/max on {id}");
             }
             match v["type"].as_str() {
                 Some("row" | "column" | "stack") => {
@@ -127,10 +142,10 @@ impl Package {
         );
         let mut report = BTreeMap::new();
         for k in mods {
-            let mode = if native(k) {
-                "native adapter"
-            } else if self.modules.contains_key(&format!("{k}/main.js")) {
+            let mode = if self.runs_script(k) {
                 "JavaScript (checked at render)"
+            } else if native(k) {
+                "native adapter"
             } else {
                 "missing"
             };
@@ -477,6 +492,16 @@ mod tests {
         fs::remove_file(home.join("active-layout.txt")).unwrap();
         fs::remove_dir(home.join("layouts")).unwrap();
         fs::remove_dir(home).unwrap();
+    }
+    #[test]
+    fn bundled_scripts_override_generic_adapters() {
+        let pkg:Package=serde_json::from_value(json!({"layout":{"type":"block","id":"test","component":"status"},"modules":{"status/main.js":"export default ()=>42","terminal/main.js":"export default ()=>42"}})).unwrap();
+        assert!(pkg.runs_script("status"));
+        assert!(!pkg.runs_script("terminal"));
+        assert_eq!(
+            pkg.check().unwrap()["components"]["status"],
+            "JavaScript (checked at render)"
+        );
     }
     #[test]
     fn archive_paths_match_whole_components() {

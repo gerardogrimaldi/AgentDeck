@@ -33,4 +33,4 @@ The native adaptation is in crates/agentdeck-app/src/quest.rs. Two importable th
 
 ## Package runtime update
 
-See [layout packages](LAYOUT-PACKAGES.md) for direct GitHub installs and MCP commands. The isolated target/layouts-demo home has Pulse, Middle-earth and Nightglass Phone. Launch with target/Layouts.bat after building the debug app. Test JavaScript with Pulse. The two GitHub layouts still use native component adapters. Next compare unsupported GPUI methods and host actions against each upstream module before replacing adapters.
+See [layout packages](LAYOUT-PACKAGES.md) for direct GitHub installs and MCP commands. The isolated target/layouts-demo home has Pulse, Middle-earth and Nightglass Phone. Launch with target/Layouts.bat after building the debug app. Test JavaScript with Pulse. Middle-earth runs the bundled realms, fellowship and fellowship-status modules. Nightglass Phone still uses its native inbox. See LAYOUT-PACKAGES.md for the supported API. Next compare unsupported GPUI methods and host actions against each upstream module before replacing adapters.

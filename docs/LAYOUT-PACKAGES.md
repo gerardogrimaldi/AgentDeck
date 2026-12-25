@@ -23,7 +23,7 @@ Repo URLs use main. A tree URL can specify a branch and subfolder. Names and URL
 
 Start with [pulse.json](../examples/pulse/layouts/pulse.json). Nest row, column and stack containers with unique IDs, children, padding and gap. Give children size.px or size.weight and use hidden to omit nodes. A block with content.tab set to active hosts the existing workspace including splits. Only one workspace host is supported. Blocks are leaves and cannot include a children field. ZIP imports require one exact layouts/NAME.json path match. Use a GitHub tree URL to select a specific package in a repository with multiple matches. A failed switch clears the previous component state. Choose a valid package or default to recover. The tree allows 256 nodes and up to 12 script blocks.
 
-Native blocks include spaces, agents, tabs, status, workspace, terminal, workspace-chrome, files, changes, fellowship, fellowship-status, terminals-bar and nightglass-phone. Native adapters take precedence over same-named scripts. The base AgentDeck theme supplies remaining appearance and artwork.
+Native blocks include spaces, agents, tabs, status, workspace, terminal, workspace-chrome, files, changes, fellowship, fellowship-status, terminals-bar and nightglass-phone. A bundled mods/NAME/main.js takes priority over the native block of that name, except for the workspace, terminal and Nightglass Phone hosts. The installer uses the same selection rule as the renderer. The base AgentDeck theme supplies remaining appearance and artwork.
 
 For a new content.mod called pulse, export a default class with render() or a function from [mods/pulse/main.js](../examples/pulse/mods/pulse/main.js). Relative imports stay within the module. The embedded QuickJS context provides these imports.
 
@@ -31,12 +31,23 @@ For a new content.mod called pulse, export a default class with render() or a fu
 - herdr provides props(), panes(), spaces(), theme(), window() and run(). Click callbacks can request pane.focus or space.focus with an id, space.select, space.new or app.palette. Components can use init, periodic timers, layout(), settings().dark and component-local shared/setShared. Left press and release run together on click.
 - Snapshots refresh about twice a second. Each runtime has an 8 MiB memory budget and a 15 ms render budget. Use trusted code only. The engine runs in the app process without a Node, shell, network or filesystem bridge.
 
+## Package runtime
+
+The same renderer serves all installed packages. JSON containers distribute available space by weight after fixed sizes and minima, then redistribute space when a child reaches its maximum. Terminal tabs support drag and drop within a space. Reordering changes the saved pane order. Browser tabs also appear in the tab strip.
+
+The JS builder supports horizontal and vertical groups, measured text widths, absolute image layers, opacity loops, nested vertical scrolling, hover callbacks and same-module popup views. In a click callback, call openOverlay({mod: "status", props: {details: true}}) from a status module. Branch on props()?.details in render() and use closeOverlay() to dismiss it. A component can also handle drag between identified rows by supplying left mouse down, mouse move and left mouse up handlers. The bridge delivers those events together on drop. space.move uses a one-based index.
+
+The original Middle-earth realms, fellowship and fellowship-status modules run from their installed JS. Pulse and the separate status override demo exercise the same loader. Open Layouts to see any reported unsupported view methods.
+
 ## Compatibility boundary
 
-The original Middle-earth realms component runs in QuickJS with its packaged SVGs. Its Git probes, drag reorder and remote-machine services are unavailable. Fellowship, status and the Nightglass Phone inbox still use native adapters. The Layouts menu lists unimplemented element methods reported by each running component. Relative positioning, nested scroll controls, size notifications and mouse motion remain unsupported. Flex sizing is approximate. Reimport older packages for embedded artwork. Unimplemented GPUI methods, provider services, arbitrary Herdr commands and external art pipelines require additional support. Check visuals and behavior before adopting a third-party layout. Installation alone only verifies package structure.
+- agents() and terminals() expose the open session list including shells. Use program.agent to distinguish agent panes. The roster may group sessions differently from the stable tab order.
+- machines() lists SSH hostnames, WSL distributions and Docker names associated with open panes. This is local configuration metadata. No remote health checks, credentials, provider CLI execution or remote machine management are exposed. A pane focus command can select an already-open remote terminal.
+- Shared values, local storage and pin state are scoped to each component instance. Cross-module overlays, native notifications, unrestricted commands, provider usage polling, full GPUI layout and arbitrary animation properties remain unsupported. Some missing icons use text symbols. Nightglass Phone uses the built-in inbox.
+- Installation verifies structure. Always check a new layout's visuals and behavior. Reimport packages installed before artwork support to include their assets.
 
 ## Visual checks
 
 Check at 800 × 540 and 1100 × 720 logical pixels with 150% display scaling. Inspect the top and bottom of toolbar controls, sidebar heading padding, active tab clearance above the scrollbar and the right edge of CPU and RAM readings.
 
-Package terminal tabs and the JavaScript panes() snapshot follow configured space and pane order. Open sessions missing from configuration follow in target ID order. Only the inbox ranks sessions by attention and activity.
+Package terminal tabs and the JavaScript panes() snapshot follow configured space and pane order. Open sessions missing from configuration follow in target ID order. The inbox ranks sessions by attention and activity. JS views can also apply their own sorting.
