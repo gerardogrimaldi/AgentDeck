@@ -1,5 +1,6 @@
 //! Data-only package importer. Archive entries never become filesystem paths.
 use anyhow::{ensure, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -17,6 +18,8 @@ pub struct Package {
     pub palettes: BTreeMap<String, Value>,
     #[serde(default)]
     pub modules: BTreeMap<String, String>,
+    #[serde(default)]
+    pub backgrounds: BTreeMap<String, String>,
     #[serde(default)]
     pub license: Option<String>,
 }
@@ -50,13 +53,27 @@ pub fn native(k: &str) -> bool {
             | "status"
             | "workspace-chrome"
             | "fellowship"
-            | "realms"
             | "fellowship-status"
             | "terminals-bar"
             | "nightglass-phone"
     )
 }
 impl Package {
+    pub fn background(&self, dark: bool) -> Option<(&str, &str)> {
+        let path = self.layout["background"]["image"].as_str()?;
+        let mut key = path.to_owned();
+        if let Some((dir, "light.png" | "dark.png")) = path.rsplit_once('/') {
+            key = format!("{dir}/{}.png", if dark { "dark" } else { "light" });
+        }
+        let (k, v) = self
+            .backgrounds
+            .get_key_value(&key)
+            .or_else(|| self.backgrounds.get_key_value(path))?;
+        Some((k, v))
+    }
+    pub fn decode_background(encoded: &str) -> Option<Vec<u8>> {
+        STANDARD.decode(encoded).ok()
+    }
     pub fn check(&self) -> Result<Value> {
         let mut ids = BTreeSet::new();
         let mut mods = BTreeSet::new();
@@ -136,7 +153,7 @@ fn collect(
         let key = format!("{prefix}{name}");
         if ty.is_dir() {
             collect(&e.path(), &format!("{key}/"), files, depth + 1)?;
-        } else if ty.is_file() && name.ends_with(".js") {
+        } else if ty.is_file() && (name.ends_with(".js") || name.ends_with(".svg")) {
             ensure!(
                 files.len() < 256
                     && e.metadata()?.len() < 1_000_000
@@ -173,6 +190,7 @@ fn archive(bytes: Vec<u8>, name: &str, sub: &str) -> Result<Package> {
     let mut layout = Value::Null;
     let mut palettes = BTreeMap::new();
     let mut license = None;
+    let mut backgrounds = BTreeMap::new();
     let mut remaining = 5_000_000usize;
     for i in 0..zip.len() {
         let mut item = zip.by_index(i)?;
@@ -186,6 +204,21 @@ fn archive(bytes: Vec<u8>, name: &str, sub: &str) -> Result<Package> {
         else {
             continue;
         };
+        if path.starts_with("backgrounds/") && path.ends_with(".png") {
+            ensure!(
+                item.size() <= 3_000_000 && item.enclosed_name().is_some(),
+                "invalid wallpaper"
+            );
+            let mut data = Vec::new();
+            (&mut item).take(3_000_001).read_to_end(&mut data)?;
+            ensure!(
+                data.len() <= remaining && data.len() <= 3_000_000,
+                "wallpaper budget exceeded"
+            );
+            remaining -= data.len();
+            backgrounds.insert(path, STANDARD.encode(data));
+            continue;
+        }
         let palette = path
             .strip_prefix("themes/")
             .and_then(|s| s.strip_suffix(".json"))
@@ -193,7 +226,7 @@ fn archive(bytes: Vec<u8>, name: &str, sub: &str) -> Result<Package> {
         if palette.is_none()
             && path != suffix
             && path != "LICENSE"
-            && !(path.starts_with("mods/") && path.ends_with(".js"))
+            && !(path.starts_with("mods/") && (path.ends_with(".js") || path.ends_with(".svg")))
         {
             continue;
         }
@@ -217,6 +250,7 @@ fn archive(bytes: Vec<u8>, name: &str, sub: &str) -> Result<Package> {
     }
     Ok(Package {
         layout,
+        backgrounds,
         palettes,
         modules,
         license,
@@ -266,10 +300,34 @@ pub fn install(home: &Path, name: &str, source: &str) -> Result<Value> {
         if data.get("layout").is_some() {
             serde_json::from_value(data)?
         } else {
+            let mut backgrounds = BTreeMap::new();
             let mut modules = BTreeMap::new();
             let mut license = None;
             let mut palettes = BTreeMap::new();
             if src.is_dir() {
+                if let Some(path) = data["background"]["image"].as_str().filter(|s| {
+                    s.starts_with("backgrounds/")
+                        && s.ends_with(".png")
+                        && s.split('/')
+                            .all(|p| valid(p.strip_suffix(".png").unwrap_or(p)))
+                }) {
+                    let dir = src.canonicalize()?;
+                    let parent = path.rsplit_once('/').unwrap().0;
+                    for key in [
+                        path.to_owned(),
+                        format!("{parent}/light.png"),
+                        format!("{parent}/dark.png"),
+                    ] {
+                        if let Ok(f) = dir.join(&key).canonicalize() {
+                            if f.starts_with(&dir)
+                                && f.is_file()
+                                && f.metadata()?.len() <= 3_000_000
+                            {
+                                backgrounds.insert(key, STANDARD.encode(fs::read(f)?));
+                            }
+                        }
+                    }
+                }
                 collect(&src.join("mods"), "", &mut modules, 0)?;
                 for key in [
                     &data["theme"],
@@ -294,6 +352,7 @@ pub fn install(home: &Path, name: &str, source: &str) -> Result<Value> {
             }
             Package {
                 layout: data,
+                backgrounds,
                 palettes,
                 modules,
                 license,
@@ -352,6 +411,15 @@ pub fn select(home: &Path, name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn background_follows_mode() {
+        let pkg:Package=serde_json::from_value(json!({"layout":{"background":{"image":"art/light.png"}},"backgrounds":{"art/light.png":"YQ==","art/dark.png":"Yg=="}})).unwrap();
+        assert_eq!(
+            Package::decode_background(pkg.background(true).unwrap().1).unwrap(),
+            b"b"
+        );
+        assert_eq!(pkg.background(false).unwrap().0, "art/light.png");
+    }
     #[test]
     fn package_lifecycle() {
         let home = std::env::temp_dir().join(format!(

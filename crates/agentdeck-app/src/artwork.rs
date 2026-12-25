@@ -16,6 +16,9 @@ fn load(dir: &Path, name: &str, blur: f32) -> Option<ColorImage> {
         return None;
     }
     let data = std::fs::read(file).ok()?;
+    decode(name, data, blur)
+}
+pub(super) fn decode(name: &str, data: Vec<u8>, blur: f32) -> Option<ColorImage> {
     let mut pixels = if name.ends_with(".svg") {
         use resvg::{tiny_skia, usvg};
         let mut resolvers = usvg::Resolvers::default();

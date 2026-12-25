@@ -17,20 +17,20 @@ Send the following tool names and arguments to the CLI MCP server that shares th
 - `use_layout {"name":"middle-earth"}`
 - `use_layout {"name":"default"}`
 
-Repo URLs use main. A tree URL can specify a branch and subfolder. Names and URL segments support ASCII letters, digits, underscores and hyphens. Downloads and ZIPs are limited to 32 MB. Import reads layouts/NAME.json, JS under mods, matching JSON palettes under themes and license text when available. It runs no installer scripts. The shared home stores a snapshot under layouts/NAME.json and rejects duplicate installs. Back up that file before replacing it. Changes to the installed snapshot reload live. Editing the original source folder does not update the snapshot.
+Repo URLs use main. A tree URL can specify a branch and subfolder. Names and URL segments support ASCII letters, digits, underscores and hyphens. Downloads and ZIPs are limited to 32 MB. Import reads layouts/NAME.json, JS and SVGs under mods, PNG wallpapers under backgrounds, matching JSON palettes under themes and license text when available. It runs no installer scripts. The shared home stores a snapshot under layouts/NAME.json and rejects duplicate installs. Back up that file before replacing it. Changes to the installed snapshot reload live. Editing the original source folder does not update the snapshot.
 
 ## Author a layout
 
 Start with [pulse.json](../examples/pulse/layouts/pulse.json). Nest row, column and stack containers with unique IDs, children, padding and gap. Give children size.px or size.weight and use hidden to omit nodes. A block with content.tab set to active hosts the existing workspace including splits. Only one workspace host is supported. The tree allows 256 nodes and up to 12 script blocks.
 
-Native blocks include spaces, agents, tabs, status, workspace, terminal, workspace-chrome, files, changes, fellowship, realms, fellowship-status, terminals-bar and nightglass-phone. Native adapters take precedence over same-named scripts. The base AgentDeck theme supplies remaining appearance and artwork.
+Native blocks include spaces, agents, tabs, status, workspace, terminal, workspace-chrome, files, changes, fellowship, fellowship-status, terminals-bar and nightglass-phone. Native adapters take precedence over same-named scripts. The base AgentDeck theme supplies remaining appearance and artwork.
 
 For a new content.mod called pulse, export a default class with render() or a function from [mods/pulse/main.js](../examples/pulse/mods/pulse/main.js). Relative imports stay within the module. The embedded QuickJS context provides these imports.
 
-- gpui-kit exports View and div. gpui-base exports h_flex and v_flex. See [the view builder](../crates/agentdeck-app/src/layout-kit.js) for chainable methods.
-- herdr provides props(), panes(), spaces(), theme(), window() and run(). Click callbacks can request pane.focus or space.focus with an id, or app.palette.
+- gpui-kit exports View, div, image and svg. gpui-base exports h_flex and v_flex. See [the view builder](../crates/agentdeck-app/src/layout-kit.js) for chainable methods.
+- herdr provides props(), panes(), spaces(), theme(), window() and run(). Click callbacks can request pane.focus or space.focus with an id, space.select, space.new or app.palette. Components can use init, periodic timers, layout(), settings().dark and component-local shared/setShared. Left press and release run together on click.
 - Snapshots refresh about twice a second. Each runtime has an 8 MiB memory budget and a 15 ms render budget. Use trusted code only. The engine runs in the app process without a Node, shell, network or filesystem bridge.
 
 ## Compatibility boundary
 
-Middle-earth and Nightglass Phone load their package JSON and use native adapters for their specialized UI. The original Herdr JavaScript for those adapters does not execute. Pulse exercises the actual embedded JS path. Unimplemented GPUI methods, provider services, arbitrary Herdr commands and external art pipelines require additional support. Check visuals and behavior before adopting a third-party layout. Installation alone only verifies package structure.
+The original Middle-earth realms component runs in QuickJS with its packaged SVGs. Its Git probes, drag reorder and remote-machine services are unavailable. Fellowship, status and the Nightglass Phone inbox still use native adapters. Some styling and scrolling methods are accepted without implementing their full behavior. Reimport older packages for embedded artwork. Unimplemented GPUI methods, provider services, arbitrary Herdr commands and external art pipelines require additional support. Check visuals and behavior before adopting a third-party layout. Installation alone only verifies package structure.

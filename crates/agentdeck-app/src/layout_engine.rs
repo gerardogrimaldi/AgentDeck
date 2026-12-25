@@ -12,9 +12,11 @@ use std::{
     time::Instant,
 };
 
-const KIT: &str = "export class View {} export const div=()=>element('column');";
-const BASE: &str = "export const h_flex=()=>element('row'), v_flex=()=>element('column');";
-const HERDR: &str = r#"export const spaces=()=>snapshot.spaces, panes=()=>snapshot.panes, theme=()=>snapshot.theme, props=()=>snapshot.props, window=()=>snapshot.window, run=(name,args)=>{action={name,args}};"#;
+const KIT: &str = "export class View {} export const svg=picture,image=picture; export const div=()=>element('column');";
+const BASE: &str = "export class ScrollHandle {static new(){return new ScrollHandle()} scroll_to_item(){}} export const h_flex=()=>element('row'), v_flex=()=>element('column');";
+const HERDR: &str = r#"export const machines=()=>[], layout=()=>snapshot.layout, settings=()=>({dark:snapshot.dark}), checking=()=>false,
+shared=k=>store.get(k),setShared=(k,v)=>store.set(k,v),openOverlay=()=>{},exec=undefined,hc=undefined,watchFolder=undefined;
+export const spaces=()=>snapshot.spaces, panes=()=>snapshot.panes, theme=()=>({...snapshot.theme,foreground:snapshot.theme.text,dim:snapshot.theme.text_muted,muted:snapshot.theme.text_dim,chrome:snapshot.theme.bg}), props=()=>snapshot.props, window=()=>snapshot.window, run=(name,args)=>{action={name,args}};"#;
 
 struct Script {
     ctx: Context,
@@ -43,6 +45,9 @@ impl Script {
                 continue;
             }
             if !key.contains('/') && !matches!(key, "gpui-kit" | "gpui-base" | "herdr") {
+                continue;
+            }
+            if key.ends_with(".svg") {
                 continue;
             }
             resolver.add_module(key);
@@ -95,6 +100,8 @@ pub struct Engine {
     checked: Option<Instant>,
     modified: Option<std::time::SystemTime>,
     package: Option<Package>,
+    wallpaper: Option<(String, Option<egui::TextureHandle>)>,
+    icons: HashMap<String, Option<egui::TextureHandle>>,
     scripts: HashMap<String, Result<Script, String>>,
     error: Option<String>,
     pub(super) palette: Option<agentdeck_core::theme::Theme>,
@@ -118,6 +125,8 @@ impl Engine {
             self.name = name;
             self.package = None;
             self.error = None;
+            self.wallpaper = None;
+            self.icons.clear();
             self.scripts.clear();
             return;
         }
@@ -140,6 +149,8 @@ impl Engine {
             Ok(p) => {
                 self.package = Some(p);
                 self.error = None;
+                self.wallpaper = None;
+                self.icons.clear();
                 self.scripts.clear();
             }
             Err(e) => self.error = Some(e.to_string()),
@@ -156,7 +167,17 @@ fn number(v: &Value, max: f32) -> f32 {
 fn color(v: &Value) -> Option<Color32> {
     theme::hex(v.as_str())
 }
-fn render_element(ui: &mut egui::Ui, v: &Value, click: &mut i32, depth: usize) {
+struct Icons<'a> {
+    pkg: &'a Package,
+    cache: &'a mut HashMap<String, Option<egui::TextureHandle>>,
+}
+fn render_element(
+    icons: &mut Icons<'_>,
+    ui: &mut egui::Ui,
+    v: &Value,
+    click: &mut i32,
+    depth: usize,
+) {
     if depth > 20 {
         return;
     }
@@ -167,12 +188,77 @@ fn render_element(ui: &mut egui::Ui, v: &Value, click: &mut i32, depth: usize) {
     if !v.is_object() {
         return;
     }
+    if let Some(src) = v["source"].as_str() {
+        let path = src.strip_prefix("mods/").unwrap_or(src);
+        let size = vec2(
+            number(&v["width"], 256.).max(12.),
+            number(&v["height"], 256.).max(12.),
+        );
+        if let Some(data) = icons
+            .pkg
+            .modules
+            .get(path)
+            .filter(|_| path.ends_with(".svg"))
+        {
+            if icons.cache.len() < 128 || icons.cache.contains_key(path) {
+                let icon = icons.cache.entry(path.into()).or_insert_with(|| {
+                    let pixels = artwork::decode(path, data.as_bytes().to_vec(), 0.)?;
+                    if pixels.pixels().len() > 262144 {
+                        return None;
+                    }
+                    Some(ui.ctx().load_texture(path, pixels, Default::default()))
+                });
+                if let Some(icon) = icon {
+                    ui.image((icon.id(), size));
+                    return;
+                }
+            }
+        }
+        if path.ends_with("plus.svg") {
+            ui.label("+");
+        }
+        return;
+    }
+    let mut margin = egui::Margin::same(number(&v["padding"], 48.) as i8);
+    if v["px"].is_number() {
+        margin.left = number(&v["px"], 48.) as i8;
+        margin.right = margin.left;
+    }
+    let hover = ui
+        .scope_id()
+        .with(("hover", v["id"].as_str().unwrap_or_default(), depth));
+    let hovered = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(hover).unwrap_or(false));
+    if v["center"] == true && v["type"] != "row" {
+        margin.top = ((number(&v["height"], 256.) - 20.) / 2.).max(0.) as i8;
+    }
     let frame = egui::Frame::new()
         .corner_radius(number(&v["radius"], 32.) as u8)
-        .inner_margin(number(&v["padding"], 48.) as i8)
-        .fill(color(&v["background"]).unwrap_or(Color32::TRANSPARENT));
+        .inner_margin(margin)
+        .fill(
+            color(
+                &v[if hovered && v["hover"].is_string() {
+                    "hover"
+                } else {
+                    "background"
+                }],
+            )
+            .unwrap_or(Color32::TRANSPARENT),
+        );
     let r = frame
         .show(ui, |ui| {
+            if v["height"].is_number() {
+                ui.set_min_height((number(&v["height"], 256.) - margin.top as f32).max(0.));
+            }
+            if v["width"].is_number() {
+                ui.set_min_width(number(&v["width"], 512.));
+            }
+            if v["hover"].is_string()
+                || v["height"].is_number() && v["click"].is_number() && v["width"].is_null()
+            {
+                ui.set_min_width(ui.available_width());
+            }
             if let Some(col) = color(&v["color"]) {
                 ui.visuals_mut().override_text_color = Some(col);
             }
@@ -188,24 +274,31 @@ fn render_element(ui: &mut egui::Ui, v: &Value, click: &mut i32, depth: usize) {
                     ui.label(text);
                 }
                 if let Some(children) = v["children"].as_array() {
-                    for child in children.iter().take(128) {
-                        render_element(ui, child, click, depth + 1);
+                    for (index, child) in children.iter().take(128).enumerate() {
+                        if index > 0 && v["between"] == true {
+                            ui.add_space((ui.available_width() - 46.).max(0.));
+                        }
+                        render_element(icons, ui, child, click, depth + 1);
                     }
                 }
             };
             if v["type"] == "row" {
-                ui.horizontal_wrapped(body);
+                ui.horizontal(body);
             } else {
                 body(ui);
             }
         })
         .response;
     if let Some(n) = v["click"].as_i64() {
-        if ui
+        let response = ui
             .interact(r.rect, r.id.with(n), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.hovered() != hovered && v["hover"].is_string() {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(hover, response.hovered()));
+            ui.ctx().request_repaint();
+        }
+        if response.clicked() {
             *click = n as i32;
         }
     }
@@ -345,13 +438,25 @@ impl App {
             ui.painter()
                 .rect_filled(rect, number(&v["radius"], 48.) as u8, c);
         }
+        if v["type"] == "column" && v["background"] == "chrome" {
+            ui.painter().vline(
+                rect.right() - 1.,
+                rect.y_range(),
+                egui::Stroke::new(1., theme::pal().border),
+            );
+        }
         let pad = &v["padding"];
         let margin = if pad.is_array() {
             vec2(number(&pad[1], 128.), number(&pad[0], 128.))
         } else {
             Vec2::splat(number(pad, 128.))
         };
-        let area = rect.shrink2(margin);
+        let inset = match layouts::kind(v) {
+            "fellowship" | "agents" | "spaces" | "workspace-chrome" => vec2(10., 2.),
+            "tabs" | "terminals-bar" => vec2(8., ((rect.height() - 27.) * 0.5).max(0.)),
+            _ => Vec2::ZERO,
+        };
+        let area = rect.shrink2(margin + inset);
         if !area.is_positive() {
             return;
         }
@@ -379,10 +484,27 @@ impl App {
                     ui.label("Expand workspace");
                     return;
                 }
-                artwork::draw(ui.painter(), area, 0, &self.theme.artwork);
+                if let Some((key, encoded)) = pkg.background(theme::is_dark(&self.theme)) {
+                    if self.engine.wallpaper.as_ref().is_none_or(|(k, _)| k != key) {
+                        let texture = Package::decode_background(encoded)
+                            .and_then(|data| artwork::decode(key, data, 0.))
+                            .map(|im| ui.ctx().load_texture(key, im, Default::default()));
+                        self.engine.wallpaper = Some((key.into(), texture));
+                    }
+                    if let Some((_, Some(tex))) = &self.engine.wallpaper {
+                        let ratio = area.size() / tex.resolution_vec2();
+                        let uv = Rect::from_center_size(
+                            egui::pos2(0.5, 0.5),
+                            ratio / ratio.x.max(ratio.y),
+                        );
+                        ui.painter().image(tex.id(), area, uv, Color32::WHITE);
+                    }
+                } else {
+                    artwork::draw(ui.painter(), area, 0, &self.theme.artwork);
+                }
                 self.space_view(ui);
             }
-            "spaces" | "realms" => {
+            "spaces" => {
                 ui.strong("Spaces");
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     let mut pick = None;
@@ -442,11 +564,32 @@ impl App {
             }
             "workspace-chrome" => {
                 if v["content"]["props"]["footer"] == true {
-                    if ui.button("+ Space").clicked() {
+                    ui.add_space(10.);
+                    ui.separator();
+                    ui.add_space(4.);
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), 30.],
+                            egui::Button::new("+   New space"),
+                        )
+                        .clicked()
+                    {
                         self.new_space();
                     }
                 } else {
-                    ui.heading("AgentDeck");
+                    ui.horizontal_centered(|ui| {
+                        ui.add_space(12.);
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.), Sense::hover());
+                        for i in 0..3 {
+                            let pos = rect.min + vec2(0., i as f32 * 6.);
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(pos, vec2(16. - i as f32 * 3., 4.)),
+                                1.,
+                                theme::accent(),
+                            );
+                        }
+                        ui.label(RichText::new("AgentDeck").strong().size(17.));
+                    });
                 }
             }
             "status" | "fellowship-status" => self.bottom_bar(ui),
@@ -497,7 +640,7 @@ impl App {
                     .last
                     .is_none_or(|t| t.elapsed() >= Duration::from_millis(500))
             {
-                let data = json!({"panes":panes,"spaces":spaces,"theme":self.theme.colors,"props":v["content"]["props"],"window":{"width":ui.available_width(),"height":ui.available_height()}});
+                let data = json!({"layout":pkg.layout,"dark":theme::is_dark(&self.theme),"panes":panes,"spaces":spaces,"theme":self.theme.colors,"props":v["content"]["props"],"window":{"width":ui.available_width(),"height":ui.available_height()}});
                 match script.update(data) {
                     Ok(c) => cmd = c,
                     Err(e) => *slot = Err(e),
@@ -510,7 +653,16 @@ impl App {
             }
             Ok(script) => {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    render_element(ui, &script.tree, &mut script.click, 0)
+                    render_element(
+                        &mut Icons {
+                            pkg,
+                            cache: &mut self.engine.icons,
+                        },
+                        ui,
+                        &script.tree,
+                        &mut script.click,
+                        0,
+                    )
                 });
                 ui.ctx()
                     .request_repaint_after(Duration::from_millis(if script.click >= 0 {
@@ -522,7 +674,10 @@ impl App {
         }
         let arg = cmd["args"]["id"].as_str().unwrap_or_default();
         match cmd["name"].as_str() {
-            Some("space.focus") if self.cfg.space(arg).is_some() => self.go_to_space(arg),
+            Some("space.new") => self.new_space(),
+            Some("space.focus" | "space.select") if self.cfg.space(arg).is_some() => {
+                self.go_to_space(arg)
+            }
             Some("pane.focus") if self.sessions.contains_key(arg) => {
                 if let Some((s, _)) = arg.split_once('/') {
                     self.tabs.insert(s.to_owned(), Some(arg.to_owned()));
@@ -681,6 +836,28 @@ mod tests {
     }
     fn module(code: &str) -> Package {
         serde_json::from_value(json!({"layout":{},"modules":{"custom/main.js":code}})).unwrap()
+    }
+    #[test]
+    fn lifecycle_and_space_event() {
+        let p = module(
+            r#"import {View,div,image} from "gpui-kit";
+          import {shared,setShared,spaces,run} from "herdr";
+          export default class extends View {
+            init(){setShared("key",spaces()[0].id)}
+            render(){return div().on_mouse_down("left",()=>this.id=shared("key"))
+              .on_mouse_up("left",()=>run("space.select",{id:this.id}))
+              .child(image("mods/test.svg").size(22))}
+          }"#,
+        );
+        let mut script = Script::new(&p, "custom").unwrap();
+        let data = json!({"spaces":[{"id":"garden"}]});
+        script.update(data).unwrap();
+        assert_eq!(script.tree["children"][0]["width"], 22);
+        script.click = 0;
+        assert_eq!(
+            script.update(json!({"spaces":[]})).unwrap(),
+            json!({"name":"space.select","args":{"id":"garden"}})
+        );
     }
     #[test]
     fn render_and_dispatch_click() {
