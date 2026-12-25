@@ -118,7 +118,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agentdeck"
-version = "0.1.61"
+version = "0.1.62"
 dependencies = [
  "agentdeck-core",
  "anyhow",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "agentdeck-app"
-version = "0.1.61"
+version = "0.1.62"
 dependencies = [
  "agentdeck-core",
  "alacritty_terminal",
@@ -157,7 +157,7 @@ dependencies = [
 
 [[package]]
 name = "agentdeck-core"
-version = "0.1.61"
+version = "0.1.62"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -182,14 +182,14 @@ dependencies = [
 
 [[package]]
 name = "agentdeck-icongen"
-version = "0.1.61"
+version = "0.1.62"
 dependencies = [
  "resvg",
 ]
 
 [[package]]
 name = "agentdeck-setup"
-version = "0.1.61"
+version = "0.1.62"
 dependencies = [
  "agentdeck-core",
  "anyhow",

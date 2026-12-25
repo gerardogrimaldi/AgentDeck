@@ -124,13 +124,15 @@ Distribution (checked Dec 20, 2026):
   ask about the executable error, fix and push to the same fork branch. Once merged, each new
   version is its own PR (manifests in `packaging/winget`). Not yet in `winget search`.
 - **Microsoft Store, MSIX app** "Agent-Deck" (Partner Center product 9N83BRGHM6JX): submission 1
-  (Dec 16) passed submission and pre-processing and is **in certification** (up to 3 business
-  days); it publishes by itself when it passes. Later versions: upload the `msix-store`
+  (Dec 16, package v0.1.19) failed certification on Dec 25: policy 10.6.3 denied
+  unvirtualizedResources for turning virtualization off entirely. v0.1.62 switches to targeted
+  AppData exclusions; resubmit with its `msix-store` package and the text in
+  `packaging/msix/justification.md`. Later versions: upload the `msix-store`
   artifact of the release run in Partner Center > Packages (see `docs/MSIX.md`).
 - **Microsoft Store, EXE app** "AgentsDeck": entry exists, not started. Probably not needed if
   the MSIX app goes live. Its installer URL would be on the maintainer's site
   (`/agentdeck/download/`), which only holds v0.1.15.
-- Latest release: v0.1.61 (Dec 24).
+- Latest release: v0.1.62 (Dec 25).
 
 Known rough edges:
 - Prices in `usage.rs` are list prices; on a subscription the dollars are "what it would
