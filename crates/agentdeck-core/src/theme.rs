@@ -172,6 +172,9 @@ pub struct Layout {
     pub spacing: f32,
     pub pattern: Pattern,
     pub scene: Scene,
+    pub quest_roster: bool,
+    pub quest_motion: bool,
+    pub terminal_opacity: f32,
     pub phone_inbox: bool,
     pub sidebar_right: bool,
     pub editor_left: bool,
@@ -435,6 +438,9 @@ impl Default for Layout {
             spacing: 10.0,
             pattern: Pattern::Plain,
             scene: Scene::Off,
+            quest_roster: false,
+            quest_motion: true,
+            terminal_opacity: 1.,
             phone_inbox: false,
             sidebar_right: false,
             editor_left: false,
@@ -892,6 +898,12 @@ pub fn validate(t: &Theme) -> Vec<String> {
         }
     }
     for (key, value, min, max) in [
+        (
+            "layout.terminal_opacity",
+            t.layout.terminal_opacity,
+            0.25,
+            1.,
+        ),
         ("artwork.opacity", a.opacity, 0., 1.),
         ("artwork.blur", a.blur, 0., 16.),
         ("artwork.scale", a.scale, 1., 4.),
@@ -1095,6 +1107,27 @@ mod tests {
         let mut t = Theme::default();
         t.layout.pattern_strength = 1.1;
         assert!(!validate(&t).is_empty());
+    }
+
+    #[test]
+    fn quest_controls_are_optional_and_bounded() {
+        let mut t: Theme = toml::from_str("[layout]").unwrap();
+        assert!(!t.layout.quest_roster);
+        assert_eq!(t.layout.terminal_opacity, 1.);
+        t.layout.quest_roster = true;
+        t.layout.quest_motion = false;
+        for opacity in [0.25, 0.5, 1.] {
+            t.layout.terminal_opacity = opacity;
+            assert!(validate(&t).is_empty());
+            assert_eq!(
+                toml::from_str::<Theme>(&toml::to_string(&t).unwrap()).unwrap(),
+                t
+            );
+        }
+        for opacity in [0., 1.1] {
+            t.layout.terminal_opacity = opacity;
+            assert!(!validate(&t).is_empty());
+        }
     }
 
     #[test]

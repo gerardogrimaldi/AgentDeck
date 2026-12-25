@@ -635,7 +635,9 @@ fn paint_space_row(
             },
         );
     }
-    if !crate::artwork::icon(p, r.left_center() + Vec2::new(16., 0.), 3) {
+    if !crate::quest::crest(p, r.left_center() + Vec2::new(16., 0.), &s.id)
+        && !crate::artwork::icon(p, r.left_center() + Vec2::new(16., 0.), 3)
+    {
         p.rect_filled(
             egui::Rect::from_center_size(r.left_center() + Vec2::new(16.0, 0.0), Vec2::splat(10.0)),
             3.0,

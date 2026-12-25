@@ -237,3 +237,5 @@ The global settings.bottom_bar switch must be on for top or bottom placement. Ch
 Use get_theme_tokens to check tokens.artwork. For files already in themes/artwork, call set_theme_tokens with e.g. {"tokens":["artwork.desktop=true","artwork.inset=21","artwork.wallpaper=aurora.svg","artwork.shell=terminal.svg"]}. Other file fields are sidebar, toolbar, folder, agent, claude and codex. Adjust opacity, x and y from 0 to 1, scale from 1 to 4, blur from 0 to 16 and inset from 0 to 64.
 
 Use set_theme_tokens with layout.phone_inbox=true for a portrait inbox. If the Nightglass palettes are installed, use_theme accepts nightglass-phone-dark and nightglass-phone-light. No Herdr mods run inside AgentDeck.
+
+Use set_theme_tokens with layout.quest_roster=true, layout.quest_motion=true and layout.terminal_opacity=0.5 for animated companions and transparent terminal backgrounds. After importing the optional palettes, use_theme accepts quest-light and quest-dark.

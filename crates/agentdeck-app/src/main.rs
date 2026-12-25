@@ -28,6 +28,7 @@ mod osc_notify;
 mod palette;
 mod phone;
 mod phone_revive;
+mod quest;
 mod repos_ui;
 mod settings;
 mod shortcuts;
@@ -2120,7 +2121,9 @@ impl App {
                 .show(ui, |ui| {
                     ui.set_style(normal_style.clone());
                     artwork::draw(ui.painter(), ui.max_rect(), 1, art);
-                    if art.desktop {
+                    if shown.layout.quest_roster {
+                        self.quest_roster(ui);
+                    } else if art.desktop {
                         self.desktop_sessions(ui);
                     }
                     self.sidebar(ui)

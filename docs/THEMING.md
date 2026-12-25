@@ -110,3 +110,13 @@ The global settings.bottom_bar switch must be on for top or bottom placement. Ch
 Copy the contents of examples/alpine/themes into the themes folder of a preview home. Select alpine-silver. In Theme > Desktop and images, enter filenames from themes/artwork. Use PNG, JPG, JPEG or standalone SVG files with lowercase extensions. Use letters, digits, hyphens, underscores and dots. Maximum 12 MB, 4096 pixels per side and 8.5 million pixels. SVG references to other images are disabled. Clear a field to use the default. Change filenames when replacing cached art.
 
 With a positive margin the wallpaper surrounds the workspace. At zero it fills the workspace behind cards. Terminals remain opaque. Sidebar and wallpaper share zoom, position and blur. Opacity affects both and the toolbar. Folder and pane icons remain opaque. Desktop mode adds menus, a list of open sessions and title strips for split panes.
+
+### Wayfarers import
+
+Use Python 3.10+ with a checkout of [herdr-middle-earth](https://github.com/joaovitorwoliveira/herdr-middle-earth). The adapter reads its layout metadata, two palettes, two halftone backdrops and MIT notice. It never executes scripts, installs provider hooks or copies characters or sounds.
+
+    python tools/import-middle-earth.py target/middle-source target/quest-demo
+
+With AGENTDECK_HOME pointing to the destination, use agentdeck theme use quest-light or agentdeck theme use quest-dark. Existing imported files are protected from overwrites. The checkout can be kept separately. It is unnecessary at runtime.
+
+Under [layout], quest_roster defaults to false, quest_motion defaults to true and terminal_opacity defaults to 1.0 (range 0.25 to 1). This last control affects the terminal base fill. Explicit cell backgrounds and text retain their contrast.

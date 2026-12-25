@@ -1405,7 +1405,8 @@ impl Session {
             crate::theme::radius(),
             glass
                 .tint(pal.bg, 1.0)
-                .blend(crate::glass::wash(accent, strength)),
+                .blend(crate::glass::wash(accent, strength))
+                .gamma_multiply(crate::theme::pal().layout.terminal_opacity),
         );
         if strength > 0.0 {
             painter.add(crate::glass::surface_reflection(

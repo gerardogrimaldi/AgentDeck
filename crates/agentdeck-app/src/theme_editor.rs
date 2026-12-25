@@ -152,6 +152,9 @@ impl ThemeDraft {
                 }
             });
             let l = &mut self.draft.layout;
+            ui.checkbox(&mut l.quest_roster, "Quest roster");
+            ui.checkbox(&mut l.quest_motion, "Animate companions");
+            ui.add(egui::Slider::new(&mut l.terminal_opacity, 0.25..=1.).text("Terminal opacity"));
             ui.checkbox(&mut l.phone_inbox, "Phone inbox (after closing editor)");
             ui.horizontal_wrapped(|ui| {
                 ui.label("Spaces");
