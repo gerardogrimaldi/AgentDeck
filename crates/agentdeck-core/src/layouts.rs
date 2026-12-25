@@ -101,6 +101,10 @@ impl Package {
                     }
                 }
                 Some("block") => {
+                    ensure!(
+                        v.get("children").is_none(),
+                        "block {id} cannot contain children"
+                    );
                     let k = kind(v);
                     ensure!(valid(k), "missing or invalid block component at {id}");
                     if matches!(k, "workspace" | "terminal") {
@@ -167,25 +171,40 @@ fn collect(
     }
     Ok(())
 }
+fn archive_root<'a>(path: &'a str, suffix: &str, sub: &str) -> Option<&'a str> {
+    let root = path.strip_suffix(suffix)?;
+    if !root.is_empty() && !root.ends_with('/') {
+        return None;
+    }
+    if !sub.is_empty() {
+        // A GitHub codeload archive has exactly one repository wrapper directory.
+        let (_, folder) = root.strip_suffix('/')?.split_once('/')?;
+        if folder != sub {
+            return None;
+        }
+    }
+    Some(root)
+}
+
 fn archive(bytes: Vec<u8>, name: &str, sub: &str) -> Result<Package> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
     ensure!(zip.len() <= 10000, "archive too large");
     let suffix = format!("layouts/{name}.json");
-    let candidates: Vec<_> = zip
+    let mut candidates = zip
         .file_names()
         .flatten()
-        .filter(|p| {
-            p.ends_with(&suffix)
-                && p.strip_suffix(&suffix)
-                    .is_some_and(|root| root.trim_end_matches('/').ends_with(sub))
-        })
-        .map(String::from)
-        .collect();
-    let entry = candidates
-        .iter()
-        .min_by_key(|p| p.len())
-        .context("layout not found in archive")?;
-    let root = entry.strip_suffix(&suffix).unwrap();
+        .filter_map(|path| archive_root(&path, &suffix, sub).map(str::to_owned));
+    let root = candidates
+        .next()
+        .context("layout not found in archive")?
+        .to_owned();
+    ensure!(
+        candidates.next().is_none(),
+        "ambiguous layout in archive, select a specific package folder"
+    );
+
+    drop(candidates);
+    let root = root.as_str();
     let mut modules = BTreeMap::new();
     let mut layout = Value::Null;
     let mut palettes = BTreeMap::new();
@@ -294,7 +313,16 @@ pub fn install(home: &Path, name: &str, source: &str) -> Result<Value> {
         } else {
             src.to_owned()
         };
-        ensure!(file.metadata()?.len() <= 5_000_000, "layout too large");
+        if src.is_dir() {
+            ensure!(
+                file.canonicalize()?.starts_with(src.canonicalize()?),
+                "layout outside package"
+            );
+        }
+        ensure!(
+            file.is_file() && file.metadata()?.len() <= 8_000_000,
+            "invalid layout file or size"
+        );
         let data: Value =
             serde_json::from_str(fs::read_to_string(file)?.trim_start_matches('\u{feff}'))?;
         if data.get("layout").is_some() {
@@ -337,6 +365,7 @@ pub fn install(home: &Path, name: &str, source: &str) -> Result<Value> {
                     if let Some(name) = key.as_str().filter(|s| valid(s)) {
                         let file = src.join("themes").join(format!("{name}.json"));
                         if file.is_file()
+                            && file.canonicalize()?.starts_with(src.canonicalize()?)
                             && !file.is_symlink()
                             && file.metadata()?.len() <= 1_000_000
                         {
@@ -346,7 +375,10 @@ pub fn install(home: &Path, name: &str, source: &str) -> Result<Value> {
                     }
                 }
                 let path = src.join("LICENSE");
-                if path.is_file() && path.metadata()?.len() < 64_000 {
+                if path.is_file()
+                    && path.canonicalize()?.starts_with(src.canonicalize()?)
+                    && path.metadata()?.len() < 64_000
+                {
                     license = Some(fs::read_to_string(path)?);
                 }
             }
@@ -447,8 +479,26 @@ mod tests {
         fs::remove_dir(home).unwrap();
     }
     #[test]
+    fn archive_paths_match_whole_components() {
+        let suffix = "layouts/example.json";
+        assert_eq!(archive_root(suffix, suffix, ""), Some(""));
+        assert_eq!(
+            archive_root("root/old-layouts/example.json", suffix, ""),
+            None
+        );
+        assert_eq!(
+            archive_root("root/other-phone/layouts/example.json", suffix, "phone"),
+            None
+        );
+        assert_eq!(
+            archive_root("root/dev/phone/layouts/example.json", suffix, "dev/phone"),
+            Some("root/dev/phone/")
+        );
+    }
+    #[test]
     fn reject_duplicates_and_invalid_sizes() {
         for body in [
+            json!({"type":"block","id":"x","component":"workspace","children":[{"type":"block","id":"y","component":"status"}]}),
             json!({"type":"row","id":"x","children":[{"id":"x","type":"block","component":"spaces"}]}),
             json!({"type":"block","id":"x","component":"spaces","size":{"weight":-1}}),
             json!({"type":"unknown","id":"x"}),

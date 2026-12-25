@@ -22,6 +22,7 @@ struct Script {
     ctx: Context,
     deadline: Arc<Mutex<Instant>>,
     tree: Value,
+    unsupported: Vec<String>,
     last: Option<Instant>,
     click: i32,
 }
@@ -64,6 +65,7 @@ impl Script {
             ctx,
             deadline,
             tree: Value::Null,
+            unsupported: Vec::new(),
             last: None,
             click: -1,
         })
@@ -82,6 +84,7 @@ impl Script {
             return Err("component output too large".into());
         }
         let mut result: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        self.unsupported = serde_json::from_value(result["unsupported"].take()).unwrap_or_default();
         self.tree = result["tree"].take();
         self.last = Some(Instant::now());
         let clicked = self.click >= 0;
@@ -121,17 +124,10 @@ impl Engine {
         }
         self.checked = Some(Instant::now());
         let name = layouts::active(home);
-        if name == "default" {
+        if name == "default" || !layouts::valid(&name) {
+            self.reset_view();
+            self.error = (name != "default").then(|| "Invalid layout name".into());
             self.name = name;
-            self.package = None;
-            self.error = None;
-            self.wallpaper = None;
-            self.icons.clear();
-            self.scripts.clear();
-            return;
-        }
-        if !layouts::valid(&name) {
-            self.error = Some("Invalid layout name".into());
             return;
         }
         let modified = home
@@ -140,21 +136,24 @@ impl Engine {
             .metadata()
             .and_then(|m| m.modified())
             .ok();
-        if name == self.name && modified == self.modified {
+        if name == self.name && modified == self.modified && self.package.is_some() {
             return;
         }
+        self.reset_view();
         self.name = name;
         self.modified = modified;
         match layouts::load(home, &self.name) {
-            Ok(p) => {
-                self.package = Some(p);
-                self.error = None;
-                self.wallpaper = None;
-                self.icons.clear();
-                self.scripts.clear();
-            }
-            Err(e) => self.error = Some(e.to_string()),
+            Ok(package) => self.package = Some(package),
+            Err(err) => self.error = Some(format!("{}: {err}", self.name)),
         }
+    }
+    fn reset_view(&mut self) {
+        self.package = None;
+        self.modified = None;
+        self.error = None;
+        self.wallpaper = None;
+        self.icons.clear();
+        self.scripts.clear();
     }
     pub fn enabled(&self) -> bool {
         self.package.is_some() || self.error.is_some()
@@ -253,6 +252,29 @@ fn render_element(
         );
     let r = frame
         .show(ui, |ui| {
+            let available = ui.available_size();
+            if v["maxWidth"].is_number() {
+                ui.set_max_width(number(&v["maxWidth"], 4096.).min(available.x));
+            }
+            let mut min = vec2(
+                number(&v["minWidth"], 4096.),
+                number(&v["minHeight"], 4096.),
+            );
+            for axis in 0..2 {
+                if available[axis].is_finite()
+                    && available[axis] < 16384.
+                    && (v["full"] == true
+                        || v["grow"] == true && (axis == 0) == ui.layout().main_dir.is_horizontal())
+                {
+                    min[axis] = available[axis].max(0.);
+                }
+            }
+            ui.set_min_size(min);
+            if v["truncate"] == true || v["shrink"] == true {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            } else if v["shrink"] == false {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            }
             if v["height"].is_number() {
                 ui.set_min_height((number(&v["height"], 256.) - margin.top as f32).max(0.));
             }
@@ -283,17 +305,33 @@ fn render_element(
                         if index > 0 && v["between"] == true {
                             ui.add_space((ui.available_width() - 46.).max(0.));
                         }
-                        render_element(icons, ui, child, click, depth + 1);
+                        if let Some(text) = child.as_str().filter(|_| v["bold"] == true) {
+                            ui.strong(text);
+                        } else {
+                            render_element(icons, ui, child, click, depth + 1);
+                        }
                     }
                 }
             };
-            if v["type"] == "row" {
+            if v["type"] == "row" && v["alignCenter"] == true && v["height"].is_number() {
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), number(&v["height"], 256.)),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    body,
+                );
+            } else if v["type"] == "row" {
                 ui.horizontal(body);
             } else {
                 body(ui);
             }
         })
         .response;
+    if let Some(text) = v["tooltip"].as_str() {
+        r.clone().on_hover_text(text);
+    }
+    if v["pointer"] == true {
+        r.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
     if let Some(n) = v["click"].as_i64() {
         let response = ui
             .interact(r.rect, r.id.with(n), Sense::click())
@@ -354,6 +392,16 @@ impl App {
             return;
         };
         ui.menu_button("Layouts", |ui| {
+            for (id, script) in &self.engine.scripts {
+                if let Ok(script) = script {
+                    if !script.unsupported.is_empty() {
+                        ui.small(format!(
+                            "{id} | Unsupported: {}",
+                            script.unsupported.join(", ")
+                        ));
+                    }
+                }
+            }
             for name in layouts::list(&h) {
                 if ui
                     .selectable_label(name == self.engine.name, &name)
@@ -480,7 +528,10 @@ impl App {
         if !area.is_positive() {
             return;
         }
-        if let Some(nodes) = v["children"].as_array() {
+        if v["type"] != "block" {
+            let Some(nodes) = v["children"].as_array() else {
+                return;
+            };
             let nodes: Vec<_> = nodes.iter().filter(|x| x["hidden"] != true).collect();
             if v["type"] == "stack" {
                 for n in nodes {
@@ -843,6 +894,35 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn failed_load_clears_old_view_and_recovers() {
+        let dir = std::env::temp_dir().join(format!(
+            "deck-view-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        layouts::install(
+            &dir,
+            "pulse",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/pulse"),
+        )
+        .unwrap();
+        let mut e = Engine::default();
+        for name in ["pulse", "missing", "pulse", "invalid!", "pulse", "default"] {
+            std::fs::write(dir.join("active-layout.txt"), name).unwrap();
+            e.checked = None;
+            e.poll(&dir);
+            assert_eq!(e.package.is_some(), name == "pulse");
+            assert_eq!(e.error.is_some(), matches!(name, "missing" | "invalid!"));
+        }
+        std::fs::remove_file(dir.join("active-layout.txt")).unwrap();
+        std::fs::remove_file(dir.join("layouts/pulse.json")).unwrap();
+        std::fs::remove_dir(dir.join("layouts")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+    #[test]
     fn nested_bounds() {
         let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(820., 300.));
         let a = json!({"size":{"px":200}});
@@ -859,6 +939,21 @@ mod tests {
     }
     fn module(code: &str) -> Package {
         serde_json::from_value(json!({"layout":{},"modules":{"custom/main.js":code}})).unwrap()
+    }
+    #[test]
+    fn styling_and_diagnostics() {
+        let p = module(
+            r#"import {div} from "gpui-kit";
+        export default ()=>div().min_w(90).min_h(24).max_w(160).truncate().tooltip("Details").relative().child("Hello");"#,
+        );
+        let mut script = Script::new(&p, "custom").unwrap();
+        script.update(json!({})).unwrap();
+        assert_eq!(script.tree["minWidth"], 90);
+        assert_eq!(script.tree["minHeight"], 24);
+        assert_eq!(script.tree["maxWidth"], 160);
+        assert_eq!(script.tree["truncate"], true);
+        assert_eq!(script.tree["tooltip"], "Details");
+        assert_eq!(script.unsupported, ["relative"]);
     }
     #[test]
     fn lifecycle_and_space_event() {

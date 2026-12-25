@@ -21,7 +21,7 @@ Repo URLs use main. A tree URL can specify a branch and subfolder. Names and URL
 
 ## Author a layout
 
-Start with [pulse.json](../examples/pulse/layouts/pulse.json). Nest row, column and stack containers with unique IDs, children, padding and gap. Give children size.px or size.weight and use hidden to omit nodes. A block with content.tab set to active hosts the existing workspace including splits. Only one workspace host is supported. The tree allows 256 nodes and up to 12 script blocks.
+Start with [pulse.json](../examples/pulse/layouts/pulse.json). Nest row, column and stack containers with unique IDs, children, padding and gap. Give children size.px or size.weight and use hidden to omit nodes. A block with content.tab set to active hosts the existing workspace including splits. Only one workspace host is supported. Blocks are leaves and cannot include a children field. ZIP imports require one exact layouts/NAME.json path match. Use a GitHub tree URL to select a specific package in a repository with multiple matches. A failed switch clears the previous component state. Choose a valid package or default to recover. The tree allows 256 nodes and up to 12 script blocks.
 
 Native blocks include spaces, agents, tabs, status, workspace, terminal, workspace-chrome, files, changes, fellowship, fellowship-status, terminals-bar and nightglass-phone. Native adapters take precedence over same-named scripts. The base AgentDeck theme supplies remaining appearance and artwork.
 
@@ -33,7 +33,7 @@ For a new content.mod called pulse, export a default class with render() or a fu
 
 ## Compatibility boundary
 
-The original Middle-earth realms component runs in QuickJS with its packaged SVGs. Its Git probes, drag reorder and remote-machine services are unavailable. Fellowship, status and the Nightglass Phone inbox still use native adapters. Some styling and scrolling methods are accepted without implementing their full behavior. Reimport older packages for embedded artwork. Unimplemented GPUI methods, provider services, arbitrary Herdr commands and external art pipelines require additional support. Check visuals and behavior before adopting a third-party layout. Installation alone only verifies package structure.
+The original Middle-earth realms component runs in QuickJS with its packaged SVGs. Its Git probes, drag reorder and remote-machine services are unavailable. Fellowship, status and the Nightglass Phone inbox still use native adapters. The Layouts menu lists unimplemented element methods reported by each running component. Relative positioning, nested scroll controls, size notifications and mouse motion remain unsupported. Flex sizing is approximate. Reimport older packages for embedded artwork. Unimplemented GPUI methods, provider services, arbitrary Herdr commands and external art pipelines require additional support. Check visuals and behavior before adopting a third-party layout. Installation alone only verifies package structure.
 
 ## Visual checks
 
