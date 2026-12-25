@@ -585,3 +585,7 @@ Open Theme and choose a look under Workspace gallery. Change tabs, background ar
 In Workspace gallery, place Spaces and the editor independently on either side. Set the status bar to Top, Bottom or Hidden. The Bottom bar option in Settings controls whether it can appear. Mission Control demonstrates a right sidebar and top bar. Lunar hides the status bar.
 
 Use Theme > Desktop and images to set local backgrounds and icons, or try [Alpine Silver](THEMING.md#desktop-and-images). The desktop menu and open panes list can be switched off independently of the artwork.
+
+### Portrait inbox
+
+Choose Phone inbox in the Workspace gallery, save and close the editor. Search open panes or select Needs you for waiting and ended sessions. Select a card to open the terminal. Send submits the typed line directly to that console. Use + for Desktop view and the desktop gear menu to return. See [Nightglass setup and limits](NIGHTGLASS-HANDOFF.md).

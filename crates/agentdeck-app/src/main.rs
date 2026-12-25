@@ -26,6 +26,7 @@ mod lifecycle;
 mod notify;
 mod osc_notify;
 mod palette;
+mod phone;
 mod phone_revive;
 mod repos_ui;
 mod settings;
@@ -151,18 +152,17 @@ fn main() -> eframe::Result {
         }
     }
     // A see-through window has to be requested before it opens.
-    let see_through = Home::locate()
-        .ok()
-        .and_then(|h| {
-            let cfg = h.load().ok()?;
-            agentdeck_core::theme::load(h.shared_dir(), &cfg.settings.theme).ok()
-        })
-        .is_some_and(|t| t.window.opacity < 0.999);
+    let initial_theme = Home::locate().ok().and_then(|h| {
+        let cfg = h.load().ok()?;
+        agentdeck_core::theme::load(h.shared_dir(), &cfg.settings.theme).ok()
+    });
+    let phone = initial_theme.as_ref().is_some_and(|t| t.layout.phone_inbox);
+    let see_through = initial_theme.is_some_and(|t| t.window.opacity < 0.999);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("AgentDeck")
-            .with_inner_size([1100.0, 720.0])
-            .with_min_inner_size([640.0, 400.0])
+            .with_inner_size(if phone { [412., 820.] } else { [1100.0, 720.0] })
+            .with_min_inner_size([if phone { 340. } else { 640. }, 400.0])
             .with_transparent(see_through)
             .with_decorations(false)
             .with_icon(
@@ -282,6 +282,7 @@ pub struct App {
     adopt_at: Instant,
     /// The board (agents in columns by state) is shown instead of the space, and whether it lists
     /// only agents or every console.
+    phone: phone::Phone,
     board_open: bool,
     board_agents_only: bool,
     /// How a space's panes are shown (cards or a board); remembered.
@@ -475,6 +476,7 @@ impl App {
             temp_consoles: HashSet::new(),
             temp_seq: 0,
             adopt_at: Instant::now(),
+            phone: Default::default(),
             board_open: false,
             board_agents_only: true,
             panes_view: PanesView::Cards,
@@ -1745,6 +1747,254 @@ impl eframe::App for App {
             self.palette.toggle();
         }
 
+        if shown.layout.phone_inbox && self.editor.is_none() && !self.phone.desktop {
+            self.phone_view(ui);
+        } else {
+            self.standard_view(ui, &shown);
+        }
+        if self.palette.is_open() {
+            let actions = palette::actions(&self.cfg, &self.running);
+            if let Some(a) = self.palette.show(ui.ctx(), &actions) {
+                a.run(self);
+            }
+        }
+        if self.settings.open {
+            let out = self.settings.show(ui.ctx());
+            match &out {
+                settings::Outcome::AddAccount(name, agent) => {
+                    let mut c = self.cfg.clone();
+                    match agentdeck_core::accounts::add(&mut c, name, *agent) {
+                        Ok((n, dir)) => {
+                            if self.save_config(c).is_ok() {
+                                let d = self
+                                    .cfg
+                                    .profiles
+                                    .get(&n)
+                                    .and_then(|v| v.get(agent.var()))
+                                    .cloned()
+                                    .unwrap_or_else(|| dir.display().to_string());
+                                match agentdeck_core::accounts::open_login(*agent, &d) {
+                                    Ok(()) => self.note(
+                                        format!("account {n} added: log in to {} in the window that opened", agent.name()),
+                                        false,
+                                    ),
+                                    Err(e) => self.note(format!("account {n} added, but the login window: {e:#}"), true),
+                                }
+                            }
+                        }
+                        Err(e) => self.note(format!("{e:#}"), true),
+                    }
+                    self.settings
+                        .set_accounts(agentdeck_core::accounts::list(&self.cfg));
+                }
+                settings::Outcome::LoginAccount(name, agent) => {
+                    let dir = self
+                        .cfg
+                        .profiles
+                        .get(name)
+                        .and_then(|v| v.get(agent.var()))
+                        .cloned();
+                    match dir {
+                        Some(d) => match agentdeck_core::accounts::open_login(*agent, &d) {
+                            Ok(()) => self.note(
+                                format!("log in to {} in the window that opened", agent.name()),
+                                false,
+                            ),
+                            Err(e) => self.note(format!("{e:#}"), true),
+                        },
+                        None => {
+                            self.note(format!("{name} has no {} login folder", agent.name()), true)
+                        }
+                    }
+                }
+                settings::Outcome::RefreshAccounts => {
+                    // somebody may have just logged in: read the logins again
+                    self.acct_cache.clear();
+                    self.settings
+                        .set_accounts(agentdeck_core::accounts::list(&self.cfg));
+                }
+                settings::Outcome::EditProfiles => {
+                    self.settings.open = false;
+                    self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
+                        &self.cfg,
+                    )));
+                }
+                _ => {}
+            }
+            if let settings::Outcome::SavePhone(p) = &out {
+                // the Phone card applies as it is changed (the window stays open for the code)
+                let p = p.clone();
+                let turned_on = p.enabled && !self.cfg.settings.phone.enabled;
+                self.edit(|c| c.settings.phone = p);
+                // turned (back) on: start the page afresh, so a stopped one comes back too
+                if turned_on {
+                    if let Some(h) = &self.home {
+                        phone_revive::revive(&h.dir);
+                    }
+                }
+            }
+            if matches!(out, settings::Outcome::RestartPhone) {
+                if let Some(h) = &self.home {
+                    phone_revive::revive(&h.dir);
+                    self.note("restarting the phone page", false);
+                }
+            }
+            if let settings::Outcome::Save(new) = out {
+                let changed_login = new.startup.launch_with_windows
+                    != self.cfg.settings.startup.launch_with_windows;
+                self.edit(|c| c.settings = *new);
+                if changed_login {
+                    if let Ok(exe) = std::env::current_exe() {
+                        match autostart::sync_launch_with_windows(
+                            self.cfg.settings.startup.launch_with_windows,
+                            &exe,
+                        ) {
+                            Ok(()) => self.note("settings saved", false),
+                            Err(e) => self.note(format!("launch with Windows: {e:#}"), true),
+                        }
+                    }
+                } else {
+                    self.note("settings saved", false);
+                }
+            }
+        }
+        if self.close_dialog {
+            self.close_dialog_ui(ui.ctx());
+        }
+        if self.ask.is_some() {
+            self.ask_ui(ui.ctx());
+        }
+        if self.delete_pane.is_some() {
+            self.delete_pane_ui(ui.ctx());
+        }
+        if self.init_repo_ask.is_some() {
+            self.init_repo_ui(ui.ctx());
+        }
+        if !self.popped.is_empty() {
+            let ctx = ui.ctx().clone();
+            self.popout_windows(&ctx);
+        }
+        if let Some(d) = self.tasks.new.as_mut() {
+            match tasks_ui::new_task_ui(ui.ctx(), d) {
+                Some(true) => self.create_task(),
+                Some(false) => self.tasks.new = None,
+                None => {}
+            }
+        }
+        if let Some(c) = self.tasks.confirm.clone() {
+            match tasks_ui::confirm_ui(ui.ctx(), &c) {
+                Some(true) => {
+                    self.tasks.confirm = None;
+                    self.run_task_op(c);
+                }
+                Some(false) => self.tasks.confirm = None,
+                None => {}
+            }
+        }
+        if self.doctor.is_some() {
+            self.doctor_ui(ui.ctx());
+        }
+        self.drop_ui(ui.ctx(), hovering, drop_pos);
+        if self.restart_dialog {
+            self.restart_dialog_ui(ui.ctx());
+        }
+        if self.switcher.open {
+            self.switcher_window(ui.ctx());
+        }
+        self.help.show(ui.ctx());
+        self.rename_dialog(ui.ctx());
+        let was_open = self.whats_new.open;
+        match self.whats_new.show(ui.ctx(), &self.updater.state()) {
+            Some(whats_new::Action::Check) => self.updater.check(ui.ctx(), false),
+            Some(whats_new::Action::Install) => self.updater.install(ui.ctx()),
+            Some(whats_new::Action::Restart) => {
+                self.whats_new.open = false;
+                if self.sessions.values().any(|s| s.is_hosted() && !s.exited()) {
+                    self.restart_dialog = true;
+                } else {
+                    self.allow_close = true;
+                    updater::restart(ui.ctx());
+                }
+            }
+            None => {}
+        }
+        if was_open && !self.whats_new.open {
+            self.save_ui_state(); // seen: don't show it again for this version
+        }
+        self.web.frame_end(ui.ctx());
+        // browser tabs open again where they were, the page they were on
+        if self.web.take_changed() {
+            self.save_ui_state();
+        }
+    }
+}
+
+impl App {}
+
+/// What the update popover asked for.
+#[derive(Clone, Copy, PartialEq)]
+enum UpdateAct {
+    Install,
+    WhatsNew,
+    Restart,
+    Retry,
+}
+
+/// The gear menu's items.
+#[derive(Clone, Copy, PartialEq)]
+enum MenuItem {
+    Discover,
+    Theme,
+    Profiles,
+    Settings,
+    Folder,
+    Update,
+    Doctor,
+    Logs,
+}
+
+/// What the space view's header and menus asked for.
+#[derive(Clone, Copy, PartialEq)]
+enum SpaceAct {
+    Start,
+    /// Start what starts with the space.
+    StartAuto,
+    Stop,
+    EditPane,
+    PaneStop,
+    PaneRestart,
+    NewPane,
+    NewTask,
+    EditSpace,
+    Autostart,
+}
+
+/// What the top bar's tabs asked for.
+enum TabAct {
+    /// Show this tab.
+    Show(String),
+    /// Close it (a running program is stopped first).
+    Close(String),
+    /// Start this pane and show it.
+    Start(String),
+    /// Show the space's Overview.
+    Overview(String),
+}
+
+enum CardAct {
+    Start,
+    Stop,
+    Autostart(bool),
+    Duplicate,
+    Edit,
+    Open,
+    Folder,
+    TempTerminal,
+    Delete,
+}
+
+impl App {
+    fn standard_view(&mut self, ui: &mut egui::Ui, shown: &agentdeck_core::theme::Theme) {
         let glass = theme::pal().glass;
         glass.backdrop(ui);
         let art = &shown.artwork;
@@ -2076,244 +2326,5 @@ impl eframe::App for App {
                 }
                 });
             });
-
-        if self.palette.is_open() {
-            let actions = palette::actions(&self.cfg, &self.running);
-            if let Some(a) = self.palette.show(ui.ctx(), &actions) {
-                a.run(self);
-            }
-        }
-        if self.settings.open {
-            let out = self.settings.show(ui.ctx());
-            match &out {
-                settings::Outcome::AddAccount(name, agent) => {
-                    let mut c = self.cfg.clone();
-                    match agentdeck_core::accounts::add(&mut c, name, *agent) {
-                        Ok((n, dir)) => {
-                            if self.save_config(c).is_ok() {
-                                let d = self
-                                    .cfg
-                                    .profiles
-                                    .get(&n)
-                                    .and_then(|v| v.get(agent.var()))
-                                    .cloned()
-                                    .unwrap_or_else(|| dir.display().to_string());
-                                match agentdeck_core::accounts::open_login(*agent, &d) {
-                                    Ok(()) => self.note(
-                                        format!("account {n} added: log in to {} in the window that opened", agent.name()),
-                                        false,
-                                    ),
-                                    Err(e) => self.note(format!("account {n} added, but the login window: {e:#}"), true),
-                                }
-                            }
-                        }
-                        Err(e) => self.note(format!("{e:#}"), true),
-                    }
-                    self.settings
-                        .set_accounts(agentdeck_core::accounts::list(&self.cfg));
-                }
-                settings::Outcome::LoginAccount(name, agent) => {
-                    let dir = self
-                        .cfg
-                        .profiles
-                        .get(name)
-                        .and_then(|v| v.get(agent.var()))
-                        .cloned();
-                    match dir {
-                        Some(d) => match agentdeck_core::accounts::open_login(*agent, &d) {
-                            Ok(()) => self.note(
-                                format!("log in to {} in the window that opened", agent.name()),
-                                false,
-                            ),
-                            Err(e) => self.note(format!("{e:#}"), true),
-                        },
-                        None => {
-                            self.note(format!("{name} has no {} login folder", agent.name()), true)
-                        }
-                    }
-                }
-                settings::Outcome::RefreshAccounts => {
-                    // somebody may have just logged in: read the logins again
-                    self.acct_cache.clear();
-                    self.settings
-                        .set_accounts(agentdeck_core::accounts::list(&self.cfg));
-                }
-                settings::Outcome::EditProfiles => {
-                    self.settings.open = false;
-                    self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
-                        &self.cfg,
-                    )));
-                }
-                _ => {}
-            }
-            if let settings::Outcome::SavePhone(p) = &out {
-                // the Phone card applies as it is changed (the window stays open for the code)
-                let p = p.clone();
-                let turned_on = p.enabled && !self.cfg.settings.phone.enabled;
-                self.edit(|c| c.settings.phone = p);
-                // turned (back) on: start the page afresh, so a stopped one comes back too
-                if turned_on {
-                    if let Some(h) = &self.home {
-                        phone_revive::revive(&h.dir);
-                    }
-                }
-            }
-            if matches!(out, settings::Outcome::RestartPhone) {
-                if let Some(h) = &self.home {
-                    phone_revive::revive(&h.dir);
-                    self.note("restarting the phone page", false);
-                }
-            }
-            if let settings::Outcome::Save(new) = out {
-                let changed_login = new.startup.launch_with_windows
-                    != self.cfg.settings.startup.launch_with_windows;
-                self.edit(|c| c.settings = *new);
-                if changed_login {
-                    if let Ok(exe) = std::env::current_exe() {
-                        match autostart::sync_launch_with_windows(
-                            self.cfg.settings.startup.launch_with_windows,
-                            &exe,
-                        ) {
-                            Ok(()) => self.note("settings saved", false),
-                            Err(e) => self.note(format!("launch with Windows: {e:#}"), true),
-                        }
-                    }
-                } else {
-                    self.note("settings saved", false);
-                }
-            }
-        }
-        if self.close_dialog {
-            self.close_dialog_ui(ui.ctx());
-        }
-        if self.ask.is_some() {
-            self.ask_ui(ui.ctx());
-        }
-        if self.delete_pane.is_some() {
-            self.delete_pane_ui(ui.ctx());
-        }
-        if self.init_repo_ask.is_some() {
-            self.init_repo_ui(ui.ctx());
-        }
-        if !self.popped.is_empty() {
-            let ctx = ui.ctx().clone();
-            self.popout_windows(&ctx);
-        }
-        if let Some(d) = self.tasks.new.as_mut() {
-            match tasks_ui::new_task_ui(ui.ctx(), d) {
-                Some(true) => self.create_task(),
-                Some(false) => self.tasks.new = None,
-                None => {}
-            }
-        }
-        if let Some(c) = self.tasks.confirm.clone() {
-            match tasks_ui::confirm_ui(ui.ctx(), &c) {
-                Some(true) => {
-                    self.tasks.confirm = None;
-                    self.run_task_op(c);
-                }
-                Some(false) => self.tasks.confirm = None,
-                None => {}
-            }
-        }
-        if self.doctor.is_some() {
-            self.doctor_ui(ui.ctx());
-        }
-        self.drop_ui(ui.ctx(), hovering, drop_pos);
-        if self.restart_dialog {
-            self.restart_dialog_ui(ui.ctx());
-        }
-        if self.switcher.open {
-            self.switcher_window(ui.ctx());
-        }
-        self.help.show(ui.ctx());
-        self.rename_dialog(ui.ctx());
-        let was_open = self.whats_new.open;
-        match self.whats_new.show(ui.ctx(), &self.updater.state()) {
-            Some(whats_new::Action::Check) => self.updater.check(ui.ctx(), false),
-            Some(whats_new::Action::Install) => self.updater.install(ui.ctx()),
-            Some(whats_new::Action::Restart) => {
-                self.whats_new.open = false;
-                if self.sessions.values().any(|s| s.is_hosted() && !s.exited()) {
-                    self.restart_dialog = true;
-                } else {
-                    self.allow_close = true;
-                    updater::restart(ui.ctx());
-                }
-            }
-            None => {}
-        }
-        if was_open && !self.whats_new.open {
-            self.save_ui_state(); // seen: don't show it again for this version
-        }
-        self.web.frame_end(ui.ctx());
-        // browser tabs open again where they were, the page they were on
-        if self.web.take_changed() {
-            self.save_ui_state();
-        }
     }
-}
-
-impl App {}
-
-/// What the update popover asked for.
-#[derive(Clone, Copy, PartialEq)]
-enum UpdateAct {
-    Install,
-    WhatsNew,
-    Restart,
-    Retry,
-}
-
-/// The gear menu's items.
-#[derive(Clone, Copy, PartialEq)]
-enum MenuItem {
-    Discover,
-    Theme,
-    Profiles,
-    Settings,
-    Folder,
-    Update,
-    Doctor,
-    Logs,
-}
-
-/// What the space view's header and menus asked for.
-#[derive(Clone, Copy, PartialEq)]
-enum SpaceAct {
-    Start,
-    /// Start what starts with the space.
-    StartAuto,
-    Stop,
-    EditPane,
-    PaneStop,
-    PaneRestart,
-    NewPane,
-    NewTask,
-    EditSpace,
-    Autostart,
-}
-
-/// What the top bar's tabs asked for.
-enum TabAct {
-    /// Show this tab.
-    Show(String),
-    /// Close it (a running program is stopped first).
-    Close(String),
-    /// Start this pane and show it.
-    Start(String),
-    /// Show the space's Overview.
-    Overview(String),
-}
-
-enum CardAct {
-    Start,
-    Stop,
-    Autostart(bool),
-    Duplicate,
-    Edit,
-    Open,
-    Folder,
-    TempTerminal,
-    Delete,
 }

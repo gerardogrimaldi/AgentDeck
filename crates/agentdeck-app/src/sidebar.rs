@@ -530,6 +530,16 @@ impl App {
             );
         }
         egui::Popup::menu(&gear).show(|ui| {
+            if self.theme.layout.phone_inbox
+                && self.phone.desktop
+                && ui.button("Return to phone inbox").clicked()
+            {
+                self.phone.desktop = false;
+                self.phone.target = None;
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(412., 820.)));
+                ui.close();
+            }
             for (key, label) in [
                 (MenuItem::Discover, "Discover sessions"),
                 (MenuItem::Theme, "Theme"),

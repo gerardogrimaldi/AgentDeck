@@ -152,6 +152,7 @@ impl ThemeDraft {
                 }
             });
             let l = &mut self.draft.layout;
+            ui.checkbox(&mut l.phone_inbox, "Phone inbox (after closing editor)");
             ui.horizontal_wrapped(|ui| {
                 ui.label("Spaces");
                 ui.selectable_value(&mut l.sidebar_right, false, "Left");
