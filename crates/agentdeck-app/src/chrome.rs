@@ -925,7 +925,10 @@ fn paint_tab_face(
         x += 11.0;
         // and what kind of program it is (room for it is in tab_width with the stripe)
         if let Some(g) = glyph {
-            paint_glyph(p, Pos2::new(x + 7.0, my), 15.0, g);
+            let center = Pos2::new(x + 7., my);
+            if !crate::artwork::pane_icon(p, center, g) {
+                paint_glyph(p, center, 15., g);
+            }
         }
         x += 20.0;
     }

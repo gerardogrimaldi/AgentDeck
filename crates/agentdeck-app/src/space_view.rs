@@ -435,10 +435,15 @@ impl App {
             }
             let (ptr, pressed) =
                 ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_pressed()));
+            let desktop = split_on && self.theme.artwork.desktop;
             for (t, cell) in &cells {
+                let mut body = *cell;
+                if desktop {
+                    body.min.y += 22.;
+                }
                 let mut cui = ui.new_child(
                     egui::UiBuilder::new()
-                        .max_rect(*cell)
+                        .max_rect(body)
                         .layout(egui::Layout::top_down(egui::Align::Min)),
                 );
                 if self.web.has(t) {
@@ -463,16 +468,32 @@ impl App {
                             theme::muted()
                         },
                     );
-                    let at = egui::pos2(cell.left() + 16.0, cell.top() - g.size().y / 2.0);
-                    ui.painter().rect_filled(
-                        egui::Rect::from_min_size(
-                            at - Vec2::new(5.0, 0.0),
-                            g.size() + Vec2::new(10.0, 0.0),
-                        ),
-                        3.0,
-                        theme::panel(),
-                    );
-                    ui.painter().galley(at, g, theme::text());
+                    if desktop {
+                        let title = egui::Rect::from_min_max(cell.min, body.right_top());
+                        crate::artwork::draw(ui.painter(), title, 2, &self.theme.artwork);
+                        let painter = ui.painter_at(title);
+                        painter.circle_filled(
+                            title.left_center() + Vec2::new(10., 0.),
+                            4.,
+                            if focused {
+                                theme::running()
+                            } else {
+                                theme::muted()
+                            },
+                        );
+                        painter.galley(title.center() - g.size() * 0.5, g, theme::text());
+                    } else {
+                        let at = egui::pos2(cell.left() + 16.0, cell.top() - g.size().y / 2.0);
+                        ui.painter().rect_filled(
+                            egui::Rect::from_min_size(
+                                at - Vec2::new(5.0, 0.0),
+                                g.size() + Vec2::new(10.0, 0.0),
+                            ),
+                            3.0,
+                            theme::panel(),
+                        );
+                        ui.painter().galley(at, g, theme::text());
+                    }
                     // clicking a console makes it the one the header and keys go to
                     if pressed && ptr.is_some_and(|p| cell.contains(p)) {
                         self.tabs.insert(sid.clone(), Some(t.clone()));
@@ -896,14 +917,20 @@ impl App {
                             .map_or(11.0, |f| f.size);
                         let h = line_h(ui, egui::FontId::proportional(big));
                         let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, h), Sense::hover());
-                        ui.painter().rect_filled(
-                            egui::Rect::from_center_size(
-                                r.center() + Vec2::new(0.0, big * 0.12),
-                                Vec2::splat(10.0),
-                            ),
-                            3.0,
-                            color,
-                        );
+                        if !crate::artwork::pane_icon(
+                            ui.painter(),
+                            r.center(),
+                            chrome::Glyph::of(pane),
+                        ) {
+                            ui.painter().rect_filled(
+                                egui::Rect::from_center_size(
+                                    r.center() + Vec2::new(0.0, big * 0.12),
+                                    Vec2::splat(10.0),
+                                ),
+                                3.0,
+                                color,
+                            );
+                        }
                         ui.add(
                             egui::Label::new(
                                 RichText::new(&card_name)

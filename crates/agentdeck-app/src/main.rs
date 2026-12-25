@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_state;
+mod artwork;
 mod attention;
 mod bottom_bar;
 mod browser_ui;
@@ -1746,6 +1747,30 @@ impl eframe::App for App {
 
         let glass = theme::pal().glass;
         glass.backdrop(ui);
+        let art = &shown.artwork;
+        if let Some(home) = &self.home {
+            artwork::sync(ui.ctx(), home.shared_dir(), art);
+        }
+        artwork::draw(ui.painter(), ui.max_rect(), 0, art);
+        if art.desktop {
+            self.desktop_bar(ui, art);
+        }
+        let mut inner;
+        let ui = if art.inset > 0. {
+            let rect = ui.available_rect_before_wrap();
+            let gap = art
+                .inset
+                .min((rect.width() - 740.).max(0.) * 0.5)
+                .min((rect.height() - 440.).max(0.) * 0.5);
+            let r = rect.shrink(gap);
+            ui.painter()
+                .rect_filled(r.expand(1.), 3., Color32::from_black_alpha(135));
+            inner = ui.new_child(egui::UiBuilder::new().max_rect(r));
+            inner.shrink_clip_rect(r);
+            &mut inner
+        } else {
+            ui
+        };
         egui::Panel::top("topbar")
             .exact_size(40.0 + 18.0 * theme::room())
             .show_separator_line(false)
@@ -1760,6 +1785,16 @@ impl eframe::App for App {
                     }),
             )
             .show(ui, |ui| {
+                let r = ui.max_rect();
+                artwork::draw(
+                    ui.painter(),
+                    egui::Rect::from_min_max(
+                        r.min - egui::vec2(theme::m(18.) as f32, theme::m(16.) as f32),
+                        r.max + egui::vec2(theme::m(12.) as f32, 0.),
+                    ),
+                    2,
+                    art,
+                );
                 if glass.enabled {
                     chrome::glass_bar(ui, |ui| self.top_bar(ui));
                 } else {
@@ -1834,6 +1869,10 @@ impl eframe::App for App {
                 )
                 .show(ui, |ui| {
                     ui.set_style(normal_style.clone());
+                    artwork::draw(ui.painter(), ui.max_rect(), 1, art);
+                    if art.desktop {
+                        self.desktop_sessions(ui);
+                    }
                     self.sidebar(ui)
                 });
         }
@@ -2007,7 +2046,10 @@ impl eframe::App for App {
                         bottom: bar_bottom(),
                     }),
             )
-            .show(ui, |ui| self.bottom_bar(ui));
+            .show(ui, |ui| {
+                artwork::draw(ui.painter(), ui.max_rect(), 2, art);
+                self.bottom_bar(ui)
+            });
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(glass.tint(theme::chrome(), 0.0)).inner_margin(egui::Margin { left: if right {theme::m(14.)}else{0}, right: if right {0}else{theme::m(14.)}, top: 0, bottom: theme::m(14.0) }))
@@ -2019,6 +2061,7 @@ impl eframe::App for App {
                 .inner_margin(egui::Margin { left: theme::m(shown.layout.workspace_padding), right: theme::m(shown.layout.workspace_padding), top: theme::m(14.0), bottom: theme::m(18.0) })
                 .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
+                if art.inset == 0. { artwork::draw(ui.painter(), ui.max_rect(), 0, art); }
                 theme::wallpaper(ui);
                 if let Some(e) = self.load_error.clone() {
                     egui::Frame::new().fill(theme::darken(theme::failed())).corner_radius(6.0).inner_margin(10).show(ui, |ui| {

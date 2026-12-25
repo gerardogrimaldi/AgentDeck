@@ -133,3 +133,5 @@ Call `list_themes`, then `use_theme` with a name such as mission-control, lunar,
 ```
 
 The global settings.bottom_bar switch must be on for top or bottom placement. Choose hidden to suppress it just for this theme. Close unsaved previews first. Read back tokens.layout to verify.
+
+Use get_theme_tokens to check tokens.artwork. For files already in themes/artwork, call set_theme_tokens with e.g. {"tokens":["artwork.desktop=true","artwork.inset=21","artwork.wallpaper=aurora.svg","artwork.shell=terminal.svg"]}. Other file fields are sidebar, toolbar, folder, agent, claude and codex. Adjust opacity, x and y from 0 to 1, scale from 1 to 4, blur from 0 to 16 and inset from 0 to 64.

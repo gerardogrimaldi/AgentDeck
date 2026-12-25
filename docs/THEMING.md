@@ -104,3 +104,9 @@ Call `list_themes`, then `use_theme` with a name such as mission-control, lunar,
 ```
 
 The global settings.bottom_bar switch must be on for top or bottom placement. Choose hidden to suppress it just for this theme. Close unsaved previews first. Read back tokens.layout to verify.
+
+### Desktop and images
+
+Copy the contents of examples/alpine/themes into the themes folder of a preview home. Select alpine-silver. In Theme > Desktop and images, enter filenames from themes/artwork. Use PNG, JPG, JPEG or standalone SVG files with lowercase extensions. Use letters, digits, hyphens, underscores and dots. Maximum 12 MB, 4096 pixels per side and 8.5 million pixels. SVG references to other images are disabled. Clear a field to use the default. Change filenames when replacing cached art.
+
+With a positive margin the wallpaper surrounds the workspace. At zero it fills the workspace behind cards. Terminals remain opaque. Sidebar and wallpaper share zoom, position and blur. Opacity affects both and the toolbar. Folder and pane icons remain opaque. Desktop mode adds menus, a list of open sessions and title strips for split panes.

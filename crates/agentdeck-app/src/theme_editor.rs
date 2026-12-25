@@ -101,6 +101,33 @@ impl ThemeDraft {
             ui.add(egui::TextEdit::singleline(&mut self.save_name).desired_width(200.0));
         });
 
+        section(ui, "Desktop and images", false, |ui| {
+            let a = &mut self.draft.artwork;
+            ui.checkbox(&mut a.desktop, "Desktop menu bar");
+            ui.label("Local filenames in themes/artwork (PNG, JPG or SVG)");
+            egui::Grid::new("art-controls").show(ui, |ui| {
+                for (label, file) in [
+                    ("Wallpaper", &mut a.wallpaper),
+                    ("Sidebar", &mut a.sidebar),
+                    ("Toolbar", &mut a.toolbar),
+                    ("Folder icon", &mut a.folder),
+                    ("Pane icon", &mut a.agent),
+                    ("Claude", &mut a.claude),
+                    ("Codex", &mut a.codex),
+                    ("Shell", &mut a.shell),
+                ] {
+                    ui.label(label);
+                    ui.text_edit_singleline(file);
+                    ui.end_row();
+                }
+                slider(ui, "Desktop margin", &mut a.inset, 0.0..=64.0);
+                slider(ui, "Opacity", &mut a.opacity, 0.0..=1.0);
+                slider(ui, "Blur", &mut a.blur, 0.0..=16.0);
+                slider(ui, "Zoom", &mut a.scale, 1.0..=4.0);
+                slider(ui, "Horizontal", &mut a.x, 0.0..=1.0);
+                slider(ui, "Vertical", &mut a.y, 0.0..=1.0);
+            });
+        });
         section(ui, "Workspace gallery", true, |ui| {
             ui.horizontal_wrapped(|ui| {
                 for name in [

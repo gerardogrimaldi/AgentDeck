@@ -142,10 +142,12 @@ dependencies = [
  "anyhow",
  "arboard",
  "eframe",
+ "image",
  "png",
  "portable-pty",
  "raw-window-handle",
  "regex",
+ "resvg",
  "rfd",
  "serde",
  "serde_json",
@@ -2182,6 +2184,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

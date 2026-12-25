@@ -24,6 +24,7 @@ pub struct Theme {
     pub shape: Shape,
     pub layout: Layout,
     pub window: WindowOpts,
+    pub artwork: Artwork,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -54,6 +55,47 @@ pub struct Colors {
     pub stopped: String,
     pub failed: String,
     pub terminal: TerminalColors,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Artwork {
+    pub wallpaper: String,
+    pub sidebar: String,
+    pub toolbar: String,
+    pub folder: String,
+    pub agent: String,
+    pub claude: String,
+    pub codex: String,
+    pub shell: String,
+    pub opacity: f32,
+    pub blur: f32,
+    pub scale: f32,
+    pub x: f32,
+    pub y: f32,
+    pub inset: f32,
+    pub desktop: bool,
+}
+impl Default for Artwork {
+    fn default() -> Self {
+        Self {
+            wallpaper: String::new(),
+            sidebar: String::new(),
+            toolbar: String::new(),
+            folder: String::new(),
+            agent: String::new(),
+            claude: String::new(),
+            codex: String::new(),
+            shell: String::new(),
+            opacity: 1.,
+            blur: 0.,
+            scale: 1.,
+            x: 0.5,
+            y: 0.5,
+            inset: 0.,
+            desktop: false,
+        }
+    }
 }
 
 /// Colors of embedded terminals (milestone 5).
@@ -275,6 +317,7 @@ impl Default for Theme {
             shape: Shape::default(),
             layout: Layout::default(),
             window: WindowOpts::default(),
+            artwork: Artwork::default(),
         }
     }
 }
@@ -823,7 +866,36 @@ pub fn validate(t: &Theme) -> Vec<String> {
         20.0,
         80.0,
     );
+    let a = &t.artwork;
+    for file in [
+        &a.wallpaper,
+        &a.sidebar,
+        &a.toolbar,
+        &a.folder,
+        &a.agent,
+        &a.claude,
+        &a.codex,
+        &a.shell,
+    ] {
+        if !file.is_empty()
+            && (!file
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+                || !matches!(
+                    file.rsplit_once('.'),
+                    Some((_, "png" | "jpg" | "jpeg" | "svg"))
+                ))
+        {
+            p.push("Artwork must be a PNG, JPEG or SVG filename in themes/artwork".into());
+        }
+    }
     for (key, value, min, max) in [
+        ("artwork.opacity", a.opacity, 0., 1.),
+        ("artwork.blur", a.blur, 0., 16.),
+        ("artwork.scale", a.scale, 1., 4.),
+        ("artwork.x", a.x, 0., 1.),
+        ("artwork.y", a.y, 0., 1.),
+        ("artwork.inset", a.inset, 0., 64.),
         ("layout.pattern_strength", t.layout.pattern_strength, 0., 1.),
         ("layout.pattern_scale", t.layout.pattern_scale, 0.5, 3.),
         (

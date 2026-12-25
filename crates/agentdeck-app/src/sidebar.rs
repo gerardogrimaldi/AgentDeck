@@ -625,11 +625,13 @@ fn paint_space_row(
             },
         );
     }
-    p.rect_filled(
-        egui::Rect::from_center_size(r.left_center() + Vec2::new(16.0, 0.0), Vec2::splat(10.0)),
-        3.0,
-        color,
-    );
+    if !crate::artwork::icon(p, r.left_center() + Vec2::new(16., 0.), 3) {
+        p.rect_filled(
+            egui::Rect::from_center_size(r.left_center() + Vec2::new(16.0, 0.0), Vec2::splat(10.0)),
+            3.0,
+            color,
+        );
+    }
     let badge = if live > 0 {
         format!("{live}")
     } else {

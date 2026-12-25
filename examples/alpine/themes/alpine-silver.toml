@@ -1,0 +1,106 @@
+# AgentDeck theme — https://github.com/gerardogrimaldi/AgentDeck/blob/main/docs/THEMING.md
+
+dark = false
+name = "alpine-silver"
+
+[colors]
+accent = "#205DA2"
+bg = "#E9E9EB"
+bg_alt = "#DADBDD"
+border = "#A3A4A7"
+button = "#F6F6F6"
+button_hover = "#C7DDF6"
+failed = "#C63124"
+hover = "#D2DCE8"
+input = "#FFFFFF"
+running = "#2672C5"
+selected = "#ACC1DA"
+selection = "#6B9ED575"
+stopped = "#74787F"
+surface = "#F4F4F5"
+text = "#171B22"
+text_dim = "#37414E"
+text_muted = "#505967"
+waiting = "#A95010"
+
+[colors.terminal]
+background = "#000000"
+black = "#141414"
+blue = "#66B3FF"
+bright_black = "#858585"
+bright_blue = "#85C0FF"
+bright_cyan = "#7FE6F0"
+bright_green = "#6BE8B0"
+bright_magenta = "#DDB0FF"
+bright_red = "#FF8099"
+bright_white = "#FFFFFF"
+bright_yellow = "#FFD47A"
+cursor = "#FFFFFF"
+cyan = "#4FD6E6"
+foreground = "#EDEDED"
+green = "#79DF70"
+magenta = "#C78BFF"
+red = "#FF706B"
+white = "#E6E8F0"
+yellow = "#FED565"
+
+[font]
+heading_scale = 1.5499999523162842
+ligatures = false
+
+[font.mono]
+family = "Consolas"
+size = 17.0
+
+[font.ui]
+family = "Segoe UI Variable"
+size = 16.0
+
+[layout]
+board_gap = 3.0
+card_gap = 3.0
+comic_cards = false
+density = "compact"
+editor_left = false
+editor_width = 500.0
+pattern = "plain"
+pattern_scale = 1.0
+pattern_strength = 0.2199999988079071
+scene = "off"
+sidebar_right = false
+sidebar_row = 32.0
+sidebar_width = 220.0
+spacing = 6.0
+status_position = "bottom"
+tab_style = "block"
+workspace_padding = 4.0
+
+[shape]
+border_width = 1.0
+radius_button = 4.0
+radius_panel = 2.0
+radius_window = 6.0
+
+[shape.shadow]
+blur = 18.0
+color = "#00000066"
+offset = [
+    0.0,
+    6.0,
+]
+
+[window]
+opacity = 1.0
+zoom = 1.0
+
+[artwork]
+desktop = true
+inset = 21
+wallpaper = "aurora.svg"
+sidebar = "frost.svg"
+toolbar = "silver.svg"
+folder = "folder.svg"
+agent = "terminal.svg"
+claude = "coral.svg"
+codex = "ocean.svg"
+shell = "terminal.svg"
