@@ -38,3 +38,5 @@ The original Middle-earth realms component runs in QuickJS with its packaged SVG
 ## Visual checks
 
 Check at 800 × 540 and 1100 × 720 logical pixels with 150% display scaling. Inspect the top and bottom of toolbar controls, sidebar heading padding, active tab clearance above the scrollbar and the right edge of CPU and RAM readings.
+
+Package terminal tabs and the JavaScript panes() snapshot follow configured space and pane order. Open sessions missing from configuration follow in target ID order. Only the inbox ranks sessions by attention and activity.

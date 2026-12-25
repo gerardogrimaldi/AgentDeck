@@ -942,9 +942,8 @@ impl App {
 
     /// Every open console, for the inbox: the ones waiting for you first, then the ones
     /// printing, then quiet ones (longest quiet last), then the ended ones.
-    pub(crate) fn inbox_items(&self) -> Vec<InboxItem> {
-        let mut v: Vec<InboxItem> = self
-            .sessions
+    pub(crate) fn session_items(&self) -> Vec<InboxItem> {
+        self.sessions
             .iter()
             .map(|(t, sess)| {
                 let (sp, p) = t
@@ -987,7 +986,11 @@ impl App {
                     quiet,
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    pub(crate) fn inbox_items(&self) -> Vec<InboxItem> {
+        let mut v = self.session_items();
         v.sort_by(|a, b| {
             a.group
                 .cmp(&b.group)

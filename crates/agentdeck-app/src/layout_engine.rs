@@ -386,7 +386,26 @@ fn split_rects(area: Rect, nodes: &[&Value], row: bool, gap: f32) -> Vec<Rect> {
         })
         .collect()
 }
+// Activity changes the inbox ranking, never a tab's position.
+fn order_panes(rows: &mut [InboxItem], configured: impl Iterator<Item = String>) {
+    let ranks: HashMap<_, _> = configured.enumerate().map(|(i, id)| (id, i)).collect();
+    let rank = |row: &InboxItem| ranks.get(&row.target).copied().unwrap_or(usize::MAX);
+    rows.sort_unstable_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.target.cmp(&b.target)));
+}
+
 impl App {
+    fn layout_panes(&self) -> Vec<InboxItem> {
+        let mut rows = self.session_items();
+        order_panes(
+            &mut rows,
+            self.cfg
+                .spaces
+                .iter()
+                .flat_map(|s| s.panes.iter().map(move |p| format!("{}/{}", s.id, p.id))),
+        );
+        rows
+    }
+
     pub fn layout_menu(&mut self, ui: &mut egui::Ui) {
         let Some(h) = self.home.as_ref().map(|h| h.shared_dir().to_owned()) else {
             return;
@@ -620,7 +639,7 @@ impl App {
                                 self.tabs.insert(sid.clone(), None);
                             }
                             for row in self
-                                .inbox_items()
+                                .layout_panes()
                                 .into_iter()
                                 .filter(|i| i.target.split_once('/').is_some_and(|(s, _)| s == sid))
                             {
@@ -700,7 +719,7 @@ impl App {
             ui.colored_label(theme::failed(), format!("Missing: {k}"));
             return;
         }
-        let panes:Vec<_>=self.inbox_items().into_iter().map(|i|json!({"id":i.target,"name":i.name,"space":i.space,"status":match i.group{Inbox::Working=>"working",Inbox::Quiet=>"idle",Inbox::NeedsYou=>"blocked",Inbox::Ended=>"done"}})).collect();
+        let panes:Vec<_>=self.layout_panes().into_iter().map(|i|json!({"id":i.target,"name":i.name,"space":i.space,"status":match i.group{Inbox::Working=>"working",Inbox::Quiet=>"idle",Inbox::NeedsYou=>"blocked",Inbox::Ended=>"done"}})).collect();
         let spaces:Vec<_>=self.cfg.spaces.iter().map(|s|json!({"id":s.id,"name":s.display_name(),"active":self.selected.as_ref()==Some(&s.id)})).collect();
         let slot = self
             .engine
@@ -921,6 +940,31 @@ mod tests {
         std::fs::remove_file(dir.join("layouts/pulse.json")).unwrap();
         std::fs::remove_dir(dir.join("layouts")).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    fn activity_never_moves_layout_tabs() {
+        let item = |id: &str| InboxItem {
+            agent: false,
+            target: id.into(),
+            name: id.into(),
+            space: String::new(),
+            color: Color32::WHITE,
+            group: Inbox::Quiet,
+            what: String::new(),
+            quiet: Duration::ZERO,
+        };
+        let mut rows = ["a/z", "a/1", "a/x", "a/2"].map(item);
+        for round in 0..4 {
+            rows.rotate_left(1);
+            rows[0].group = Inbox::Working;
+            rows[1].group = Inbox::NeedsYou;
+            rows[2].quiet = Duration::from_secs(round);
+            order_panes(&mut rows, ["a/2", "a/1"].into_iter().map(String::from));
+            assert_eq!(
+                rows.each_ref().map(|r| r.target.as_str()),
+                ["a/2", "a/1", "a/x", "a/z"]
+            );
+        }
     }
     #[test]
     fn nested_bounds() {
