@@ -185,3 +185,7 @@ Each one ends usable.
   (Windows Credential Manager) so keys never sit in plain TOML, and the MCP server never
   returns secret values.
 - **Public repo**: only code, docs and examples. Personal config stays in Documents.
+
+## Herdr layouts and remote sessions
+
+See the [compatibility and telemetry plan](HERDR-COMPATIBILITY-PLAN.md) for implementation milestones and live verification criteria.
