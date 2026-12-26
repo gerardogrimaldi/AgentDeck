@@ -38,6 +38,19 @@ A second disposable container under the same name produced 13 distinct readings 
 - Docker under load: a throwaway container (local image, no network, 0.5 CPU, busy loop) gave probe readings of 94.2 to 96.6 percent of quota against 97.9 to 100.8 percent from cpu.stat deltas taken around each probe. The averages were 95.4 vs 99.8, a 4.5 point gap, inside the proposed 5 point tolerance. The probe reads consistently low, so investigate (its 1 s window vs CFS throttling periods) before tightening. Windows under load is still to compare.
 - Screenshots: PrintWindow returned white or black for both this build and the previous one in this session (probably a locked screen). Take the visual comparison with the screen unlocked.
 
+## Live test round with the user (Dec 25)
+
+Driven in target/layouts-demo with screenshots of the demo window only (PrintWindow works while the screen is unlocked). Fixed in the renderer or bridge, never in a package:
+- Monospace text was measured in the proportional font, which cut chips (Nightglass task-N labels). Only fixed-width family names draw monospace now.
+- h_full rows were one text line tall, and vertical centering guessed child heights. The Nightglass detail bar was top-aligned. Now centered on measured heights.
+- A fixed-height row with a border grew by the border width, so the composer was clipped. The layout area also keeps an 8 px bottom inset.
+- InputState submit on Enter. Input events count as the person's actions. Focus and blur no longer overwrite text a script restored.
+- hc send resolves when the person chooses Send (code 0) or Cancel in the review window. It used to report failure immediately. Verified live: Enter opened the review, Cancel ran nothing and the package restored the text.
+- localStorage persists per layout and block under state/layout-storage. keys() adds app.palette in Herdr spelling. Middle-earth now shows "Ctrl+K commands".
+- Checked visually: Nightglass inbox, roster and detail. Middle-earth sidebar, cards, tabs, terminal and status bar. Pulse splits, cards and status bar. The Nightglass rings have no tooltips upstream either; details are in its tap popover.
+
+Still to test live: the Machines dialog with a Docker pane and its rings, the Overview tab, layout switching from the Layouts menu, the window at 800 × 540 and at 150% scaling, and Middle-earth ages with sessions that outlive a window restart (the in-window demo restarts them).
+
 ## Resume here
 
 1. Done: fixtures for mixed spaces, disabled and removed targets, retries (backoff), stale and failed samples, and the machine of inactive spaces. Still open: compare loaded Windows samples (Docker under load is done), run the 30 minute layout switching soak, and verify a restart while the same GUI stays open.
