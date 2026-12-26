@@ -1012,6 +1012,19 @@ fn render_element(
                     && ui.available_height().is_finite()
                 {
                     ui.available_height().clamp(1., 256.)
+                } else if row {
+                    // as tall as its tallest child (a 40 px button in a row of text-high rows
+                    // was clipped to one line)
+                    children
+                        .iter()
+                        .take(count)
+                        .filter(|c| c["absolute"] != true)
+                        .map(|c| natural_height(ui, c, &font))
+                        .fold(
+                            ui.text_style_height(&egui::TextStyle::Body).max(15.),
+                            f32::max,
+                        )
+                        .min(4096.)
                 } else {
                     ui.text_style_height(&egui::TextStyle::Body).max(15.)
                 };
