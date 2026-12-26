@@ -10,6 +10,7 @@ pub mod discover;
 pub mod doctor;
 pub mod edit;
 pub mod editors;
+pub mod firewall;
 pub mod gitview;
 pub mod identity;
 pub mod import;

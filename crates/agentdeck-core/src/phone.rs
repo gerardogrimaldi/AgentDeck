@@ -1805,6 +1805,11 @@ fn kind_of(ip: IpAddr) -> &'static str {
     }
 }
 
+/// Whether `ip` is in the range Tailscale hands out.
+pub fn is_tailscale_ip(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(v4) if is_tailscale(v4))
+}
+
 fn is_tailscale(ip: Ipv4Addr) -> bool {
     // 100.64.0.0/10, the range Tailscale hands out
     ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])

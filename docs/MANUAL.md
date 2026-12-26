@@ -356,6 +356,12 @@ serves a small web page, and the phone opens it in its browser.
     they came from: same age, named after it, and revoked with it.
   - **Watch only** lets phones read the consoles there without typing, pictures, restarts or new logins.
   A phone tries Wi-Fi first, then Tailscale, then the internet address.
+- **Windows Firewall.** The first time AgentDeck takes connections, Windows asks once, with a box
+  for private and one for public networks, and blocks the one left unticked. Tailscale counts as a
+  private network, so a phone can be shut out of it without anything else saying so. Settings →
+  Phone checks: if the firewall blocks AgentDeck on one of the networks the page listens on, it
+  says so (*Windows Firewall blocks AgentDeck on Tailscale…*) and **Allow it** fixes the rule
+  (Windows asks for an administrator first).
 - **Pair a phone once:** Settings → Phone → **Pair a phone**, scan the QR code with the phone's
   camera, or type the **6-digit code** shown under it (the Home Screen copy of the page can't scan: a
   scan opens Safari). The code works once, for five minutes, and five wrong tries throw it away. The phone keeps a long random token; only a

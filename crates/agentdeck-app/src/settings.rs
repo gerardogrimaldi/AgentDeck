@@ -26,6 +26,9 @@ pub struct SettingsWindow {
     phones: Vec<agentdeck_core::phone::Paired>,
     /// This PC's addresses, looked up when the window opens (and on "Check again").
     addrs: Addrs,
+    /// What Windows Firewall blocks the phone page on (checked in the background when Settings
+    /// opens, and again after "Allow it"); None while checking.
+    firewall: std::sync::Arc<std::sync::Mutex<Option<Vec<agentdeck_core::firewall::Blocked>>>>,
     /// Wi-Fi was picked while it was off: waits for a yes (it is not encrypted), keeping what was picked.
     wifi_ask: Option<PhoneNetwork>,
     /// Whether the page really answers at its addresses, and when that was last tried.
@@ -321,6 +324,29 @@ fn public_controls(ui: &mut egui::Ui, ask: &mut bool, phone: &mut Phone) {
     }
 }
 
+/// Ask Windows Firewall, in the background, whether it blocks this program on the networks the
+/// phone page listens on; the answer lands in `slot` (None while asking).
+fn check_firewall(
+    slot: &std::sync::Arc<std::sync::Mutex<Option<Vec<agentdeck_core::firewall::Blocked>>>>,
+    phone: &Phone,
+) {
+    let (slot, phone) = (slot.clone(), phone.clone());
+    if let Ok(mut f) = slot.lock() {
+        *f = None;
+    }
+    std::thread::spawn(move || {
+        let found = match (phone.enabled, std::env::current_exe()) {
+            (true, Ok(exe)) => {
+                agentdeck_core::firewall::check(&exe, &agentdeck_core::phone::addresses(&phone))
+            }
+            _ => Vec::new(),
+        };
+        if let Ok(mut f) = slot.lock() {
+            *f = Some(found);
+        }
+    });
+}
+
 /// Whether the Tailscale address also serves HTTPS (the phone page's host says so in
 /// `state/phone-https.json`), or what is missing.
 fn https_row(ui: &mut egui::Ui, port: u16) {
@@ -455,8 +481,13 @@ impl SettingsWindow {
         self.saved_phone = current.phone.clone();
         self.pairing = None;
         self.addrs = detect_addrs();
+        self.check_firewall();
         self.refresh_phones();
         self.error = None;
+    }
+
+    fn check_firewall(&mut self) {
+        check_firewall(&self.firewall, &self.saved_phone);
     }
 
     fn refresh_phones(&mut self) {
@@ -871,8 +902,47 @@ impl SettingsWindow {
                             "no local network address found",
                         );
                     }
+                    // Windows Firewall shutting phones out of one of these networks
+                    let blocked = self.firewall.lock().ok().and_then(|f| f.clone()).unwrap_or_default();
+                    if d.phone.enabled && !blocked.is_empty() {
+                        for b in &blocked {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Windows Firewall blocks AgentDeck on {} (a {} network): phones can't reach it there.",
+                                    b.network,
+                                    b.profile.to_lowercase()
+                                ))
+                                .small()
+                                .color(theme::attention()),
+                            );
+                        }
+                        if crate::kit::small_button(ui, "Allow it")
+                            .on_hover_text("Lets AgentDeck take connections on those networks. Windows asks for an administrator first.")
+                            .clicked()
+                        {
+                            let profiles: Vec<String> = blocked.iter().map(|b| b.profile.clone()).collect();
+                            let slot = self.firewall.clone();
+                            let phone = self.saved_phone.clone();
+                            if let Ok(mut f) = slot.lock() {
+                                *f = None;
+                            }
+                            std::thread::spawn(move || {
+                                if let Ok(exe) = std::env::current_exe() {
+                                    agentdeck_core::firewall::allow(&exe, &profiles);
+                                    let found = agentdeck_core::firewall::check(
+                                        &exe,
+                                        &agentdeck_core::phone::addresses(&phone),
+                                    );
+                                    if let Ok(mut f) = slot.lock() {
+                                        *f = Some(found);
+                                    }
+                                }
+                            });
+                        }
+                    }
                     if crate::kit::small_button(ui, "Check again").on_hover_text("Look for this PC's addresses again").clicked() {
                         self.addrs = detect_addrs();
+                        check_firewall(&self.firewall, &self.saved_phone);
                     }
 
                     ui.add_space(10.0);
