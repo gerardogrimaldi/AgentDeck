@@ -12,6 +12,10 @@ pub struct ThemeDraft {
     save_name: String,
     applied: Option<Theme>,
     problems: Vec<String>,
+    /// Settings: follow Windows' mode, and the dark and light themes ("" = the main theme).
+    auto: bool,
+    dark: String,
+    light: String,
 }
 
 /// Monospaced fonts offered for consoles.
@@ -52,7 +56,60 @@ impl ThemeDraft {
             save_name,
             applied: None,
             problems: vec![],
+            auto: false,
+            dark: String::new(),
+            light: String::new(),
         }
+    }
+
+    /// The light/dark settings to show (from the config).
+    pub fn with_modes(mut self, auto: bool, dark: String, light: String) -> Self {
+        self.auto = auto;
+        self.dark = dark;
+        self.light = light;
+        self
+    }
+
+    /// Follow Windows' light or dark mode, and which theme each mode uses. Changes apply at
+    /// once (they are settings, not part of the theme being edited).
+    fn modes_ui(&mut self, ui: &mut egui::Ui) -> Option<Outcome> {
+        let before = (self.auto, self.dark.clone(), self.light.clone());
+        ui.checkbox(&mut self.auto, "Follow Windows light or dark mode")
+            .on_hover_text("Switch between a dark and a light theme when Windows changes mode (Settings → Personalization → Colors).");
+        if self.auto {
+            let names = th::list(&self.home);
+            egui::Grid::new("theme-modes").show(ui, |ui| {
+                for (label, pick) in [
+                    ("Dark mode", &mut self.dark),
+                    ("Light mode", &mut self.light),
+                ] {
+                    ui.label(label);
+                    let shown = if pick.is_empty() {
+                        "the main theme".to_string()
+                    } else {
+                        pick.clone()
+                    };
+                    egui::ComboBox::from_id_salt(("theme-mode", label))
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(pick.is_empty(), "the main theme")
+                                .clicked()
+                            {
+                                pick.clear();
+                            }
+                            for (n, _) in &names {
+                                if ui.selectable_label(pick == n, n).clicked() {
+                                    *pick = n.clone();
+                                }
+                            }
+                        });
+                    ui.end_row();
+                }
+            });
+        }
+        let now = (self.auto, self.dark.clone(), self.light.clone());
+        (now != before).then_some(Outcome::ThemeModes(now.0, now.1, now.2))
     }
 
     pub fn set_problems(&mut self, p: Vec<String>) {
@@ -66,6 +123,8 @@ impl ThemeDraft {
                 .small()
                 .color(theme::muted()),
         );
+        ui.add_space(6.0);
+        let modes = self.modes_ui(ui);
         ui.add_space(6.0);
 
         // start from another theme
@@ -511,6 +570,9 @@ impl ThemeDraft {
                 }
             });
         });
+        if let Some(m) = modes {
+            out = m;
+        }
         out
     }
 }

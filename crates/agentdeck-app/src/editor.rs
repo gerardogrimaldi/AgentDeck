@@ -26,6 +26,8 @@ pub enum Outcome {
     SaveTheme(Box<agentdeck_core::theme::Theme>),
     /// Switch to this existing theme (e.g. back to the default) without writing a file.
     UseTheme(String),
+    /// Follow Windows' light or dark mode (on/off), with these dark and light themes.
+    ThemeModes(bool, String, String),
     /// Save this config and keep the panel open (adding several items).
     SaveKeepOpen(Config, String),
 }

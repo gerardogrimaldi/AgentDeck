@@ -56,6 +56,16 @@ impl Default for Config {
 pub struct Settings {
     /// Theme name (file in themes/).
     pub theme: String,
+    /// Follow Windows' light or dark app mode: `theme_light` in light mode, `theme_dark` in
+    /// dark mode (each falls back to `theme` when empty).
+    #[serde(skip_serializing_if = "is_default")]
+    pub theme_auto: bool,
+    /// The theme for dark mode when `theme_auto` is on.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub theme_dark: String,
+    /// The theme for light mode when `theme_auto` is on.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub theme_light: String,
     /// Shell for console panes without a command: pwsh | powershell | cmd | bash | <path>.
     pub default_shell: String,
     /// Where panes open by default.
@@ -189,10 +199,39 @@ fn is_vscode(s: &String) -> bool {
     s == "code" || s.is_empty()
 }
 
+impl Settings {
+    /// The theme to show: with `theme_auto` on and the system mode known (`light`), the
+    /// light or dark one; otherwise (or when that one is empty) `theme`.
+    pub fn active_theme(&self, light: Option<bool>) -> &str {
+        let pick = match (self.theme_auto, light) {
+            (true, Some(true)) => self.theme_light.as_str(),
+            (true, Some(false)) => self.theme_dark.as_str(),
+            _ => "",
+        };
+        if pick.is_empty() {
+            &self.theme
+        } else {
+            pick
+        }
+    }
+    /// Make `name` the theme in use: with `theme_auto` on and the mode known, for that mode
+    /// only (the other mode keeps its theme).
+    pub fn use_theme(&mut self, name: &str, light: Option<bool>) {
+        match (self.theme_auto, light) {
+            (true, Some(true)) => self.theme_light = name.into(),
+            (true, Some(false)) => self.theme_dark = name.into(),
+            _ => self.theme = name.into(),
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             theme: "default".into(),
+            theme_auto: false,
+            theme_dark: String::new(),
+            theme_light: String::new(),
             default_shell: "powershell".into(),
             open_in: OpenIn::Embedded,
             startup: AppStartup::default(),
@@ -1141,6 +1180,34 @@ impl Config {
 
 #[cfg(test)]
 mod quick_tests {
+    #[test]
+    fn the_theme_follows_the_system_mode() {
+        let mut s = super::Settings {
+            theme: "midnight".into(),
+            ..Default::default()
+        };
+        // off: always `theme`
+        assert_eq!(s.active_theme(Some(true)), "midnight");
+        s.theme_auto = true;
+        // on, but no light theme chosen yet: `theme`
+        assert_eq!(s.active_theme(Some(true)), "midnight");
+        s.theme_light = "daylight".into();
+        assert_eq!(s.active_theme(Some(true)), "daylight");
+        assert_eq!(s.active_theme(Some(false)), "midnight");
+        // mode unknown (no window yet): `theme`
+        assert_eq!(s.active_theme(None), "midnight");
+        // picking a theme in dark mode changes only the dark one
+        s.use_theme("ember", Some(false));
+        assert_eq!(
+            (s.theme_dark.as_str(), s.theme_light.as_str()),
+            ("ember", "daylight")
+        );
+        assert_eq!(s.theme, "midnight");
+        // the new fields stay out of files that don't use them
+        let plain = toml::to_string(&super::Settings::default()).unwrap();
+        assert!(!plain.contains("theme_auto") && !plain.contains("theme_dark"));
+    }
+
     #[test]
     fn targets_name_their_space_and_pane() {
         let mut c = Config::default();

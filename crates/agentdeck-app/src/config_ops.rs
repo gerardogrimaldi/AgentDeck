@@ -29,13 +29,18 @@ impl App {
     pub(crate) fn theme_file(&self) -> Option<PathBuf> {
         self.home
             .as_ref()
-            .map(|h| agentdeck_core::theme::file_path(h.shared_dir(), &self.cfg.settings.theme))
+            .map(|h| agentdeck_core::theme::file_path(h.shared_dir(), self.theme_name()))
+    }
+
+    /// The theme to show now: the light or dark one when following Windows' mode.
+    pub(crate) fn theme_name(&self) -> &str {
+        self.cfg.settings.active_theme(self.system_light)
     }
 
     /// Load and apply the theme named in settings (file or built-in).
     pub(crate) fn load_theme(&mut self) {
         let Some(h) = self.home.clone() else { return };
-        let name = self.cfg.settings.theme.clone();
+        let name = self.theme_name().to_owned();
         self.theme_mtime = self
             .theme_file()
             .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
@@ -64,11 +69,30 @@ impl App {
         let m = std::fs::metadata(h.config_path())
             .and_then(|m| m.modified())
             .ok();
+        // Windows' light or dark app mode (it changes while the app runs)
+        let light = self
+            .ctx
+            .system_theme()
+            .map(|t| t == egui::Theme::Light)
+            .or(self.system_light);
+        if light != self.system_light {
+            let before = self.theme_name().to_owned();
+            let first = self.system_light.is_none();
+            self.system_light = light;
+            if self.theme_name() != before {
+                self.load_theme();
+                if !first {
+                    let mode = if light == Some(true) { "light" } else { "dark" };
+                    let name = self.theme_name().to_owned();
+                    self.note(format!("Windows is in {mode} mode: theme '{name}'"), false);
+                }
+            }
+        }
         if m != self.config_mtime {
-            let old_theme = self.cfg.settings.theme.clone();
+            let old_theme = self.theme_name().to_owned();
             self.reload();
             self.note("config reloaded", false);
-            if self.cfg.settings.theme != old_theme {
+            if self.theme_name() != old_theme {
                 self.load_theme();
             }
         }

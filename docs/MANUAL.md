@@ -481,6 +481,10 @@ file it is `[settings.shortcuts]` (only the ones you change), or from the comman
   high-contrast. The theme editor changes any color, font, corner and spacing live; themes
   are files in `Documents\AgentDeck\themes` and reload when changed. **Density** (compact,
   comfortable, spacious) sizes the whole window.
+- **Light and dark.** In the theme editor, turn on **Follow Windows light or dark mode**
+  and pick a theme for each mode. The window switches by itself when Windows changes mode
+  (Settings → Personalization → Colors). From a terminal: `agentdeck set settings
+  theme_auto=true theme_dark=midnight theme_light=daylight`.
 - **Christmas season decorations.** Open the gear menu and choose **Theme**.
   Pick a style to see it immediately behind Spaces and the consoles. Choose
   **Save & use** to keep it, or **Cancel** to restore the previous look.

@@ -50,6 +50,7 @@ agentdeck update [--check]                   update AgentDeck from GitHub Releas
 agentdeck doctor [--json]                    check this PC (programs, folders, sessions, errors)
 agentdeck theme list | use <name> | new <name> --from <name> | show
 agentdeck theme set colors.accent=#FF7A1A shape.radius_panel=12   (the theme in use; not built-ins)
+agentdeck set settings theme_auto=true theme_dark=midnight theme_light=daylight   (follow Windows light/dark)
 ```
 
 ## Handing work to another agent

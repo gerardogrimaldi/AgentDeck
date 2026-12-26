@@ -176,8 +176,8 @@ impl App {
                     let _ = std::fs::create_dir_all(agentdeck_core::theme::dir(h.shared_dir()));
                     match std::fs::copy(path, &dest) {
                         Ok(_) => {
-                            let n = name.clone();
-                            self.edit(|c| c.settings.theme = n);
+                            let light = self.system_light;
+                            self.edit(|c| c.settings.use_theme(name, light));
                             added.push(format!("theme {name}"));
                         }
                         Err(e) => self.note(format!("theme {name}: {e}"), true),

@@ -51,6 +51,9 @@ version = 1
 
 [settings]
 theme = "midnight"
+theme_auto = false                # true: follow Windows' light or dark app mode
+theme_dark = ""                   # theme in dark mode when theme_auto is on ("" = theme)
+theme_light = ""                  # theme in light mode when theme_auto is on, e.g. "daylight"
 default_shell = "pwsh"            # pwsh | powershell | cmd | bash | <path>
 open_in = "embedded"              # embedded (tab in the window, default) | windows-terminal
 background_consoles = true        # consoles live in a background process: they survive an

@@ -416,6 +416,8 @@ pub struct App {
     ctx: egui::Context,
     theme: agentdeck_core::theme::Theme,
     theme_mtime: Option<SystemTime>,
+    /// Windows' app mode as last seen: Some(true) light, Some(false) dark, None not known yet.
+    system_light: Option<bool>,
 }
 
 impl App {
@@ -552,6 +554,7 @@ impl App {
             ctx: ctx.clone(),
             theme: agentdeck_core::theme::Theme::default(),
             theme_mtime: None,
+            system_light: None,
         };
         if let Some(h) = &app.home {
             if let Err(e) = h.ensure() {
@@ -559,6 +562,8 @@ impl App {
             }
         }
         app.reload();
+        // the light or dark theme from the first frame (eframe knows the system mode already)
+        app.system_light = app.ctx.system_theme().map(|t| t == egui::Theme::Light);
         app.load_theme();
         // updates: remove copies left by a previous update, then check (at most once a day)
         let store = agentdeck_core::packaged::is_packaged();
@@ -798,7 +803,11 @@ impl App {
     pub fn open_theme_editor(&mut self) {
         if let Some(h) = &self.home {
             self.editor = Some(editor::Editor::Theme(Box::new(
-                theme_editor::ThemeDraft::new(h.dir.clone(), &self.theme),
+                theme_editor::ThemeDraft::new(h.dir.clone(), &self.theme).with_modes(
+                    self.cfg.settings.theme_auto,
+                    self.cfg.settings.theme_dark.clone(),
+                    self.cfg.settings.theme_light.clone(),
+                ),
             )));
         }
     }
@@ -2256,10 +2265,18 @@ impl App {
                         }
                     }
                 },
+                editor::Outcome::ThemeModes(auto, dark, light) => {
+                    self.edit(|c| {
+                        c.settings.theme_auto = auto;
+                        c.settings.theme_dark = dark;
+                        c.settings.theme_light = light;
+                    });
+                    self.load_theme();
+                }
                 editor::Outcome::UseTheme(name) => {
                     self.editor = None;
-                    let n = name.clone();
-                    self.edit(|c| c.settings.theme = n);
+                    let light = self.system_light;
+                    self.edit(|c| c.settings.use_theme(&name, light));
                     self.load_theme();
                     self.note(format!("theme '{name}' in use"), false);
                 }
@@ -2268,8 +2285,8 @@ impl App {
                         match agentdeck_core::theme::save(h.shared_dir(), &t) {
                             Ok(_) => {
                                 self.editor = None;
-                                let name = t.name.clone();
-                                self.edit(|c| c.settings.theme = name);
+                                let light = self.system_light;
+                                self.edit(|c| c.settings.use_theme(&t.name, light));
                                 self.load_theme();
                                 self.note(format!("theme '{}' saved and in use", t.name), false);
                             }
