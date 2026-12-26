@@ -289,7 +289,7 @@
   // A network change makes every request fail, and each would ask again: they join the check that is
   // already running. A network event (`fresh`) starts a new one, and only the newest decides.
   var chooseSeq = 0, choosing = null, answered = false;   // answered: did any address answer the last time
-  function chooseBase(fresh) {
+  function chooseBase(fresh, wait) {
     if (choosing && !fresh) return choosing;
     var list = addrs(), want = pcId(), m = connMode(), mine = ++chooseSeq;
     if (!list.length) { base = ""; via = ""; return Promise.resolve(); }
@@ -301,7 +301,7 @@
     if (!cand.length) { base = ""; via = originKind(); return Promise.resolve(); }
     if (m !== "auto") { var only = cand.filter(function (a) { return a.kind === m; }); if (only.length) cand = only; }
     var p = Promise.all(cand.map(function (a) {
-      return ping(a.url, 1500).then(function (id) { return !want || id === want; }, function () { return false; });
+      return ping(a.url, wait || 2500).then(function (id) { return !want || id === want; }, function () { return false; });
     })).then(function (ok) {
       if (choosing === p) choosing = null;
       if (mine !== chooseSeq) return;
@@ -1136,7 +1136,17 @@
       var blocked = to && location.protocol === "https:" && to.url.indexOf("http:") === 0;
       if (to && to.url !== location.origin && !blocked) {
         try { localStorage.setItem(KEYM, v); } catch (e) {}
-        chooseBase(true).then(function () { close(); if (!current) showList(); else { refresh(); if (canStream()) startStream(current); } });
+        // the first secure connection over Tailscale can take a few seconds: wait for it
+        chooseBase(true, 6000).then(function () {
+          close();
+          if (via !== v) {
+            try { localStorage.setItem(KEYM, "auto"); } catch (e) {}
+            alertSheet((NAMES[v] || v) + " didn't answer",
+              v === "tailscale" ? "Check that Tailscale is on, on this phone and on the PC, then try again." : "Check that this phone is on the same Wi-Fi as the PC, then try again.");
+            return;
+          }
+          if (!current) showList(); else { refresh(); if (canStream()) startStream(current); }
+        });
         return;
       }
       // a Home Screen app stays on the address it was added from: iOS won't move it
