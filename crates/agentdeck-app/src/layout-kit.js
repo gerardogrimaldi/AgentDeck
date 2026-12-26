@@ -29,6 +29,11 @@ globalThis.requestHost=(args)=>{
         dispatch("compose.preview",{terminal:args[1],text:args[2],request});
         return new Promise(resolve=>pendingHost.set(request,resolve));
     }
+    // read-only: the machines AgentDeck knows and whether a session is open on each
+    if(args?.[0]==="machine"&&args?.[1]==="ls"){
+        const machines=(snapshot.machines??[]).map(m=>({name:m.name,state:m.state??"disconnected"}));
+        return Promise.resolve({code:0,stdout:JSON.stringify({machines}),stderr:""});
+    }
     return Promise.resolve({code:1,stdout:"",stderr:"No direct command access"});
 };
 

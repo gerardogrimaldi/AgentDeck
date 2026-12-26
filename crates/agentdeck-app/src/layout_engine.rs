@@ -654,6 +654,39 @@ fn natural_height(ui: &egui::Ui, node: &Value, font: &egui::FontId) -> f32 {
         + 2. * number(&node["border"], 8.))
     .max(number(&node["minHeight"], 4096.))
 }
+/// Icons of Herdr's own built-in mods (workspace-chrome…) that packages refer to without
+/// shipping them: AgentDeck's own drawings, by file name. Shapes only; the package tints them.
+fn builtin_icon(path: &str) -> Option<&'static str> {
+    const OPEN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"##;
+    let body = match path.rsplit('/').next()? {
+        "server.svg" => {
+            r#"<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>"#
+        }
+        "monitor.svg" => {
+            r#"<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>"#
+        }
+        "plus.svg" => r#"<path d="M12 5v14M5 12h14"/>"#,
+        "check.svg" => r#"<path d="M5 12.5l4.5 4.5L19 7"/>"#,
+        "chevron-right.svg" => r#"<path d="M9 6l6 6-6 6"/>"#,
+        "chevron-down.svg" => r#"<path d="M6 9l6 6 6-6"/>"#,
+        "chevron-left.svg" => r#"<path d="M15 6l-6 6 6 6"/>"#,
+        "pin.svg" => r#"<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>"#,
+        "pin-off.svg" => r#"<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7M4 4l16 16"/>"#,
+        "branch.svg" => {
+            r#"<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-12 7"/>"#
+        }
+        _ => return None,
+    };
+    // leaked once per name: a handful of tiny strings for the life of the app
+    static CACHE: Mutex<Vec<(&'static str, &'static str)>> = Mutex::new(Vec::new());
+    let mut cache = CACHE.lock().ok()?;
+    if let Some((_, svg)) = cache.iter().find(|(b, _)| *b == body) {
+        return Some(svg);
+    }
+    let svg: &'static str = Box::leak(format!("{OPEN}{body}</svg>").into_boxed_str());
+    cache.push((body, svg));
+    Some(svg)
+}
 struct PaneDrag(String);
 fn host_icon(path: &str) -> bool {
     matches!(
@@ -744,6 +777,8 @@ fn render_element(
             .modules
             .get(path)
             .or_else(|| icons.pkg.backgrounds.get(src))
+            .map(String::as_str)
+            .or_else(|| builtin_icon(path))
             .filter(|_| path.ends_with(".png") || path.ends_with(".svg"))
         {
             if icons.cache.len() < 128 || icons.cache.contains_key(&cache_key) {
@@ -2770,6 +2805,15 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(machine_name(&odd), "a-b-c");
+    }
+    #[test]
+    fn herdr_builtin_icons_are_drawn_not_spelled() {
+        let svg = builtin_icon("workspace-chrome/server.svg").unwrap();
+        assert!(svg.starts_with("<svg") && svg.ends_with("</svg>"));
+        // the same string every time
+        assert!(std::ptr::eq(svg, builtin_icon("x/server.svg").unwrap()));
+        assert!(artwork::decode("server.svg", svg.as_bytes().to_vec(), 0.).is_some());
+        assert!(builtin_icon("mods/unknown.svg").is_none());
     }
     #[test]
     fn notice_text_is_one_short_line() {
