@@ -409,7 +409,8 @@
     }, function () {});
   }
   function tryWifi() {
-    if (location.protocol !== "https:") return false;
+    // a Home Screen app can't leave its address (iOS): only a page in a browser tab goes
+    if (location.protocol !== "https:" || standalone()) return false;
     var lan = addrs().filter(function (a) { return a.kind === "lan"; })[0];
     if (!lan) return false;
     try {
@@ -442,7 +443,7 @@
     ];
     if (tried.length) { kids.push(el("p", { text: "Addresses tried:" })); kids.push(el("ul", {}, tried)); }
     kids.push(nolinkStatus);
-    var lanA = location.protocol === "https:" && addrs().filter(function (a) { return a.kind === "lan"; })[0];
+    var lanA = location.protocol === "https:" && !standalone() && addrs().filter(function (a) { return a.kind === "lan"; })[0];
     kids.push(el("div", { class: "btns" }, [
       el("button", { class: "primary", text: "Try again", onclick: function () { tryNow(); } }),
       lanA ? el("button", { text: "Try the Wi-Fi address", onclick: function () { try { sessionStorage.removeItem(KEYW); } catch (e) {} tryWifi(); } })
@@ -1130,6 +1131,21 @@
       // code). It has to: a page opened over Tailscale (HTTPS) may not talk to the Wi-Fi address
       // (plain HTTP), so it can't just switch where it sends its requests
       var to = addrs().filter(function (a) { return a.kind === v; })[0];
+      // where it can, it switches in place: only its requests go to the other address (a page on
+      // the Wi-Fi address may call the Tailscale one)
+      var blocked = to && location.protocol === "https:" && to.url.indexOf("http:") === 0;
+      if (to && to.url !== location.origin && !blocked) {
+        try { localStorage.setItem(KEYM, v); } catch (e) {}
+        chooseBase(true).then(function () { close(); if (!current) showList(); else { refresh(); if (canStream()) startStream(current); } });
+        return;
+      }
+      // a Home Screen app stays on the address it was added from: iOS won't move it
+      if (blocked && standalone()) {
+        close();
+        alertSheet("Can't switch to Wi-Fi here",
+          "The Home Screen app stays on the Tailscale address, and an iPhone doesn't let a secure page talk to the Wi-Fi address. Keep Tailscale on: at home it already goes straight over your Wi-Fi.");
+        return;
+      }
       if (to && to.url !== location.origin) {
         api("/api/transfer", { method: "POST", body: {} }).then(function (j) {
           try { if (current) sessionStorage.setItem(KEYC, current); } catch (e) {}
@@ -1159,8 +1175,8 @@
         if (kind === "tailscale" || seenKinds[kind]) kids.push(off);
         return;
       }
-      var here = a.url === location.origin;
-      kids.push(opt(kind, here ? nm + " · this page" : "Switch to " + nm, a.url.replace(/^https?:\/\//, ""), here && m !== "auto"));
+      var using = via === kind;
+      kids.push(opt(kind, using ? nm + " · in use" : "Switch to " + nm, a.url.replace(/^https?:\/\//, ""), using && m !== "auto"));
     });
     if (!list.length) kids.push(el("p", { class: "cur", text: "This phone has not been told the PC's addresses yet. Open the list once." }));
     kids.push(el("h3", { text: "Notifications" }));
@@ -1173,6 +1189,15 @@
     } }));
     scrim = el("div", { class: "scrim", onclick: close });
     sheet = el("div", { class: "sheet" }, kids);
+    document.body.appendChild(scrim); document.body.appendChild(sheet);
+  }
+  // a small sheet with a title, a message and OK
+  function alertSheet(head, msg) {
+    var scrim = el("div", { class: "scrim" }), sheet;
+    function close() { scrim.remove(); sheet.remove(); }
+    scrim.addEventListener("click", close);
+    sheet = el("div", { class: "sheet" }, [el("h3", { text: head }), el("p", { class: "cur", text: msg }),
+      el("button", { class: "primary", text: "OK", onclick: close })]);
     document.body.appendChild(scrim); document.body.appendChild(sheet);
   }
   menu.addEventListener("click", function () {
