@@ -1550,9 +1550,13 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
                 .unwrap_or_default()
                 .iter()
                 .map(|a| {
+                    // the plain address too: a page on the Wi-Fi address (plain HTTP) can use it
+                    // for Tailscale with no name to look up (a phone may not know Tailscale's
+                    // names) and no HTTPS to set up; Tailscale encrypts it anyway
                     serde_json::json!({
                         "kind": kind_of(a.ip()),
                         "url": ctx.url_of(*a),
+                        "plain": format!("http://{a}"),
                     })
                 })
                 .collect();

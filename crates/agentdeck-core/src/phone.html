@@ -280,7 +280,10 @@
     // renew the kept copy of the address this page was started from (an icon's saved address), then reload
     fetch(START, { cache: "reload" }).then(reloadNow, reloadNow);
   }
-  function useAddr(a) { base = a.url === location.origin ? "" : a.url; via = a.kind; }
+  // the address of an entry this page can use: on a plain-HTTP page, the plain one (no name to
+  // look up, nothing to set up); on HTTPS, the secure one
+  function urlOf(a) { return location.protocol === "http:" && a.plain ? a.plain : a.url; }
+  function useAddr(a) { var u = urlOf(a); base = u === location.origin ? "" : u; via = a.kind; }
   // Leave the page for another address (the reload, when the page's own address stopped answering).
   function go(url) { if (window.AD_GO) window.AD_GO(url); else location.replace(url); }
   function originKind() { var a = addrs().filter(function (x) { return x.url === location.origin; })[0]; return a ? a.kind : ""; }
@@ -301,7 +304,7 @@
     if (!cand.length) { base = ""; via = originKind(); return Promise.resolve(); }
     if (m !== "auto") { var only = cand.filter(function (a) { return a.kind === m; }); if (only.length) cand = only; }
     var p = Promise.all(cand.map(function (a) {
-      return ping(a.url, wait || 2500).then(function (id) { return !want || id === want; }, function () { return false; });
+      return ping(urlOf(a), wait || 2500).then(function (id) { return !want || id === want; }, function () { return false; });
     })).then(function (ok) {
       if (choosing === p) choosing = null;
       if (mine !== chooseSeq) return;
@@ -1134,7 +1137,7 @@
       // where it can, it switches in place: only its requests go to the other address (a page on
       // the Wi-Fi address may call the Tailscale one)
       var blocked = to && location.protocol === "https:" && to.url.indexOf("http:") === 0;
-      if (to && to.url !== location.origin && !blocked) {
+      if (to && urlOf(to) !== location.origin && !blocked) {
         try { localStorage.setItem(KEYM, v); } catch (e) {}
         // the first secure connection over Tailscale can take a few seconds: wait for it
         chooseBase(true, 6000).then(function () {
