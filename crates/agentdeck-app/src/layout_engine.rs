@@ -423,13 +423,6 @@ impl App {
                                     ui.label(self.monitor.label(&id));
                                 }
                             }
-                            ui.label(
-                                r.ssh
-                                    .as_deref()
-                                    .or(r.wsl.as_deref())
-                                    .or(r.docker.as_deref())
-                                    .unwrap_or("Remote"),
-                            );
                             ui.horizontal(|ui| {
                                 if ui.button("Edit").clicked() {
                                     action = Some(("edit", target.clone()));
