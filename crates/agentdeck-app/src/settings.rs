@@ -998,14 +998,14 @@ impl SettingsWindow {
                                 );
                             });
                             ui.add_space(6.0);
-                            // one code for both networks: the Tailscale address when there is one
-                            // (it works at home and away); the page then moves between Wi-Fi and
-                            // Tailscale by itself, taking its login along
+                            // one code for both networks: the Wi-Fi address when there is one. An
+                            // app on it can use both (Wi-Fi, and Tailscale by its plain address); an
+                            // app on the Tailscale address (HTTPS) may never call the Wi-Fi one
                             let is_tail = |u: &str| u.contains(".ts.net") || u.contains("//100.");
                             let pick = p
                                 .urls
                                 .iter()
-                                .position(|u| is_tail(u))
+                                .position(|u| !is_tail(u))
                                 .unwrap_or(0);
                             if let (Some(m), Some(url)) = (p.qrs.get(pick), p.urls.get(pick)) {
                                 let both = p.urls.len() > 1;
@@ -1024,7 +1024,7 @@ impl SettingsWindow {
                                     );
                                     ui.label(
                                         RichText::new(if both {
-                                            "one code for both: the phone switches by itself"
+                                            "one code for both: the phone uses whichever answers"
                                         } else if is_tail(url) {
                                             "works anywhere"
                                         } else {

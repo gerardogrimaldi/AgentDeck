@@ -129,10 +129,13 @@ pub fn allow(program: &Path, profiles: &[String]) -> bool {
              New-NetFirewallRule -DisplayName 'AgentDeck (phone page)' -Direction Inbound -Program $prog -Action Allow -Profile $p | Out-Null }} }}",
         list = list.join(",")
     );
-    // run it elevated: Windows shows its administrator prompt
+    // run it elevated (Windows shows its administrator prompt), the script handed over encoded
+    // (UTF-16, base64): a script in quotes would have its `$` names filled in by this PowerShell
+    // before the elevated one sees it
+    let utf16: Vec<u8> = inner.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
     let outer = format!(
-        "Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-Command',\"{}\"",
-        inner.replace('"', "`\"")
+        "Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand','{}'",
+        crate::push::b64_std(&utf16)
     );
     powershell(&outer).is_some()
 }

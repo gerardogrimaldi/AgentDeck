@@ -330,11 +330,15 @@ serves a small web page, and the phone opens it in its browser.
   (like `my-pc.tail1234.ts.net`). Turn on **HTTPS Certificates** once on the DNS page of the
   Tailscale admin console (Settings → Phone has a link when it's off); AgentDeck asks Tailscale
   for the certificate by itself (within 10 minutes) and renews it. Settings → Phone then shows an
-  **HTTPS** row with the name, and new pairing QR codes open `https://<name>:<port>`. On HTTPS the
-  phone shows no *Not Secure* label, offers its own install, and the page keeps itself so it
-  opens even with no connection. The plain address keeps working on the same port, so icons added
-  before still open; pair once more from the HTTPS code to move a phone over. An HTTPS page only
-  uses Tailscale: a phone browser won't let a secure page talk to the plain Wi-Fi address.
+  **HTTPS** row with the name, and the page answers `https://<name>:<port>` too. On HTTPS the
+  phone shows no *Not Secure* label, offers its own install, keeps the page so it opens with no
+  connection, and can get notifications. But an HTTPS page only uses Tailscale: a phone browser
+  won't let a secure page talk to the plain Wi-Fi address.
+- **One pairing code, both networks.** Settings → Phone shows one QR code. With Wi-Fi on, it opens
+  the Wi-Fi address: a page (or Home Screen icon) from there uses whichever answers, Wi-Fi at home
+  and Tailscale when you're away, by itself (no notifications there: an iPhone only gives them to
+  HTTPS pages). To get notifications instead, open `https://<name>:<port>` in Safari and add that to
+  the Home Screen; it then needs Tailscale on (at home it still goes straight over the Wi-Fi).
 - **From anywhere, with no VPN on the phone (Tailscale Funnel).** Off unless you turn it on, under
   the HTTPS row: *Also from anywhere, with no VPN on the phone*. It asks first, then publishes the
   page on the internet at `https://<this PC's Tailscale name>` through Tailscale Funnel, so a paired

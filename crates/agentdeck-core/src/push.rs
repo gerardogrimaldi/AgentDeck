@@ -405,6 +405,15 @@ pub fn b64e(data: &[u8]) -> String {
     out
 }
 
+/// Standard base64 with padding (PowerShell's -EncodedCommand wants this one).
+pub fn b64_std(data: &[u8]) -> String {
+    let mut s = b64e(data).replace('-', "+").replace('_', "/");
+    while !s.len().is_multiple_of(4) {
+        s.push('=');
+    }
+    s
+}
+
 /// base64url (or plain base64), padding optional.
 pub fn b64d(s: &str) -> Option<Vec<u8>> {
     let mut bits = 0u32;
@@ -440,6 +449,9 @@ mod tests {
             assert_eq!(b64d(&b64e(data)).unwrap(), data);
         }
         assert_eq!(b64e(b"\xfb\xff"), "-_8");
+        assert_eq!(b64_std(b"Man"), "TWFu");
+        assert_eq!(b64_std(b"Ma"), "TWE=");
+        assert_eq!(b64_std(b"\xfb\xff"), "+/8=");
     }
 
     #[test]
