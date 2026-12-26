@@ -46,15 +46,11 @@ impl Live {
     /// target ("space/pane") → live info, for every pane started by AgentDeck.
     pub fn scan(&mut self) -> BTreeMap<String, PaneLive> {
         self.refresh();
-        let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
-        for (pid, p) in self.sys.processes() {
-            if let Some(parent) = p.parent() {
-                let name = p.name().to_string_lossy().to_ascii_lowercase();
-                if name != "conhost.exe" && name != "openconsole.exe" {
-                    children.entry(parent).or_default().push(*pid);
-                }
-            }
-        }
+        let children = real_children(self.sys.processes().iter().filter_map(|(pid, p)| {
+            let name = p.name().to_string_lossy().to_ascii_lowercase();
+            (name != "conhost.exe" && name != "openconsole.exe")
+                .then(|| (*pid, p.parent(), p.start_time()))
+        }));
         let mut out = BTreeMap::new();
         for (pid, p) in self.sys.processes() {
             let Some(target) = exec_pane_target(p.cmd()) else {
@@ -97,13 +93,12 @@ impl Live {
 
     /// Each process's children, from the last refresh.
     fn children(&self) -> HashMap<Pid, Vec<Pid>> {
-        let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
-        for (pid, p) in self.sys.processes() {
-            if let Some(parent) = p.parent() {
-                children.entry(parent).or_default().push(*pid);
-            }
-        }
-        children
+        real_children(
+            self.sys
+                .processes()
+                .iter()
+                .map(|(pid, p)| (*pid, p.parent(), p.start_time())),
+        )
     }
 
     /// End `root` (the supervisor first, so it can't restart anything), then every process it
@@ -151,6 +146,29 @@ impl Live {
     }
 }
 
+/// End the process `pid` and the ones it started, only if it is still the program `name`
+/// (an id saved earlier may belong to something else by now). Returns how many ended.
+pub fn kill_program_tree(pid: u32, name: &str) -> usize {
+    let Ok(mut live) = Live::new() else {
+        return 0;
+    };
+    live.sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    let root = Pid::from_u32(pid);
+    let same = live
+        .sys
+        .process(root)
+        .is_some_and(|p| p.name().to_string_lossy().eq_ignore_ascii_case(name));
+    if !same {
+        return 0;
+    }
+    let children = live.children();
+    live.kill_tree(root, &children)
+}
+
 /// Is the AgentDeck window open (for this user)?
 pub fn app_running() -> bool {
     let Ok(mut sys) = System::new() else {
@@ -164,6 +182,27 @@ pub fn app_running() -> bool {
                 .to_string_lossy()
                 .eq_ignore_ascii_case("agentdeck-app.exe")
     })
+}
+
+/// Each process's children from (pid, parent pid, start time). Windows keeps a process's
+/// parent id after the parent ends and reuses ids, so a program started long ago by a
+/// process that has since exited can name a newer, unrelated process (a pane's supervisor)
+/// as its parent. A child never starts before its parent: those orphans are left out, or
+/// stopping a pane would end them too (it ended Docker Desktop once).
+fn real_children(
+    procs: impl IntoIterator<Item = (Pid, Option<Pid>, u64)>,
+) -> HashMap<Pid, Vec<Pid>> {
+    let procs: Vec<_> = procs.into_iter().collect();
+    let started: HashMap<Pid, u64> = procs.iter().map(|(pid, _, at)| (*pid, *at)).collect();
+    let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
+    for (pid, parent, at) in procs {
+        let Some(parent) = parent else { continue };
+        if parent == pid || started.get(&parent).is_some_and(|p| at < *p) {
+            continue;
+        }
+        children.entry(parent).or_default().push(pid);
+    }
+    children
 }
 
 /// `[…agentdeck(.exe), "exec-pane", "space/pane"]` → "space/pane".
@@ -194,6 +233,22 @@ mod tests {
             .map(OsString::from)
             .collect();
         assert_eq!(exec_pane_target(&c), None);
+    }
+
+    #[test]
+    fn an_older_process_is_never_a_child() {
+        let p = Pid::from_u32;
+        // 10 is a pane's supervisor started at 1000; 20 is its program. 30 started at 500
+        // by a process that exited, whose id was later reused by the supervisor.
+        let kids = real_children([
+            (p(10), Some(p(1)), 1000),
+            (p(20), Some(p(10)), 1001),
+            (p(30), Some(p(10)), 500),
+            (p(31), Some(p(30)), 501),
+        ]);
+        assert_eq!(kids.get(&p(10)), Some(&vec![p(20)]));
+        // the orphan keeps its own children, but none of them hang under the supervisor
+        assert_eq!(kids.get(&p(30)), Some(&vec![p(31)]));
     }
 
     #[test]

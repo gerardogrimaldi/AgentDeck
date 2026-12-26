@@ -773,16 +773,10 @@ pub fn wait_for_tab(home: &Path, id: &str, secs: u64) -> Result<Browser> {
     bail!("the AgentDeck window didn't open the tab {id} (is the window open?)")
 }
 
-/// End a process and the ones it started (Edge runs as several).
+/// End a headless Edge and the processes it started (Edge runs as several), if that id is
+/// still Edge: taskkill /T would follow reused ids into unrelated programs.
 fn kill_tree(pid: u32) {
-    let mut c = std::process::Command::new("taskkill");
-    c.args(["/PID", &pid.to_string(), "/T", "/F"]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(crate::util::CREATE_NO_WINDOW);
-    }
-    let _ = c.output();
+    crate::live::kill_program_tree(pid, "msedge.exe");
 }
 
 /// Stop a headless browser and forget it, its profile folder too. (Tabs are closed by the
