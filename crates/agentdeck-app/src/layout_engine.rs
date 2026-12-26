@@ -70,6 +70,8 @@ struct Script {
     notices: Vec<Value>,
     /// setBadge() since the last render: Some(None) clears it.
     badge: Option<Option<String>>,
+    /// The whole localStorage when the script changed it in the last render.
+    storage: Option<Value>,
 }
 impl Script {
     fn new(pkg: &Package, k: &str) -> Result<Self, String> {
@@ -134,7 +136,16 @@ impl Script {
             dirty: false,
             notices: Vec::new(),
             badge: None,
+            storage: None,
         })
+    }
+    /// Give the script its saved localStorage (a JSON object of strings).
+    fn load_storage(&mut self, json: &str) {
+        self.ctx.with(|c| {
+            if let Ok(f) = c.globals().get::<_, rquickjs::Function>("loadStorage") {
+                let _ = f.call::<_, ()>((json,));
+            }
+        });
     }
     fn update(&mut self, data: impl std::borrow::Borrow<Value>) -> Result<Value, String> {
         let data = data.borrow();
@@ -165,6 +176,7 @@ impl Script {
             .as_object()
             .map(|b| b.get("text").and_then(Value::as_str).map(clean_text));
         self.dirty = result["dirty"] == true || self.ctx.runtime().is_job_pending();
+        self.storage = Some(result["storage"].take()).filter(Value::is_object);
         self.last = Some(Instant::now());
         let clicked = self.click >= 0 || self.drag.is_some() || !data["edit"].is_null();
         self.drag = None;
@@ -215,6 +227,45 @@ fn known_agents() -> Value {
             })
         })
         .collect()
+}
+/// Where a block's localStorage is kept: per layout and block, on this PC (not synced).
+/// None for names that are not plain (they are never turned into paths).
+fn storage_path(home: &std::path::Path, layout: &str, block: &str) -> Option<std::path::PathBuf> {
+    let plain = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 64
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    (plain(layout) && plain(block)).then(|| {
+        home.join("state")
+            .join("layout-storage")
+            .join(layout)
+            .join(format!("{block}.json"))
+    })
+}
+/// Most a block may keep in localStorage.
+const STORAGE_LIMIT: usize = 512 * 1024;
+fn save_storage(path: &std::path::Path, data: &Value) -> std::io::Result<()> {
+    let text = data.to_string();
+    if text.len() > STORAGE_LIMIT {
+        return Err(std::io::Error::other("layout storage over 512 KB"));
+    }
+    std::fs::create_dir_all(path.parent().unwrap_or(path))?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(tmp, path)
+}
+/// Herdr's names for AgentDeck actions, for packages that look them up in keys().
+const HERDR_ACTIONS: &[(&str, &str)] = &[("palette", "app.palette")];
+/// A key combination in Herdr's spelling: "Ctrl+Shift+P" becomes "ctrl-shift-p".
+fn herdr_keys(text: &str) -> String {
+    text.split('+')
+        .filter(|p| !p.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join("-")
+        + if text.ends_with('+') { "-+" } else { "" }
 }
 /// Text from a package for AgentDeck's own UI: one line, no control characters, short.
 fn clean_text(s: &str) -> String {
@@ -1674,14 +1725,17 @@ impl App {
                 })
             })
             .collect();
-        let shortcuts: Vec<_> = agentdeck_core::shortcuts::ACTIONS
-            .iter()
-            .map(|a| {
-                let text = crate::shortcuts::text(a.id);
-                let keys = if text == "\u{2014}" { "" } else { &text };
-                json!({"section": "global", "action": a.id, "keys": keys})
-            })
-            .collect();
+        let mut shortcuts: Vec<_> = Vec::new();
+        for a in agentdeck_core::shortcuts::ACTIONS {
+            let text = crate::shortcuts::text(a.id);
+            let keys = if text == "\u{2014}" { "" } else { &text };
+            shortcuts.push(json!({"section": "global", "action": a.id, "keys": keys}));
+            // the same binding under Herdr's name and spelling
+            if let Some((_, herdr)) = HERDR_ACTIONS.iter().find(|(id, _)| *id == a.id) {
+                let keys = herdr_keys(keys);
+                shortcuts.push(json!({"section": "global", "action": herdr, "keys": keys}));
+            }
+        }
         json!({
             "shortcuts": shortcuts,
             "shared": shared,
@@ -1726,11 +1780,18 @@ impl App {
             self.engine.known_agents = Some(known_agents());
         }
         let mut snapshot = refresh.then(|| self.js_snapshot(ui, pkg, v, k));
-        let slot = self
-            .engine
-            .scripts
-            .entry(id.to_owned())
-            .or_insert_with(|| Script::new(pkg, k));
+        let slot = self.engine.scripts.entry(id.to_owned()).or_insert_with(|| {
+            let mut script = Script::new(pkg, k)?;
+            let saved = self
+                .home
+                .as_ref()
+                .and_then(|h| storage_path(&h.dir, &self.engine.name, id))
+                .and_then(|p| std::fs::read_to_string(p).ok());
+            if let Some(json) = saved {
+                script.load_storage(&json);
+            }
+            Ok(script)
+        });
         let mut cmd = Value::Null;
         if let Ok(script) = slot {
             if let Some(data) = snapshot.as_mut() {
@@ -1741,6 +1802,18 @@ impl App {
                 match script.update(&*data) {
                     Ok(c) => {
                         cmd = c;
+                        if let Some(data) = script.storage.take() {
+                            let path = self
+                                .home
+                                .as_ref()
+                                .and_then(|h| storage_path(&h.dir, &self.engine.name, id));
+                            if let Some(path) = path {
+                                if let Err(e) = save_storage(&path, &data) {
+                                    let text = format!("{}: {e}", self.engine.name);
+                                    self.engine.outbox.push((text, true));
+                                }
+                            }
+                        }
                         if let Some(badge) = script.badge.take() {
                             self.engine.badge = badge.filter(|b| !b.is_empty());
                         }
@@ -2597,6 +2670,41 @@ mod tests {
         assert_eq!(cmd["name"], "app.palette");
         // a render with no input returns no command
         assert!(script.update(json!({})).unwrap().is_null());
+    }
+    #[test]
+    fn local_storage_survives_a_restart() {
+        let p = module(
+            r#"export default class {
+            init(){this.n=Number(localStorage.getItem("n")??0)+1;localStorage.setItem("n",String(this.n))}
+            render(){return {type:"column",children:[String(this.n)]}}
+          }"#,
+        );
+        let mut first = Script::new(&p, "custom").unwrap();
+        first.update(json!({})).unwrap();
+        let saved = first
+            .storage
+            .take()
+            .expect("changed storage is handed over");
+        assert_eq!(saved, json!({"n": "1"}));
+        // an unchanged store is not handed over again
+        first.update(json!({})).unwrap();
+        assert!(first.storage.is_none());
+        let mut second = Script::new(&p, "custom").unwrap();
+        second.load_storage(&saved.to_string());
+        second.update(json!({})).unwrap();
+        assert_eq!(second.tree["children"][0], "2");
+        // only plain names become paths
+        let home = std::path::Path::new("h");
+        assert!(storage_path(home, "middle-earth", "realms").is_some());
+        assert!(storage_path(home, "..", "realms").is_none());
+        assert!(storage_path(home, "x", "a/b").is_none());
+    }
+    #[test]
+    fn herdr_names_and_spelling_for_shortcuts() {
+        assert_eq!(herdr_keys("Ctrl+Shift+P"), "ctrl-shift-p");
+        assert_eq!(herdr_keys("Ctrl+K"), "ctrl-k");
+        assert_eq!(herdr_keys("Ctrl+-"), "ctrl--");
+        assert_eq!(herdr_keys(""), "");
     }
     #[test]
     fn notice_text_is_one_short_line() {

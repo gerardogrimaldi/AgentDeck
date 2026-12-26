@@ -58,8 +58,18 @@ globalThis.postNotice = n => {
 globalThis.setBadgeText = v => {badge = {text: v == null ? null : String(v).slice(0, 12)}; return null;};
 let initialized = false;
 globalThis.store = new Map();
+// localStorage: kept by the host per layout and block on this PC, so it survives restarts
 const storage = new Map();
-globalThis.localStorage = {getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)};
+let storageDirty = false;
+globalThis.localStorage = {
+    getItem: k => storage.get(String(k)) ?? null,
+    setItem: (k, v) => { k = String(k); v = String(v); if (storage.get(k) !== v) { storage.set(k, v); storageDirty = true; } },
+    removeItem: k => { if (storage.delete(String(k))) storageDirty = true; },
+    clear: () => { if (storage.size) { storage.clear(); storageDirty = true; } },
+    key: i => [...storage.keys()][i] ?? null,
+    get length() { return storage.size; },
+};
+globalThis.loadStorage = json => { for (const [k, v] of Object.entries(JSON.parse(json) ?? {})) storage.set(k, String(v)); };
 globalThis.overlaySpec = null;
 globalThis.makeOverlay = spec => {
     if(spec.mod!==snapshot.module){dispatch("overlay.open",spec);return;}
@@ -242,8 +252,8 @@ globalThis.renderComponent = function(json, click) {
         snapshot.props=before;
     }
     const result = JSON.stringify({writes:Object.fromEntries(changes),popup,tree: root?.node ?? root, command, unsupported:[...unsupported],
-        notices: notices.splice(0), dirty, badge});
-    dirty = false; badge = undefined;
+        notices: notices.splice(0), dirty, badge, storage: storageDirty ? Object.fromEntries(storage) : undefined});
+    dirty = false; badge = undefined; storageDirty = false;
     if (result.length > 65536) throw Error("Component too large");
     return result;
 };
