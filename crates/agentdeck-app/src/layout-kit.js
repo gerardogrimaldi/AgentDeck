@@ -214,7 +214,10 @@ globalThis.renderComponent = function(json, click) {
     }
     const edit=snapshot.edit;
     if(edit && inputs.has(edit.id)){
-        const input=inputs.get(edit.id);input.text=edit.text;
+        // only typing changes the text: focus and blur carry what the field showed, which may be
+        // older than a value the script just set
+        const input=inputs.get(edit.id);
+        if(edit.event==="change"||edit.event==="submit")input.text=edit.text;
         input.events[edit.event]?.({},cx);
     }
     for(const p of snapshot.panes??[])p.pinned=pins.has(p.address);

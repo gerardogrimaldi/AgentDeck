@@ -912,8 +912,14 @@ fn render_element(
                 } else {
                     0.
                 };
+                // the inner height: what is left inside padding and border (a 44 px box with a
+                // 1 px border holds 42 px), so the box stays the height it asked for
                 let height = if v["height"].is_number() {
-                    (number(&v["height"], 256.) - margin.top as f32 - margin.bottom as f32).max(1.)
+                    (number(&v["height"], 256.)
+                        - margin.top as f32
+                        - margin.bottom as f32
+                        - 2. * number(&v["border"], 4.))
+                    .max(1.)
                 } else if (v["full"] == true || v["fullHeight"] == true)
                     && ui.available_height().is_finite()
                 {
@@ -2553,6 +2559,22 @@ mod tests {
             .unwrap();
         script.update(json!({})).unwrap();
         assert_eq!(script.tree["children"][1], "not sent: Cancelled");
+        // a blur with the field's old (empty) text does not wipe a value the script set
+        let p = module(
+            r#"import {div} from "gpui-kit";
+          import {Input,InputState} from "gpui-base";
+          export default class {
+            init(){this.st=InputState.new({});this.st.on("blur",()=>{})}
+            render(){this.st.set_value(this.st.value()||"restored");return div().child(Input.new(this.st))}
+          }"#,
+        );
+        let mut script = Script::new(&p, "custom").unwrap();
+        script.update(json!({})).unwrap();
+        let id = script.tree["children"][0]["input"].clone();
+        script
+            .update(json!({"edit": {"id": id, "text": "", "event": "blur"}}))
+            .unwrap();
+        assert_eq!(script.tree["children"][0]["value"], "restored");
     }
     #[test]
     fn input_events_count_as_the_persons_actions() {
