@@ -373,9 +373,12 @@ impl App {
         }
         let mut open = true;
         let mut action = None;
+        let labels = machine_labels(&self.cfg);
         egui::Window::new("Remote sessions")
             .open(&mut open)
             .resizable(true)
+            // below the layout's button bar, not over it
+            .default_pos(egui::pos2(24., 80.))
             .show(ctx, |ui| {
                 ui.label("This computer");
                 ui.label(self.monitor.label("@local"));
@@ -395,7 +398,13 @@ impl App {
                             ui.separator();
                             ui.label(format!("{} / {}", s.display_name(), p.display_name()));
                             if let Some(home) = &self.home {
-                                ui.small(format!("Machine {id}"));
+                                let kind = match telemetry::transport(r) {
+                                    "docker" => "Docker container",
+                                    "wsl" => "WSL",
+                                    _ => "SSH",
+                                };
+                                let name = labels.get(&id).cloned().unwrap_or_default();
+                                ui.small(format!("{kind} {name}"));
                                 let mut on = telemetry::enabled(&home.dir, &id);
                                 if ui
                                     .checkbox(
@@ -1169,16 +1178,54 @@ fn split_rects(area: Rect, nodes: &[&Value], row: bool, gap: f32) -> Vec<Rect> {
         })
         .collect()
 }
-// Activity changes the inbox ranking, never a tab's position.
-/// Machine labels shown to packages: `<transport>-<first 10 of the id>`, by opaque id.
+/// A machine's readable name: the container, the WSL distro ("wsl" for the default one) or
+/// the SSH host without the user, in plain characters.
+fn machine_name(r: &agentdeck_core::model::Remote) -> String {
+    let raw = if let Some(c) = &r.docker {
+        c.as_str()
+    } else if let Some(d) = &r.wsl {
+        if d.is_empty() {
+            "wsl"
+        } else {
+            d.as_str()
+        }
+    } else {
+        let host = r.ssh.as_deref().unwrap_or("remote");
+        host.rsplit_once('@').map_or(host, |(_, h)| h)
+    };
+    let name: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(32)
+        .collect();
+    if name.is_empty() {
+        "remote".into()
+    } else {
+        name
+    }
+}
+/// Machine labels shown to packages and in the Machines window, by opaque id: the readable
+/// name, with the start of the id added when two machines share a name.
 fn machine_labels(cfg: &Config) -> BTreeMap<String, String> {
-    telemetry::targets(cfg)
-        .iter()
-        .map(|(id, r)| {
-            (
-                id.clone(),
-                format!("{}-{}", telemetry::transport(r), &id[..10]),
-            )
+    let targets = telemetry::targets(cfg);
+    let names: Vec<_> = targets.values().map(machine_name).collect();
+    targets
+        .keys()
+        .zip(&names)
+        .map(|(id, name)| {
+            let shared = names.iter().filter(|n| *n == name).count() > 1;
+            let label = if shared {
+                format!("{name}-{}", &id[..6])
+            } else {
+                name.clone()
+            };
+            (id.clone(), label)
         })
         .collect()
 }
@@ -1220,6 +1267,7 @@ fn space_machine(panes: &[Value], space: &str, current: Option<&str>) -> Value {
     };
     pane.map(|p| p["machine"].clone()).unwrap_or(Value::Null)
 }
+// Activity changes the inbox ranking, never a tab's position.
 fn order_panes(rows: &mut [InboxItem], configured: impl Iterator<Item = String>) {
     let ranks: HashMap<_, _> = configured.enumerate().map(|(i, id)| (id, i)).collect();
     let rank = |row: &InboxItem| ranks.get(&row.target).copied().unwrap_or(usize::MAX);
@@ -2705,6 +2753,30 @@ mod tests {
         assert_eq!(herdr_keys("Ctrl+K"), "ctrl-k");
         assert_eq!(herdr_keys("Ctrl+-"), "ctrl--");
         assert_eq!(herdr_keys(""), "");
+    }
+    #[test]
+    fn machines_have_readable_names() {
+        use agentdeck_core::model::Remote;
+        let docker = Remote {
+            docker: Some("deck-demo-box".into()),
+            ..Default::default()
+        };
+        assert_eq!(machine_name(&docker), "deck-demo-box");
+        let ssh = Remote {
+            ssh: Some("dev@build.acme.test".into()),
+            ..Default::default()
+        };
+        assert_eq!(machine_name(&ssh), "build.acme.test");
+        let wsl = Remote {
+            wsl: Some(String::new()),
+            ..Default::default()
+        };
+        assert_eq!(machine_name(&wsl), "wsl");
+        let odd = Remote {
+            docker: Some("a b/c".into()),
+            ..Default::default()
+        };
+        assert_eq!(machine_name(&odd), "a-b-c");
     }
     #[test]
     fn notice_text_is_one_short_line() {
