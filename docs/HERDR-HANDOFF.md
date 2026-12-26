@@ -49,7 +49,13 @@ Driven in target/layouts-demo with screenshots of the demo window only (PrintWin
 - localStorage persists per layout and block under state/layout-storage. keys() adds app.palette in Herdr spelling. Middle-earth now shows "Ctrl+K commands".
 - Checked visually: Nightglass inbox, roster and detail. Middle-earth sidebar, cards, tabs, terminal and status bar. Pulse splits, cards and status bar. The Nightglass rings have no tooltips upstream either; details are in its tap popover.
 
-Still to test live: the Machines dialog with a Docker pane and its rings, the Overview tab, layout switching from the Layouts menu, the window at 800 × 540 and at 150% scaling, and Middle-earth ages with sessions that outlive a window restart (the in-window demo restarts them).
+Second round, same day:
+- Machines: a throwaway container (deck-demo-box, no network, 0.5 CPU, 256 MB) as a Docker pane in the demo's River space. The opt-in checkbox started sampling, and the readings matched its limits. Start ran docker exec in it. Stop, Focus and the machine filter worked.
+- Fixed: machines are shown by readable name (container, distro or SSH host without the user; MCP keeps opaque ids). The Machines window opens below the button bar. hc machine ls answers read-only, so Realms no longer shows a running machine as "asleep". Herdr built-in icons are drawn from AgentDeck's own SVGs instead of text stand-ins.
+- Layout switching from the Layouts menu, the Overview tab and an 800 × 540 window at 150% scaling: all three layouts fit. Tab strips scroll sideways. Middle-earth ages persist across window restarts (1m and 2m after a restart).
+- Clean up after testing: docker rm -f deck-demo-box and agentdeck rm river/box --yes with AGENTDECK_HOME set to the demo home.
+
+Still to test: sessions that outlive a window restart, which need the host mode, and SSH and WSL with trusted test targets.
 
 ## Resume here
 
