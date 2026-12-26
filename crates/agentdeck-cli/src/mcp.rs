@@ -549,7 +549,7 @@ pub struct CollectionTarget {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct LayoutSource {
     pub name: String,
-    /// Package directory, ZIP, JSON or GitHub main/tree URL.
+    /// Package directory, ZIP, JSON, or a GitHub repo (default branch) or tree URL.
     pub source: String,
 }
 #[derive(Deserialize, schemars::JsonSchema)]

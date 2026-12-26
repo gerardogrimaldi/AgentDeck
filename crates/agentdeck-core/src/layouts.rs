@@ -296,6 +296,21 @@ fn archive(bytes: Vec<u8>, name: &str, sub: &str) -> Result<Package> {
         license,
     })
 }
+/// The archive address and package subfolder for `owner/repo` (the default branch, whatever
+/// its name) or `owner/repo/tree/<branch>[/<folder>...]`.
+fn github_zip(url: &str) -> Result<(String, String)> {
+    let parts: Vec<_> = url.trim_end_matches('/').split('/').collect();
+    ensure!(
+        (parts.len() == 2 || parts.len() >= 4 && parts[2] == "tree")
+            && parts.iter().all(|s| valid(s)),
+        "expected a GitHub repo or tree URL"
+    );
+    let base = format!("https://codeload.github.com/{}/{}/zip", parts[0], parts[1]);
+    Ok(match parts.get(3) {
+        Some(branch) => (format!("{base}/refs/heads/{branch}"), parts[4..].join("/")),
+        None => (format!("{base}/HEAD"), String::new()),
+    })
+}
 pub fn install(home: &Path, name: &str, source: &str) -> Result<Value> {
     ensure!(valid(name) && name != "default", "invalid layout name");
     let dir = home.join("layouts");
@@ -304,18 +319,7 @@ pub fn install(home: &Path, name: &str, source: &str) -> Result<Value> {
     ensure!(!out.exists(), "already installed");
     let src = Path::new(source);
     let pkg = if let Some(url) = source.strip_prefix("https://github.com/") {
-        let parts: Vec<_> = url.trim_end_matches('/').split('/').collect();
-        ensure!(
-            (parts.len() == 2 || parts.len() >= 4 && parts[2] == "tree")
-                && parts.iter().all(|s| valid(s)),
-            "expected a GitHub repo or tree URL"
-        );
-        let branch = parts.get(3).copied().unwrap_or("main");
-        let sub = parts.get(4..).unwrap_or_default().join("/");
-        let url = format!(
-            "https://codeload.github.com/{}/{}/zip/refs/heads/{branch}",
-            parts[0], parts[1]
-        );
+        let (url, sub) = github_zip(url)?;
         let mut data = Vec::new();
         ureq::get(url)
             .call()?
@@ -508,6 +512,20 @@ mod tests {
             pkg.check().unwrap()["components"]["status"],
             "JavaScript (checked at render)"
         );
+    }
+    #[test]
+    fn a_repo_address_uses_its_default_branch() {
+        let (url, sub) = github_zip("acme/layouts").unwrap();
+        assert_eq!(url, "https://codeload.github.com/acme/layouts/zip/HEAD");
+        assert_eq!(sub, "");
+        let (url, sub) = github_zip("acme/layouts/tree/master/neon/").unwrap();
+        assert_eq!(
+            url,
+            "https://codeload.github.com/acme/layouts/zip/refs/heads/master"
+        );
+        assert_eq!(sub, "neon");
+        assert!(github_zip("acme/layouts/blob/main").is_err());
+        assert!(github_zip("acme/../x").is_err());
     }
     #[test]
     fn archive_paths_match_whole_components() {

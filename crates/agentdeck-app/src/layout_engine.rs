@@ -1,12 +1,13 @@
 use super::*;
 use agentdeck_core::layouts::{self, Package};
-use agentdeck_core::telemetry;
+use agentdeck_core::{model::Config, telemetry};
 use egui::{vec2, Rect};
 use rquickjs::{
     loader::{BuiltinLoader, BuiltinResolver},
     Context, Module, Runtime,
 };
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -63,11 +64,18 @@ impl Script {
         }
         rt.set_loader(resolver, loader);
         let ctx = Context::full(&rt).map_err(|e| e.to_string())?;
-        ctx.with(|c|{
- c.eval::<(),_>(include_str!("layout-kit.js")).map_err(|e|e.to_string())?;
- let boot=format!("import C from '{k}/main.js'; globalThis.component = C.prototype?.render ? new C() : {{render:()=>C(snapshot)}};");
- Module::evaluate(c.clone(),"entry.js",boot).and_then(|p|p.result::<()>().unwrap_or(Err(rquickjs::Error::WouldBlock))).map_err(|e|format!("{e}: {:?}",c.catch()))
- })?;
+        ctx.with(|c| {
+            c.eval::<(), _>(include_str!("layout-kit.js"))
+                .map_err(|e| e.to_string())?;
+            // a class with render() becomes the component; a plain function renders the snapshot
+            let boot = format!(
+                "import C from '{k}/main.js'; globalThis.component = \
+                 C.prototype?.render ? new C() : {{render:()=>C(snapshot)}};"
+            );
+            Module::evaluate(c.clone(), "entry.js", boot)
+                .and_then(|p| p.result::<()>().unwrap_or(Err(rquickjs::Error::WouldBlock)))
+                .map_err(|e| format!("{e}: {:?}", c.catch()))
+        })?;
         Ok(Self {
             ctx,
             deadline,
@@ -873,6 +881,56 @@ fn split_rects(area: Rect, nodes: &[&Value], row: bool, gap: f32) -> Vec<Rect> {
         .collect()
 }
 // Activity changes the inbox ranking, never a tab's position.
+/// Machine labels shown to packages: `<transport>-<first 10 of the id>`, by opaque id.
+fn machine_labels(cfg: &Config) -> BTreeMap<String, String> {
+    telemetry::targets(cfg)
+        .iter()
+        .map(|(id, r)| {
+            (
+                id.clone(),
+                format!("{}-{}", telemetry::transport(r), &id[..10]),
+            )
+        })
+        .collect()
+}
+/// Fresh samples in the Nightglass format, by machine label (`@local` for this PC). Stale and
+/// failed readings and machines no longer configured are left out, so a package shows
+/// "unavailable" and never zeros.
+fn nightglass_stats(
+    data: &telemetry::Snapshot,
+    labels: &BTreeMap<String, String>,
+    now: u64,
+) -> serde_json::Map<String, Value> {
+    let mut stats = serde_json::Map::new();
+    for (id, entry) in data {
+        let Some(sample) = entry
+            .sample
+            .as_ref()
+            .filter(|s| !s.stale(now) && !entry.failed)
+        else {
+            continue;
+        };
+        let key = if id == "@local" {
+            id
+        } else if let Some(label) = labels.get(id) {
+            label
+        } else {
+            continue;
+        };
+        stats.insert(key.clone(), sample.nightglass());
+    }
+    stats
+}
+/// The machine a space is on, for `spaces()`: that of its current tab, or of its first pane
+/// when it has no current tab (a space that isn't selected still has one). Null for this PC.
+fn space_machine(panes: &[Value], space: &str, current: Option<&str>) -> Value {
+    let mut of_space = panes.iter().filter(|p| p["space"] == space);
+    let pane = match current {
+        Some(t) => of_space.find(|p| p["id"] == t),
+        None => of_space.next(),
+    };
+    pane.map(|p| p["machine"].clone()).unwrap_or(Value::Null)
+}
 fn order_panes(rows: &mut [InboxItem], configured: impl Iterator<Item = String>) {
     let ranks: HashMap<_, _> = configured.enumerate().map(|(i, id)| (id, i)).collect();
     let rank = |row: &InboxItem| ranks.get(&row.target).copied().unwrap_or(usize::MAX);
@@ -1276,6 +1334,118 @@ impl App {
             _ => self.js_component(ui, pkg, v, id, k),
         }
     }
+    /// What a package's script sees: panes, spaces, machines, theme, shortcuts and shared values.
+    fn js_snapshot(&self, ui: &egui::Ui, pkg: &Package, v: &Value, k: &str) -> Value {
+        let labels = machine_labels(&self.cfg);
+        let stats = nightglass_stats(&self.monitor.data, &labels, telemetry::now());
+        let mut shared = self.engine.shared.clone();
+        shared.insert(
+            "nightglass-phone.stats-all".into(),
+            Value::Object(stats.clone()),
+        );
+        // a pane id used in one space only is its own address; otherwise "space:pane"
+        let mut uses = HashMap::new();
+        for pid in self
+            .sessions
+            .keys()
+            .filter_map(|t| t.split_once('/').map(|(_, p)| p))
+        {
+            *uses.entry(pid).or_insert(0) += 1;
+        }
+        let panes: Vec<_> = self
+            .layout_panes()
+            .into_iter()
+            .map(|i| {
+                let (space, pid) = i.target.split_once('/').unwrap_or_default();
+                let remote = self
+                    .cfg
+                    .space(space)
+                    .and_then(|s| s.pane(pid))
+                    .and_then(|p| p.remote.as_ref());
+                let machine = remote.and_then(|r| labels.get(&telemetry::machine_id(r)));
+                let focused = self.selected.as_deref() == Some(space)
+                    && self.tabs.get(space).and_then(|t| t.as_ref()) == Some(&i.target);
+                let local = if uses.get(pid) == Some(&1) {
+                    pid.to_string()
+                } else {
+                    format!("{space}:{pid}")
+                };
+                let address = machine.map(|m| format!("{m}/{local}")).unwrap_or(local);
+                let status = match i.group {
+                    Inbox::Working => "working",
+                    Inbox::Quiet => "idle",
+                    Inbox::NeedsYou => "blocked",
+                    Inbox::Ended => "done",
+                };
+                json!({
+                    "id": i.target,
+                    "name": i.name,
+                    "title": i.name,
+                    "tab": i.target,
+                    "address": address,
+                    "pane": i.target,
+                    "terminal": address,
+                    "space": space,
+                    "space_name": i.space,
+                    "machine": machine,
+                    "focused": focused,
+                    "program": {"agent": i.agent, "name": i.name},
+                    "state": "live",
+                    "status": status,
+                })
+            })
+            .collect();
+        let spaces: Vec<_> = self
+            .cfg
+            .spaces
+            .iter()
+            .map(|s| {
+                let tabs: Vec<_> = panes
+                    .iter()
+                    .filter(|p| p["space"] == s.id)
+                    .map(|p| json!({"name": p["name"], "id": p["id"], "named": true}))
+                    .collect();
+                let current = self.tabs.get(&s.id).and_then(|t| t.as_deref());
+                json!({
+                    "id": s.id,
+                    "name": s.display_name(),
+                    "active": self.selected.as_ref() == Some(&s.id),
+                    "tabs": tabs,
+                    "machine": space_machine(&panes, &s.id, current),
+                })
+            })
+            .collect();
+        let machines: Vec<_> = labels
+            .iter()
+            .map(|(id, m)| json!({"name": m, "layout": "ready", "id": id, "telemetry": stats.get(m)}))
+            .collect();
+        let shortcuts: Vec<_> = agentdeck_core::shortcuts::ACTIONS
+            .iter()
+            .map(|a| {
+                let text = crate::shortcuts::text(a.id);
+                let keys = if text == "\u{2014}" { "" } else { &text };
+                json!({"section": "global", "action": a.id, "keys": keys})
+            })
+            .collect();
+        json!({
+            "shortcuts": shortcuts,
+            "shared": shared,
+            "module": k,
+            "machines": machines,
+            "layout": pkg.layout,
+            "dark": theme::is_dark(&self.theme),
+            "panes": panes,
+            "spaces": spaces,
+            "theme": self.theme.colors,
+            "props": v["content"]["props"],
+            "window": {
+                "width": ui.available_width(),
+                "height": ui.available_height(),
+                "platform": std::env::consts::OS,
+                "active": ui.input(|i| i.focused),
+            },
+        })
+    }
     fn js_component(&mut self, ui: &mut egui::Ui, pkg: &Package, v: &Value, id: &str, k: &str) {
         if !pkg.modules.contains_key(&format!("{k}/main.js")) {
             ui.colored_label(theme::failed(), format!("Missing: {k}"));
@@ -1291,43 +1461,7 @@ impl App {
                         .is_none_or(|t| t.elapsed() >= Duration::from_millis(500))
             })
         });
-        let mut snapshot=refresh.then(||{
-        let targets=telemetry::targets(&self.cfg);
-        let machines:std::collections::BTreeMap<_,_>=targets.iter().map(|(id,r)|(id.clone(),format!("{}-{}",telemetry::transport(r),&id[..10]))).collect();
-        let mut stats=serde_json::Map::new();
-        for (id,entry) in &self.monitor.data{
-            let Some(sample)=entry.sample.as_ref().filter(|s|!s.stale(telemetry::now())&&!entry.failed)else{continue};
-            let key=if id=="@local"{id}else if let Some(m)=machines.get(id){m}else{continue};
-            stats.insert(key.clone(),sample.nightglass());
-        }
-        let mut shared=self.engine.shared.clone();
-        shared.insert("nightglass-phone.stats-all".into(),Value::Object(stats.clone()));
-        let mut panes_with_id=HashMap::new();
-        for id in self.sessions.keys().filter_map(|t|t.split_once('/').map(|(_,p)|p)){*panes_with_id.entry(id).or_insert(0)+=1;}
-        let panes:Vec<_>=self.layout_panes().into_iter().map(|i|{
-            let (space,pid)=i.target.split_once('/').unwrap_or_default();
-            let remote=self.cfg.space(space).and_then(|s|s.pane(pid)).and_then(|p|p.remote.as_ref());
-            let machine=remote.and_then(|r|machines.get(&telemetry::machine_id(r)));
-            let selected=self.selected.as_deref()==Some(space)&&self.tabs.get(space).and_then(|t|t.as_ref())==Some(&i.target);
-            let local=if panes_with_id.get(pid)==Some(&1){pid.to_string()}else{format!("{space}:{pid}")};
-            let address=machine.map(|m|format!("{m}/{local}")).unwrap_or(local);
-            json!({"id":i.target,"name":i.name,"title":i.name,"tab":i.target,"address":address,"pane":i.target,"terminal":address,"space":space,"space_name":i.space,"machine":machine,"focused":selected,"program":{"agent":i.agent,"name":i.name},"state":"live","status":match i.group{Inbox::Working=>"working",Inbox::Quiet=>"idle",Inbox::NeedsYou=>"blocked",Inbox::Ended=>"done"}})
-        }).collect();
-        let spaces:Vec<_>=self.cfg.spaces.iter().map(|s|{
-            let tabs:Vec<_>=panes.iter().filter(|p|p["space"]==s.id).map(|p|json!({"name":p["name"],"id":p["id"],"named":true})).collect();
-            let machine=panes.iter().find(|p|p["space"]==s.id&&p["focused"]==true).map(|p|&p["machine"]);
-            json!({"id":s.id,"name":s.display_name(),"active":self.selected.as_ref()==Some(&s.id),"tabs":tabs,"machine":machine})
-        }).collect();
-        let machines: Vec<_> = machines
-            .iter()
-            .map(|(id,m)| json!({"name":m,"layout":"ready","id":id,"telemetry":stats.get(m)}))
-            .collect();
-        let shortcuts: Vec<_> = agentdeck_core::shortcuts::ACTIONS.iter().map(|a|{
-            let text=crate::shortcuts::text(a.id);
-            json!({"section":"global","action":a.id,"keys":if text=="\u{2014}"{""}else{&text}})
-        }).collect();
-        json!({"shortcuts":shortcuts,"shared":shared,"module":k,"machines":machines,"layout":pkg.layout,"dark":theme::is_dark(&self.theme),"panes":panes,"spaces":spaces,"theme":self.theme.colors,"props":v["content"]["props"],"window":{"width":ui.available_width(),"height":ui.available_height(),"platform":std::env::consts::OS,"active":ui.input(|i|i.focused)}})
-        });
+        let mut snapshot = refresh.then(|| self.js_snapshot(ui, pkg, v, k));
         let slot = self
             .engine
             .scripts
@@ -1580,41 +1714,138 @@ impl App {
         if !e.install_open {
             return;
         }
-        egui::Window::new("Install layout").open(&mut e.install_open).default_width(410.).resizable(true).show(ctx,|ui|{
- ui.label("Paste a GitHub repository or tree URL, or choose a local package.");
- ui.add(egui::TextEdit::singleline(&mut e.source).desired_width(f32::INFINITY).hint_text("https://github.com/owner/repository"));
- ui.horizontal(|ui|{
- for folder in [true,false]{
- if ui.button(if folder{"Choose folder"}else{"ZIP or JSON"}).clicked(){
- let file=if folder{rfd::FileDialog::new().pick_folder()}else{rfd::FileDialog::new().add_filter("Packages",&["json","zip"]).pick_file()};
- if let Some(path)=file{
- e.install_name=path.file_stem().unwrap_or_default().to_string_lossy().to_string();e.source=path.to_string_lossy().to_string();
- }
- }
- }
- });
- ui.label("Layout name (the filename inside layouts, without .json)");
- ui.text_edit_singleline(&mut e.install_name);
- ui.label("Inspect the report before activating. Only enable JavaScript packages you trust.");
- if ui.add_enabled(e.installing.is_none()&&!e.source.is_empty()&&layouts::valid(&e.install_name),egui::Button::new("Install without activating")).clicked(){
- let (send,recv)=std::sync::mpsc::channel();
- let name=e.install_name.clone();let source=e.source.clone();e.installing=Some(recv);e.report="Checking package…".into();
- std::thread::spawn(move||{
- let message=match layouts::install(&home,&name,&source){
- Ok(v)=>format!("Installed {name}. Select it in Layouts.\n{}",serde_json::to_string_pretty(&v["report"]).unwrap_or_default()),
- Err(err)=>format!("{err:#}")
- };
- let _=send.send(message);
- });
- }
- egui::ScrollArea::vertical().max_height(200.).show(ui,|ui|{ui.monospace(&e.report);});
- });
+        egui::Window::new("Install layout")
+            .open(&mut e.install_open)
+            .default_width(410.)
+            .resizable(true)
+            .show(ctx, |ui| {
+                ui.label("Paste a GitHub repository or tree URL, or choose a local package.");
+                ui.add(
+                    egui::TextEdit::singleline(&mut e.source)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("https://github.com/owner/repository"),
+                );
+                ui.horizontal(|ui| {
+                    for folder in [true, false] {
+                        let label = if folder { "Choose folder" } else { "ZIP or JSON" };
+                        if !ui.button(label).clicked() {
+                            continue;
+                        }
+                        let file = if folder {
+                            rfd::FileDialog::new().pick_folder()
+                        } else {
+                            rfd::FileDialog::new()
+                                .add_filter("Packages", &["json", "zip"])
+                                .pick_file()
+                        };
+                        if let Some(path) = file {
+                            e.install_name =
+                                path.file_stem().unwrap_or_default().to_string_lossy().into();
+                            e.source = path.to_string_lossy().into();
+                        }
+                    }
+                });
+                ui.label("Layout name (the filename inside layouts, without .json)");
+                ui.text_edit_singleline(&mut e.install_name);
+                ui.label(
+                    "Inspect the report before activating. Only enable JavaScript packages you trust.",
+                );
+                let ready = e.installing.is_none()
+                    && !e.source.is_empty()
+                    && layouts::valid(&e.install_name);
+                if ui
+                    .add_enabled(ready, egui::Button::new("Install without activating"))
+                    .clicked()
+                {
+                    let (send, recv) = std::sync::mpsc::channel();
+                    let name = e.install_name.clone();
+                    let source = e.source.clone();
+                    e.installing = Some(recv);
+                    e.report = "Checking package…".into();
+                    std::thread::spawn(move || {
+                        let message = match layouts::install(&home, &name, &source) {
+                            Ok(v) => format!(
+                                "Installed {name}. Select it in Layouts.\n{}",
+                                serde_json::to_string_pretty(&v["report"]).unwrap_or_default()
+                            ),
+                            Err(err) => format!("{err:#}"),
+                        };
+                        let _ = send.send(message);
+                    });
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(200.)
+                    .show(ui, |ui| ui.monospace(&e.report));
+            });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn sample(at: u64) -> telemetry::Sample {
+        telemetry::Sample {
+            at,
+            cpu: Some(12.),
+            memory_used: Some(1),
+            memory_total: Some(4),
+            disk_available: Some(3),
+            disk_total: Some(4),
+        }
+    }
+    #[test]
+    fn only_fresh_samples_of_known_machines_reach_packages() {
+        let entry = |at, failed| telemetry::Entry {
+            sample: Some(sample(at)),
+            failed,
+        };
+        let labels = BTreeMap::from([
+            ("aaa".to_string(), "docker-aaa".to_string()),
+            ("bbb".to_string(), "ssh-bbb".to_string()),
+            ("ccc".to_string(), "wsl-ccc".to_string()),
+        ]);
+        let data = telemetry::Snapshot::from([
+            ("@local".to_string(), entry(100, false)),
+            ("aaa".to_string(), entry(100, false)),
+            // reachable before, failing now: its last sample is kept but not shown
+            ("bbb".to_string(), entry(100, true)),
+            // two missed rounds
+            (
+                "ccc".to_string(),
+                entry(100 - 2 * telemetry::INTERVAL, false),
+            ),
+            // a machine since removed from the config
+            ("ddd".to_string(), entry(100, false)),
+        ]);
+        let stats = nightglass_stats(&data, &labels, 100);
+        let keys: Vec<_> = stats.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["@local", "docker-aaa"]);
+        assert_eq!(stats["docker-aaa"]["data"]["memPct"], 25.);
+        // an unmeasured value stays missing, never zero
+        let mut blank = sample(100);
+        blank.cpu = None;
+        let data = telemetry::Snapshot::from([(
+            "@local".to_string(),
+            telemetry::Entry {
+                sample: Some(blank),
+                failed: false,
+            },
+        )]);
+        assert!(nightglass_stats(&data, &labels, 100)["@local"]["data"]["cpu"].is_null());
+    }
+    #[test]
+    fn a_space_that_is_not_selected_still_reports_its_machine() {
+        let panes = [
+            json!({"id": "web/shell", "space": "web", "machine": null}),
+            json!({"id": "web/box", "space": "web", "machine": "docker-aaa"}),
+            json!({"id": "ops/vm", "space": "ops", "machine": "ssh-bbb"}),
+        ];
+        assert_eq!(space_machine(&panes, "web", Some("web/box")), "docker-aaa");
+        assert!(space_machine(&panes, "web", Some("web/shell")).is_null());
+        // never opened a tab there: its first pane
+        assert_eq!(space_machine(&panes, "ops", None), "ssh-bbb");
+        assert!(space_machine(&panes, "empty", None).is_null());
+    }
     #[test]
     fn host_branding_and_layout_commands() {
         assert!(host_icon("nightglass/herdr.png"));

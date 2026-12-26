@@ -17,7 +17,7 @@ Send the following tool names and arguments to the CLI MCP server that shares th
 - `use_layout {"name":"middle-earth"}`
 - `use_layout {"name":"default"}`
 
-Repo URLs use main. A tree URL can specify a branch and subfolder. Names and URL segments support ASCII letters, digits, underscores and hyphens. Downloads and ZIPs are limited to 32 MB. Import reads layouts/NAME.json, JS, PNGs and SVGs under mods, PNG wallpapers under backgrounds, matching JSON palettes under themes and license text when available. It runs no installer scripts. The shared home stores a snapshot under layouts/NAME.json and rejects duplicate installs. Back up that file before replacing it. Changes to the installed snapshot reload live. Editing the original source folder does not update the snapshot.
+A repo URL uses the repository's default branch. A tree URL can specify a branch and subfolder. Names and URL segments support ASCII letters, digits, underscores and hyphens. Downloads and ZIPs are limited to 32 MB. Import reads layouts/NAME.json, JS, PNGs and SVGs under mods, PNG wallpapers under backgrounds, matching JSON palettes under themes and license text when available. It runs no installer scripts. The shared home stores a snapshot under layouts/NAME.json and rejects duplicate installs. Back up that file before replacing it. Changes to the installed snapshot reload live. Editing the original source folder does not update the snapshot.
 
 ## Author a layout
 

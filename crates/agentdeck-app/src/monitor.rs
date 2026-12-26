@@ -21,11 +21,18 @@ impl Drop for Pending {
         self.cancel.store(true, Ordering::Relaxed);
     }
 }
+/// How long to wait between rounds after `fails` failed ones in a row: the normal interval,
+/// doubled per failure, at most a minute.
+pub fn backoff(fails: u32) -> Duration {
+    Duration::from_secs((telemetry::INTERVAL << fails.min(4)).min(60))
+}
 #[derive(Default)]
 pub struct Monitor {
     pub data: Snapshot,
     active: HashMap<String, Pending>,
     started: HashMap<String, Instant>,
+    /// Failed rounds in a row per target: an unreachable machine is asked less often.
+    fails: HashMap<String, u32>,
     checked: Option<Instant>,
     /// Whether anything outside a layout wants samples, and when that was last looked at.
     wanted: Option<(Instant, bool)>,
@@ -68,6 +75,7 @@ impl Monitor {
         );
         let keep = |id: &String| wanted.iter().any(|(k, _)| id == k);
         self.started.retain(|id, _| keep(id));
+        self.fails.retain(|id, _| keep(id));
         self.data.retain(|id, _| {
             dirty |= !keep(id);
             keep(id)
@@ -84,6 +92,11 @@ impl Monitor {
             };
             if rx.cancel.load(Ordering::Relaxed) {
                 return false;
+            }
+            if sample.is_some() {
+                self.fails.remove(id);
+            } else {
+                *self.fails.entry(id.clone()).or_default() += 1;
             }
             let entry = self.data.entry(id.clone()).or_default();
             entry.failed = sample.is_none();
@@ -102,12 +115,8 @@ impl Monitor {
             if self.active.contains_key(&id) || self.active.len() >= 8 {
                 continue;
             }
-            if !refresh
-                && self
-                    .started
-                    .get(&id)
-                    .is_some_and(|t| t.elapsed() < Duration::from_secs(telemetry::INTERVAL))
-            {
+            let wait = backoff(self.fails.get(&id).copied().unwrap_or(0));
+            if !refresh && self.started.get(&id).is_some_and(|t| t.elapsed() < wait) {
                 continue;
             }
             let (tx, rx) = std::sync::mpsc::channel();
@@ -161,6 +170,11 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_unreachable_machine_is_asked_less_often() {
+        let secs: Vec<_> = (0..7).map(|n| backoff(n).as_secs()).collect();
+        assert_eq!(secs, [5, 10, 20, 40, 60, 60, 60]);
+    }
     #[test]
     fn an_old_telemetry_folder_alone_does_not_keep_sampling() {
         let home = std::env::temp_dir().join(format!("agentdeck-monitor-{}", std::process::id()));
