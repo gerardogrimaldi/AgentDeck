@@ -7,7 +7,9 @@ globalThis.TextState=class {
     static new(options){return new this(options)}
     constructor(options){this.id=++nextInput;this.text="";this.placeholder=options?.placeholder;this.events={};inputs.set(this.id,this);}
     value(){return this.text}
-    set_value(s){this.text=String(s)}
+    set_value(s){this.text=String(typeof s==="object"&&s!==null?s.text??"":s??"")}
+    replace(s){this.set_value(s)}
+    focus(){} blur(){}
     on(name,callback){this.events[name]=callback}
     release(){inputs.delete(this.id)}
 };
@@ -17,8 +19,16 @@ globalThis.TextField=class {
 globalThis.actions=[];
 globalThis.changes=new Map();
 globalThis.setValue=(k,v)=>{store.set(k,v);changes.set(k,v??null);};
+// Host requests answered later: "send" resolves when the person sends or cancels it in
+// AgentDeck's review window. Everything else (keys, shell commands) is refused.
+let hostSeq=0;
+const pendingHost=new Map();
 globalThis.requestHost=(args)=>{
-    if(args[0]==="send") dispatch("compose.preview",{terminal:args[1],text:args[2]});
+    if(args?.[0]==="send"){
+        const request=++hostSeq;
+        dispatch("compose.preview",{terminal:args[1],text:args[2],request});
+        return new Promise(resolve=>pendingHost.set(request,resolve));
+    }
     return Promise.resolve({code:1,stdout:"",stderr:"No direct command access"});
 };
 
@@ -198,6 +208,10 @@ globalThis.renderComponent = function(json, click) {
     action = null;
     actions=[];changes.clear();
     for(const [key,value] of Object.entries(snapshot.shared??{}))store.set(key,value);
+    for(const r of snapshot.host_results??[]){
+        const resolve=pendingHost.get(r.request);
+        if(resolve){pendingHost.delete(r.request);resolve({code:r.code,stdout:"",stderr:r.stderr??""});}
+    }
     const edit=snapshot.edit;
     if(edit && inputs.has(edit.id)){
         const input=inputs.get(edit.id);input.text=edit.text;

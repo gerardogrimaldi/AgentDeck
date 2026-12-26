@@ -166,7 +166,7 @@ impl Script {
             .map(|b| b.get("text").and_then(Value::as_str).map(clean_text));
         self.dirty = result["dirty"] == true || self.ctx.runtime().is_job_pending();
         self.last = Some(Instant::now());
-        let clicked = self.click >= 0 || self.drag.is_some();
+        let clicked = self.click >= 0 || self.drag.is_some() || !data["edit"].is_null();
         self.drag = None;
         self.click = -1;
         Ok(if clicked {
@@ -225,6 +225,14 @@ fn clean_text(s: &str) -> String {
         .trim()
         .to_string()
 }
+#[derive(Clone)]
+struct Preview {
+    target: String,
+    text: String,
+    /// The block whose script asked, and its request number (to answer it).
+    block: String,
+    request: Option<u64>,
+}
 #[derive(Default)]
 pub struct Engine {
     name: String,
@@ -237,7 +245,10 @@ pub struct Engine {
     dialog: Option<Value>,
     changes: Vec<Value>,
     machines_open: bool,
-    preview: Option<(String, String)>,
+    /// Text a script asked to type into a terminal, waiting for the person to review it.
+    preview: Option<Preview>,
+    /// Answers for scripts' host requests, by block id: {request, code, stderr}.
+    host_results: HashMap<String, Vec<Value>>,
     scripts: HashMap<String, Result<Script, String>>,
     error: Option<String>,
     pub(super) palette: Option<agentdeck_core::theme::Theme>,
@@ -277,25 +288,33 @@ fn apply_layout_change(node: &mut Value, change: &Value) {
 }
 impl App {
     fn machine_controls(&mut self, ctx: &egui::Context) {
-        if let Some((target, text)) = self.engine.preview.clone() {
+        if let Some(p) = self.engine.preview.clone() {
             let mut open = true;
+            let mut answer = None;
             egui::Window::new("Review terminal input")
                 .open(&mut open)
                 .show(ctx, |ui| {
-                    ui.label(format!("Send to {target} and press Enter?"));
-                    ui.monospace(&text);
+                    ui.label(format!("Send to {} and press Enter?", p.target));
+                    ui.monospace(&p.text);
                     if ui.button("Send and press Enter").clicked() {
-                        if let Some(session) = self.sessions.get(&target) {
-                            session.write(format!("{text}\r").into_bytes());
-                        }
-                        self.engine.preview = None;
+                        answer = Some(match self.sessions.get(&p.target) {
+                            Some(session) => {
+                                session.write(format!("{}\r", p.text).into_bytes());
+                                (0, "")
+                            }
+                            None => (1, "The terminal is gone"),
+                        });
                     }
                     if ui.button("Cancel").clicked() {
-                        self.engine.preview = None;
+                        answer = Some((1, "Cancelled"));
                     }
                 });
             if !open {
+                answer = Some((1, "Cancelled"));
+            }
+            if let Some((code, why)) = answer {
                 self.engine.preview = None;
+                self.engine.answer(&p.block, p.request, code, why);
             }
         }
         if !self.engine.machines_open {
@@ -434,8 +453,18 @@ impl Engine {
         self.shared.clear();
         self.dialog = None;
         self.preview = None;
+        self.host_results.clear();
         self.changes.clear();
         self.badge = None;
+    }
+    /// Answer a script's host request (it resolves the promise the script waits on).
+    fn answer(&mut self, block: &str, request: Option<u64>, code: i32, why: &str) {
+        if let Some(request) = request {
+            let list = self.host_results.entry(block.to_owned()).or_default();
+            if list.len() < 32 {
+                list.push(json!({"request": request, "code": code, "stderr": why}));
+            }
+        }
     }
     pub fn enabled(&self) -> bool {
         self.package.is_some() || self.error.is_some()
@@ -598,14 +627,33 @@ fn render_element(
     }
     if v["type"] == "input" {
         let mut text = v["value"].as_str().unwrap_or_default().to_owned();
+        // the package draws the box: the field itself has no frame and centers its text
         let response = ui.add_sized(
-            [ui.available_width(), number(&v["height"], 100.).max(26.)],
+            [ui.available_width(), number(&v["height"], 100.).max(20.)],
             egui::TextEdit::singleline(&mut text)
+                .frame(egui::Frame::NONE)
+                .align(egui::Align2::LEFT_CENTER)
                 .char_limit(2048)
                 .hint_text(v["placeholder"].as_str().unwrap_or_default()),
         );
-        if response.changed() || response.gained_focus() || response.lost_focus() {
-            *icons.edit = json!({"id":v["input"],"text":text,"event":if response.gained_focus(){"focus"}else if response.lost_focus(){"blur"}else{"change"}});
+        let submit = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if submit {
+            // keep typing in the same field after sending, as a chat box does
+            response.request_focus();
+        }
+        let event = if submit {
+            Some("submit")
+        } else if response.gained_focus() {
+            Some("focus")
+        } else if response.lost_focus() {
+            Some("blur")
+        } else if response.changed() {
+            Some("change")
+        } else {
+            None
+        };
+        if let Some(event) = event {
+            *icons.edit = json!({"id": v["input"], "text": text, "event": event});
         }
         return;
     }
@@ -1662,6 +1710,7 @@ impl App {
                     || script.drag.is_some()
                     || script.click >= 0
                     || script.dirty && script.last.is_none_or(|t| t.elapsed() >= NOTIFY_GAP)
+                    || self.engine.host_results.contains_key(id)
                     || script
                         .last
                         .is_none_or(|t| t.elapsed() >= Duration::from_millis(500))
@@ -1681,6 +1730,8 @@ impl App {
             if let Some(data) = snapshot.as_mut() {
                 data["drag"] = json!(script.drag);
                 data["edit"] = script.edit.take();
+                data["host_results"] =
+                    json!(self.engine.host_results.remove(id).unwrap_or_default());
                 match script.update(&*data) {
                     Ok(c) => {
                         cmd = c;
@@ -1826,11 +1877,29 @@ impl App {
                     self.engine.dialog = None;
                     self.engine.scripts.remove("@dialog");
                 }
-                Some("compose.preview") if self.sessions.contains_key(arg) => {
-                    if let Some(text) = cmd["args"]["text"].as_str().filter(|s| {
+                Some("compose.preview") => {
+                    let request = cmd["args"]["request"].as_u64();
+                    let text = cmd["args"]["text"].as_str().filter(|s| {
                         !s.is_empty() && s.len() <= 8192 && !s.chars().any(char::is_control)
-                    }) {
-                        self.engine.preview = Some((arg.to_owned(), text.to_owned()));
+                    });
+                    match text {
+                        _ if !self.sessions.contains_key(arg) => {
+                            self.engine.answer(id, request, 1, "No such terminal")
+                        }
+                        None => self.engine.answer(id, request, 1, "Only one line of text"),
+                        // one review at a time: a second request waits for no one
+                        Some(_) if self.engine.preview.is_some() => {
+                            self.engine
+                                .answer(id, request, 1, "Another send is waiting")
+                        }
+                        Some(text) => {
+                            self.engine.preview = Some(Preview {
+                                target: arg.to_owned(),
+                                text: text.to_owned(),
+                                block: id.to_owned(),
+                                request,
+                            })
+                        }
                     }
                 }
                 Some("space.move") if self.cfg.space(arg).is_some() => {
@@ -2446,6 +2515,66 @@ mod tests {
             node_font(&json!({"font": 12}), &mono),
             egui::FontId::monospace(12.)
         );
+    }
+    #[test]
+    fn a_send_waits_for_the_person_and_tells_the_script() {
+        // Enter in the field (submit) asks to send; the script hears the answer only after
+        // the review window does
+        let p = module(
+            r#"import {div} from "gpui-kit";
+          import {Input,InputState} from "gpui-base";
+          import {hc} from "herdr";
+          export default class {
+            init(){
+              this.st=InputState.new({});
+              this.result="none";
+              this.st.on("submit",()=>hc(["send","web/claude",this.st.value()])
+                .then(r=>{this.result=r.code===0?"sent":"not sent: "+r.stderr}));
+            }
+            render(){return div().child(Input.new(this.st)).child(this.result)}
+          }"#,
+        );
+        let mut script = Script::new(&p, "custom").unwrap();
+        script.update(json!({})).unwrap();
+        let id = script.tree["children"][0]["input"].clone();
+        let cmd = script
+            .update(json!({"edit": {"id": id, "text": "run tests", "event": "submit"}}))
+            .unwrap();
+        assert_eq!(cmd["name"], "compose.preview");
+        assert_eq!(cmd["args"]["text"], "run tests");
+        let request = cmd["args"]["request"].clone();
+        // nothing decided yet
+        script.update(json!({})).unwrap();
+        assert_eq!(script.tree["children"][1], "none");
+        script
+            .update(
+                json!({"host_results": [{"request": request, "code": 1, "stderr": "Cancelled"}]}),
+            )
+            .unwrap();
+        script.update(json!({})).unwrap();
+        assert_eq!(script.tree["children"][1], "not sent: Cancelled");
+    }
+    #[test]
+    fn input_events_count_as_the_persons_actions() {
+        let p = module(
+            r#"import {div} from "gpui-kit";
+          import {Input,InputState} from "gpui-base";
+          import {run} from "herdr";
+          export default class {
+            init(){this.st=InputState.new({});this.st.on("change",()=>run("app.palette"))}
+            render(){return div().child(Input.new(this.st))}
+          }"#,
+        );
+        let mut script = Script::new(&p, "custom").unwrap();
+        script.update(json!({})).unwrap();
+        let id = script.tree["children"][0]["input"].clone();
+        // a change is the person's input, so its command counts (here: open the palette)
+        let cmd = script
+            .update(json!({"edit": {"id": id, "text": "x", "event": "change"}}))
+            .unwrap();
+        assert_eq!(cmd["name"], "app.palette");
+        // a render with no input returns no command
+        assert!(script.update(json!({})).unwrap().is_null());
     }
     #[test]
     fn notice_text_is_one_short_line() {
