@@ -485,26 +485,43 @@ fn opacity_at(f: &Value, time: f64) -> f32 {
     let b = f["to"].as_f64().unwrap_or(1.) as f32;
     (a + (b - a) * t).clamp(0., 1.)
 }
-fn natural_width(ui: &egui::Ui, node: &Value, font: f32) -> f32 {
+/// A font family name that means fixed-width text (JetBrains Mono, Fira Code, Consolas…).
+fn is_monospace(family: &str) -> bool {
+    let f = family.to_ascii_lowercase();
+    ["mono", "code", "consol", "courier", "menlo"]
+        .iter()
+        .any(|m| f.contains(m))
+}
+/// The font a node's text uses: its own size and family, else what it inherits. Measuring
+/// and drawing both use this, so a measured width is the drawn width.
+fn node_font(node: &Value, inherited: &egui::FontId) -> egui::FontId {
+    let size = if node["font"].is_number() {
+        number(&node["font"], 64.).max(8.)
+    } else {
+        inherited.size
+    };
+    let mono = match node["family"].as_str() {
+        Some(f) => is_monospace(f),
+        None => inherited.family == egui::FontFamily::Monospace,
+    };
+    if mono {
+        egui::FontId::monospace(size)
+    } else {
+        egui::FontId::proportional(size)
+    }
+}
+fn natural_width(ui: &egui::Ui, node: &Value, font: &egui::FontId) -> f32 {
     if let Some(text) = node.as_str() {
         return 3.
             + ui.painter()
-                .layout_no_wrap(
-                    text.to_owned(),
-                    egui::FontId::proportional(font),
-                    Color32::WHITE,
-                )
+                .layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE)
                 .size()
                 .x;
     }
     if node["width"].is_number() {
         return number(&node["width"], 512.);
     }
-    let font = if node["font"].is_number() {
-        number(&node["font"], 64.).max(8.)
-    } else {
-        font
-    };
+    let font = &node_font(node, font);
     let mut width = 0_f32;
     if let Some(kids) = node["children"].as_array() {
         for child in kids.iter().take(128) {
@@ -520,6 +537,40 @@ fn natural_width(ui: &egui::Ui, node: &Value, font: f32) -> f32 {
         + number(&node["right"], 48.)
         + 2. * number(&node["padding"], 48.))
     .max(number(&node["minWidth"], 512.))
+}
+/// The height a node needs: its own height, else its text line or children, plus padding
+/// and border. Used to center children in a row.
+fn natural_height(ui: &egui::Ui, node: &Value, font: &egui::FontId) -> f32 {
+    if node.is_string() {
+        return ui.fonts_mut(|f| f.row_height(font));
+    }
+    if node["height"].is_number() {
+        return number(&node["height"], 4096.);
+    }
+    if node["full"] == true || node["fullHeight"] == true {
+        return 0.;
+    }
+    let font = &node_font(node, font);
+    let gap = number(&node["gap"], 40.);
+    let kids: Vec<f32> = node["children"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(128)
+        .filter(|c| c["absolute"] != true)
+        .map(|c| natural_height(ui, c, font))
+        .collect();
+    let inner = if node["type"] == "row" {
+        kids.iter().copied().fold(0., f32::max)
+    } else {
+        kids.iter().sum::<f32>() + gap * kids.len().saturating_sub(1) as f32
+    };
+    (inner
+        + number(&node["padTop"], 48.)
+        + number(&node["bottom"], 48.)
+        + 2. * number(&node["padding"], 48.)
+        + 2. * number(&node["border"], 8.))
+    .max(number(&node["minHeight"], 4096.))
 }
 struct PaneDrag(String);
 fn host_icon(path: &str) -> bool {
@@ -769,12 +820,13 @@ fn render_element(
             if v["gap"].is_number() {
                 ui.spacing_mut().item_spacing = Vec2::splat(number(&v["gap"], 40.));
             }
-            if v["family"].is_string() {
-                ui.style_mut().override_font_id =
-                    Some(egui::FontId::monospace(number(&v["font"], 64.).max(12.)));
-            } else if v["font"].is_number() {
-                ui.style_mut().override_font_id =
-                    Some(egui::FontId::proportional(number(&v["font"], 64.).max(8.)));
+            if v["family"].is_string() || v["font"].is_number() {
+                let inherited = ui
+                    .style()
+                    .override_font_id
+                    .clone()
+                    .unwrap_or_else(|| egui::FontId::proportional(14.));
+                ui.style_mut().override_font_id = Some(node_font(v, &inherited));
             }
             let mut body = |ui: &mut egui::Ui| {
                 if let Some(text) = v["text"].as_str() {
@@ -788,12 +840,16 @@ fn render_element(
                 let gap = number(&v["gap"], 40.);
                 let count = children.len().min(128);
                 let width = ui.available_width().max(0.);
-                let font = ui.style().override_font_id.as_ref().map_or(14., |f| f.size);
+                let font = ui
+                    .style()
+                    .override_font_id
+                    .clone()
+                    .unwrap_or_else(|| egui::FontId::proportional(14.));
                 let fixed = children
                     .iter()
                     .take(count)
                     .filter(|n| n["grow"] != true && n["absolute"] != true)
-                    .map(|c| natural_width(ui, c, font))
+                    .map(|c| natural_width(ui, c, &font))
                     .sum::<f32>();
                 let grow = children
                     .iter()
@@ -810,7 +866,9 @@ fn render_element(
                 };
                 let height = if v["height"].is_number() {
                     (number(&v["height"], 256.) - margin.top as f32 - margin.bottom as f32).max(1.)
-                } else if v["full"] == true && ui.available_height().is_finite() {
+                } else if (v["full"] == true || v["fullHeight"] == true)
+                    && ui.available_height().is_finite()
+                {
                     ui.available_height().clamp(1., 256.)
                 } else {
                     ui.text_style_height(&egui::TextStyle::Body).max(15.)
@@ -826,7 +884,7 @@ fn render_element(
                         } else if child["grow"] == true {
                             remain / grow.max(1) as f32
                         } else {
-                            natural_width(ui, child, font)
+                            natural_width(ui, child, &font)
                         };
                         let mut pos = origin + vec2(x, 0.);
                         let mut h = height;
@@ -844,15 +902,7 @@ fn render_element(
                                 .layout(egui::Layout::top_down(egui::Align::Min)),
                         );
                         if row && v["alignCenter"] == true && !absolute {
-                            let h = number(&child["height"], 256.).max(
-                                if child["children"].as_array().is_some_and(|c| c.len() > 1)
-                                    && child["type"] == "column"
-                                {
-                                    height - 10.
-                                } else {
-                                    16.
-                                },
-                            );
+                            let h = natural_height(ui, child, &font).min(height);
                             slot.add_space(((height - h) * 0.5).max(0.));
                         }
                         render_element(icons, &mut slot, child, click, depth + 1);
@@ -1181,8 +1231,11 @@ impl App {
         if let Some(h) = &self.home {
             artwork::sync(&ctx, h.shared_dir(), &shown.artwork);
         }
-        let area = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(area, 0., theme::chrome());
+        // keep the layout off the window's bottom border (packages expect a framed window)
+        let full = ui.available_rect_before_wrap();
+        ui.painter().rect_filled(full, 0., theme::chrome());
+        let mut area = full;
+        area.max.y = (area.max.y - 8.).max(area.min.y);
         let mut package = package;
         self.layout_node(ui, &package, &package.layout, area);
         if let Some(dialog) = self.engine.dialog.clone() {
@@ -2377,6 +2430,22 @@ mod tests {
             vec2(97., 36.)
         );
         assert_eq!(at(json!({})), vec2(0., 0.));
+    }
+    #[test]
+    fn only_fixed_width_families_draw_monospace() {
+        let base = egui::FontId::proportional(14.);
+        let mono = node_font(&json!({"family": "JetBrains Mono", "font": 10.5}), &base);
+        assert_eq!(mono, egui::FontId::monospace(10.5));
+        assert_eq!(
+            node_font(&json!({"family": "Inter"}), &base),
+            egui::FontId::proportional(14.)
+        );
+        // children inherit the family and size they don't set
+        assert_eq!(node_font(&json!({}), &mono), mono);
+        assert_eq!(
+            node_font(&json!({"font": 12}), &mono),
+            egui::FontId::monospace(12.)
+        );
     }
     #[test]
     fn notice_text_is_one_short_line() {
