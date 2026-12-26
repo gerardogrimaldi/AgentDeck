@@ -321,6 +321,9 @@
       try {
         var changed = JSON.stringify(j.addresses) !== JSON.stringify(addrs()) || j.id !== pcId();
         localStorage.setItem(KEYA, JSON.stringify(j.addresses)); localStorage.setItem(KEYP, j.id || "");
+        var seen = {}; try { seen = JSON.parse(localStorage.getItem("agentdeck.kinds") || "{}"); } catch (e) {}
+        j.addresses.forEach(function (a) { seen[a.kind] = a.url; });
+        localStorage.setItem("agentdeck.kinds", JSON.stringify(seen));
         // a spare one-time code for moving to the Wi-Fi address if Tailscale goes (see tryWifi)
         var sp = null; try { sp = JSON.parse(localStorage.getItem("agentdeck.spare") || "null"); } catch (e) {}
         if (!sp || Date.now() - sp.at > 10 * 60000) keepSpare();
@@ -1144,11 +1147,20 @@
     var kids = [el("h3", { text: "Connection" })];
     kids.push(el("p", { class: "cur", text: via ? "Connected via " + (NAMES[via] || via) + (base ? " (" + base.replace(/^https?:\/\//, "") + ")" : "") : "Connected" }));
     kids.push(opt("auto", "Automatic", "Wi-Fi when you are home, Tailscale when you are away", m === "auto"));
-    // the other networks: picking one moves the page to that address (see choose)
-    list.slice().sort(function (a, b) { return (a.kind === "lan" ? 0 : 1) - (b.kind === "lan" ? 0 : 1); }).forEach(function (a) {
-      if (a.kind !== "lan" && a.kind !== "tailscale") return;
-      var here = a.url === location.origin, nm = NAMES[a.kind] || a.kind;
-      kids.push(opt(a.kind, here ? nm + " · this page" : "Switch to " + nm, a.url.replace(/^https?:\/\//, ""), here && m !== "auto"));
+    // the other networks: picking one moves the page to that address (see choose). Wi-Fi and
+    // Tailscale are always listed: one the PC doesn't have now is shown as off there
+    var seenKinds = {}; try { seenKinds = JSON.parse(localStorage.getItem("agentdeck.kinds") || "{}"); } catch (e) {}
+    ["lan", "tailscale"].forEach(function (kind) {
+      var a = list.filter(function (x) { return x.kind === kind; })[0], nm = NAMES[kind];
+      if (!a) {
+        var off = el("button", { class: "opt", disabled: "disabled" }, [el("b", { text: nm + " – off on the PC" }),
+          el("small", { text: kind === "tailscale" ? "Turn Tailscale on, on the PC (and on this phone), then open this menu again" : "The PC isn't on a Wi-Fi network the phone page listens on" })]);
+        off.style.opacity = ".55";
+        if (kind === "tailscale" || seenKinds[kind]) kids.push(off);
+        return;
+      }
+      var here = a.url === location.origin;
+      kids.push(opt(kind, here ? nm + " · this page" : "Switch to " + nm, a.url.replace(/^https?:\/\//, ""), here && m !== "auto"));
     });
     if (!list.length) kids.push(el("p", { class: "cur", text: "This phone has not been told the PC's addresses yet. Open the list once." }));
     kids.push(el("h3", { text: "Notifications" }));
@@ -1163,7 +1175,16 @@
     sheet = el("div", { class: "sheet" }, kids);
     document.body.appendChild(scrim); document.body.appendChild(sheet);
   }
-  menu.addEventListener("click", showMenu);
+  menu.addEventListener("click", function () {
+    var before = localStorage.getItem(KEYA);
+    showMenu();
+    learn().then(function () {
+      if (localStorage.getItem(KEYA) !== before && document.querySelector(".sheet")) {
+        document.querySelectorAll(".scrim, .sheet").forEach(function (e) { e.remove(); });
+        showMenu();
+      }
+    });
+  });
 
   // Push notifications: the phone tells the PC where to send them (its push service and keys);
   // the PC sends one each time it would show a Windows notification while you are away from it.
