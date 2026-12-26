@@ -1134,6 +1134,13 @@
       // code). It has to: a page opened over Tailscale (HTTPS) may not talk to the Wi-Fi address
       // (plain HTTP), so it can't just switch where it sends its requests
       var to = addrs().filter(function (a) { return a.kind === v; })[0];
+      if (!to && v !== "auto") {
+        try { localStorage.setItem(KEYM, v); } catch (e) {}
+        close();
+        alertSheet((NAMES[v] || v) + " chosen",
+          (NAMES[v] || v) + " is off on the PC right now. The phone uses it as soon as it's on; until then it carries on over " + (NAMES[via] || "what works") + ".");
+        return;
+      }
       // where it can, it switches in place: only its requests go to the other address (a page on
       // the Wi-Fi address may call the Tailscale one)
       var blocked = to && location.protocol === "https:" && to.url.indexOf("http:") === 0;
@@ -1143,9 +1150,11 @@
         chooseBase(true, 6000).then(function () {
           close();
           if (via !== v) {
-            try { localStorage.setItem(KEYM, "auto"); } catch (e) {}
-            alertSheet((NAMES[v] || v) + " didn't answer",
-              v === "tailscale" ? "Check that Tailscale is on, on this phone and on the PC, then try again." : "Check that this phone is on the same Wi-Fi as the PC, then try again.");
+            // the choice stays: it switches by itself as soon as it answers
+            alertSheet((NAMES[v] || v) + " didn't answer yet",
+              "The phone keeps " + (NAMES[v] || v) + " as its choice and switches as soon as it answers; until then it carries on over " + (NAMES[via] || "what works") + "." +
+              (v === "tailscale" ? " Check that Tailscale is on, on this phone and on the PC." : " Check that this phone is on the same Wi-Fi as the PC."));
+            if (!current) showList();
             return;
           }
           if (!current) showList(); else { refresh(); if (canStream()) startStream(current); }
@@ -1182,10 +1191,9 @@
     ["lan", "tailscale"].forEach(function (kind) {
       var a = list.filter(function (x) { return x.kind === kind; })[0], nm = NAMES[kind];
       if (!a) {
-        var off = el("button", { class: "opt", disabled: "disabled" }, [el("b", { text: nm + " – off on the PC" }),
-          el("small", { text: kind === "tailscale" ? "Turn Tailscale on, on the PC (and on this phone), then open this menu again" : "The PC isn't on a Wi-Fi network the phone page listens on" })]);
-        off.style.opacity = ".55";
-        if (kind === "tailscale" || seenKinds[kind]) kids.push(off);
+        // not on the PC now: still a choice, kept for when it is
+        if (kind === "tailscale" || seenKinds[kind])
+          kids.push(opt(kind, (m === kind ? nm + " · chosen" : "Use " + nm), "off on the PC right now: used as soon as it's on", m === kind));
         return;
       }
       var using = via === kind;
@@ -1387,6 +1395,15 @@
     var m = /^#open=(.+)$/.exec(location.hash);
     if (m) { try { history.replaceState(null, "", location.pathname); } catch (e) {} openTarget(decodeURIComponent(m[1])); }
   });
+  // a network was chosen but isn't in use (off on the PC, not answering): look again every 15 s
+  setInterval(function () {
+    var m = connMode();
+    if (!token || m === "auto" || via === m || document.visibilityState !== "visible") return;
+    learn().then(function () { return chooseBase(true, 6000); }).then(function () {
+      if (via === m && current) { refresh(); if (canStream()) startStream(current); }
+      else if (via === m && reloadList) reloadList();
+    });
+  }, 15000);
   boot();
 })();
 </script>
