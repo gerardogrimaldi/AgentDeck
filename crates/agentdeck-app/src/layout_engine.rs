@@ -41,10 +41,23 @@ export const settings = () => ({dark: snapshot.dark}), checking = () => false;
 export const shared = k => store.get(k), setShared = setValue, openOverlay = makeOverlay, hc = requestHost;
 export const spaces = () => snapshot.spaces, panes = () => snapshot.panes, props = () => snapshot.props;
 export const window = () => snapshot.window, run = dispatch;
+// AgentDeck's tokens under Herdr's names too: ansi0..15 are the terminal colors, and
+// accent_foreground is black or white, whichever reads better on the accent
+const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+const lum = hex => {
+    const m = /^#?([0-9a-f]{6})/i.exec(hex ?? "");
+    if (!m) return 0;
+    const n = parseInt(m[1], 16), c = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * c(n >> 16 & 255) + 0.7152 * c(n >> 8 & 255) + 0.0722 * c(n & 255);
+};
 export const theme = () => {
-    const t = snapshot.theme;
-    return {...t, foreground: t.text, dim: t.text_muted, muted: t.text_dim, canvas: t.bg_alt, chrome: t.bg,
-        working: t.running, blocked: t.failed, idle: t.text_muted, done: t.accent};
+    const t = snapshot.theme ?? {}, term = t.terminal ?? {};
+    const ansi = {};
+    ANSI.forEach((name, i) => { ansi["ansi" + i] = term[name]; ansi["ansi" + (i + 8)] = term["bright_" + name]; });
+    return {...t, ...ansi, foreground: t.text, background: t.bg, dim: t.text_muted, muted: t.text_dim,
+        canvas: t.bg_alt, chrome: t.bg, raised: t.surface, popover: t.surface, unknown: t.text_muted,
+        working: t.running, blocked: t.failed, idle: t.text_muted, done: t.accent,
+        accent_foreground: lum(t.accent) > 0.35 ? '#000000' : '#ffffff'};
 };
 "#;
 /// No file access: the functions exist so a package that imports them loads, and fail when called.
@@ -2827,6 +2840,22 @@ mod tests {
         assert!(std::ptr::eq(svg, builtin_icon("x/server.svg").unwrap()));
         assert!(artwork::decode("server.svg", svg.as_bytes().to_vec(), 0.).is_some());
         assert!(builtin_icon("mods/unknown.svg").is_none());
+    }
+    #[test]
+    fn theme_speaks_herdr_names() {
+        let p = module(
+            r#"import {theme} from "herdr";
+          export default () => { const t = theme();
+            return {type:"column",children:[[t.ansi1,t.ansi9,t.background,t.popover,t.accent_foreground].join(" ")]} }"#,
+        );
+        let mut script = Script::new(&p, "custom").unwrap();
+        let colors = json!({"bg": "#101010", "surface": "#202020", "accent": "#ffd700",
+            "terminal": {"red": "#aa0000", "bright_red": "#ff5555"}});
+        script.update(json!({"theme": colors})).unwrap();
+        assert_eq!(
+            script.tree["children"][0],
+            "#aa0000 #ff5555 #101010 #202020 #000000"
+        );
     }
     #[test]
     fn notice_text_is_one_short_line() {

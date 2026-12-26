@@ -57,6 +57,14 @@ Second round, same day:
 
 Still to test: sessions that outlive a window restart, which need the host mode, and SSH and WSL with trusted test targets.
 
+## Theme comparison with Herdr (github.com/herdrdev/herdr, Dec 5 2026, Apache-2.0)
+
+That repo is Herdr's terminal runtime. The desktop app's layout packages and their themes/*.json palettes are not in it.
+- Herdr: 18 built-in palettes compiled in (catppuccin, tokyo-night, dracula, nord, gruvbox, one, solarized, kanagawa, rose-pine, vesper, with light variants), name aliases and typo diagnostics. 19 color tokens and nothing else. [theme] name plus [theme.custom] per-token overrides, with separate light and dark override sets. auto_switch follows the host terminal's light or dark appearance (OSC 11, DEC 997) between dark_name and light_name. A "terminal" theme inherits the host terminal's colors. Accent text uses a contrast ratio.
+- AgentDeck: themes are TOML files with extends, plus built-ins and presets. About 115 tokens: colors including the 16 terminal colors, fonts, shape, layout, window effects and artwork. Theme editor with live preview, CLI theme commands, MCP get/set_theme_tokens and a JSON schema. Dark or light comes from colors.bg. Nothing follows the Windows light or dark setting.
+- Worth taking from Herdr: switching between a dark and a light theme with the Windows app mode, a bigger catalog of well-known palettes (check each palette's license and credit it), and aliases with "did you mean" for unknown theme names.
+- Done: theme() in the bridge also answers Herdr's names (ansi0 to ansi15, background, raised, popover, unknown, accent_foreground). Middle-earth and Nightglass read them and used to get undefined.
+
 ## Resume here
 
 1. Done: fixtures for mixed spaces, disabled and removed targets, retries (backoff), stale and failed samples, and the machine of inactive spaces. Still open: compare loaded Windows samples (Docker under load is done), run the 30 minute layout switching soak, and verify a restart while the same GUI stays open.
