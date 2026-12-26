@@ -136,16 +136,73 @@
   .sheet .opt.on { border-color:var(--accent); background:#23264a; }
   .sheet .danger { color:var(--red); }
   .hidden { display:none !important; }
+
+  /* ---------------------------------------------------------------- the look */
+  :root { --bg:#0b0d12; --panel:#141720; --panel2:#1b1f2b; --line:rgba(255,255,255,.07); --text:#eceef5; --muted:#8c92a8;
+          --accent:#8b7cff; --green:#3ddc97; --amber:#f5b942; --red:#ff6b81; --grey:#6b7280; --key:#222634; --key2:#2e3346; }
+  html, body { font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,Segoe UI,Roboto,sans-serif; letter-spacing:-.01em; }
+  header { background:rgba(11,13,18,.92); -webkit-backdrop-filter:saturate(1.4) blur(14px); backdrop-filter:saturate(1.4) blur(14px);
+           border-bottom:1px solid var(--line); padding:10px 12px; padding-top:max(10px, env(safe-area-inset-top)); gap:6px; }
+  header h1 { font-size:17px; font-weight:650; letter-spacing:-.02em; }
+  header .tag { font-size:12px; color:var(--muted); background:var(--panel2); padding:3px 8px; border-radius:99px; white-space:nowrap; }
+  header .tag:empty { display:none; }
+  header button { width:36px; height:36px; min-height:36px; padding:0; border-radius:50%; border:0; background:var(--panel2);
+                  display:flex; align-items:center; justify-content:center; color:var(--text); flex:none; }
+  header button:active { background:var(--key2); }
+  header button svg { width:19px; height:19px; }
+  button { border-radius:12px; border-color:var(--line); background:var(--panel2); }
+  button.primary { background:var(--accent); border-color:transparent; color:#0b0d12; }
+  .list { padding:6px 12px 24px; gap:8px; }
+  .space-h { display:flex; align-items:center; gap:8px; margin:14px 4px 2px; font-size:13px; font-weight:600; color:var(--muted);
+             text-transform:uppercase; letter-spacing:.04em; }
+  .space-h:first-child { margin-top:6px; }
+  .space-h i { width:8px; height:8px; border-radius:50%; background:var(--grey); flex:none; }
+  .space-h span.n { margin-left:auto; font-weight:500; text-transform:none; letter-spacing:0; }
+  .card { position:relative; display:block; padding:12px 14px 12px 16px; background:var(--panel); border:1px solid var(--line);
+          border-radius:14px; min-height:0; overflow:hidden; transition:transform .12s ease-out, background-color .12s; }
+  .card:active { transform:scale(.985); background:var(--panel2); }
+  .card::before { content:""; position:absolute; left:0; top:0; bottom:0; width:3px; background:var(--c, var(--grey)); opacity:.9; }
+  .card .top { display:flex; align-items:center; gap:8px; }
+  .card .top b { flex:1; min-width:0; font-size:16px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .card .last { display:block; margin-top:6px; font:12.5px/1.35 ui-monospace,"SF Mono",Menlo,Consolas,monospace; color:var(--muted);
+                overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .card .last:empty { display:none; }
+  .pill { flex:none; font-size:12px; font-weight:600; padding:3px 9px; border-radius:99px; display:inline-flex; align-items:center; gap:5px;
+          color:var(--muted); background:rgba(255,255,255,.06); }
+  .pill::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
+  .pill.quiet { color:var(--amber); background:rgba(245,185,66,.13); }
+  .pill.working { color:var(--green); background:rgba(61,220,151,.12); }
+  .pill.working::before { animation:pulse 1.2s infinite; }
+  .pill.ended { color:var(--grey); }
+  .pill.idle { color:var(--muted); background:rgba(255,255,255,.06); }
+  header .tag.quiet { color:var(--amber); background:rgba(245,185,66,.13); }
+  header .tag.working { color:var(--green); background:rgba(61,220,151,.12); }
+  .empty { margin:auto; padding:40px 24px; text-align:center; color:var(--muted); }
+  .empty b { display:block; color:var(--text); font-size:17px; margin-bottom:6px; }
+  pre#out { font:13px/1.42 ui-monospace,"SF Mono",Menlo,Consolas,monospace; background:#07090d; padding:12px 12px 16px; color:#d6d9e3; }
+  pre#out .cursor { border-radius:2px; }
+  pre#out .b { font-weight:700; } pre#out .d { opacity:.6; } pre#out .i { font-style:italic; } pre#out .u { text-decoration:underline; }
+  .kb { background:var(--bg); border-top:1px solid var(--line); padding:4px 4px; padding-bottom:max(4px, env(safe-area-inset-bottom)); }
+  .grab { display:flex; justify-content:center; padding:2px 0 6px; }
+  .grab span { width:38px; height:5px; border-radius:99px; background:var(--key2); }
+  .row { gap:5px; margin-bottom:5px; }
+  .kb > .row .k { height:36px; min-height:36px; border-radius:9px; font-size:15px; background:var(--key); }
+  .kb > .row .k.dim { background:var(--panel2); color:var(--muted); }
+  .kb > .row .k.on { background:var(--accent); color:#0b0d12; }
+  .install { margin:10px 12px 0; border-radius:14px; border-color:var(--line); }
+  .sheet { background:var(--panel); border-top:1px solid var(--line); border-radius:20px 20px 0 0; }
+  .sheet h3 { font-size:15px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.04em; margin-top:6px; }
+  .sheet .opt.on { border-color:var(--accent); background:rgba(139,124,255,.12); }
 </style>
 </head>
 <body>
 <header>
-  <button id="back" class="ghost hidden" aria-label="Back">‹</button>
+  <button id="back" class="ghost hidden" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
   <h1 id="title">AgentDeck</h1>
   <span id="state" class="tag"></span>
-  <button id="reload" class="ghost hidden" aria-label="Reload">⟳</button>
-  <button id="redo" class="ghost hidden" aria-label="Restart this console">↻</button>
-  <button id="menu" class="ghost hidden" aria-label="Phone options">⋯</button>
+  <button id="reload" class="ghost hidden" aria-label="Reload"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg></button>
+  <button id="redo" class="ghost hidden" aria-label="Restart this console"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.34-5.66"/><path d="M4 4v5h5"/></svg></button>
+  <button id="menu" class="ghost hidden" aria-label="Phone options"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
 </header>
 <main id="main"></main>
 <!-- an editable block, not a form field: Safari shows its AutoFill bar (passwords, cards) only for fields -->
@@ -368,7 +425,7 @@
   // ---------------------------------------------------------------- pairing
   function showPair(msg) {
     stop(); clear(); back.classList.add("hidden"); menu.classList.add("hidden"); reloadBtn.classList.add("hidden");
-    title.textContent = "AgentDeck"; stateEl.textContent = "";
+    title.textContent = "AgentDeck"; stateEl.textContent = ""; stateEl.className = "tag";
     var hash = location.hash.indexOf("#pair=") === 0 ? location.hash.slice(6) : "";
     var err = el("div", { class: "err", text: msg || "" });
     var code = el("input", { placeholder: "6-digit code", autocomplete: "off", autocapitalize: "off", inputmode: "text", value: hash });
@@ -473,12 +530,25 @@
   }
 
   // ---------------------------------------------------------------- the list
+  // quiet: an agent waits for you; anything else is just idle
+  function stateWord(state, agent) {
+    return state === "working" ? "Working" : state === "ended" ? "Ended" : agent ? "Needs you" : "Idle";
+  }
+  var currentAgent = false;
+  // "Needs you · 4m", "Working", "Ended"
+  function pillText(c) {
+    if (c.state === "ended") return c.exit ? "Ended (" + c.exit + ")" : "Ended";
+    if (c.state === "working") return "Working";
+    var s = Math.round((c.quiet_ms || 0) / 1000);
+    var ago = s < 60 ? "" : s < 3600 ? " · " + Math.floor(s / 60) + "m" : " · " + Math.floor(s / 3600) + "h";
+    return stateWord(c.state, c.agent) + ago;
+  }
   function showList() {
     stop(); current = null; lastText = null;
     carryLogin();
     back.classList.add("hidden"); menu.classList.remove("hidden"); reloadBtn.classList.remove("hidden"); redo.classList.add("hidden");
     try { sessionStorage.removeItem(KEYC); } catch (e) {}
-    title.textContent = "AgentDeck"; stateEl.textContent = "";
+    title.textContent = "AgentDeck"; stateEl.textContent = ""; stateEl.className = "tag";
     clear();
     var ib = installBanner(); if (ib) main.appendChild(ib);
     var pb = pushBanner(); if (pb) main.appendChild(pb);
@@ -494,17 +564,30 @@
         loading = false;
         while (list.firstChild) list.removeChild(list.firstChild);
         if (!j.consoles.length) {
-          list.appendChild(el("div", { class: "center" }, [el("p", { text: "No consoles are running on the PC." })]));
+          list.appendChild(el("div", { class: "empty" }, [el("b", { text: "Nothing running" }), el("span", { text: "Start a console on the PC and it shows up here." })]));
           return;
         }
-        var order = { quiet: 0, working: 1, ended: 2 };   // those that need you first
-        j.consoles.sort(function (a, b) { return order[a.state] - order[b.state]; });
+        // by space, in the PC's order; within a space, the ones that need you first
+        var order = { quiet: 0, working: 1, ended: 2 }, groups = [], by = {};
         j.consoles.forEach(function (c) {
-          var label = c.state === "quiet" ? "waiting" : c.state;
-          list.appendChild(el("button", { class: "card", onclick: function () { showConsole(c); } }, [
-            el("span", { class: "dot " + c.state }),
-            el("span", { class: "name" }, [el("b", { text: c.name }), el("small", { text: label })])
-          ]));
+          var sp = c.space || c.name.split(" › ")[0];
+          if (!by[sp]) { by[sp] = { name: sp, color: c.color, items: [] }; groups.push(by[sp]); }
+          by[sp].items.push(c);
+        });
+        groups.forEach(function (g) {
+          g.items.sort(function (a, b) { return order[a.state] - order[b.state]; });
+          var waiting = g.items.filter(function (c) { return c.state === "quiet" && c.agent; }).length;
+          var dot = el("i", {}); if (g.color) dot.style.background = g.color;
+          list.appendChild(el("div", { class: "space-h" }, [dot, el("span", { text: g.name }),
+            el("span", { class: "n", text: waiting ? waiting + " need" + (waiting === 1 ? "s" : "") + " you" : g.items.length + (g.items.length === 1 ? " console" : " consoles") })]));
+          g.items.forEach(function (c) {
+            var card = el("button", { class: "card", onclick: function () { showConsole(c); } }, [
+              el("span", { class: "top" }, [el("b", { text: c.pane || c.name }), el("span", { class: "pill " + c.state + (c.state === "quiet" && !c.agent ? " idle" : ""), text: pillText(c) })]),
+              el("span", { class: "last", text: c.last || "" })
+            ]);
+            if (g.color) card.style.setProperty("--c", g.color);
+            list.appendChild(card);
+          });
         });
       }).catch(function () { loading = false; });
     }
@@ -524,8 +607,44 @@
         .catch(function (e) { if (e.message !== "unpaired") stateEl.textContent = e.message; });
     });
   }
+  // the console's text in its colors (runs of [text, fg, bg, flags] per line), with the cursor
+  function paintRuns(runs, cur) {
+    var frag = document.createDocumentFragment();
+    var cl = cur ? cur[0] : -1, cc = cur ? cur[1] : -1;
+    function span(t, r) {
+      if (!r[1] && !r[2] && !r[3]) return document.createTextNode(t);
+      var e = document.createElement("span"); e.textContent = t;
+      if (r[1]) e.style.color = r[1];
+      if (r[2]) e.style.background = r[2];
+      var f = r[3] || 0, cls = (f & 1 ? " b" : "") + (f & 2 ? " d" : "") + (f & 4 ? " i" : "") + (f & 8 ? " u" : "");
+      if (cls) e.className = cls.slice(1);
+      return e;
+    }
+    for (var li = 0; li < runs.length; li++) {
+      var col = 0, placed = li !== cl;
+      runs[li].forEach(function (r) {
+        var chars = Array.from(r[0]);
+        if (!placed && cc >= col && cc < col + chars.length) {
+          var k = cc - col;
+          if (k) frag.appendChild(span(chars.slice(0, k).join(""), r));
+          var c = document.createElement("span"); c.className = "cursor"; c.textContent = chars[k];
+          frag.appendChild(c);
+          if (k + 1 < chars.length) frag.appendChild(span(chars.slice(k + 1).join(""), r));
+          placed = true;
+        } else frag.appendChild(span(r[0], r));
+        col += chars.length;
+      });
+      if (!placed) {   // the cursor after the end of the line
+        var pad = cc - col; if (pad > 0) frag.appendChild(document.createTextNode(new Array(pad + 1).join(" ")));
+        var c2 = document.createElement("span"); c2.className = "cursor"; c2.textContent = " "; frag.appendChild(c2);
+      }
+      if (li < runs.length - 1) frag.appendChild(document.createTextNode("\n"));
+    }
+    outEl.textContent = ""; outEl.appendChild(frag);
+  }
   // the console's text, with its cursor (line, column) as a block
-  function paint(text, cur) {
+  function paint(text, cur, runs) {
+    if (runs && runs.length) { paintRuns(runs, cur); return; }
     if (!cur) { outEl.textContent = text; return; }
     var lines = text.split("\n"), li = cur[0], col = cur[1];
     if (li >= lines.length) { outEl.textContent = text; return; }
@@ -542,10 +661,11 @@
   // what the PC says about the open console: its text and state
   function show(c, j) {
     if (current !== c || !outEl || j.text === undefined) return;
-    stateEl.textContent = j.state === "quiet" ? "waiting" : j.state;
+    stateEl.textContent = stateWord(j.state, currentAgent);
+    stateEl.className = "tag " + j.state;
     var key = j.text + "|" + (j.cursor ? j.cursor.join(",") : "");
     if (key !== lastText) {
-      lastText = key; paint(j.text, j.cursor);
+      lastText = key; paint(j.text, j.cursor, j.runs);
       if (stick) outEl.scrollTop = outEl.scrollHeight;
     }
   }
@@ -790,6 +910,7 @@
   }
 
   function showConsole(c) {
+    currentAgent = !!c.agent;
     stop(); current = c.target; lastText = null; stick = true; ctrl = false; moreOpen = false; mode = "own"; shift = 0; symbols = false;
     back.classList.remove("hidden"); menu.classList.add("hidden"); reloadBtn.classList.add("hidden"); redo.classList.remove("hidden");
     try { sessionStorage.setItem(KEYC, c.target); } catch (e) {}
@@ -806,7 +927,7 @@
     var digits = ["1","2","3","4","5","6","7","8","9","0"].map(function (d) { return kText(d, d); });
     var row1 = el("div", { class: "row" }, [kKey("esc", "esc", "wide"), kKey("⇥", "tab"), kText("~", "~"), kText("|", "|"), kText("/", "/"), kText("-", "-"),
       kRepKey("←", "left"), kRepKey("↑", "up"), kRepKey("↓", "down"), kRepKey("→", "right"), kbBtn]);
-    var row2 = el("div", { class: "row" }, [ctrlBtn].concat(digits));
+    var row2 = el("div", { class: "row" }, [ctrlBtn].concat(digits).concat([kKey("⏎", "enter", "dim")]));
     var fkeys = []; for (var i = 1; i <= 10; i++) fkeys.push(kKey("F" + i, "f" + i, "dim"));
     var syms1 = ["[", "]", "{", "}", "<", ">", "&"].map(function (s) { return kText(s, s); });
     syms1.push(kKey("ins", "ins", "dim"), kKey("home", "home", "dim"), kKey("pgup", "pgup", "dim"));
@@ -816,9 +937,20 @@
     moreEl = el("div", { class: "more" }, [el("div", { class: "row" }, fkeys), el("div", { class: "row" }, syms1), el("div", { class: "row" }, syms2),
       el("div", { class: "row" }, [pic])]);
     ownEl = el("div", { class: "own" });
-    var bar = el("div", { class: "kb" }, [row1, row2, moreEl, ownEl]);
+    // a handle above the keys: hides the letters (more of the console; menus need only the
+    // digits, arrows and return) or shows them again; remembered
+    var KEYL = "agentdeck.letters", grab = el("div", { class: "grab", role: "button", "aria-label": "Show or hide the letters" }, [el("span", {})]);
+    function letters(on) {
+      ownEl.style.display = on ? "" : "none";
+      try { localStorage.setItem(KEYL, on ? "on" : "off"); } catch (e) {}
+      setTimeout(fit, 30);
+    }
+    grab.addEventListener("click", function () { letters(ownEl.style.display === "none"); });
+    keep(grab);
+    var bar = el("div", { class: "kb" }, [grab, row1, row2, moreEl, ownEl]);
     main.appendChild(outEl); main.appendChild(bar);
     drawOwn();
+    try { if (localStorage.getItem(KEYL) === "off") letters(false); } catch (e) {}
 
     refresh(); timer = setInterval(refresh, 1200);
     if (canStream()) startStream(c.target);

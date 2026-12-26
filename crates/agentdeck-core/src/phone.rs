@@ -673,6 +673,9 @@ pub fn authorize(home: &Path, token: &str) -> Option<String> {
 // ---------------------------------------------------------------- the consoles
 
 /// What the page needs from the consoles (the host implements it).
+/// A console's text, its cursor (line, column), and each line's colored runs.
+pub type Styled = (String, Option<(usize, usize)>, Vec<Vec<serde_json::Value>>);
+
 pub trait Consoles: Send + Sync {
     fn list(&self) -> Vec<Listed>;
     /// Its screen and scrollback as text, the last `lines` lines.
@@ -680,6 +683,10 @@ pub trait Consoles: Send + Sync {
     /// Like `text`, with where the cursor is in it (line, column), when it shows.
     fn screen(&self, target: &str, lines: u32) -> Option<(String, Option<(usize, usize)>)> {
         self.text(target, lines).map(|t| (t, None))
+    }
+    /// Like `screen`, with each line's colors: runs of `[text, fg, bg, flags]` per line.
+    fn styled(&self, target: &str, lines: u32) -> Option<Styled> {
+        self.screen(target, lines).map(|(t, c)| (t, c, Vec::new()))
     }
     /// Type into it. `paste`: several lines at once.
     fn input(&self, target: &str, data: &[u8], paste: bool) -> std::result::Result<(), String>;
@@ -1139,6 +1146,44 @@ fn write_response(s: &mut impl Write, r: &Resp, cors: Option<&str>, origins: &[S
 }
 
 /// "Space › pane" for a console, from the config (else the raw target).
+/// What the phone shows about a console besides its text.
+struct ConsoleInfo {
+    space: String,
+    pane: String,
+    /// The pane's color, else its space's (`#rrggbb`), or "".
+    color: String,
+    agent: bool,
+    /// Its place in the config (spaces in order, their panes in order).
+    order: usize,
+}
+
+fn console_info(home: &Path) -> HashMap<String, ConsoleInfo> {
+    let mut m = HashMap::new();
+    if let Ok(cfg) = crate::store::Home::found_at(home).load() {
+        let mut n = 0;
+        for s in &cfg.spaces {
+            for p in &s.panes {
+                m.insert(
+                    format!("{}/{}", s.id, p.id),
+                    ConsoleInfo {
+                        space: s.name.clone().unwrap_or_else(|| s.id.clone()),
+                        pane: p.name.clone().unwrap_or_else(|| p.id.clone()),
+                        color: p
+                            .color
+                            .clone()
+                            .or_else(|| s.color.clone())
+                            .unwrap_or_default(),
+                        agent: p.agent.is_some(),
+                        order: n,
+                    },
+                );
+                n += 1;
+            }
+        }
+    }
+    m
+}
+
 pub fn names(home: &Path) -> HashMap<String, String> {
     let mut m = HashMap::new();
     if let Ok(cfg) = crate::store::Home::found_at(home).load() {
@@ -1377,14 +1422,40 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/consoles") => {
             let names = names(&ctx.home);
+            let info = console_info(&ctx.home);
             let mut list = ctx.api.list();
-            list.sort_by(|a, b| a.target.cmp(&b.target));
+            // in the order of the config: spaces, then their panes
+            let order = |t: &str| info.get(t).map(|i| i.order).unwrap_or(usize::MAX);
+            list.sort_by(|a, b| {
+                order(&a.target)
+                    .cmp(&order(&b.target))
+                    .then(a.target.cmp(&b.target))
+            });
             let items: Vec<_> = list
                 .iter()
                 .map(|l| {
+                    let i = info.get(&l.target);
+                    // what it printed last: its last line with something on it
+                    let last = ctx
+                        .api
+                        // the screen's last rows can be blank (output at the top of it)
+                        .screen(&l.target, 200)
+                        .and_then(|(t, _)| {
+                            t.lines()
+                                .rev()
+                                .map(str::trim)
+                                .find(|x| !x.is_empty())
+                                .map(|x| x.chars().take(120).collect::<String>())
+                        })
+                        .unwrap_or_default();
                     serde_json::json!({
                         "target": l.target,
                         "name": names.get(&l.target).cloned().unwrap_or_else(|| l.target.clone()),
+                        "space": i.map(|i| i.space.clone()).unwrap_or_default(),
+                        "pane": i.map(|i| i.pane.clone()).unwrap_or_else(|| l.target.clone()),
+                        "color": i.map(|i| i.color.clone()).unwrap_or_default(),
+                        "agent": i.is_some_and(|i| i.agent),
+                        "last": last,
                         "state": state_of(l),
                         "quiet_ms": l.quiet_ms,
                         "exit": l.exit,
@@ -1407,10 +1478,10 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
                 .iter()
                 .find(|l| l.target == target)
                 .map(state_of);
-            match (ctx.api.screen(target, lines), state) {
-                (Some((text, cursor)), Some(state)) => json(
+            match (ctx.api.styled(target, lines), state) {
+                (Some((text, cursor, runs)), Some(state)) => json(
                     200,
-                    serde_json::json!({ "text": text, "state": state, "cursor": cursor }),
+                    serde_json::json!({ "text": text, "state": state, "cursor": cursor, "runs": runs }),
                 ),
                 _ => err(404, "no such console"),
             }
@@ -1699,9 +1770,10 @@ fn stream(ctx: &Ctx, s: &mut impl Write, target: &str, token: &str) {
         if printed || state != last_state || beat.elapsed() >= Duration::from_secs(10) {
             drawn = Some(std::time::Instant::now());
             last_state = state;
-            let (text, cursor) = ctx.api.screen(target, 300).unwrap_or_default();
+            let (text, cursor, runs) = ctx.api.styled(target, 300).unwrap_or_default();
             let line =
-                serde_json::json!({ "text": text, "state": state, "cursor": cursor }).to_string();
+                serde_json::json!({ "text": text, "state": state, "cursor": cursor, "runs": runs })
+                    .to_string();
             if line != last {
                 last = line;
                 out = Some(format!("{last}\n"));

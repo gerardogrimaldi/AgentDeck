@@ -2142,6 +2142,95 @@ impl LiveScreen {
         };
         grid_tail(grid, lines, cursor)
     }
+
+    /// Like [`LiveScreen::tail`], with each line's colors and styles too: per line, runs of
+    /// `[text, fg, bg, flags]` (colors as `#rrggbb`, "" for the default; flags: 1 bold, 2 dim,
+    /// 4 italic, 8 underline). The runs of a line add up to its text.
+    pub fn styled_tail(
+        &self,
+        lines: usize,
+    ) -> (String, Option<(usize, usize)>, Vec<Vec<serde_json::Value>>) {
+        let (text, cursor) = self.tail(lines);
+        let grid = self.term.grid();
+        let pal = Palette::new(&TerminalColors::default());
+        let overrides = self.term.colors();
+        let cols = grid.columns();
+        let screen = grid.screen_lines() as i32;
+        let first = (screen - lines as i32).max(-(grid.history_size() as i32));
+        let hexs = |c: Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
+        let mut out: Vec<Vec<serde_json::Value>> = Vec::new();
+        // the runs of the line being joined: (text, fg, bg, flags)
+        let mut runs: Vec<(String, String, String, u8)> = Vec::new();
+        let finish = |runs: &mut Vec<(String, String, String, u8)>| -> Vec<serde_json::Value> {
+            // trailing blanks go, as in the text (only where nothing shows: no background)
+            while let Some(last) = runs.last_mut() {
+                if !last.2.is_empty() {
+                    break;
+                }
+                let t = last.0.trim_end().to_string();
+                if t.is_empty() {
+                    runs.pop();
+                } else {
+                    last.0 = t;
+                    break;
+                }
+            }
+            runs.drain(..)
+                .map(|(t, f, b, fl)| serde_json::json!([t, f, b, fl]))
+                .collect()
+        };
+        for l in first..screen {
+            let row = &grid[Line(l)];
+            for c in 0..cols {
+                let cell = &row[Column(c)];
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                let mut fg = pal.color(&cell.fg, overrides, true, cell.flags);
+                let mut bg = pal.color(&cell.bg, overrides, false, cell.flags);
+                if cell.flags.contains(Flags::INVERSE) {
+                    std::mem::swap(&mut fg, &mut bg);
+                }
+                let f = if fg == pal.fg {
+                    String::new()
+                } else {
+                    hexs(fg)
+                };
+                let b = if bg == pal.bg {
+                    String::new()
+                } else {
+                    hexs(bg)
+                };
+                let mut fl = 0u8;
+                if cell.flags.contains(Flags::BOLD) {
+                    fl |= 1;
+                }
+                if cell.flags.contains(Flags::DIM) {
+                    fl |= 2;
+                }
+                if cell.flags.contains(Flags::ITALIC) {
+                    fl |= 4;
+                }
+                if cell.flags.intersects(Flags::ALL_UNDERLINES) {
+                    fl |= 8;
+                }
+                let ch = if cell.c == '\t' { ' ' } else { cell.c };
+                match runs.last_mut() {
+                    Some(r) if r.1 == f && r.2 == b && r.3 == fl => r.0.push(ch),
+                    _ => runs.push((ch.to_string(), f, b, fl)),
+                }
+            }
+            if !row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+                out.push(finish(&mut runs));
+            }
+        }
+        if !runs.is_empty() {
+            out.push(finish(&mut runs));
+        }
+        // as many lines as the text has (its blank lines at the end were dropped)
+        out.truncate(text.lines().count());
+        (text, cursor, out)
+    }
 }
 
 /// A cursor a program draws itself: the lowest single cell in reverse video on the screen.
@@ -2531,6 +2620,42 @@ mod tests {
         assert_eq!(p.indexed(16), Color32::from_rgb(0, 0, 0));
         assert_eq!(p.indexed(231), Color32::from_rgb(255, 255, 255));
         assert_eq!(p.indexed(232), Color32::from_rgb(8, 8, 8));
+    }
+
+    #[test]
+    fn live_screen_gives_colored_runs() {
+        let s = LiveScreen::new(
+            b"plain \x1b[32mgreen\x1b[0m and \x1b[1mbold\x1b[0m\r\n\x1b[7mrev\x1b[0m",
+            30,
+            4,
+        );
+        let (text, _, runs) = s.styled_tail(100);
+        assert_eq!(text, "plain green and bold\nrev\n");
+        assert_eq!(runs.len(), 2);
+        let first: Vec<(String, String, u64)> = runs[0]
+            .iter()
+            .map(|r| {
+                (
+                    r[0].as_str().unwrap().to_string(),
+                    r[1].as_str().unwrap().to_string(),
+                    r[3].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(first[0].0, "plain ");
+        assert_eq!(first[1].0, "green");
+        assert!(first[1].1.starts_with('#'), "green has a color");
+        assert_eq!(first[2], (" and ".to_string(), String::new(), 0));
+        assert_eq!((first[3].0.as_str(), first[3].2), ("bold", 1));
+        // reverse video: the background gets the text color
+        assert_eq!(runs[1][0][0].as_str(), Some("rev"));
+        assert!(!runs[1][0][2].as_str().unwrap().is_empty());
+        // the runs add up to the text
+        let joined: Vec<String> = runs
+            .iter()
+            .map(|l| l.iter().map(|r| r[0].as_str().unwrap()).collect())
+            .collect();
+        assert_eq!(joined.join("\n") + "\n", text);
     }
 
     #[test]

@@ -378,11 +378,15 @@ serves a small web page, and the phone opens it in its browser.
   right-click its tab → *Mute on the phone*.
 - **When a phone connects** the PC shows a notification (*Pixel connected (Tailscale)*), the first
   time and again whenever it comes back after half an hour or more away.
-- **On the phone:** the consoles that are waiting for you come first (amber), then the ones
-  working (green) and the ones that ended. Tap one to read its screen and type straight into it.
+- **On the phone:** the consoles grouped by space (in the space's color), each with what it
+  printed last and how it is: *Needs you* (an agent waiting for you, amber, first), *Working*
+  (green), *Idle* (a console at its prompt) or *Ended*. Tap one to read its screen, in the same
+  colors as on the PC, and type straight into it.
   The screen is **live**: the PC sends it each time it changes (within a tenth of a second), with
   the cursor shown as a blinking block;
   an old phone browser that can't take that asks every second or so instead.
+  The small handle above the keys hides the letters (and shows them again): more of the console,
+  with the digits, arrows and ⏎ still there for answering a menu.
   Above the phone's keyboard: Esc, Tab, ~ | / -, the arrows, a sticky Ctrl (tap it, then a letter)
   and the digits. The keyboard key at the right opens a panel in its place, with F1–F10,
   brackets and symbols, Home, End, PgUp, PgDn, Ins and Del, and **picture or screenshot…**:
