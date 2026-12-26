@@ -541,6 +541,10 @@ pub struct BackgroundArg {
 pub struct CollectionTarget {
     pub id: String,
     pub enabled: bool,
+    /// Must be true to enable: AgentDeck then connects to that machine every few seconds
+    /// with the person's existing credentials (ask the person first). Not needed to disable.
+    #[serde(default)]
+    pub confirm: bool,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct LayoutSource {
@@ -2089,9 +2093,12 @@ impl AgentDeckMcp {
         }
     }
     #[tool(
-        description = "Enable or disable fixed read-only periodic sampling on one configured remote target by ID. Requires user approval to contact the target."
+        description = "Enable or disable fixed read-only periodic sampling on one configured remote target by ID. Enabling requires confirm: true (ask the person first: it connects to the target every few seconds)."
     )]
     async fn set_machine_telemetry(&self, Parameters(a): Parameters<CollectionTarget>) -> Out {
+        if a.enabled && !a.confirm {
+            return fail("set confirm: true to enable (ask the person first: AgentDeck will connect to that machine every few seconds)");
+        }
         let cfg = match self.load() {
             Ok(v) => v,
             Err(e) => return fail(e),

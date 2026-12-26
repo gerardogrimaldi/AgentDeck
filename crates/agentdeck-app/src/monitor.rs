@@ -27,8 +27,27 @@ pub struct Monitor {
     active: HashMap<String, Pending>,
     started: HashMap<String, Instant>,
     checked: Option<Instant>,
+    /// Whether anything outside a layout wants samples, and when that was last looked at.
+    wanted: Option<(Instant, bool)>,
 }
 impl Monitor {
+    /// A remote machine turned on for sampling, or a refresh asked through MCP. (The
+    /// `telemetry` folder itself stays once made, so its presence means nothing.)
+    pub fn wanted(&mut self, home: &Path) -> bool {
+        if let Some((at, v)) = self.wanted {
+            if at.elapsed() < Duration::from_secs(2) {
+                return v;
+            }
+        }
+        let dir = home.join("telemetry");
+        let v = dir.join("refresh").is_file()
+            || std::fs::read_dir(&dir).is_ok_and(|d| {
+                d.flatten()
+                    .any(|e| e.file_name().to_string_lossy().ends_with(".enabled"))
+            });
+        self.wanted = Some((Instant::now(), v));
+        v
+    }
     pub fn tick(&mut self, home: &Path, cfg: &Config) {
         if self
             .checked
@@ -137,5 +156,20 @@ impl Monitor {
                 s.disk_total
             )
         )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_old_telemetry_folder_alone_does_not_keep_sampling() {
+        let home = std::env::temp_dir().join(format!("agentdeck-monitor-{}", std::process::id()));
+        let dir = home.join("telemetry");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("samples.json"), "{}").unwrap();
+        assert!(!Monitor::default().wanted(&home));
+        std::fs::write(dir.join("0123456789abcdef01234567.enabled"), "1").unwrap();
+        assert!(Monitor::default().wanted(&home));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }

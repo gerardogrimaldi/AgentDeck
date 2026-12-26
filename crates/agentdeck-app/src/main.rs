@@ -1756,7 +1756,7 @@ impl eframe::App for App {
 
         if let Some(h) = &self.home {
             self.engine.poll(h.shared_dir());
-            if self.engine.enabled() || h.dir.join("telemetry").is_dir() {
+            if self.engine.enabled() || self.monitor.wanted(&h.dir) {
                 self.monitor.tick(&h.dir, &self.cfg);
                 ui.ctx().request_repaint_after(Duration::from_millis(500));
             }

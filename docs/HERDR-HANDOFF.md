@@ -18,6 +18,13 @@ Two isolated Docker panes opened two shells and resolved to a single machine alo
 
 A second disposable container under the same name produced 13 distinct readings over about 60 seconds. At idle the mean was 0.66 percent of quota vs 1.28 percent from the change in cpu.stat usage_usec divided by elapsed microseconds and quota fraction. Sampling windows differ. Repeat under load. A hard container stop left test supervisors waiting to restart. Use the isolated CLI stop command with --force for those test panes before rebuilding on Windows. Confirm the isolated state/host.json PID and executable path before stopping its debug host.
 
+## Review fixes
+
+- Sampling now runs only while a layout package is active, a remote target is enabled or an MCP refresh is queued. Previously it never stopped once the telemetry folder existed.
+- WSL targets are probed only while their distro is running. wsl.exe -d would otherwise start a shut-down distro and keep it up.
+- set_machine_telemetry needs confirm: true to enable.
+- Still open from the review: reuse sysstats.rs for the local sample instead of a second sampler, back off on unreachable targets instead of retrying every 5 s, installing from GitHub assumes a main branch, the Docker probe needs cgroup v2, and long lines in layout_engine.rs that rustfmt skips.
+
 ## Resume here
 
 1. Add fixtures for mixed spaces, disabled targets, retries and stale Nightglass rendering. Check which machine each inactive tab belongs to. Compare loaded Windows and Linux samples and run the 30 minute layout switching soak. Verify restart while the same GUI remains open.

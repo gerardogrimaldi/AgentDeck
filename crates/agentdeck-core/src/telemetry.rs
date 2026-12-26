@@ -157,6 +157,8 @@ pub fn collect(r: &Remote, cancelled: &std::sync::atomic::AtomicBool) -> Result<
         c.args(["exec", "-i", container, "sh", "-s", "--", "docker"]);
         c
     } else if let Some(distro) = &r.wsl {
+        // wsl.exe -d starts a distro that is shut down (and keeps it up): only probe a running one
+        ensure!(wsl_running(distro)?, "distro not running");
         let mut c = Command::new("wsl.exe");
         if !distro.is_empty() {
             c.args(["-d", distro]);
@@ -234,6 +236,47 @@ pub fn collect(r: &Remote, cancelled: &std::sync::atomic::AtomicBool) -> Result<
     }
     result
 }
+fn wsl_list(args: &[&str]) -> Result<String> {
+    let mut c = Command::new("wsl.exe");
+    c.args(args).env("WSL_UTF8", "1").stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(crate::util::CREATE_NO_WINDOW);
+    }
+    let out = c.output()?;
+    // older wsl.exe ignores WSL_UTF8 and writes UTF-16: dropping the NULs reads ASCII names
+    Ok(String::from_utf8_lossy(&out.stdout).replace('\0', ""))
+}
+fn wsl_running(distro: &str) -> Result<bool> {
+    let all = if distro.is_empty() {
+        wsl_list(&["--list", "--verbose"])?
+    } else {
+        String::new()
+    };
+    Ok(distro_running(
+        &all,
+        &wsl_list(&["--list", "--running", "--quiet"])?,
+        distro,
+    ))
+}
+/// `verbose` is `wsl --list --verbose` (the default distro has a `*`), needed only when
+/// `distro` is empty; `running` is `wsl --list --running --quiet`.
+fn distro_running(verbose: &str, running: &str, distro: &str) -> bool {
+    let name = if distro.is_empty() {
+        let Some(name) = verbose
+            .lines()
+            .find_map(|l| l.trim().strip_prefix('*'))
+            .and_then(|l| l.split_whitespace().next())
+        else {
+            return false;
+        };
+        name
+    } else {
+        distro
+    };
+    running.lines().any(|l| l.trim().eq_ignore_ascii_case(name))
+}
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Entry {
     pub sample: Option<Sample>,
@@ -276,6 +319,16 @@ mod tests {
         assert!(parse("deck-v1 nan 1 2 3 4").is_err());
         assert!(parse("deck-v1 5 1 2 4 3").is_err());
         assert!(parse("deck-v1 -1 0 0 0 0").unwrap().nightglass()["data"]["cpu"].is_null());
+    }
+    #[test]
+    fn a_shut_down_distro_is_not_probed() {
+        let verbose =
+            "  NAME      STATE     VERSION\n* Ubuntu    Stopped   2\n  Debian    Running   2\n";
+        assert!(distro_running("", "Debian\n", "debian"));
+        assert!(!distro_running("", "Debian\n", "Ubuntu"));
+        assert!(!distro_running(verbose, "Debian\n", ""));
+        assert!(distro_running(verbose, "Ubuntu\r\nDebian\r\n", ""));
+        assert!(!distro_running("", "", "Ubuntu"));
     }
     #[test]
     fn target_identity() {
