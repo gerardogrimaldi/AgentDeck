@@ -321,6 +321,9 @@
       try {
         var changed = JSON.stringify(j.addresses) !== JSON.stringify(addrs()) || j.id !== pcId();
         localStorage.setItem(KEYA, JSON.stringify(j.addresses)); localStorage.setItem(KEYP, j.id || "");
+        // a spare one-time code for moving to the Wi-Fi address if Tailscale goes (see tryWifi)
+        var sp = null; try { sp = JSON.parse(localStorage.getItem("agentdeck.spare") || "null"); } catch (e) {}
+        if (!sp || Date.now() - sp.at > 10 * 60000) keepSpare();
         // they changed: choose again (a new Wi-Fi address is preferred, an old one is dropped)
         if (changed) return chooseBase();
       } catch (e) {}
@@ -391,8 +394,35 @@
     if (nolink.parentNode) nolink.parentNode.removeChild(nolink);
     nolink = null; nolinkStatus = null;
   }
+  // A page on the Tailscale address (HTTPS) may not even ask the Wi-Fi address (plain HTTP) whether
+  // it answers, so when Tailscale is gone it goes there instead, once a minute at most, with a spare
+  // one-time code so the login follows. (A page on the Wi-Fi address reaches Tailscale by itself.)
+  var KEYS = "agentdeck.spare", KEYW = "agentdeck.wifitry";
+  function keepSpare() {
+    if (location.protocol !== "https:" || !token) return;
+    if (!addrs().some(function (a) { return a.kind === "lan"; })) return;
+    api("/api/transfer", { method: "POST", body: {} }).then(function (j) {
+      try { localStorage.setItem(KEYS, JSON.stringify({ code: j.code, at: Date.now() })); } catch (e) {}
+    }, function () {});
+  }
+  function tryWifi() {
+    if (location.protocol !== "https:") return false;
+    var lan = addrs().filter(function (a) { return a.kind === "lan"; })[0];
+    if (!lan) return false;
+    try {
+      var last = +(sessionStorage.getItem(KEYW) || 0);
+      if (Date.now() - last < 60000) return false;
+      sessionStorage.setItem(KEYW, String(Date.now()));
+    } catch (e) {}
+    var spare = null; try { spare = JSON.parse(localStorage.getItem(KEYS) || "null"); } catch (e) {}
+    var code = spare && Date.now() - spare.at < 25 * 60000 ? spare.code : "";
+    try { localStorage.removeItem(KEYS); } catch (e) {}
+    go(lan.url + "/" + (code ? "?t=" + code + "#t=" + code : ""));
+    return true;
+  }
   function netDown() {
     if (!token || nolink) return;
+    if (tryWifi()) return;
     var tried = addrs().map(function (a) {
       return el("li", {}, [el("b", { text: NAMES[a.kind] || a.kind }), el("small", { text: a.url.replace(/^https?:\/\//, "") })]);
     });
@@ -409,9 +439,11 @@
     ];
     if (tried.length) { kids.push(el("p", { text: "Addresses tried:" })); kids.push(el("ul", {}, tried)); }
     kids.push(nolinkStatus);
+    var lanA = location.protocol === "https:" && addrs().filter(function (a) { return a.kind === "lan"; })[0];
     kids.push(el("div", { class: "btns" }, [
       el("button", { class: "primary", text: "Try again", onclick: function () { tryNow(); } }),
-      el("button", { text: "Connection", onclick: function () { showMenu(); } })
+      lanA ? el("button", { text: "Try the Wi-Fi address", onclick: function () { try { sessionStorage.removeItem(KEYW); } catch (e) {} tryWifi(); } })
+           : el("button", { text: "Connection", onclick: function () { showMenu(); } })
     ]));
     nolink = el("div", { id: "nolink" }, [el("div", { class: "center" }, kids)]);
     var h = document.querySelector("header");
@@ -1091,18 +1123,32 @@
     var list = addrs(), m = connMode(), sheet, scrim;
     function close() { if (scrim) scrim.remove(); if (sheet) sheet.remove(); }
     function choose(v) {
+      // another network: the page moves to that address and takes its login along (a one-time
+      // code). It has to: a page opened over Tailscale (HTTPS) may not talk to the Wi-Fi address
+      // (plain HTTP), so it can't just switch where it sends its requests
+      var to = addrs().filter(function (a) { return a.kind === v; })[0];
+      if (to && to.url !== location.origin) {
+        api("/api/transfer", { method: "POST", body: {} }).then(function (j) {
+          try { if (current) sessionStorage.setItem(KEYC, current); } catch (e) {}
+          go(to.url + "/?t=" + j.code + "#t=" + j.code);
+        }, function (e) { close(); stateEl.textContent = (e && e.message) || "couldn't switch"; });
+        return;
+      }
       try { localStorage.setItem(KEYM, v); } catch (e) {}
       chooseBase().then(function () { close(); if (!current) showList(); });
     }
-    function opt(value, name, sub) {
-      return el("button", { class: "opt" + (m === value ? " on" : ""), onclick: function () { choose(value); } },
+    function opt(value, name, sub, on) {
+      return el("button", { class: "opt" + (on ? " on" : ""), onclick: function () { choose(value); } },
         [el("b", { text: name }), el("small", { text: sub })]);
     }
     var kids = [el("h3", { text: "Connection" })];
     kids.push(el("p", { class: "cur", text: via ? "Connected via " + (NAMES[via] || via) + (base ? " (" + base.replace(/^https?:\/\//, "") + ")" : "") : "Connected" }));
-    kids.push(opt("auto", "Automatic", "Wi-Fi when you are home, Tailscale when you are away"));
+    kids.push(opt("auto", "Automatic", "Wi-Fi when you are home, Tailscale when you are away", m === "auto"));
+    // the other networks: picking one moves the page to that address (see choose)
     list.slice().sort(function (a, b) { return (a.kind === "lan" ? 0 : 1) - (b.kind === "lan" ? 0 : 1); }).forEach(function (a) {
-      if (a.kind === "lan" || a.kind === "tailscale") kids.push(opt(a.kind, (NAMES[a.kind] || a.kind) + " only", a.url.replace(/^https?:\/\//, "")));
+      if (a.kind !== "lan" && a.kind !== "tailscale") return;
+      var here = a.url === location.origin, nm = NAMES[a.kind] || a.kind;
+      kids.push(opt(a.kind, here ? nm + " · this page" : "Switch to " + nm, a.url.replace(/^https?:\/\//, ""), here && m !== "auto"));
     });
     if (!list.length) kids.push(el("p", { class: "cur", text: "This phone has not been told the PC's addresses yet. Open the list once." }));
     kids.push(el("h3", { text: "Notifications" }));

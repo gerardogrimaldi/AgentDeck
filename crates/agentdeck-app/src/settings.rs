@@ -928,27 +928,43 @@ impl SettingsWindow {
                                 );
                             });
                             ui.add_space(6.0);
-                            ui.horizontal_wrapped(|ui| {
-                                for (m, url) in p.qrs.iter().zip(&p.urls) {
-                                    let host = url.split('#').next().unwrap_or(url);
-                                    let tail = host.contains("//100.");
-                                    ui.vertical(|ui| {
-                                        draw_qr(ui, m);
-                                        ui.add_space(4.0);
-                                        ui.label(RichText::new(if tail { "Tailscale" } else { "Wi-Fi" }).strong());
-                                        ui.label(
-                                            RichText::new(if tail {
-                                                "works anywhere"
-                                            } else {
-                                                "same Wi-Fi only"
-                                            })
-                                            .small()
-                                            .color(theme::muted()),
-                                        );
-                                    });
-                                    ui.add_space(10.0);
-                                }
-                            });
+                            // one code for both networks: the Tailscale address when there is one
+                            // (it works at home and away); the page then moves between Wi-Fi and
+                            // Tailscale by itself, taking its login along
+                            let is_tail = |u: &str| u.contains(".ts.net") || u.contains("//100.");
+                            let pick = p
+                                .urls
+                                .iter()
+                                .position(|u| is_tail(u))
+                                .unwrap_or(0);
+                            if let (Some(m), Some(url)) = (p.qrs.get(pick), p.urls.get(pick)) {
+                                let both = p.urls.len() > 1;
+                                ui.vertical(|ui| {
+                                    draw_qr(ui, m);
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new(if both {
+                                            "Wi-Fi and Tailscale"
+                                        } else if is_tail(url) {
+                                            "Tailscale"
+                                        } else {
+                                            "Wi-Fi"
+                                        })
+                                        .strong(),
+                                    );
+                                    ui.label(
+                                        RichText::new(if both {
+                                            "one code for both: the phone switches by itself"
+                                        } else if is_tail(url) {
+                                            "works anywhere"
+                                        } else {
+                                            "same Wi-Fi only"
+                                        })
+                                        .small()
+                                        .color(theme::muted()),
+                                    );
+                                });
+                            }
                             ui.add_space(4.0);
                             ui.add(
                                 egui::ProgressBar::new(left as f32 / 300.0)
