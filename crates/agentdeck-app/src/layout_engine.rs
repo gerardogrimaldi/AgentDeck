@@ -14,13 +14,44 @@ use std::{
     time::Instant,
 };
 
-const KIT: &str = "export class View {} export const svg=picture,image=picture; export const div=()=>element('column');";
-const BASE: &str = "export const Input=TextField,InputState=TextState;export class ScrollHandle {static new(){return new ScrollHandle()} scroll_to_item(i){this.index=i}} export const h_flex=()=>element('row'), v_flex=()=>element('column');";
-const HERDR: &str = r#"export const home=()=>null,notify=()=>{},knownAgents=()=>[],agents=()=>snapshot.panes.slice(), terminals=()=>snapshot.panes.slice(), focused=()=>{const p=snapshot.panes.find(p=>p.focused);return {agent:p?.address,terminal:p?.address,space:p?.space,tab:p?.tab,pane:p?.id}},
-keys=()=>snapshot.shortcuts??[], setBadge=()=>{}, layoutOptions=()=>snapshot.options??{}, setAgentOrder=ids=>store.set("order",ids),closeOverlay=dismissOverlay,
-machines=()=>snapshot.machines??[], layout=()=>snapshot.layout, settings=()=>({dark:snapshot.dark}), checking=()=>false,
-shared=k=>store.get(k),setShared=setValue,openOverlay=makeOverlay,exec=undefined,hc=requestHost,watchFolder=undefined;
-export const spaces=()=>snapshot.spaces, panes=()=>snapshot.panes, theme=()=>({...snapshot.theme,foreground:snapshot.theme.text,dim:snapshot.theme.text_muted,muted:snapshot.theme.text_dim,canvas:snapshot.theme.bg_alt,chrome:snapshot.theme.bg,working:snapshot.theme.running,blocked:snapshot.theme.failed,idle:snapshot.theme.text_muted,done:snapshot.theme.accent}), props=()=>snapshot.props, window=()=>snapshot.window, run=dispatch;"#;
+const KIT: &str = "export class View {} export const svg=picture,image=picture; \
+                   export const div=()=>element('column');";
+const BASE: &str = "export const Input=TextField,InputState=TextState; \
+    export const Popup={new:(id,trigger)=>(trigger??element('column')).id(String(id)).relative()}; \
+    export class ScrollHandle {static new(){return new ScrollHandle()} scroll_to_item(i){this.index=i}} \
+    export const h_flex=()=>element('row'), v_flex=()=>element('column');";
+/// The `herdr` module. Paths (`home`, `appHome`) and command execution (`exec`,
+/// `watchFolder`) are intentionally not given to packages.
+const HERDR: &str = r#"
+export const home = () => null, appHome = () => null, exec = undefined, watchFolder = undefined;
+export const notify = n => postNotice(n), setBadge = v => setBadgeText(v);
+export const knownAgents = options =>
+    options?.on && options.on !== "@local"
+        ? Promise.reject(new Error("Agents on other machines are not listed"))
+        : Promise.resolve((snapshot.known_agents ?? []).map(a => ({...a})));
+export const agents = () => snapshot.panes.slice(), terminals = () => snapshot.panes.slice();
+export const focused = () => {
+    const p = snapshot.panes.find(p => p.focused);
+    return {agent: p?.address, terminal: p?.address, space: p?.space, tab: p?.tab, pane: p?.id};
+};
+export const keys = () => snapshot.shortcuts ?? [], layoutOptions = () => snapshot.options ?? {};
+export const setAgentOrder = ids => store.set("order", ids), closeOverlay = dismissOverlay;
+export const machines = () => snapshot.machines ?? [], layout = () => snapshot.layout;
+export const settings = () => ({dark: snapshot.dark}), checking = () => false;
+export const shared = k => store.get(k), setShared = setValue, openOverlay = makeOverlay, hc = requestHost;
+export const spaces = () => snapshot.spaces, panes = () => snapshot.panes, props = () => snapshot.props;
+export const window = () => snapshot.window, run = dispatch;
+export const theme = () => {
+    const t = snapshot.theme;
+    return {...t, foreground: t.text, dim: t.text_muted, muted: t.text_dim, canvas: t.bg_alt, chrome: t.bg,
+        working: t.running, blocked: t.failed, idle: t.text_muted, done: t.accent};
+};
+"#;
+/// No file access: the functions exist so a package that imports them loads, and fail when called.
+const FS: &str = "const no = () => Promise.reject(new Error('No file access')); \
+                  export const readFile = no, writeFile = no; export default {readFile, writeFile};";
+/// Longest a package may keep asking for renders with cx.notify(): about 20 a second.
+const NOTIFY_GAP: Duration = Duration::from_millis(50);
 
 struct Script {
     ctx: Context,
@@ -33,6 +64,12 @@ struct Script {
     unsupported: Vec<String>,
     last: Option<Instant>,
     click: i32,
+    /// The script asked for a render (cx.notify()) or has promise jobs waiting.
+    dirty: bool,
+    /// notify() calls since the last render: {id, title, body, level}.
+    notices: Vec<Value>,
+    /// setBadge() since the last render: Some(None) clears it.
+    badge: Option<Option<String>>,
 }
 impl Script {
     fn new(pkg: &Package, k: &str) -> Result<Self, String> {
@@ -46,14 +83,21 @@ impl Script {
         })));
         let mut resolver = BuiltinResolver::default();
         let mut loader = BuiltinLoader::default();
-        for (key, body) in [("gpui-kit", KIT), ("gpui-base", BASE), ("herdr", HERDR)]
+        let builtin = [
+            ("gpui-kit", KIT),
+            ("gpui-base", BASE),
+            ("herdr", HERDR),
+            ("fs/promises", FS),
+        ];
+        for (key, body) in builtin
             .into_iter()
             .chain(pkg.modules.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         {
-            if key.contains('/') && !key.starts_with(&format!("{k}/")) {
+            let builtin = matches!(key, "gpui-kit" | "gpui-base" | "herdr" | "fs/promises");
+            if !builtin && key.contains('/') && !key.starts_with(&format!("{k}/")) {
                 continue;
             }
-            if !key.contains('/') && !matches!(key, "gpui-kit" | "gpui-base" | "herdr") {
+            if !builtin && !key.contains('/') {
                 continue;
             }
             if key.ends_with(".svg") || key.ends_with(".png") {
@@ -87,10 +131,17 @@ impl Script {
             unsupported: Vec::new(),
             last: None,
             click: -1,
+            dirty: false,
+            notices: Vec::new(),
+            badge: None,
         })
     }
     fn update(&mut self, data: impl std::borrow::Borrow<Value>) -> Result<Value, String> {
         let data = data.borrow();
+        *self.deadline.lock().unwrap() = Instant::now() + Duration::from_millis(15);
+        // promise jobs queued since the last render (async work, .then callbacks), with a
+        // budget of their own
+        self.ctx.with(run_jobs);
         *self.deadline.lock().unwrap() = Instant::now() + Duration::from_millis(15);
         let raw = self.ctx.with(|c| {
             let f: rquickjs::Function = c
@@ -109,6 +160,11 @@ impl Script {
         self.edit = Value::Null;
         self.popup = result["popup"].take();
         self.tree = result["tree"].take();
+        self.notices = serde_json::from_value(result["notices"].take()).unwrap_or_default();
+        self.badge = result["badge"]
+            .as_object()
+            .map(|b| b.get("text").and_then(Value::as_str).map(clean_text));
+        self.dirty = result["dirty"] == true || self.ctx.runtime().is_job_pending();
         self.last = Some(Instant::now());
         let clicked = self.click >= 0 || self.drag.is_some();
         self.drag = None;
@@ -121,6 +177,54 @@ impl Script {
     }
 }
 
+/// Run the queued promise jobs: waiting on a promise that never settles drives the queue until
+/// it is empty. A job that throws stops one round; the interrupt deadline bounds the whole.
+fn run_jobs(c: rquickjs::Ctx<'_>) {
+    let Ok(never) = c.eval::<rquickjs::Promise, _>("new Promise(() => {})") else {
+        return;
+    };
+    for _ in 0..8 {
+        match never.finish::<()>() {
+            Err(rquickjs::Error::Exception) => {
+                let _ = c.catch();
+            }
+            _ => break,
+        }
+    }
+}
+/// The agents AgentDeck can start on this PC, in Herdr's Program shape plus `run` and
+/// `installed`.
+fn known_agents() -> Value {
+    let here = std::path::Path::new(".");
+    let agents = [
+        ("claude", "Claude Code", vec!["claude"]),
+        ("codex", "Codex", vec!["codex"]),
+        (
+            "ollama-claude",
+            "Claude Code on Ollama",
+            vec!["ollama", "launch", "claude"],
+        ),
+    ];
+    agents
+        .into_iter()
+        .map(|(key, name, run)| {
+            let installed = agentdeck_core::launch::which(run[0], here).is_some();
+            json!({
+                "key": key, "name": name, "icon": null, "tint": false, "tile": null,
+                "color": null, "shell": false, "agent": true, "run": run, "installed": installed,
+            })
+        })
+        .collect()
+}
+/// Text from a package for AgentDeck's own UI: one line, no control characters, short.
+fn clean_text(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(200)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
 #[derive(Default)]
 pub struct Engine {
     name: String,
@@ -138,6 +242,14 @@ pub struct Engine {
     error: Option<String>,
     pub(super) palette: Option<agentdeck_core::theme::Theme>,
     install_open: bool,
+    /// The package's badge (setBadge), shown on the Layouts menu.
+    badge: Option<String>,
+    /// When a package notification was last shown (at most one every few seconds).
+    noticed: Option<Instant>,
+    /// Package notifications waiting to be shown as the window's message: (text, error).
+    outbox: Vec<(String, bool)>,
+    /// Agents this PC can run, for knownAgents() (looked up once).
+    known_agents: Option<Value>,
     source: String,
     install_name: String,
     report: String,
@@ -323,6 +435,7 @@ impl Engine {
         self.dialog = None;
         self.preview = None;
         self.changes.clear();
+        self.badge = None;
     }
     pub fn enabled(&self) -> bool {
         self.package.is_some() || self.error.is_some()
@@ -331,6 +444,24 @@ impl Engine {
 
 fn number(v: &Value, max: f32) -> f32 {
     v.as_f64().unwrap_or_default().clamp(0., max as f64) as f32
+}
+/// A position that may be negative (a layer hanging out of its parent).
+fn offset(v: &Value, max: f32) -> Option<f32> {
+    v.as_f64()
+        .map(|n| n.clamp(-(max as f64), max as f64) as f32)
+}
+/// Where an absolute layer of size `size` goes in a parent of size `parent`: left/top, else
+/// right/bottom measured from the far edge, else the start.
+fn layer_position(child: &Value, size: egui::Vec2, parent: egui::Vec2) -> egui::Vec2 {
+    let along = |start: &str, end: &str, size: f32, parent: f32| {
+        offset(&child[start], 1024.)
+            .or_else(|| offset(&child[end], 1024.).map(|e| parent - size - e))
+            .unwrap_or(0.)
+    };
+    vec2(
+        along("x", "rightOffset", size.x, parent.x),
+        along("y", "bottomOffset", size.y, parent.y),
+    )
 }
 fn color(v: &Value) -> Option<Color32> {
     theme::hex(v.as_str())
@@ -698,11 +829,14 @@ fn render_element(
                             natural_width(ui, child, font)
                         };
                         let mut pos = origin + vec2(x, 0.);
+                        let mut h = height;
                         if absolute {
-                            pos = origin
-                                + vec2(number(&child["x"], 1024.), number(&child["y"], 1024.));
+                            if let Some(own) = child["height"].as_f64() {
+                                h = (own as f32).clamp(1., 4096.);
+                            }
+                            pos = origin + layer_position(child, vec2(w, h), vec2(width, height));
                         }
-                        let rect = Rect::from_min_size(pos, vec2(w.max(1.), height));
+                        let rect = Rect::from_min_size(pos, vec2(w.max(1.), h));
                         let mut slot = ui.new_child(
                             egui::UiBuilder::new()
                                 .id_salt(index)
@@ -954,7 +1088,11 @@ impl App {
         let Some(h) = self.home.as_ref().map(|h| h.shared_dir().to_owned()) else {
             return;
         };
-        ui.menu_button("Layouts", |ui| {
+        let label = match &self.engine.badge {
+            Some(b) => format!("Layouts · {b}"),
+            None => "Layouts".to_string(),
+        };
+        ui.menu_button(label, |ui| {
             for (id, script) in &self.engine.scripts {
                 if let Ok(script) = script {
                     if !script.unsupported.is_empty() {
@@ -1417,7 +1555,17 @@ impl App {
             .collect();
         let machines: Vec<_> = labels
             .iter()
-            .map(|(id, m)| json!({"name": m, "layout": "ready", "id": id, "telemetry": stats.get(m)}))
+            .map(|(id, m)| {
+                // a machine with an open session is reachable; others are just configured
+                let open = panes.iter().any(|p| p["machine"] == m.as_str());
+                json!({
+                    "name": m,
+                    "layout": "ready",
+                    "state": if open { "connected" } else { "disconnected" },
+                    "id": id,
+                    "telemetry": stats.get(m),
+                })
+            })
             .collect();
         let shortcuts: Vec<_> = agentdeck_core::shortcuts::ACTIONS
             .iter()
@@ -1437,6 +1585,7 @@ impl App {
             "panes": panes,
             "spaces": spaces,
             "theme": self.theme.colors,
+            "known_agents": self.engine.known_agents,
             "props": v["content"]["props"],
             "window": {
                 "width": ui.available_width(),
@@ -1447,6 +1596,9 @@ impl App {
         })
     }
     fn js_component(&mut self, ui: &mut egui::Ui, pkg: &Package, v: &Value, id: &str, k: &str) {
+        for (text, error) in std::mem::take(&mut self.engine.outbox) {
+            self.note(text, error);
+        }
         if !pkg.modules.contains_key(&format!("{k}/main.js")) {
             ui.colored_label(theme::failed(), format!("Missing: {k}"));
             return;
@@ -1456,11 +1608,15 @@ impl App {
                 !script.edit.is_null()
                     || script.drag.is_some()
                     || script.click >= 0
+                    || script.dirty && script.last.is_none_or(|t| t.elapsed() >= NOTIFY_GAP)
                     || script
                         .last
                         .is_none_or(|t| t.elapsed() >= Duration::from_millis(500))
             })
         });
+        if refresh && self.engine.known_agents.is_none() {
+            self.engine.known_agents = Some(known_agents());
+        }
         let mut snapshot = refresh.then(|| self.js_snapshot(ui, pkg, v, k));
         let slot = self
             .engine
@@ -1475,6 +1631,36 @@ impl App {
                 match script.update(&*data) {
                     Ok(c) => {
                         cmd = c;
+                        if let Some(badge) = script.badge.take() {
+                            self.engine.badge = badge.filter(|b| !b.is_empty());
+                        }
+                        // at most one package notification every 3 s, in the window's message line
+                        for n in std::mem::take(&mut script.notices) {
+                            if self
+                                .engine
+                                .noticed
+                                .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+                            {
+                                break;
+                            }
+                            let title = clean_text(n["title"].as_str().unwrap_or_default());
+                            let body = clean_text(n["body"].as_str().unwrap_or_default());
+                            if title.is_empty() && body.is_empty() {
+                                continue;
+                            }
+                            self.engine.noticed = Some(Instant::now());
+                            let text = match (title.is_empty(), body.is_empty()) {
+                                (false, false) => format!("{title}: {body}"),
+                                (false, true) => title,
+                                _ => body,
+                            };
+                            let error = matches!(n["level"].as_str(), Some("error" | "warning"));
+                            let text = format!("{}: {text}", self.engine.name);
+                            self.engine.outbox.push((text, error));
+                        }
+                        if script.dirty {
+                            ui.ctx().request_repaint_after(NOTIFY_GAP);
+                        }
                         if let Some(writes) = script.writes.as_object() {
                             for (key, value) in writes {
                                 if value.is_null() {
@@ -2031,6 +2217,171 @@ mod tests {
             script.update(json!({"spaces":[]})).unwrap(),
             json!({"name":"space.select","args":{"id":"garden"}})
         );
+    }
+    #[test]
+    fn async_work_runs_and_asks_for_a_render() {
+        // knownAgents() is awaited, cx.spawn runs, and both finish before the next render
+        let p = module(
+            r#"import {View,div} from "gpui-kit";
+          import {knownAgents,notify,setBadge} from "herdr";
+          export default class extends View {
+            init(_p,cx){
+              this.names="";
+              cx.spawn(async cx=>{
+                const list=await knownAgents();
+                this.names=list.filter(a=>a.installed).map(a=>a.key).join(",");
+                notify({title:"Ready",body:`${list.length} agents`,level:"success"});
+                setBadge(String(list.length));
+                cx.notify();
+              });
+            }
+            render(){return div().child(this.names)}
+          }"#,
+        );
+        let mut script = Script::new(&p, "custom").unwrap();
+        let data = json!({"known_agents":[
+            {"key":"claude","installed":true},{"key":"codex","installed":false}]});
+        script.update(&data).unwrap();
+        // the spawned job was queued by init: it is waiting, so a render is asked for soon
+        assert!(script.dirty);
+        script.update(&data).unwrap();
+        assert_eq!(script.tree["children"][0], "claude");
+        assert_eq!(script.notices.len(), 1);
+        assert_eq!(script.notices[0]["title"], "Ready");
+        assert_eq!(script.notices[0]["body"], "2 agents");
+        assert_eq!(script.badge, Some(Some("2".into())));
+        // nothing new: no notice, no badge change
+        script.update(&data).unwrap();
+        assert!(script.notices.is_empty() && script.badge.is_none());
+    }
+    #[test]
+    fn restricted_imports_load_and_refuse_when_used() {
+        // a package importing paths and files still loads; the calls fail inside the package
+        let p = module(
+            r#"import {readFile} from "fs/promises";
+          import {home,appHome,knownAgents} from "herdr";
+          export default class {
+            init(_p,cx){
+              this.out=[String(home()),String(appHome())];
+              cx.spawn(async()=>{
+                try{await readFile("x")}catch(e){this.out.push(e.message)}
+                try{await knownAgents({on:"ssh-abc"})}catch(e){this.out.push("remote refused")}
+              });
+            }
+            render(){return {type:"column",children:[this.out.join("|")]}}
+          }"#,
+        );
+        let mut script = Script::new(&p, "custom").unwrap();
+        script.update(json!({})).unwrap();
+        script.update(json!({})).unwrap();
+        assert_eq!(
+            script.tree["children"][0],
+            "null|null|No file access|remote refused"
+        );
+    }
+    /// Every script of every package installed in a home renders, twice (so async work queued
+    /// by init runs), with a realistic snapshot. Not run by default: it needs installed
+    /// packages. `AGENTDECK_LAYOUT_HOME=<home> cargo test -p agentdeck-app installed_packages
+    /// -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn installed_packages_render() {
+        let home = std::path::PathBuf::from(
+            std::env::var("AGENTDECK_LAYOUT_HOME").expect("AGENTDECK_LAYOUT_HOME"),
+        );
+        let theme = serde_json::to_value(agentdeck_core::theme::Theme::default().colors).unwrap();
+        let pane = |id: &str, space: &str, agent: bool, status: &str, machine: Value| {
+            json!({"id": id, "name": id, "title": id, "tab": id, "address": id, "pane": id,
+                "terminal": id, "space": space, "space_name": space, "machine": machine,
+                "focused": false, "program": {"agent": agent, "name": id}, "state": "live",
+                "status": status})
+        };
+        let panes = json!([
+            pane("web/claude", "web", true, "working", Value::Null),
+            pane("web/shell", "web", false, "idle", Value::Null),
+            pane(
+                "ops/box",
+                "ops",
+                false,
+                "blocked",
+                json!("docker-0123456789")
+            ),
+        ]);
+        let data = json!({
+            "panes": panes, "theme": theme, "dark": true, "shortcuts": [], "shared": {},
+            "machines": [{"name": "docker-0123456789", "id": "x", "layout": "ready",
+                "state": "connected"}],
+            "spaces": [
+                {"id": "web", "name": "Web", "active": true, "tabs": [], "machine": null},
+                {"id": "ops", "name": "Ops", "active": false, "tabs": [],
+                 "machine": "docker-0123456789"}],
+            "known_agents": known_agents(), "layout": {}, "props": {},
+            "window": {"width": 900.0, "height": 600.0, "platform": "windows", "active": true},
+        });
+        let mut failed = Vec::new();
+        for name in layouts::list(&home).into_iter().filter(|n| n != "default") {
+            let pkg = match layouts::load(&home, &name) {
+                Ok(p) => p,
+                Err(e) => {
+                    failed.push(format!("{name}: {e:#}"));
+                    continue;
+                }
+            };
+            for key in pkg
+                .modules
+                .keys()
+                .filter_map(|k| k.strip_suffix("/main.js"))
+            {
+                let mut d = data.clone();
+                d["module"] = json!(key);
+                let result = Script::new(&pkg, key).and_then(|mut s| {
+                    s.update(&d)?;
+                    s.update(&d)?;
+                    Ok(s.unsupported)
+                });
+                match result {
+                    Ok(u) => println!("ok   {name}/{key} unsupported: {u:?}"),
+                    Err(e) => failed.push(format!("{name}/{key}: {e}")),
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+    #[test]
+    fn an_unknown_style_call_is_reported_not_fatal() {
+        let p = module(
+            r#"import {div} from "gpui-kit";
+          import {Popup} from "gpui-base";
+          export default () => div().border_1().wobble(3).child(
+            Popup.new("tip", div().size(0)).content(div().child("hi")))"#,
+        );
+        let mut script = Script::new(&p, "custom").unwrap();
+        script.update(json!({})).unwrap();
+        assert_eq!(script.tree["border"], 1);
+        assert_eq!(script.tree["children"][0]["children"][0]["absolute"], true);
+        assert!(script.unsupported.contains(&"wobble".to_string()));
+        assert!(script
+            .unsupported
+            .iter()
+            .any(|u| u.starts_with("Popup.content")));
+    }
+    #[test]
+    fn layers_can_hang_out_and_sit_at_the_far_edges() {
+        let size = vec2(6., 6.);
+        let parent = vec2(100., 40.);
+        let at = |v: Value| layer_position(&v, size, parent);
+        assert_eq!(at(json!({"x": -2, "y": 3})), vec2(-2., 3.));
+        // right(-3).bottom(-2): a status dot over a corner
+        assert_eq!(
+            at(json!({"rightOffset": -3, "bottomOffset": -2})),
+            vec2(97., 36.)
+        );
+        assert_eq!(at(json!({})), vec2(0., 0.));
+    }
+    #[test]
+    fn notice_text_is_one_short_line() {
+        assert_eq!(clean_text(" a\nb\u{1b}[31m "), "a b [31m");
+        assert_eq!(clean_text(&"x".repeat(500)).len(), 200);
     }
     #[test]
     fn shortcuts_follow_snapshot() {

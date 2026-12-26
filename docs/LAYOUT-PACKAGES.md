@@ -29,6 +29,10 @@ For a new content.mod called pulse, export a default class with render() or a fu
 
 - gpui-kit exports View, div, image and svg. gpui-base exports h_flex and v_flex. See [the view builder](../crates/agentdeck-app/src/layout-kit.js) for chainable methods.
 - herdr provides props(), panes(), spaces(), theme(), window() and run(). Click callbacks can request pane.focus or space.focus with an id, space.select, space.new or app.palette. Components can use init, periodic timers, layout(), settings().dark and package-local shared/setShared. Left press and release run together on click.
+- Async code works: promise callbacks, `await` and `cx.spawn(async cx => …)` run before the next render. `cx.notify()` asks for a render within about 50 ms instead of the next refresh.
+- `notify({title, body, level})` shows the text in the window's message line, prefixed with the layout name, at most one every 3 s. Warning and error levels show as errors. Actions and timeouts are ignored. `setBadge(text)` shows up to 12 characters on the Layouts menu, and `setBadge(null)` clears it. `knownAgents()` resolves to Claude Code, Codex and Claude Code on Ollama, with `run` and whether each is installed on this PC. Other machines are refused.
+- `home()` and `appHome()` return null, `exec` and `watchFolder` are undefined, and `fs/promises` `readFile`/`writeFile` reject with "No file access". Packages that import them still load. `Popup.new(id, trigger).content(view)` draws the content as a layer over the trigger, clipped by its pane, unlike GPUI.
+- A builder method the bridge lacks does nothing and is listed under Unsupported in the Layouts menu instead of stopping the view.
 - Snapshots refresh about twice a second. Each runtime has an 8 MiB memory budget and a 15 ms render budget. Use trusted code only. The engine runs in the app process without a Node, shell, network or filesystem bridge.
 
 ## Package runtime

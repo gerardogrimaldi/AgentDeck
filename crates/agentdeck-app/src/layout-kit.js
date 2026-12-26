@@ -26,9 +26,26 @@ let sizes = new Map();
 let dragSources = new Map();
 let dragTargets = new Map();
 const unsupported = new Set();
-const cx = {notify(){}, stop_propagation(){}, spawn(){}, timer:{every(ms, f){
+// cx.notify() asks for a new render soon (instead of the next twice-a-second refresh)
+let dirty = false;
+// notify() and setBadge() calls since the last render, for the host
+const notices = [];
+let noticeCount = 0;
+let badge;
+const cx = {notify(){dirty=true}, stop_propagation(){}, spawn(f){
+    // the host runs queued promise jobs before each render, so async work completes there
+    try{Promise.resolve(typeof f==="function"?f(cx):f).catch(()=>{});}catch(e){}
+}, timer:{every(ms, f){
     if(timers.length<16) timers.push({ms,f,next:Date.now()+ms});
 }}};
+globalThis.postNotice = n => {
+    const id = "notice-" + (++noticeCount);
+    const text = v => String(v ?? "").slice(0, 200);
+    if (notices.length < 4)
+        notices.push({id, title: text(n?.title), body: text(n?.body), level: String(n?.level ?? "info")});
+    return id;
+};
+globalThis.setBadgeText = v => {badge = {text: v == null ? null : String(v).slice(0, 12)}; return null;};
 let initialized = false;
 globalThis.store = new Map();
 const storage = new Map();
@@ -49,8 +66,22 @@ globalThis.picture = path => new Element("image").source(path);
 
 globalThis.snapshot = {};
 globalThis.action = null;
+// A builder method the bridge doesn't have is listed as unsupported and does nothing, so one
+// unknown style call doesn't take the whole view down. (`then` stays undefined: an element
+// returned from async code must not look like a promise.)
+const elementTraps = {get(target, key, receiver) {
+    if (key in target || typeof key !== "string" || key === "then" || key === "toJSON")
+        return Reflect.get(target, key, receiver);
+    unsupported.add(key);
+    return () => receiver;
+}};
 class Element {
-    constructor(type = "column") { this.node = {type, children: []}; }
+    constructor(type = "column") {
+        this.node = {type, children: []};
+        // handlers kept until the element is drawn (read to see whether they were set)
+        this.down = this.move = this.sizeChange = undefined;
+        return new Proxy(this, elementTraps);
+    }
     child(v) {
         v?.notifySize?.();
         if (v != null && v !== false) this.node.children.push(v.node ?? v);
@@ -106,6 +137,7 @@ class Element {
     max_h(v){this.node.maxHeight=v;return this;}
     ml(v){this.node.ml=v;return this;}
     right(v){this.node.rightOffset=v;return this;}
+    bottom(v){this.node.bottomOffset=v;return this;}
     opacity(v){this.node.opacity=v;return this;}
     font_family(v){this.node.family=v;return this;}
     line_height(v){this.node.lineHeight=v;return this;}
@@ -124,6 +156,10 @@ class Element {
     mt(v){this.node.mt=v;return this;}
     mr(v){this.node.mr=v;return this;}
     border(v){this.node.border=v;return this;}
+    border_1(){return this.border(1);}
+    border_2(){return this.border(2);}
+    // Popup content: drawn as a layer over the trigger (still clipped by its pane, unlike GPUI)
+    content(v){const c=v?.node??v;if(c&&typeof c==="object"){c.absolute=true;this.node.children.push(c);}unsupported.add("Popup.content (clipped)");return this;}
     border_t(v){this.node.bt=v;return this;}
     border_b(v){this.node.bb=v;return this;}
     border_l(v){this.node.bl=v;return this;}
@@ -188,7 +224,9 @@ globalThis.renderComponent = function(json, click) {
         popup={tree:view?.node??view,width:overlaySpec.width,height:overlaySpec.height,close:handlers.push(dismissOverlay)-1};
         snapshot.props=before;
     }
-    const result = JSON.stringify({writes:Object.fromEntries(changes),popup,tree: root?.node ?? root, command, unsupported:[...unsupported]});
+    const result = JSON.stringify({writes:Object.fromEntries(changes),popup,tree: root?.node ?? root, command, unsupported:[...unsupported],
+        notices: notices.splice(0), dirty, badge});
+    dirty = false; badge = undefined;
     if (result.length > 65536) throw Error("Component too large");
     return result;
 };

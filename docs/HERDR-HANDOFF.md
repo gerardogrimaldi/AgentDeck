@@ -23,10 +23,22 @@ A second disposable container under the same name produced 13 distinct readings 
 - Sampling now runs only while a layout package is active, a remote target is enabled or an MCP refresh is queued. Previously it never stopped once the telemetry folder existed.
 - WSL targets are probed only while their distro is running. wsl.exe -d would otherwise start a shut-down distro and keep it up.
 - set_machine_telemetry needs confirm: true to enable.
-- Still open from the review: reuse sysstats.rs for the local sample instead of a second sampler, back off on unreachable targets instead of retrying every 5 s, installing from GitHub assumes a main branch, the Docker probe needs cgroup v2, and long lines in layout_engine.rs that rustfmt skips.
+- Failing targets back off: 10, 20, 40, then 60 s between tries.
+- The Docker probe reports CPU and memory as unknown without cgroup v2 files instead of failing. Checked in throwaway containers made from a local image with no network: limited, unlimited, missing cgroup files and Linux mode.
+- GitHub repo URLs install from the default branch (codeload zip/HEAD).
+- The script snapshot is js_snapshot() with tested helpers. The installer window and script boot are formatted again. Only the JS string constants and tests still have long lines.
+- Not done: reusing sysstats.rs for the local sample. Sampling now only runs while something uses it, so the second sampler costs little. Revisit if both run together often.
+
+## Bridge checkpoint
+
+- Promise jobs were never executed before, so async package code never ran. Script::update now drains the job queue before each render (run_jobs) and renders again soon while jobs are pending.
+- Implemented: cx.notify, cx.spawn, notify (window message line, rate limited), setBadge (Layouts menu), knownAgents (local only), appHome (null), fs/promises (rejects), Popup (partial: clipped layer), border_1/border_2, bottom(), and right/bottom/negative offsets for absolute layers. machines() entries have state connected or disconnected (an open session on that machine).
+- Unknown builder methods are reported as unsupported instead of throwing. This fixed Realms when a space has a remote machine (it called border_1).
+- Test every installed package headlessly: AGENTDECK_LAYOUT_HOME=<demo home> cargo test -p agentdeck-app installed_packages -- --ignored --nocapture. With target/layouts-demo, all 10 scripts of Pulse, Middle-earth and Nightglass Phone render twice with a mixed local and Docker snapshot. Before this checkpoint, the main Nightglass module failed to load (no Popup export) and Realms threw.
+- Screenshots: PrintWindow returned white or black for both this build and the previous one in this session (probably a locked screen). Take the visual comparison with the screen unlocked.
 
 ## Resume here
 
-1. Add fixtures for mixed spaces, disabled targets, retries and stale Nightglass rendering. Check which machine each inactive tab belongs to. Compare loaded Windows and Linux samples and run the 30 minute layout switching soak. Verify restart while the same GUI remains open.
+1. Done: fixtures for mixed spaces, disabled and removed targets, retries (backoff), stale and failed samples, and the machine of inactive spaces. Still open: compare loaded Windows and Linux samples, run the 30 minute layout switching soak, and verify a restart while the same GUI stays open.
 2. Run the SSH and WSL rows only with a trusted test destination and independent distro. Neither is available yet. Keep strict host checking.
-3. Implement and test Popup, notifications, badge handling, knownAgents and cross-module behavior. Both reference packages import appHome. Nightglass also references fs/promises. Preserve isolation and design a package-scoped store before enabling any path access. Leave arbitrary exec restricted. Expand inventory to map methods to fixtures and compare the screenshot matrix in the plan before claiming GPUI parity.
+3. Mostly done (see Bridge checkpoint). Still open: notification actions and timeouts, unclipped Popup, and cross-module behavior beyond dialogs and shared values. Both reference packages import appHome. Nightglass also references fs/promises. Preserve isolation and design a package-scoped store before enabling any path access. Leave arbitrary exec restricted. Expand inventory to map methods to fixtures and compare the screenshot matrix in the plan before claiming GPUI parity.
