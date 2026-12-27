@@ -704,6 +704,41 @@ impl SettingsWindow {
                     }
                 ),
             );
+            // Ctrl+click on a script: a click on console text never runs one without this
+            ui.horizontal(|ui| {
+                use agentdeck_core::model::ScriptClick;
+                ui.label("Ctrl+click on a script (.bat, .cmd, .ps1…)");
+                egui::ComboBox::from_id_salt("script-click")
+                    .selected_text(match d.script_click {
+                        ScriptClick::Ask => "asks what to do",
+                        ScriptClick::Editor => "opens it in the editor",
+                        ScriptClick::Folder => "shows it in its folder",
+                        ScriptClick::Run => "runs it",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut d.script_click, ScriptClick::Ask, "asks what to do");
+                        ui.selectable_value(&mut d.script_click, ScriptClick::Editor, "opens it in the editor");
+                        ui.selectable_value(&mut d.script_click, ScriptClick::Folder, "shows it in its folder");
+                        ui.selectable_value(&mut d.script_click, ScriptClick::Run, "runs it");
+                    });
+            })
+            .response
+            .on_hover_text("Anything a console prints can be clicked, so asking is the safe choice. Scripts in a trusted folder (below) always run.");
+            if !d.trusted_script_folders.is_empty() {
+                ui.label(RichText::new("Scripts in these folders run without asking:").small().color(theme::muted()));
+                let mut drop = None;
+                for (i, f) in d.trusted_script_folders.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(f).small().monospace());
+                        if crate::kit::small_button(ui, "Remove").clicked() {
+                            drop = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = drop {
+                    d.trusted_script_folders.remove(i);
+                }
+            }
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {

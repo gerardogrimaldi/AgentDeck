@@ -1131,6 +1131,7 @@ impl App {
                 closing_veil(ui, area);
             }
             let opened = sess.opened.take();
+            let script = sess.script_click.take();
             let typed = sess.take_typed();
             if !typed.is_empty() {
                 for o in &members {
@@ -1141,6 +1142,9 @@ impl App {
             }
             if let Some(m) = opened {
                 self.note(m, false);
+            }
+            if let Some(f) = script {
+                self.script_clicked(f);
             }
         }
     }

@@ -229,6 +229,8 @@ pub struct Session {
     pub editor: String,
     /// A file was just opened from it (what to say in the status line).
     pub opened: Option<String>,
+    /// A script was Ctrl+clicked in it: the window decides (ask, run, editor, folder).
+    pub script_click: Option<PathBuf>,
     /// Last path checked for Ctrl+click, and where it is (stat once, not every frame).
     link_cache: Option<(String, Option<PathBuf>)>,
     /// The last look for a path with spaces: (the text looked in, the column, what was found).
@@ -335,6 +337,18 @@ fn opens_in_its_app(f: &Path) -> bool {
         "zip", "7z", "rar", "gz", "tar", "iso",
     ];
     APP.contains(&ext.as_str())
+}
+
+/// A script: text Windows runs on a double-click (.bat, .cmd, .ps1…).
+pub fn is_script(f: &Path) -> bool {
+    let ext = f
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "bat" | "cmd" | "ps1" | "vbs" | "vbe" | "js" | "jse" | "wsf" | "wsh" | "hta" | "reg"
+    )
 }
 
 /// A file Windows would run (a program, script or shortcut) instead of showing.
@@ -551,6 +565,7 @@ impl Session {
             files_in_editor: true,
             editor: "code".into(),
             opened: None,
+            script_click: None,
             link_cache: None,
             spaced_cache: None,
             exists_cache: Default::default(),
@@ -693,6 +708,7 @@ impl Session {
             files_in_editor: true,
             editor: "code".into(),
             opened: None,
+            script_click: None,
             link_cache: None,
             spaced_cache: None,
             exists_cache: Default::default(),
@@ -1043,6 +1059,10 @@ impl Session {
             if fresh && resp.clicked() {
                 match target {
                     Target::Url(u) => ui.ctx().open_url(egui::OpenUrl::new_tab(u)),
+                    // a script: the window asks what to do (or does what Settings says)
+                    Target::File(f, _) if f.is_file() && is_script(f) => {
+                        self.script_click = Some(f.clone());
+                    }
                     Target::File(f, line) => {
                         self.opened = Some(open_file(
                             f,

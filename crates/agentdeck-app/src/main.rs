@@ -297,6 +297,10 @@ pub struct App {
     init_repo_ask: Option<(String, String)>,
     /// A pane waiting for the yes of "Delete pane…" (space, pane).
     delete_pane: Option<(String, String)>,
+    /// A script Ctrl+clicked in a console, waiting in its box (run / editor / folder), and the
+    /// box's "don't ask again for this folder".
+    script_ask: Option<std::path::PathBuf>,
+    script_trust: bool,
     /// Consoles shown in a window of their own (not in their tab).
     popped: HashSet<String>,
     /// Where a console dragged out of the window opens its own (screen position, points).
@@ -482,6 +486,8 @@ impl App {
             repos: Default::default(),
             ask: None,
             delete_pane: None,
+            script_ask: None,
+            script_trust: false,
             init_repo_ask: None,
             popped: Default::default(),
             popped_at: Default::default(),
@@ -2125,6 +2131,9 @@ impl eframe::App for App {
         }
         if self.delete_pane.is_some() {
             self.delete_pane_ui(ui.ctx());
+        }
+        if self.script_ask.is_some() {
+            self.script_dialog(ui.ctx());
         }
         if self.init_repo_ask.is_some() {
             self.init_repo_ui(ui.ctx());
