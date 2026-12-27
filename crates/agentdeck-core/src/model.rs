@@ -100,6 +100,10 @@ pub struct Settings {
     /// it in the editor, show it in its folder), or always do one of those.
     #[serde(skip_serializing_if = "is_default")]
     pub script_click: ScriptClick,
+    /// Ctrl+click on a picture printed in a console: ask (a box: in a tab of AgentDeck, with its
+    /// Windows app, or shown in its folder), or always do one of those.
+    #[serde(skip_serializing_if = "is_default")]
+    pub picture_click: PictureClick,
     /// Folders whose scripts Ctrl+click runs without asking ("Don't ask again for this folder").
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub trusted_script_folders: Vec<String>,
@@ -209,6 +213,7 @@ impl Default for Settings {
             open_files_in_vscode: true,
             editor: "code".into(),
             script_click: ScriptClick::default(),
+            picture_click: PictureClick::default(),
             trusted_script_folders: Vec::new(),
             agents_know_space: true,
             bottom_bar: true,
@@ -260,6 +265,21 @@ impl Default for Phone {
             mute: Vec::new(),
         }
     }
+}
+
+/// What Ctrl+click on a picture in a console does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PictureClick {
+    /// A box asks: a tab of AgentDeck, its Windows app, or its folder.
+    #[default]
+    Ask,
+    /// In a tab of the console's space, inside AgentDeck.
+    Tab,
+    /// With its Windows app (Photos…).
+    App,
+    /// Shown selected in Explorer.
+    Folder,
 }
 
 /// What Ctrl+click on a script in a console does.

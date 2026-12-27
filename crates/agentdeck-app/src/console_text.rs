@@ -25,8 +25,9 @@ pub struct Found {
     pub link: Link,
 }
 
-static URL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)\b(?:https?|file)://[^\s<>"'`]+"#).unwrap());
+static URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\b(?:https?|file|chrome|edge|brave|vivaldi|opera)://[^\s<>"'`]+"#).unwrap()
+});
 /// A word that could be a path: no spaces, quotes or brackets.
 static WORD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"[A-Za-z0-9_.\-/\\:~@+#%=]+"#).unwrap());
@@ -196,6 +197,13 @@ pub fn spaced_path_at(
             if exists(&p) {
                 return Some((start, e, p, line));
             }
+            // "(C:\x\shot.png)": the closing bracket isn't part of it
+            if p.ends_with(')') && p.matches('(').count() < p.matches(')').count() {
+                let q = p[..p.len() - 1].to_string();
+                if e - 1 > col && exists(&q) {
+                    return Some((start, e - 1, q, line));
+                }
+            }
         }
     }
     None
@@ -326,6 +334,11 @@ mod tests {
             links("(https://x.org/a)")[0].1,
             Link::Url("https://x.org/a".into())
         );
+        // a browser's own pages (settings, flags…) are links too
+        assert_eq!(
+            links("Chrome: chrome://settings/security -> Use secure DNS")[0].1,
+            Link::Url("chrome://settings/security".into())
+        );
     }
 
     #[test]
@@ -372,5 +385,12 @@ mod tests {
         let q: Vec<char> = "error".chars().collect();
         assert_eq!(find_in(&row, &q), vec![0, 7, 13]);
         assert!(find_in(&row, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_path_in_brackets_leaves_the_bracket_out() {
+        let t: Vec<char> = "Download it (C:/img/shot-a1.png)".chars().collect();
+        let got = spaced_path_at(&t, 20, |p| p == "C:/img/shot-a1.png");
+        assert_eq!(got.map(|g| g.2), Some("C:/img/shot-a1.png".to_string()));
     }
 }

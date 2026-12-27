@@ -60,6 +60,7 @@ ctrl_wheel_zoom = true            # Ctrl + mouse wheel sizes a console's text (C
 open_files_in_vscode = true       # Ctrl+click on a file: the editor below, at its line (if installed)
 editor = "code"                   # code | cursor | windsurf | zed, or your own: "rscode {file}" ({file} {line} {folder})
 script_click = "ask"               # Ctrl+click on a script (.bat, .cmd, .ps1…): ask | editor | folder | run
+picture_click = "ask"              # Ctrl+click on a picture: ask | tab | app | folder
 trusted_script_folders = []       # folders whose scripts Ctrl+click runs without asking
 agents_know_space = true          # agent panes get AgentDeck's MCP tools and a note on their space
 bottom_bar = true                 # the bar under the consoles

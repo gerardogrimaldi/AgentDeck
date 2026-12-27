@@ -211,6 +211,8 @@ pub struct Session {
     mouse_down: Option<u8>,
     /// When text was last copied (for the "Copied" badge).
     copied_at: Option<std::time::Instant>,
+    /// What the badge says ("Copied", or a longer hint shown a bit longer).
+    badge: &'static str,
     /// Frame whose input was already handled (see `fresh` in `ui`).
     input_frame: Option<u64>,
     last_cell: Option<(usize, usize)>,
@@ -231,6 +233,8 @@ pub struct Session {
     pub opened: Option<String>,
     /// A script was Ctrl+clicked in it: the window decides (ask, run, editor, folder).
     pub script_click: Option<PathBuf>,
+    /// A picture was Ctrl+clicked in it: the window decides (ask, tab, app, folder).
+    pub picture_click: Option<PathBuf>,
     /// Last path checked for Ctrl+click, and where it is (stat once, not every frame).
     link_cache: Option<(String, Option<PathBuf>)>,
     /// The last look for a path with spaces: (the text looked in, the column, what was found).
@@ -322,6 +326,25 @@ fn spaced_text(grid: &Grid<Cell>, p: Point) -> Option<(Vec<char>, Vec<Option<Poi
     Some((text, pts, col))
 }
 
+/// The text around a click with runs of neighbouring line breaks glued (no space): a program
+/// that wraps its own lines can cut a path once, or twice in a narrow pane.
+type Glued = (Vec<char>, Vec<Option<Point>>, usize);
+fn glued_variants(text: &[char], pts: &[Option<Point>], p: Point) -> Vec<Glued> {
+    let joins: Vec<usize> = (0..pts.len()).filter(|&i| pts[i].is_none()).collect();
+    let mut out = Vec::new();
+    for len in 1..=joins.len().min(3) {
+        for w in joins.windows(len) {
+            let keep: Vec<usize> = (0..pts.len()).filter(|i| !w.contains(i)).collect();
+            let glued: Vec<char> = keep.iter().map(|&i| text[i]).collect();
+            let gpts: Vec<Option<Point>> = keep.iter().map(|&i| pts[i]).collect();
+            if let Some(gcol) = gpts.iter().position(|q| *q == Some(p)) {
+                out.push((glued, gpts, gcol));
+            }
+        }
+    }
+    out
+}
+
 /// A file Windows opens better with its own app than with a code editor: pictures, documents,
 /// media, archives, programs.
 fn opens_in_its_app(f: &Path) -> bool {
@@ -337,6 +360,30 @@ fn opens_in_its_app(f: &Path) -> bool {
         "zip", "7z", "rar", "gz", "tar", "iso",
     ];
     APP.contains(&ext.as_str())
+}
+
+/// A web address a browser opens from another program (not a browser's own chrome:// page).
+fn is_web_url(u: &str) -> bool {
+    let l = u.to_ascii_lowercase();
+    l.starts_with("http://") || l.starts_with("https://") || l.starts_with("file://")
+}
+
+/// The path with Windows' backslashes ("C:/x/y.png" → "C:\\x\\y.png"): Explorer and other
+/// programs given forward slashes open the wrong thing.
+pub fn windows_path(f: &Path) -> PathBuf {
+    PathBuf::from(f.to_string_lossy().replace('/', "\\"))
+}
+
+/// A picture: shown in a tab, with its app or in its folder (asked).
+pub fn is_picture(f: &Path) -> bool {
+    let ext = f
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "ico" | "avif"
+    )
 }
 
 /// A script: text Windows runs on a double-click (.bat, .cmd, .ps1…).
@@ -390,6 +437,8 @@ type SpacedHit = (usize, usize, String, Option<u32>);
 /// wanted and installed, else with Windows' default app (a folder opens in Explorer). Says
 /// what it did, for the status line.
 fn open_file(f: &Path, line: Option<u32>, editor: Option<&str>) -> String {
+    // "C:/x/y.png" (as programs print it) given to Explorer opens a folder, not the file
+    let f = &windows_path(f);
     let name = f
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -556,6 +605,7 @@ impl Session {
             selecting: false,
             mouse_down: None,
             copied_at: None,
+            badge: "Copied",
             input_frame: None,
             last_cell: None,
             cwd: None,
@@ -566,6 +616,7 @@ impl Session {
             editor: "code".into(),
             opened: None,
             script_click: None,
+            picture_click: None,
             link_cache: None,
             spaced_cache: None,
             exists_cache: Default::default(),
@@ -699,6 +750,7 @@ impl Session {
             selecting: false,
             mouse_down: None,
             copied_at: None,
+            badge: "Copied",
             input_frame: None,
             last_cell: None,
             cwd: None,
@@ -709,6 +761,7 @@ impl Session {
             editor: "code".into(),
             opened: None,
             script_click: None,
+            picture_click: None,
             link_cache: None,
             spaced_cache: None,
             exists_cache: Default::default(),
@@ -824,6 +877,26 @@ impl Session {
             let term = self.term.lock();
             spaced_text(term.grid(), p)?
         };
+        // also the lines glued without the space: a program that wraps its own lines can cut a
+        // path with no spaces in it anywhere ("…exec-4a05-" / "f144-….png")
+        if let Some(hit) = self.spaced_lookup(&text, &pts, col) {
+            return Some(hit);
+        }
+        for (glued, gpts, gcol) in glued_variants(&text, &pts, p) {
+            if let Some(hit) = self.spaced_lookup(&glued, &gpts, gcol) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    /// The longest existing full path around `col` in `text` (cached for the same text).
+    fn spaced_lookup(
+        &mut self,
+        text: &[char],
+        pts: &[Option<Point>],
+        col: usize,
+    ) -> Option<(Vec<Point>, Target)> {
         let key: String = text.iter().collect();
         let found = match &self.spaced_cache {
             Some((k, c, v)) if *k == key && *c == col => v.clone(),
@@ -832,7 +905,7 @@ impl Session {
                     self.exists_cache.clear();
                 }
                 let memo = std::cell::RefCell::new(std::mem::take(&mut self.exists_cache));
-                let v = crate::console_text::spaced_path_at(&text, col, |s| {
+                let v = crate::console_text::spaced_path_at(text, col, |s| {
                     if let Some(&e) = memo.borrow().get(s) {
                         return e;
                     }
@@ -1054,14 +1127,33 @@ impl Session {
         } else {
             None
         };
+        // the text cursor where a drag selects (not where the program has the mouse, unless
+        // Shift is held: then a drag selects there too)
+        if link.is_none() && resp.hovered() {
+            let program_mouse = self.term.lock().mode().intersects(TermMode::MOUSE_MODE);
+            if !program_mouse || ui.input(|i| i.modifiers.shift) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+            }
+        }
         if let Some((_, target)) = &link {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             if fresh && resp.clicked() {
                 match target {
+                    // a browser's own page (chrome://settings…): browsers don't let another
+                    // program open those, so it's copied to paste in the address bar
+                    Target::Url(u) if !is_web_url(u) => {
+                        ui.ctx().copy_text(u.clone());
+                        self.badge = "Copied: paste it in the browser's address bar";
+                        self.badge = "Copied";
+                        self.copied_at = Some(std::time::Instant::now());
+                    }
                     Target::Url(u) => ui.ctx().open_url(egui::OpenUrl::new_tab(u)),
                     // a script: the window asks what to do (or does what Settings says)
                     Target::File(f, _) if f.is_file() && is_script(f) => {
-                        self.script_click = Some(f.clone());
+                        self.script_click = Some(windows_path(f));
+                    }
+                    Target::File(f, _) if f.is_file() && is_picture(f) => {
+                        self.picture_click = Some(windows_path(f));
                     }
                     Target::File(f, line) => {
                         self.opened = Some(open_file(
@@ -1150,6 +1242,11 @@ impl Session {
                 if resp.clicked() || resp.secondary_clicked() {
                     term.selection = None;
                 }
+                // a drag here goes to the program (it asked for the mouse): say how to select
+                if fresh && resp.drag_started_by(egui::PointerButton::Primary) {
+                    self.badge = "The program has the mouse: Shift+drag selects text";
+                    self.copied_at = Some(std::time::Instant::now());
+                }
             } else {
                 // selection with the mouse: drag = characters, double click = word,
                 // triple click = line; the text is copied as soon as you let go
@@ -1168,7 +1265,12 @@ impl Session {
                         copy_now = true;
                     }
                 } else if resp.drag_started() {
-                    if let Some(pos) = resp.interact_pointer_pos() {
+                    // from where the button went down: a drag is only noticed a few pixels
+                    // later, which would leave out the first character
+                    let origin = ui
+                        .input(|i| i.pointer.press_origin())
+                        .or(resp.interact_pointer_pos());
+                    if let Some(pos) = origin {
                         let (p, side) = point_at(pos, display_offset);
                         term.selection = Some(Selection::new(SelectionType::Simple, p, side));
                         self.selecting = true;
@@ -1191,6 +1293,7 @@ impl Session {
                 if copy_now {
                     if let Some(t) = term.selection_to_string().filter(|t| !t.trim().is_empty()) {
                         ui.ctx().copy_text(t);
+                        self.badge = "Copied";
                         self.copied_at = Some(std::time::Instant::now());
                     }
                 }
@@ -1200,6 +1303,7 @@ impl Session {
                     match term.selection_to_string().filter(|t| !t.is_empty()) {
                         Some(t) => {
                             ui.ctx().copy_text(t);
+                            self.badge = "Copied";
                             self.copied_at = Some(std::time::Instant::now());
                             term.selection = None;
                         }
@@ -1310,6 +1414,7 @@ impl Session {
                         egui::Event::Copy => match &selection_text {
                             Some(s) if !s.is_empty() => {
                                 ui.ctx().copy_text(s.clone());
+                                self.badge = "Copied";
                                 self.copied_at = Some(std::time::Instant::now());
                                 term.selection = None;
                             }
@@ -1712,10 +1817,11 @@ impl Session {
         // "Copied" badge for a moment after copying
         if let Some(at) = self.copied_at {
             let age = at.elapsed().as_secs_f32();
-            if age < 1.2 {
-                let a = (1.2 - age).min(0.3) / 0.3;
+            let life = if self.badge == "Copied" { 1.2 } else { 3.5 };
+            if age < life {
+                let a = (life - age).min(0.3) / 0.3;
                 let g = painter.layout_no_wrap(
-                    "Copied".into(),
+                    self.badge.into(),
                     FontId::proportional(crate::theme::fs(12.0)),
                     Color32::WHITE.gamma_multiply(a),
                 );
@@ -2570,6 +2676,38 @@ mod tests {
         let found =
             crate::console_text::spaced_path_at(&chars, col, |x| std::path::Path::new(x).exists());
         assert_eq!(found.map(|f| f.2), Some(shown));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn finds_a_picture_path_cut_by_the_program() {
+        // as Codex prints it: the path cut mid-name onto an indented line, ")" after it
+        let d = std::env::temp_dir().join(format!("agentdeck-glued-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("exec-4a054153-f144-42cb-a1fb-bb5d581b5ac1.png");
+        std::fs::write(&f, b"png").unwrap();
+        let shown = f.display().to_string().replace('\\', "/");
+        let cut = shown.find("f144").unwrap();
+        let text = format!(
+            "  Download the original PNG ({}\r\n  {})\r\n\r\n  Generated image\r\n",
+            &shown[..cut],
+            &shown[cut..]
+        );
+        let s = LiveScreen::new(text.as_bytes(), 400, 10);
+        let grid = s.term.grid();
+        for p in [
+            Point::new(Line(1), Column(6)),
+            Point::new(Line(0), Column(40)),
+        ] {
+            let (chars, pts, col) = spaced_text(grid, p).unwrap();
+            let exists = |x: &str| std::path::Path::new(x).exists();
+            let plain = crate::console_text::spaced_path_at(&chars, col, exists);
+            assert!(plain.is_none(), "not with the space where it was cut");
+            let found = glued_variants(&chars, &pts, p)
+                .into_iter()
+                .find_map(|(g, _, c)| crate::console_text::spaced_path_at(&g, c, exists));
+            assert_eq!(found.map(|f| f.2), Some(shown.clone()), "clicked at {p:?}");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
     use egui::{Key, Modifiers};

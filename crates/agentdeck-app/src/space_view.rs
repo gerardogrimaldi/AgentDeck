@@ -1132,6 +1132,7 @@ impl App {
             }
             let opened = sess.opened.take();
             let script = sess.script_click.take();
+            let picture = sess.picture_click.take();
             let typed = sess.take_typed();
             if !typed.is_empty() {
                 for o in &members {
@@ -1145,6 +1146,9 @@ impl App {
             }
             if let Some(f) = script {
                 self.script_clicked(f);
+            }
+            if let Some(f) = picture {
+                self.picture_clicked(f, space.id.clone());
             }
         }
     }

@@ -724,6 +724,23 @@ impl SettingsWindow {
             })
             .response
             .on_hover_text("Anything a console prints can be clicked, so asking is the safe choice. Scripts in a trusted folder (below) always run.");
+            ui.horizontal(|ui| {
+                use agentdeck_core::model::PictureClick;
+                ui.label("Ctrl+click on a picture");
+                egui::ComboBox::from_id_salt("picture-click")
+                    .selected_text(match d.picture_click {
+                        PictureClick::Ask => "asks what to do",
+                        PictureClick::Tab => "opens it in a tab",
+                        PictureClick::App => "opens it with its app",
+                        PictureClick::Folder => "shows it in its folder",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut d.picture_click, PictureClick::Ask, "asks what to do");
+                        ui.selectable_value(&mut d.picture_click, PictureClick::Tab, "opens it in a tab");
+                        ui.selectable_value(&mut d.picture_click, PictureClick::App, "opens it with its app");
+                        ui.selectable_value(&mut d.picture_click, PictureClick::Folder, "shows it in its folder");
+                    });
+            });
             if !d.trusted_script_folders.is_empty() {
                 ui.label(RichText::new("Scripts in these folders run without asking:").small().color(theme::muted()));
                 let mut drop = None;

@@ -434,6 +434,121 @@ impl App {
         }
     }
 
+    /// A picture was Ctrl+clicked in a console of `space`: do what Settings says, or ask.
+    pub(crate) fn picture_clicked(&mut self, f: std::path::PathBuf, space: String) {
+        use agentdeck_core::model::PictureClick;
+        match self.cfg.settings.picture_click {
+            PictureClick::Ask => {
+                self.picture_ask = Some((f, space));
+                self.picture_always = false;
+            }
+            PictureClick::Tab => self.picture_in_tab(&f, &space),
+            PictureClick::App => {
+                let m = open_with_app(&f);
+                self.note(m, false);
+            }
+            PictureClick::Folder => {
+                let m = show_in_folder(&f);
+                self.note(m, false);
+            }
+        }
+    }
+
+    /// Show a picture in a tab of `space`, inside AgentDeck (a viewer tab: gone when closed).
+    fn picture_in_tab(&mut self, f: &std::path::Path, space: &str) {
+        let (Some(home), Some(url)) = (
+            self.home.as_ref().map(|h| h.dir.clone()),
+            agentdeck_core::cdp::file_url(&f.to_string_lossy()),
+        ) else {
+            let m = open_with_app(f);
+            self.note(m, false);
+            return;
+        };
+        if self.cfg.space(space).is_none() {
+            return;
+        }
+        let want = agentdeck_core::cdp::free_tab_id_as(&home, space, "view");
+        let id = self.web.open(space, &url, Some(&want));
+        self.tabs.insert(space.to_string(), Some(id.clone()));
+        self.ensure_web_pane(&id);
+        self.save_ui_state();
+    }
+
+    /// The box for a Ctrl+clicked picture: in a tab, with its app, or in its folder.
+    pub(crate) fn picture_dialog(&mut self, ctx: &egui::Context) {
+        use agentdeck_core::model::PictureClick;
+        let Some((f, space)) = self.picture_ask.clone() else {
+            return;
+        };
+        let name = f
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| f.display().to_string());
+        let mut pick: Option<PictureClick> = None;
+        let mut always = self.picture_always;
+        let resp = egui::Modal::new(egui::Id::unique("picture-click"))
+            .frame(theme::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(480.0);
+                ui.label(RichText::new(&name).size(theme::fs(19.0)).strong());
+                ui.label(
+                    RichText::new(f.display().to_string())
+                        .small()
+                        .monospace()
+                        .color(theme::muted()),
+                );
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if crate::glass::action(
+                        ui,
+                        egui::Button::new(RichText::new("Open in a tab").strong()),
+                        Some(theme::accent()),
+                    )
+                    .on_hover_text("Inside AgentDeck, in a tab of this space")
+                    .clicked()
+                    {
+                        pick = Some(PictureClick::Tab);
+                    }
+                    if crate::glass::action(ui, egui::Button::new("Open with its app"), None)
+                        .on_hover_text("Windows' app for it (Photos…)")
+                        .clicked()
+                    {
+                        pick = Some(PictureClick::App);
+                    }
+                    if crate::glass::action(ui, egui::Button::new("Show in folder"), None).clicked()
+                    {
+                        pick = Some(PictureClick::Folder);
+                    }
+                });
+                ui.add_space(8.0);
+                ui.checkbox(&mut always, "Always do this for pictures")
+                    .on_hover_text("Change it in Settings → Consoles.");
+            });
+        self.picture_always = always;
+        if resp.should_close() && pick.is_none() {
+            self.picture_ask = None;
+            return;
+        }
+        let Some(p) = pick else {
+            return;
+        };
+        self.picture_ask = None;
+        if always {
+            self.edit(|c| c.settings.picture_click = p);
+        }
+        match p {
+            PictureClick::Tab => self.picture_in_tab(&f, &space),
+            PictureClick::App => {
+                let m = open_with_app(&f);
+                self.note(m, false);
+            }
+            _ => {
+                let m = show_in_folder(&f);
+                self.note(m, false);
+            }
+        }
+    }
+
     /// The box for a Ctrl+clicked script: run it, open it in the editor, show it in its folder.
     pub(crate) fn script_dialog(&mut self, ctx: &egui::Context) {
         let Some(f) = self.script_ask.clone() else {
@@ -1089,6 +1204,16 @@ fn script_in_editor(editor: &str, f: &std::path::Path) -> String {
         Ok(said) => said,
         Err(_) => show_in_folder(f),
     }
+}
+
+/// Open a file with its Windows app, as a double-click in Explorer would.
+fn open_with_app(f: &std::path::Path) -> String {
+    let name = f
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let _ = std::process::Command::new("explorer").arg(f).spawn();
+    format!("Opening {name}…")
 }
 
 /// Show a file selected in Explorer.

@@ -137,17 +137,24 @@ pictures, the console and the network), also while you look at another tab.
   While a full-screen program uses the mouse, hold **Shift** to select.
 - **Pictures for Claude Code.** Copy a screenshot (Win+Shift+S) and press **Ctrl+V** or
   **Alt+V** in a Claude console.
-- **Links and files.** **Ctrl+click** a web link to open it, or a file path
+- **Links and files.** **Ctrl+click** a web link to open it (a browser's own page, like
+  `chrome://settings`, is copied instead: paste it in the address bar), or a file path
   (`src/main.rs:42`, also a full path with spaces, even wrapped onto the next line) to open
   the file: code and text in your editor (Settings → Editor: VS Code, Cursor, Zed…) at that
-  line when it's installed; pictures, PDFs, media and Office files with their own Windows app,
-  like a double-click in Explorer (Settings → Consoles). A program or shortcut (`.exe`, `.lnk`…)
+  line when it's installed; a **picture** asks where: **Open in a tab** (inside AgentDeck, in a
+  tab of that space, gone when closed), **Open with its app** (Photos…) or **Show in folder**
+  (*Always do this for pictures* skips the question; Settings → Consoles changes it); PDFs, media
+  and Office files open with their own Windows app, like a double-click in Explorer. A path the
+  program cut onto the next line (Codex and Claude Code wrap their own lines) still opens. A program or shortcut (`.exe`, `.lnk`…)
   is never run from a click: it's shown selected in its folder. A **script** (`.bat`, `.cmd`,
   `.ps1`…) asks first, in a box: **Run it** (in a window of its own, in its folder, as a
   double-click in Explorer), **Open in editor** or **Show in folder**. *Don't ask again for scripts
   in this folder* makes Ctrl+click run that folder's scripts straight away; Settings → Consoles
   lists those folders (Remove takes one off) and can make every script open in the editor, show
   in its folder or run instead of asking.
+- **Selecting text.** Drag to select (it's copied when you let go); double-click selects a word,
+  triple-click a line. When a program takes the mouse (Claude Code, full-screen apps), a drag goes
+  to the program and the pointer stays an arrow: hold **Shift** to select there.
 - **Find.** **Ctrl+Shift+F** searches everything the console printed. **Enter** goes to
   older matches, **Shift+Enter** to newer ones, **Esc** closes it.
 - **Text size.** **Ctrl+=** bigger, **Ctrl+−** smaller, **Ctrl+0** back to normal, or
