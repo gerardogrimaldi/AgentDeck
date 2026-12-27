@@ -234,6 +234,40 @@ impl App {
         self.scan(true);
     }
 
+    /// A tab being closed (×, a moved or deleted pane): don't make it wait like a Stop does. A
+    /// second Ctrl+C after a second (agents and many CLIs want two; a batch file's "Terminate
+    /// batch job (Y/N)?" gets its Y), then closed after 3 s, unless the pane sets its own stop
+    /// timeout. Many programs stop their work on Ctrl+C but leave their shell running.
+    pub(crate) fn hurry_close(&mut self, t: &str) {
+        let own_timeout = self.cfg.pane_at(t).is_some_and(|p| {
+            let s = p.startup.stop_timeout.trim();
+            !s.is_empty() && s != "10s"
+        });
+        let now = Instant::now();
+        if !self.pending_nudges.iter().any(|(k, _)| k == t) {
+            self.pending_nudges
+                .push((t.to_string(), now + Duration::from_secs(1)));
+        }
+        if !own_timeout {
+            for (k, at) in self.pending_kills.iter_mut() {
+                if k == t {
+                    *at = (*at).min(now + Duration::from_secs(3));
+                }
+            }
+        }
+    }
+
+    /// Close a tab being closed right away ("Close now" on its veil).
+    pub(crate) fn close_now(&mut self, t: &str) {
+        self.pending_kills.retain(|(k, _)| k != t);
+        self.pending_nudges.retain(|(k, _)| k != t);
+        if self.sessions.get(t).is_some_and(|s| !s.exited()) {
+            if let Some(l) = &mut self.live {
+                l.stop(t);
+            }
+        }
+    }
+
     /// Force-kill embedded panes that ignored Ctrl+C; write ready markers; take CLI requests.
     pub(crate) fn tick_sessions(&mut self) {
         let now = Instant::now();
@@ -261,7 +295,15 @@ impl App {
         self.pending_nudges.retain(|(_, at)| *at > now);
         for t in nudge {
             if let Some(s) = self.sessions.get(&t).filter(|s| !s.exited()) {
-                s.write(vec![0x03]);
+                // cmd asks before ending a batch file (npm, yarn… on Windows): answer it
+                if s.recent_text(3)
+                    .trim_end()
+                    .ends_with("Terminate batch job (Y/N)?")
+                {
+                    s.write(b"Y\r".to_vec());
+                } else {
+                    s.write(vec![0x03]);
+                }
             }
         }
         if self.last_ready_check.elapsed() < Duration::from_secs(1) {
@@ -505,6 +547,7 @@ impl App {
         if was_running {
             self.stop(t);
             self.close_when_done.insert(t.to_string());
+            self.hurry_close(t);
         } else if self.sessions.contains_key(t) {
             self.close_tab(t);
         }

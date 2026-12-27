@@ -696,6 +696,7 @@ impl App {
                     self.close_tab(&target);
                 } else {
                     self.close_when_done.insert(target.clone());
+                    self.hurry_close(&target);
                 }
             }
             let mut c = self.cfg.clone();

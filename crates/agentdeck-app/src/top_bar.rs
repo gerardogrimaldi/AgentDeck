@@ -765,6 +765,7 @@ impl App {
                     self.close_tab(&t);
                 } else {
                     self.stop(&t);
+                    self.hurry_close(&t);
                     self.close_when_done.insert(t);
                 }
             }
@@ -840,6 +841,7 @@ impl App {
                         self.close_tab(&o);
                     } else {
                         self.stop(&o);
+                        self.hurry_close(&o);
                         self.close_when_done.insert(o);
                     }
                 }

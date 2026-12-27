@@ -155,6 +155,10 @@ pictures, the console and the network), also while you look at another tab.
 - **Selecting text.** Drag to select (it's copied when you let go); double-click selects a word,
   triple-click a line. When a program takes the mouse (Claude Code, full-screen apps), a drag goes
   to the program and the pointer stays an arrow: hold **Shift** to select there.
+- **Closing a tab.** **×** on a running console sends Ctrl+C, a second one a second later
+  (agents and many tools want two; a batch file's *Terminate batch job (Y/N)?* gets its Y), and
+  closes it after 3 seconds if it's still running (a pane's own stop timeout, when set, wins).
+  **Close now** on the *Closing…* veil doesn't wait.
 - **Find.** **Ctrl+Shift+F** searches everything the console printed. **Enter** goes to
   older matches, **Shift+Enter** to newer ones, **Esc** closes it.
 - **Text size.** **Ctrl+=** bigger, **Ctrl+−** smaller, **Ctrl+0** back to normal, or
