@@ -380,26 +380,25 @@ impl App {
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 6)))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    // what runs: the number in a round badge, on the gear's column (a dot
-                    // and a digit side by side read as off-centre over the round gear)
+                    // what runs: the number on the gear's column, the dot hanging to its
+                    // left (centring "● 3" as one pushed the number off the gear's line)
                     let running = self.running_count();
                     let col = if running > 0 {
                         theme::running()
                     } else {
                         theme::muted()
                     };
-                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-                    let c = r.center();
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(26.0, 18.0), Sense::hover());
                     let p = ui.painter();
-                    p.circle_filled(c, 10.5, col.gamma_multiply(0.16));
-                    p.circle_stroke(c, 10.5, egui::Stroke::new(1.2, col.gamma_multiply(0.8)));
-                    p.text(
-                        c,
-                        egui::Align2::CENTER_CENTER,
+                    let g = p.layout_no_wrap(
                         running.to_string(),
-                        egui::FontId::proportional(theme::fs(12.0)),
+                        egui::FontId::proportional(theme::fs(13.0)),
                         col,
                     );
+                    let c = r.center();
+                    let at = c - g.size() / 2.0;
+                    p.circle_filled(egui::pos2(at.x - 6.0, c.y), 2.8, col);
+                    p.galley(at, g, col);
                     resp.on_hover_text(format!("{running} running"));
                     ui.add_space(6.0);
                     menu = self.gear_menu(ui);
