@@ -380,18 +380,28 @@ impl App {
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 6)))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
+                    // what runs: the number in a round badge, on the gear's column (a dot
+                    // and a digit side by side read as off-centre over the round gear)
                     let running = self.running_count();
-                    ui.label(
-                        RichText::new(format!("● {running}"))
-                            .small()
-                            .color(if running > 0 {
-                                theme::running()
-                            } else {
-                                theme::muted()
-                            }),
-                    )
-                    .on_hover_text(format!("{running} running"));
-                    ui.add_space(4.0);
+                    let col = if running > 0 {
+                        theme::running()
+                    } else {
+                        theme::muted()
+                    };
+                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
+                    let c = r.center();
+                    let p = ui.painter();
+                    p.circle_filled(c, 10.5, col.gamma_multiply(0.16));
+                    p.circle_stroke(c, 10.5, egui::Stroke::new(1.2, col.gamma_multiply(0.8)));
+                    p.text(
+                        c,
+                        egui::Align2::CENTER_CENTER,
+                        running.to_string(),
+                        egui::FontId::proportional(theme::fs(12.0)),
+                        col,
+                    );
+                    resp.on_hover_text(format!("{running} running"));
+                    ui.add_space(6.0);
                     menu = self.gear_menu(ui);
                     // beside the strip, level with its bottom
                     let r = ui.min_rect();
