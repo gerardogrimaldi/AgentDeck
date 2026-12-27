@@ -684,6 +684,15 @@ pub trait Consoles: Send + Sync {
     fn screen(&self, target: &str, lines: u32) -> Option<(String, Option<(usize, usize)>)> {
         self.text(target, lines).map(|t| (t, None))
     }
+    /// The last line with something on it (for the list): cheap, called for every console.
+    fn last_line(&self, target: &str) -> Option<String> {
+        let (t, _) = self.screen(target, 200)?;
+        t.lines()
+            .rev()
+            .map(str::trim)
+            .find(|x| !x.is_empty())
+            .map(String::from)
+    }
     /// Like `screen`, with each line's colors: runs of `[text, fg, bg, flags]` per line.
     fn styled(&self, target: &str, lines: u32) -> Option<Styled> {
         self.screen(target, lines).map(|(t, c)| (t, c, Vec::new()))
@@ -1438,15 +1447,8 @@ pub fn handle(ctx: &Ctx, req: &Req, ip: IpAddr) -> Resp {
                     // what it printed last: its last line with something on it
                     let last = ctx
                         .api
-                        // the screen's last rows can be blank (output at the top of it)
-                        .screen(&l.target, 200)
-                        .and_then(|(t, _)| {
-                            t.lines()
-                                .rev()
-                                .map(str::trim)
-                                .find(|x| !x.is_empty())
-                                .map(|x| x.chars().take(120).collect::<String>())
-                        })
+                        .last_line(&l.target)
+                        .map(|x| x.chars().take(120).collect::<String>())
                         .unwrap_or_default();
                     serde_json::json!({
                         "target": l.target,

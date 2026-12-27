@@ -276,10 +276,23 @@
   var serverV = "";
   function checkVersion() {
     if (!PAGE_V || PAGE_V.indexOf("__") === 0 || !serverV || serverV === PAGE_V) return;
-    try { if (sessionStorage.getItem("agentdeck.upd") === serverV) return; sessionStorage.setItem("agentdeck.upd", serverV); } catch (e) {}
+    // once a minute at most for the same version (not once per visit: a kept copy can come back)
+    try {
+      var last = JSON.parse(sessionStorage.getItem("agentdeck.upd") || "null");
+      if (last && last.v === serverV && Date.now() - last.at < 60000) return;
+      sessionStorage.setItem("agentdeck.upd", JSON.stringify({ v: serverV, at: Date.now() }));
+    } catch (e) {}
     // renew the kept copy of the address this page was started from (an icon's saved address), then reload
     fetch(START, { cache: "reload" }).then(reloadNow, reloadNow);
   }
+  // A kept copy of the page (a Wi-Fi address keeps it a week, to start with no connection) may be
+  // older than the PC's: ask the page's own address for its version at start and whenever the
+  // page comes back, without waiting for anything else
+  function freshCheck() {
+    ping(location.origin, 3000).then(function () { checkVersion(); }, function () {});
+  }
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") freshCheck(); });
+  setTimeout(freshCheck, 500);
   // the address of an entry this page can use: on a plain-HTTP page, the plain one (no name to
   // look up, nothing to set up); on HTTPS, the secure one
   function urlOf(a) { return location.protocol === "http:" && a.plain ? a.plain : a.url; }
@@ -405,7 +418,8 @@
   // one-time code so the login follows. (A page on the Wi-Fi address reaches Tailscale by itself.)
   var KEYS = "agentdeck.spare", KEYW = "agentdeck.wifitry";
   function keepSpare() {
-    if (location.protocol !== "https:" || !token) return;
+    // only a page in a browser tab can move to the Wi-Fi address (a Home Screen app can't)
+    if (location.protocol !== "https:" || !token || standalone()) return;
     if (!addrs().some(function (a) { return a.kind === "lan"; })) return;
     api("/api/transfer", { method: "POST", body: {} }).then(function (j) {
       try { localStorage.setItem(KEYS, JSON.stringify({ code: j.code, at: Date.now() })); } catch (e) {}
@@ -702,7 +716,8 @@
     if (current !== c || !outEl || j.text === undefined) return;
     stateEl.textContent = stateWord(j.state, currentAgent);
     stateEl.className = "tag " + j.state;
-    var key = j.text + "|" + (j.cursor ? j.cursor.join(",") : "");
+    // colors count too: a menu's highlight can move without the text changing
+    var key = j.text + "|" + (j.cursor ? j.cursor.join(",") : "") + "|" + (j.runs ? JSON.stringify(j.runs) : "");
     if (key !== lastText) {
       lastText = key; paint(j.text, j.cursor, j.runs);
       if (stick) outEl.scrollTop = outEl.scrollHeight;
@@ -1399,6 +1414,8 @@
   setInterval(function () {
     var m = connMode();
     if (!token || m === "auto" || via === m || document.visibilityState !== "visible") return;
+    // Wi-Fi from a page on the Tailscale address (HTTPS): never possible here, nothing to recheck
+    if (m === "lan" && location.protocol === "https:") return;
     learn().then(function () { return chooseBase(true, 6000); }).then(function () {
       if (via === m && current) { refresh(); if (canStream()) startStream(current); }
       else if (via === m && reloadList) reloadList();

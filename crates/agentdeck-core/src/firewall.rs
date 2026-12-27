@@ -39,11 +39,12 @@ pub fn check(program: &Path, addrs: &[IpAddr]) -> Vec<Blocked> {
     let prog = program.to_string_lossy().replace('\'', "''");
     let ips: Vec<String> = addrs.iter().map(|a| format!("'{a}'")).collect();
     // for each address: the network kind of its interface; and this program's inbound rules
+    // (a rule may name it with variables, like %USERPROFILE%: compared once they're filled in)
     let script = format!(
         "$ErrorActionPreference='SilentlyContinue'; \
          $nets = foreach ($ip in @({ips})) {{ $a = (Get-NetIPAddress -IPAddress $ip).InterfaceAlias; \
            $p = (Get-NetConnectionProfile -InterfaceAlias $a).NetworkCategory; [pscustomobject]@{{ip=$ip; profile=\"$p\"}} }}; \
-         $rules = Get-NetFirewallApplicationFilter | Where-Object {{ $_.Program -eq '{prog}' }} | Get-NetFirewallRule | \
+         $rules = Get-NetFirewallApplicationFilter | Where-Object {{ [Environment]::ExpandEnvironmentVariables($_.Program) -eq '{prog}' }} | Get-NetFirewallRule | \
            Where-Object {{ $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' }} | \
            ForEach-Object {{ [pscustomobject]@{{action=\"$($_.Action)\"; profile=\"$($_.Profile)\"}} }}; \
          [pscustomobject]@{{nets=@($nets); rules=@($rules)}} | ConvertTo-Json -Depth 4 -Compress",
@@ -123,7 +124,7 @@ pub fn allow(program: &Path, profiles: &[String]) -> bool {
     }
     let inner = format!(
         "$prog='{prog}'; foreach ($p in @({list})) {{ \
-           $r = Get-NetFirewallApplicationFilter | Where-Object {{ $_.Program -eq $prog }} | Get-NetFirewallRule | Where-Object {{ $_.Direction -eq 'Inbound' }}; \
+           $r = Get-NetFirewallApplicationFilter | Where-Object {{ [Environment]::ExpandEnvironmentVariables($_.Program) -eq $prog }} | Get-NetFirewallRule | Where-Object {{ $_.Direction -eq 'Inbound' }}; \
            $r | Where-Object {{ $_.Action -eq 'Block' -and ($_.Profile -match $p -or $_.Profile -eq 'Any') }} | Set-NetFirewallRule -Action Allow; \
            if (-not ($r | Where-Object {{ $_.Action -eq 'Allow' -and ($_.Profile -match $p -or $_.Profile -eq 'Any') }})) {{ \
              New-NetFirewallRule -DisplayName 'AgentDeck (phone page)' -Direction Inbound -Program $prog -Action Allow -Profile $p | Out-Null }} }}",
