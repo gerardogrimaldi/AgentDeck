@@ -1024,7 +1024,7 @@ impl SettingsWindow {
                                     );
                                     ui.label(
                                         RichText::new(if both {
-                                            "one code for both: the phone uses whichever answers"
+                                            "opens over Wi-Fi (scan it at home); the phone then knows both addresses and uses whichever answers, Tailscale when away"
                                         } else if is_tail(url) {
                                             "works anywhere"
                                         } else {
