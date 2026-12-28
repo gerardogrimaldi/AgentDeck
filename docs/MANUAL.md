@@ -622,16 +622,6 @@ In Workspace gallery, place Spaces and the editor independently on either side. 
 
 Use Theme > Desktop and images to set local backgrounds and icons, or try [Alpine Silver](THEMING.md#desktop-and-images). The desktop menu and open panes list can be switched off independently of the artwork.
 
-### Portrait inbox
-
-Choose Phone inbox in the Workspace gallery, save and close the editor. Search open panes or select Needs you for waiting and ended sessions. Select a card to open the terminal. Send submits the typed line directly to that console. Use + for Desktop view and the desktop gear menu to return. See [Nightglass setup and limits](NIGHTGLASS-HANDOFF.md).
-
-### Wayfarers
-
-The native Quest roster adds animated companions above Spaces. Select a companion to focus its console. Names and colors derive from pane IDs, so the same ID gets the same look across restarts. Different IDs can share a look. Recent terminal output animates the staff. Quiet sessions rest, sessions needing attention show an exclamation mark and ended sessions show a star. An ended process may have failed. Hover for details.
-
-Open Theme > Workspace gallery to toggle Quest roster, motion or terminal opacity. The [import instructions](THEMING.md#wayfarers-import) describe the optional palettes.
-
 ## Layouts
 
 Open the gear menu and choose Layouts to install or switch [layout packages](LAYOUT-PACKAGES.md). Choose default to return to the standard desktop.

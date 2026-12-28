@@ -33,18 +33,17 @@ impl Sample {
     pub fn stale(&self, at: u64) -> bool {
         at.saturating_sub(self.at) >= INTERVAL * 2
     }
-    pub fn nightglass(&self) -> Value {
-        let gb = 1073741824.;
-        let mem = self.memory_total.zip(self.memory_used);
-        let disk = self.disk_total.zip(self.disk_available);
-        json!({"at":self.at*1000,"fail":false,"data":{
-            "cpu":self.cpu.map(f32::round),
-            "memPct":mem.map(|(t,u)|(u as f64*100./t as f64).round()),
-            "memText":mem.map(|(t,u)|format!("{:.1}/{:.1} GB",u as f64/gb,t as f64/gb)),
-            "diskPct":disk.map(|(t,a)|((t-a) as f64*100./t as f64).round()),
-            "diskTotal":self.disk_total.map(|t|t as f64/gb),"diskFree":self.disk_available.map(|a|a as f64/gb),
-            "diskText":disk.map(|(t,a)|format!("{:.1}/{:.1} GB",(t-a) as f64/gb,t as f64/gb))
-        }})
+    /// The sample for a layout package: CPU percent, bytes, and when it was taken (seconds);
+    /// what wasn't measured is null.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "at": self.at,
+            "cpu": self.cpu,
+            "memory_used": self.memory_used,
+            "memory_total": self.memory_total,
+            "disk_available": self.disk_available,
+            "disk_total": self.disk_total,
+        })
     }
 }
 pub fn machine_id(r: &Remote) -> String {
@@ -312,13 +311,13 @@ mod tests {
     #[test]
     fn units_and_expiry() {
         let s = parse("deck-v1 25 50 200 30 100").unwrap();
-        assert_eq!(s.nightglass()["data"]["memPct"], 25.);
-        assert_eq!(s.nightglass()["data"]["diskPct"], 70.);
+        assert_eq!(s.to_json()["memory_total"], s.memory_total.unwrap());
+        assert_eq!(s.to_json()["disk_total"], s.disk_total.unwrap());
         assert!(!s.stale(s.at + 9));
         assert!(s.stale(s.at + 10));
         assert!(parse("deck-v1 nan 1 2 3 4").is_err());
         assert!(parse("deck-v1 5 1 2 4 3").is_err());
-        assert!(parse("deck-v1 -1 0 0 0 0").unwrap().nightglass()["data"]["cpu"].is_null());
+        assert!(parse("deck-v1 -1 0 0 0 0").unwrap().to_json()["cpu"].is_null());
     }
     #[test]
     fn a_shut_down_distro_is_not_probed() {

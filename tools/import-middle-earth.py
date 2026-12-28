@@ -29,8 +29,6 @@ def convert(theme, mode):
         lines.append(f"{key} = {color(value)}")
     return "\n".join(lines) + f'''
 [layout]
-quest_roster = true
-quest_motion = true
 terminal_opacity = 0.5
 sidebar_width = 268
 sidebar_row = 36

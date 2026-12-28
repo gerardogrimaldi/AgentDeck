@@ -130,16 +130,14 @@ file as a browser tab of their space).
 Call `list_themes`, then `use_theme` with a name such as mission-control, lunar, blueprint, desktop-98, outrun or soda-pop. Read `get_theme_tokens` and send only changes to `set_theme_tokens`. For example:
 
 ```json
-{"tokens":["layout.sidebar_right=true","layout.editor_left=true","layout.status_position=top","layout.scene=saturn","layout.pattern=orbit","layout.pattern_strength=0.25","layout.pattern_scale=1.2","layout.comic_cards=true","layout.tab_style=underline","layout.card_gap=10","layout.board_gap=8","layout.workspace_padding=20"]}
+{"tokens":["layout.sidebar_right=true","layout.editor_left=true","layout.status_position=top","layout.comic_cards=true","layout.tab_style=underline","layout.card_gap=10","layout.board_gap=8","layout.workspace_padding=20"]}
 ```
 
 The global settings.bottom_bar switch must be on for top or bottom placement. Choose hidden to suppress it just for this theme. Close unsaved previews first. Read back tokens.layout to verify.
 
 Use get_theme_tokens to check tokens.artwork. For files already in themes/artwork, call set_theme_tokens with e.g. {"tokens":["artwork.desktop=true","artwork.inset=21","artwork.wallpaper=aurora.svg","artwork.shell=terminal.svg"]}. Other file fields are sidebar, toolbar, folder, agent, claude and codex. Adjust opacity, x and y from 0 to 1, scale from 1 to 4, blur from 0 to 16 and inset from 0 to 64.
 
-Use set_theme_tokens with layout.phone_inbox=true for a portrait inbox. If the Nightglass palettes are installed, use_theme accepts nightglass-phone-dark and nightglass-phone-light. No Herdr mods run inside AgentDeck.
-
-Use set_theme_tokens with layout.quest_roster=true, layout.quest_motion=true and layout.terminal_opacity=0.5 for animated companions and transparent terminal backgrounds. After importing the optional palettes, use_theme accepts quest-light and quest-dark.
+Set layout.terminal_opacity (0.25 to 1) for see-through terminal backgrounds.
 
 
 ## Layout packages

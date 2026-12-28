@@ -170,18 +170,11 @@ pub struct Layout {
     pub density: Density,
     /// Base gap between items (multiplied by density).
     pub spacing: f32,
-    pub pattern: Pattern,
-    pub scene: Scene,
-    pub quest_roster: bool,
-    pub quest_motion: bool,
     pub terminal_opacity: f32,
-    pub phone_inbox: bool,
     pub sidebar_right: bool,
     pub editor_left: bool,
     pub status_position: StatusPosition,
     pub comic_cards: bool,
-    pub pattern_strength: f32,
-    pub pattern_scale: f32,
     pub workspace_padding: f32,
     pub card_gap: f32,
     pub board_gap: f32,
@@ -233,29 +226,6 @@ pub enum StatusPosition {
     Bottom,
     Top,
     Hidden,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum Scene {
-    #[default]
-    Off,
-    Skyline,
-    Saturn,
-    Peaks,
-    Radar,
-    Arcade,
-    Beach,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum Pattern {
-    #[default]
-    Plain,
-    Blueprint,
-    Orbit,
-    Horizon,
-    Confetti,
-    Circuit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -436,18 +406,11 @@ impl Default for Layout {
             editor_width: 500.0,
             density: Density::Comfortable,
             spacing: 10.0,
-            pattern: Pattern::Plain,
-            scene: Scene::Off,
-            quest_roster: false,
-            quest_motion: true,
             terminal_opacity: 1.,
-            phone_inbox: false,
             sidebar_right: false,
             editor_left: false,
             status_position: StatusPosition::Bottom,
             comic_cards: false,
-            pattern_strength: 0.22,
-            pattern_scale: 1.0,
             workspace_padding: 22.,
             card_gap: 8.,
             board_gap: 10.,
@@ -910,8 +873,6 @@ pub fn validate(t: &Theme) -> Vec<String> {
         ("artwork.x", a.x, 0., 1.),
         ("artwork.y", a.y, 0., 1.),
         ("artwork.inset", a.inset, 0., 64.),
-        ("layout.pattern_strength", t.layout.pattern_strength, 0., 1.),
-        ("layout.pattern_scale", t.layout.pattern_scale, 0.5, 3.),
         (
             "layout.workspace_padding",
             t.layout.workspace_padding,
@@ -1105,17 +1066,14 @@ mod tests {
             assert_eq!(toml::from_str::<Theme>(&saved).unwrap(), t);
         }
         let mut t = Theme::default();
-        t.layout.pattern_strength = 1.1;
+        t.layout.terminal_opacity = 1.1;
         assert!(!validate(&t).is_empty());
     }
 
     #[test]
-    fn quest_controls_are_optional_and_bounded() {
+    fn terminal_opacity_is_optional_and_bounded() {
         let mut t: Theme = toml::from_str("[layout]").unwrap();
-        assert!(!t.layout.quest_roster);
         assert_eq!(t.layout.terminal_opacity, 1.);
-        t.layout.quest_roster = true;
-        t.layout.quest_motion = false;
         for opacity in [0.25, 0.5, 1.] {
             t.layout.terminal_opacity = opacity;
             assert!(validate(&t).is_empty());

@@ -211,10 +211,7 @@ impl ThemeDraft {
                 }
             });
             let l = &mut self.draft.layout;
-            ui.checkbox(&mut l.quest_roster, "Quest roster");
-            ui.checkbox(&mut l.quest_motion, "Animate companions");
             ui.add(egui::Slider::new(&mut l.terminal_opacity, 0.25..=1.).text("Terminal opacity"));
-            ui.checkbox(&mut l.phone_inbox, "Phone inbox (after closing editor)");
             ui.horizontal_wrapped(|ui| {
                 ui.label("Spaces");
                 ui.selectable_value(&mut l.sidebar_right, false, "Left");
@@ -234,13 +231,6 @@ impl ThemeDraft {
             .response
             .on_hover_text("Requires the Bottom bar option in Settings.");
 
-            ui.horizontal_wrapped(|ui| {
-                use th::Scene::*;
-                ui.label("Sidebar art");
-                for scene in [Off, Skyline, Saturn, Peaks, Radar, Arcade, Beach] {
-                    ui.selectable_value(&mut l.scene, scene, format!("{scene:?}"));
-                }
-            });
             ui.checkbox(&mut l.comic_cards, "Bold cards with offset shadows");
             ui.horizontal_wrapped(|ui| {
                 ui.label("Tabs");
@@ -252,15 +242,7 @@ impl ThemeDraft {
                     ui.selectable_value(&mut l.tab_style, style, format!("{style:?}"));
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                use th::Pattern::*;
-                for pattern in [Plain, Blueprint, Orbit, Horizon, Confetti, Circuit] {
-                    ui.selectable_value(&mut l.pattern, pattern, format!("{pattern:?}"));
-                }
-            });
             egui::Grid::new("workspace-settings").show(ui, |ui| {
-                slider(ui, "Pattern intensity", &mut l.pattern_strength, 0.0..=1.0);
-                slider(ui, "Pattern scale", &mut l.pattern_scale, 0.5..=3.0);
                 slider(ui, "Side padding", &mut l.workspace_padding, 0.0..=48.0);
                 slider(ui, "Card gap", &mut l.card_gap, 0.0..=32.0);
                 slider(ui, "Board gap", &mut l.board_gap, 0.0..=32.0);

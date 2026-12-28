@@ -19,10 +19,7 @@ background = "#0C203E"
 foreground = "#C4F5FF"
 cursor = "#C4F5FF"
 [layout]
-scene = "peaks"
 comic_cards = false
-pattern = "blueprint"
-pattern_strength = 0.32
 tab_style = "underline"
 density = "compact"
 workspace_padding = 8

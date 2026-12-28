@@ -30,7 +30,6 @@ def convert(theme, dark):
         lines.append(f"{key} = {color(value)}")
     return "\n".join(lines) + """
 [layout]
-phone_inbox = true
 spacing = 6
 density = "compact"
 [shape]

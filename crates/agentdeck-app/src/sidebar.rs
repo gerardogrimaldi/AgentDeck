@@ -299,7 +299,6 @@ impl App {
                         .color(theme::muted()),
                     );
                 }
-                theme::scene(ui);
             });
         // the dragged space floats under the pointer, above everything
         if let (Some((slot, id)), Some(p)) = (float, ptr) {
@@ -553,16 +552,6 @@ impl App {
         egui::Popup::menu(&gear).show(|ui| {
             crate::theme::roomy_menu(ui);
             self.layout_menu(ui);
-            if self.theme.layout.phone_inbox
-                && self.phone.desktop
-                && ui.button("Return to phone inbox").clicked()
-            {
-                self.phone.desktop = false;
-                self.phone.target = None;
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(412., 820.)));
-                ui.close();
-            }
             for (key, label) in [
                 (MenuItem::Discover, "Discover sessions"),
                 (MenuItem::Theme, "Theme"),
@@ -658,9 +647,7 @@ fn paint_space_row(
             },
         );
     }
-    if !crate::quest::crest(p, r.left_center() + Vec2::new(16., 0.), &s.id)
-        && !crate::artwork::icon(p, r.left_center() + Vec2::new(16., 0.), 3)
-    {
+    if !crate::artwork::icon(p, r.left_center() + Vec2::new(16., 0.), 3) {
         p.rect_filled(
             egui::Rect::from_center_size(r.left_center() + Vec2::new(16.0, 0.0), Vec2::splat(10.0)),
             3.0,

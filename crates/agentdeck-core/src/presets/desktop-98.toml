@@ -19,10 +19,7 @@ background = "#000000"
 foreground = "#C0FFCA"
 cursor = "#C0FFCA"
 [layout]
-scene = "arcade"
 comic_cards = true
-pattern = "plain"
-pattern_strength = 0.32
 tab_style = "block"
 density = "compact"
 workspace_padding = 8

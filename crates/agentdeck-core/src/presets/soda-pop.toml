@@ -19,10 +19,7 @@ background = "#341630"
 foreground = "#FFD9E4"
 cursor = "#FFD9E4"
 [layout]
-scene = "beach"
 comic_cards = true
-pattern = "confetti"
-pattern_strength = 0.32
 tab_style = "pill"
 density = "spacious"
 workspace_padding = 22

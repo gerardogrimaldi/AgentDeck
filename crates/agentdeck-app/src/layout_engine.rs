@@ -1283,10 +1283,10 @@ fn machine_labels(cfg: &Config) -> BTreeMap<String, String> {
         })
         .collect()
 }
-/// Fresh samples in the Nightglass format, by machine label (`@local` for this PC). Stale and
-/// failed readings and machines no longer configured are left out, so a package shows
-/// "unavailable" and never zeros.
-fn nightglass_stats(
+/// Fresh samples by machine label (`@local` for this PC), as AgentDeck measures them (bytes,
+/// percent, seconds). Stale and failed readings and machines no longer configured are left
+/// out, so a package shows "unavailable" and never zeros.
+fn machine_stats(
     data: &telemetry::Snapshot,
     labels: &BTreeMap<String, String>,
     now: u64,
@@ -1307,7 +1307,7 @@ fn nightglass_stats(
         } else {
             continue;
         };
-        stats.insert(key.clone(), sample.nightglass());
+        stats.insert(key.clone(), sample.to_json());
     }
     stats
 }
@@ -1505,7 +1505,7 @@ impl App {
             Vec2::ZERO
         } else {
             match layouts::kind(v) {
-                "fellowship" | "agents" | "spaces" | "workspace-chrome" => vec2(10., 2.),
+                "agents" | "spaces" | "workspace-chrome" => vec2(10., 2.),
                 "status" | "fellowship-status" => vec2(14., 0.),
                 "tabs" | "terminals-bar" => vec2(8., ((rect.height() - 34.) * 0.5).max(0.)),
                 _ => Vec2::ZERO,
@@ -1586,9 +1586,7 @@ impl App {
                     for sp in &self.cfg.spaces {
                         ui.horizontal(|ui| {
                             let (r, _) = ui.allocate_exact_size(Vec2::splat(18.), Sense::hover());
-                            if !quest::crest(ui.painter(), r.center(), &sp.id) {
-                                ui.painter().circle_filled(r.center(), 4., theme::accent());
-                            }
+                            ui.painter().circle_filled(r.center(), 4., theme::accent());
                             if ui
                                 .selectable_label(
                                     self.selected.as_ref() == Some(&sp.id),
@@ -1605,13 +1603,7 @@ impl App {
                     }
                 });
             }
-            "agents" | "fellowship" => {
-                if k == "fellowship" || self.theme.layout.quest_roster {
-                    self.quest_roster(ui)
-                } else {
-                    self.desktop_sessions(ui)
-                }
-            }
+            "agents" => self.desktop_sessions(ui),
             "tabs" | "terminals-bar" => {
                 ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
                 ui.spacing_mut().button_padding.y = 3.;
@@ -1736,12 +1728,8 @@ impl App {
     /// What a package's script sees: panes, spaces, machines, theme, shortcuts and shared values.
     fn js_snapshot(&self, ui: &egui::Ui, pkg: &Package, v: &Value, k: &str) -> Value {
         let labels = machine_labels(&self.cfg);
-        let stats = nightglass_stats(&self.monitor.data, &labels, telemetry::now());
-        let mut shared = self.engine.shared.clone();
-        shared.insert(
-            "nightglass-phone.stats-all".into(),
-            Value::Object(stats.clone()),
-        );
+        let stats = machine_stats(&self.monitor.data, &labels, telemetry::now());
+        let shared = self.engine.shared.clone();
         // a pane id used in one space only is its own address; otherwise "space:pane"
         let mut uses = HashMap::new();
         for pid in self
@@ -2176,7 +2164,6 @@ impl Engine {
         }
         if pkg.layout["background"] == "canvas" {
             t.artwork = Default::default();
-            t.layout.quest_roster = false;
         }
         t
     }
@@ -2307,10 +2294,10 @@ mod tests {
             // a machine since removed from the config
             ("ddd".to_string(), entry(100, false)),
         ]);
-        let stats = nightglass_stats(&data, &labels, 100);
+        let stats = machine_stats(&data, &labels, 100);
         let keys: Vec<_> = stats.keys().map(String::as_str).collect();
         assert_eq!(keys, ["@local", "docker-aaa"]);
-        assert_eq!(stats["docker-aaa"]["data"]["memPct"], 25.);
+        assert!(stats["docker-aaa"]["memory_total"].is_number());
         // an unmeasured value stays missing, never zero
         let mut blank = sample(100);
         blank.cpu = None;
@@ -2321,7 +2308,7 @@ mod tests {
                 failed: false,
             },
         )]);
-        assert!(nightglass_stats(&data, &labels, 100)["@local"]["data"]["cpu"].is_null());
+        assert!(machine_stats(&data, &labels, 100)["@local"]["cpu"].is_null());
     }
     #[test]
     fn a_space_that_is_not_selected_still_reports_its_machine() {

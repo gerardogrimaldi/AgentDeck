@@ -19,10 +19,7 @@ background = "#10091F"
 foreground = "#6DFBF4"
 cursor = "#6DFBF4"
 [layout]
-scene = "skyline"
 comic_cards = true
-pattern = "horizon"
-pattern_strength = 0.32
 tab_style = "underline"
 density = "comfortable"
 workspace_padding = 22

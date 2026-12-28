@@ -28,9 +28,7 @@ mod monitor;
 mod notify;
 mod osc_notify;
 mod palette;
-mod phone;
 mod phone_revive;
-mod quest;
 mod repos_ui;
 mod settings;
 mod shortcuts;
@@ -159,13 +157,12 @@ fn main() -> eframe::Result {
         let cfg = h.load().ok()?;
         agentdeck_core::theme::load(h.shared_dir(), &cfg.settings.theme).ok()
     });
-    let phone = initial_theme.as_ref().is_some_and(|t| t.layout.phone_inbox);
     let see_through = initial_theme.is_some_and(|t| t.window.opacity < 0.999);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("AgentDeck")
-            .with_inner_size(if phone { [412., 820.] } else { [1100.0, 720.0] })
-            .with_min_inner_size([if phone { 340. } else { 640. }, 400.0])
+            .with_inner_size([1100.0, 720.0])
+            .with_min_inner_size([640.0, 400.0])
             .with_transparent(see_through)
             .with_decorations(false)
             .with_icon(
@@ -286,7 +283,6 @@ pub struct App {
     adopt_at: Instant,
     /// The board (agents in columns by state) is shown instead of the space, and whether it lists
     /// only agents or every console.
-    phone: phone::Phone,
     board_open: bool,
     board_agents_only: bool,
     /// How a space's panes are shown (cards or a board); remembered.
@@ -492,7 +488,6 @@ impl App {
             temp_consoles: HashSet::new(),
             temp_seq: 0,
             adopt_at: Instant::now(),
-            phone: Default::default(),
             board_open: false,
             board_agents_only: true,
             panes_view: PanesView::Cards,
@@ -1797,8 +1792,6 @@ impl eframe::App for App {
             theme::apply(ui.ctx(), &shown);
             ui.ctx().request_repaint();
             self.standard_view(ui, &shown);
-        } else if shown.layout.phone_inbox && self.editor.is_none() && !self.phone.desktop {
-            self.phone_view(ui);
         } else {
             self.standard_view(ui, &shown);
         }
@@ -2176,9 +2169,7 @@ impl App {
                 .show(ui, |ui| {
                     ui.set_style(normal_style.clone());
                     artwork::draw(ui.painter(), ui.max_rect(), 1, art);
-                    if shown.layout.quest_roster {
-                        self.quest_roster(ui);
-                    } else if art.desktop {
+                    if art.desktop {
                         self.desktop_sessions(ui);
                     }
                     self.sidebar(ui)
@@ -2378,7 +2369,6 @@ impl App {
                 .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 if art.inset == 0. { artwork::draw(ui.painter(), ui.max_rect(), 0, art); }
-                theme::wallpaper(ui);
                 if let Some(e) = self.load_error.clone() {
                     egui::Frame::new().fill(theme::darken(theme::failed())).corner_radius(6.0).inner_margin(10).show(ui, |ui| {
                         ui.label(RichText::new("The config file has a problem — showing the last good version.").strong());

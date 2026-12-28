@@ -20,10 +20,7 @@ foreground = "#E7DCFF"
 cursor = "#E7DCFF"
 [layout]
 status_position = "hidden"
-scene = "saturn"
 comic_cards = false
-pattern = "orbit"
-pattern_strength = 0.32
 tab_style = "pill"
 density = "comfortable"
 workspace_padding = 22

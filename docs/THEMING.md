@@ -18,9 +18,9 @@ Three ways to change the look:
 
 ## Workspace gallery
 
-Open Theme and choose a preset in Workspace gallery. Preview changes live, then save a custom copy or close to discard. The built-ins also include desktop-98 (classic teal), outrun (violet sunset), mission-control (phosphor circuits), blueprint (drafting grid), soda-pop (pink confetti) and lunar (orbital rings).
+Open Theme and choose a preset in Workspace gallery. Preview changes live, then save a custom copy or close to discard. The built-ins also include desktop-98, outrun, mission-control, blueprint, soda-pop and lunar.
 
-Under [layout], tab_style accepts pill, underline or block. pattern accepts plain, horizon, circuit, blueprint, confetti or orbit. Set pattern_strength from 0 to 1 and pattern_scale from 0.5 to 3. workspace_padding controls horizontal inset (0 to 48). card_gap and board_gap range from 0 to 32. The artwork sits behind the workspace, so opaque terminals cover it.
+Under [layout], tab_style accepts pill, underline or block. workspace_padding controls horizontal inset (0 to 48). card_gap and board_gap range from 0 to 32. The artwork sits behind the workspace, so opaque terminals cover it.
 
 ## Example
 
@@ -91,16 +91,16 @@ A space's `color` tints its sidebar entry, tab bar underline and pane borders; a
 Theme > Console sets the font and size of every console (`font.mono`). A pane can use its own size
 (pane editor > Console size > own size), or `agentdeck set <space>/<pane> font_size=16`.
 
-### Sidebar scenes
+### Bold cards
 
-Set layout.scene to off, skyline, saturn, peaks, radar, arcade or beach. Artwork fits the free space below the list and hides when there is no room. Enable layout.comic_cards for ink outlines and hard shadows on overview cards and the active space.
+Enable layout.comic_cards for ink outlines and hard shadows on overview cards and the active space.
 
 ### Workspace controls over MCP
 
 Call `list_themes`, then `use_theme` with a name such as mission-control, lunar, blueprint, desktop-98, outrun or soda-pop. Read `get_theme_tokens` and send only changes to `set_theme_tokens`. For example:
 
 ```json
-{"tokens":["layout.sidebar_right=true","layout.editor_left=true","layout.status_position=top","layout.scene=saturn","layout.pattern=orbit","layout.pattern_strength=0.25","layout.pattern_scale=1.2","layout.comic_cards=true","layout.tab_style=underline","layout.card_gap=10","layout.board_gap=8","layout.workspace_padding=20"]}
+{"tokens":["layout.sidebar_right=true","layout.editor_left=true","layout.status_position=top","layout.comic_cards=true","layout.tab_style=underline","layout.card_gap=10","layout.board_gap=8","layout.workspace_padding=20"]}
 ```
 
 The global settings.bottom_bar switch must be on for top or bottom placement. Choose hidden to suppress it just for this theme. Close unsaved previews first. Read back tokens.layout to verify.
@@ -111,12 +111,7 @@ Copy the contents of examples/alpine/themes into the themes folder of a preview 
 
 With a positive margin the wallpaper surrounds the workspace. At zero it fills the workspace behind cards. Terminals remain opaque. Sidebar and wallpaper share zoom, position and blur. Opacity affects both and the toolbar. Folder and pane icons remain opaque. Desktop mode adds menus, a list of open sessions and title strips for split panes.
 
-### Wayfarers import
+### Terminal opacity
 
-Use Python 3.10+ with a checkout of [herdr-middle-earth](https://github.com/joaovitorwoliveira/herdr-middle-earth). The adapter reads its layout metadata, two palettes, two halftone backdrops and MIT notice. It never executes scripts, installs provider hooks or copies characters or sounds.
+Under [layout], terminal_opacity defaults to 1.0 (range 0.25 to 1). It affects the terminal base fill. Explicit cell backgrounds and text retain their contrast.
 
-    python tools/import-middle-earth.py target/middle-source target/quest-demo
-
-With AGENTDECK_HOME pointing to the destination, use agentdeck theme use quest-light or agentdeck theme use quest-dark. Existing imported files are protected from overwrites. The checkout can be kept separately. It is unnecessary at runtime.
-
-Under [layout], quest_roster defaults to false, quest_motion defaults to true and terminal_opacity defaults to 1.0 (range 0.25 to 1). This last control affects the terminal base fill. Explicit cell backgrounds and text retain their contrast.
