@@ -677,6 +677,7 @@ impl GitView {
                         if !others.is_empty() {
                             ui.separator();
                             ui.menu_button(format!("Merge into {}", st.branch), |ui| {
+                                crate::theme::roomy_menu(ui);
                                 for b in others {
                                     if crate::kit::button(ui, &b).clicked() {
                                         let (r, i, b2) =
@@ -2477,6 +2478,7 @@ impl GitView {
                                             w.save_as = Some((k, String::new()));
                                         }
                                         ui.menu_button("Use in", |ui| {
+                                            crate::theme::roomy_menu(ui);
                                             for (sid, sname) in &spaces {
                                                 let uses = l.spaces.iter().any(|(s, _)| s == sid);
                                                 if ui.selectable_label(uses, sname).clicked() && !uses {

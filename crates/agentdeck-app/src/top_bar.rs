@@ -294,6 +294,7 @@ impl App {
                             let phone_on = self.cfg.settings.phone.enabled;
                             let phone_muted = self.cfg.settings.phone.mute.iter().any(|m| m == t);
                             resp.context_menu(|ui| {
+                                crate::theme::roomy_menu(ui);
                                 // items as wide as the menu, their highlights lined up
                                 ui.with_layout(
                                     egui::Layout::top_down_justified(egui::Align::LEFT),
@@ -326,6 +327,7 @@ impl App {
                                         }
                                         if !move_to.is_empty() {
                                             ui.menu_button("Move to space", |ui| {
+                                                crate::theme::roomy_menu(ui);
                                                 for (id, name) in &move_to {
                                                     if ui.button(name).clicked() {
                                                         move_pick = Some((t.clone(), id.clone()));
@@ -556,6 +558,7 @@ impl App {
                 let mut quick: Option<(agentdeck_core::model::QuickItem, String)> = None;
                 let mut add_web = false;
                 egui::Popup::menu(&plus).show(|ui| {
+                    crate::theme::roomy_menu(ui);
                     // the full form, first
                     if ui.button(RichText::new("New pane…").strong()).clicked() {
                         add_pane = true;
@@ -632,6 +635,7 @@ impl App {
                         if !closed.is_empty() {
                             ui.separator();
                             ui.menu_button(format!("Open a pane ({})", closed.len()), |ui| {
+                                crate::theme::roomy_menu(ui);
                                 egui::ScrollArea::vertical()
                                     .max_height(320.0)
                                     .show(ui, |ui| {

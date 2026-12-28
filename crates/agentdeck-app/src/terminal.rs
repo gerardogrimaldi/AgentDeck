@@ -905,13 +905,21 @@ impl Session {
                     self.exists_cache.clear();
                 }
                 let memo = std::cell::RefCell::new(std::mem::take(&mut self.exists_cache));
-                let v = crate::console_text::spaced_path_at(text, col, |s| {
+                let exists = |s: &str| {
                     if let Some(&e) = memo.borrow().get(s) {
                         return e;
                     }
                     let e = std::path::Path::new(s).exists();
                     memo.borrow_mut().insert(s.to_string(), e);
                     e
+                };
+                // a full path, else one relative to the console's folder (agents print those:
+                // "Space Race 3 (Gold Edition)/art/logo.png")
+                let v = crate::console_text::spaced_path_at(text, col, exists).or_else(|| {
+                    let cwd = self.cwd.as_deref()?;
+                    let join = |s: &str| cwd.join(s).to_string_lossy().to_string();
+                    crate::console_text::relative_spaced_path_at(text, col, |s| exists(&join(s)))
+                        .map(|(a, b, p, l)| (a, b, join(&p), l))
                 });
                 self.exists_cache = memo.into_inner();
                 self.spaced_cache = Some((key, col, v.clone()));

@@ -145,7 +145,9 @@ pictures, the console and the network), also while you look at another tab.
   tab of that space, gone when closed), **Open with its app** (Photos…) or **Show in folder**
   (*Always do this for pictures* skips the question; Settings → Consoles changes it); PDFs, media
   and Office files open with their own Windows app, like a double-click in Explorer. A path the
-  program cut onto the next line (Codex and Claude Code wrap their own lines) still opens. A program or shortcut (`.exe`, `.lnk`…)
+  program cut onto the next line (Codex and Claude Code wrap their own lines) still opens, and so
+  does a relative one with spaces, as agents print them (`My Game (v2)/art/logo.png`, from the
+  console's folder). A program or shortcut (`.exe`, `.lnk`…)
   is never run from a click: it's shown selected in its folder. A **script** (`.bat`, `.cmd`,
   `.ps1`…) asks first, in a box: **Run it** (in a window of its own, in its folder, as a
   double-click in Explorer), **Open in editor** or **Show in folder**. *Don't ask again for scripts

@@ -209,6 +209,60 @@ pub fn spaced_path_at(
     None
 }
 
+/// A path relative to the console's folder with spaces in it, as agents print them
+/// ("Space Race 3 (Gold Edition)/art/logo.png"), around `col`: the longest stretch with a `/` or
+/// `\` and a space in it that `exists` (given the relative text), starting where a word starts
+/// (or after a bracket or quote) and ending at a space, a bracket or the end. Gives (start, end,
+/// relative path, line).
+pub fn relative_spaced_path_at(
+    text: &[char],
+    col: usize,
+    exists: impl Fn(&str) -> bool,
+) -> Option<(usize, usize, String, Option<u32>)> {
+    let bad = |c: char| matches!(c, '"' | '<' | '>' | '|' | '*' | '?' | '\n' | '`');
+    if col >= text.len() || text[col].is_whitespace() {
+        return None;
+    }
+    let lo = col.saturating_sub(160);
+    let hi = (col + 160).min(text.len());
+    let starts: Vec<usize> = (lo..=col)
+        .filter(|&i| !text[i].is_whitespace() && !matches!(text[i], '(' | '[' | '\'' | '"'))
+        .filter(|&i| {
+            i == 0 || text[i - 1].is_whitespace() || matches!(text[i - 1], '(' | '[' | '\'' | '"')
+        })
+        .collect();
+    let ends: Vec<usize> = (col + 1..=hi)
+        .filter(|&j| {
+            j == text.len()
+                || text[j].is_whitespace()
+                || matches!(text[j], ')' | ']' | '\'' | ',' | ';')
+        })
+        .collect();
+    for &a in &starts {
+        if (a..col).any(|k| bad(text[k])) {
+            continue;
+        }
+        for &b in ends.iter().rev() {
+            if (col..b).any(|k| bad(text[k])) {
+                continue;
+            }
+            let raw: String = text[a..b].iter().collect();
+            if !raw.contains(' ') || !raw.contains(['/', '\\']) {
+                continue;
+            }
+            let (p, line) = split_line(raw.trim_end());
+            let e = a + p.chars().count();
+            if e <= col {
+                continue;
+            }
+            if exists(&p) {
+                return Some((a, e, p, line));
+            }
+        }
+    }
+    None
+}
+
 /// A path with `:line[:col]` or `(line[,col])` after it, and sentence punctuation: the path and
 /// the line.
 fn split_line(raw: &str) -> (String, Option<u32>) {
@@ -392,5 +446,20 @@ mod tests {
         let t: Vec<char> = "Download it (C:/img/shot-a1.png)".chars().collect();
         let got = spaced_path_at(&t, 20, |p| p == "C:/img/shot-a1.png");
         assert_eq!(got.map(|g| g.2), Some("C:/img/shot-a1.png".to_string()));
+    }
+
+    #[test]
+    fn finds_a_relative_path_with_spaces_and_brackets() {
+        let t: Vec<char> = "  Full-resolution PNG (Space Race 3 (Gold Edition)/art/Logo-V13.png)"
+            .chars()
+            .collect();
+        let want = "Space Race 3 (Gold Edition)/art/Logo-V13.png";
+        for col in [27, 40, 60] {
+            let got = relative_spaced_path_at(&t, col, |p| p == want);
+            assert_eq!(got.map(|g| g.2), Some(want.to_string()), "at {col}");
+        }
+        // no space: the ordinary path finder's job
+        let t: Vec<char> = "see art/logo.png".chars().collect();
+        assert!(relative_spaced_path_at(&t, 6, |p| p == "art/logo.png").is_none());
     }
 }

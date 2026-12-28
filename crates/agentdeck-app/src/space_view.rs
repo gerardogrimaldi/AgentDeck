@@ -107,6 +107,7 @@ impl App {
                 chrome::flat_buttons(ui);
                 glass::button(ui, None, |ui| {
                     ui.menu_button(RichText::new("⋯").size(crate::theme::fs(15.0)), |ui| {
+                        crate::theme::roomy_menu(ui);
                         // in a console tab the menu starts with that pane, then the space
                         if let Some((name, _, _)) = &pane_head {
                             if ui
@@ -121,6 +122,7 @@ impl App {
                                     ("Split down with", split::Side::Bottom),
                                 ] {
                                     ui.menu_button(label, |ui| {
+                                        crate::theme::roomy_menu(ui);
                                         for (t, name) in &split_with {
                                             if ui.button(name).clicked() {
                                                 split_act = Some((t.clone(), Some(side)));
@@ -1594,6 +1596,7 @@ fn card_controls(
     ui.spacing_mut().button_padding = Vec2::new(9.0, 5.0);
     glass::button(ui, None, |ui| {
         ui.menu_button(RichText::new("⋯").size(crate::theme::fs(15.0)), |ui| {
+            crate::theme::roomy_menu(ui);
             if ui.button("Edit pane").clicked() {
                 *act = Some(CardAct::Edit);
             }

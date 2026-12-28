@@ -138,6 +138,7 @@ impl App {
                         .count();
                     let hidden = self.tasks_hidden.contains(&s.id);
                     resp.context_menu(|ui| {
+                        crate::theme::roomy_menu(ui);
                         // items as wide as the menu, their highlights lined up
                         ui.set_min_width(210.0);
                         ui.with_layout(
@@ -549,6 +550,7 @@ impl App {
             );
         }
         egui::Popup::menu(&gear).show(|ui| {
+            crate::theme::roomy_menu(ui);
             for (key, label) in [
                 (MenuItem::Discover, "Discover sessions"),
                 (MenuItem::Theme, "Theme"),
