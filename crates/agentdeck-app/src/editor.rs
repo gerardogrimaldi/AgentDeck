@@ -1602,7 +1602,10 @@ impl PaneDraft {
                             ui.horizontal(|ui| {
                                 ui.selectable_value(&mut self.runs_on, RunsOn::Local, "this PC");
                                 ui.selectable_value(&mut self.runs_on, RunsOn::Ssh, "SSH");
-                                ui.selectable_value(&mut self.runs_on, RunsOn::Wsl, "WSL");
+                                // WSL is part of Windows
+                                if cfg!(windows) || self.runs_on == RunsOn::Wsl {
+                                    ui.selectable_value(&mut self.runs_on, RunsOn::Wsl, "WSL");
+                                }
                                 ui.selectable_value(&mut self.runs_on, RunsOn::Docker, "Docker");
                             });
                         },
@@ -1795,9 +1798,10 @@ impl PaneDraft {
                 });
                 ui.label("Environment variables");
                 kv_table(ui, "env", &mut self.env, "NAME", "value");
-                ui.label("Secrets").on_hover_text(
-                "Read from Windows Credential Manager when the pane starts; never stored here.\nAdd one with: cmdkey /generic:<credential> /user:agentdeck /pass",
-            );
+                ui.label("Secrets").on_hover_text(format!(
+                    "Read from the system's secret store when the pane starts (Windows Credential Manager, the Linux keyring, the macOS Keychain); never stored here.\nAdd one with: {}",
+                    agentdeck_core::secrets::store_hint("<credential>")
+                ));
                 kv_table(
                     ui,
                     "secrets",

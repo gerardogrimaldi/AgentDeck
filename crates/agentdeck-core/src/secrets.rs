@@ -1,7 +1,12 @@
-//! Secrets for `env_from = { NAME = "secret:<credential>" }`, read from the Windows
-//! Credential Manager (generic credentials). Store one with:
+//! Secrets for `env_from = { NAME = "secret:<credential>" }`, read from the system's store:
+//! - Windows: the Credential Manager (generic credentials):
 //!   cmdkey /generic:<credential> /user:agentdeck /pass
-//! (cmdkey prompts for the value, so it never lands in shell history.)
+//! - Linux: the desktop keyring (GNOME Keyring, KWallet…) through libsecret:
+//!   secret-tool store --label="AgentDeck <credential>" agentdeck <credential>
+//! - macOS: the login Keychain:
+//!   security add-generic-password -a agentdeck -s <credential> -w
+//!
+//! Each tool asks for the value, so it never lands in shell history.
 
 use anyhow::{bail, Result};
 
@@ -56,9 +61,51 @@ pub fn read(name: &str) -> Result<String> {
     Ok(decode(&bytes))
 }
 
+/// Linux and macOS: through the system's own tool (secret-tool, security).
 #[cfg(not(windows))]
-pub fn read(_name: &str) -> Result<String> {
-    bail!("secrets are only supported on Windows for now")
+pub fn read(name: &str) -> Result<String> {
+    let mac = cfg!(target_os = "macos");
+    let mut c = if mac {
+        let mut c = std::process::Command::new("security");
+        c.args(["find-generic-password", "-a", "agentdeck", "-s", name, "-w"]);
+        c
+    } else {
+        let mut c = std::process::Command::new("secret-tool");
+        c.args(["lookup", "agentdeck", name]);
+        c
+    };
+    let out = match c.stdin(std::process::Stdio::null()).output() {
+        Ok(o) => o,
+        Err(_) if !mac => {
+            bail!(
+                "secret-tool (libsecret) isn't installed: install libsecret-tools to read '{name}'"
+            )
+        }
+        Err(e) => bail!("reading the Keychain: {e}"),
+    };
+    // the value as stored; only the line end the tool adds taken off
+    let v = String::from_utf8_lossy(&out.stdout)
+        .trim_end_matches(['\n', '\r'])
+        .to_string();
+    if !out.status.success() || v.is_empty() {
+        bail!(
+            "not found in the {} (add it with: {})",
+            if mac { "Keychain" } else { "keyring" },
+            store_hint(name)
+        );
+    }
+    Ok(v)
+}
+
+/// How to store the secret `name` on this system (it asks for the value).
+pub fn store_hint(name: &str) -> String {
+    if cfg!(windows) {
+        format!("cmdkey /generic:{name} /user:agentdeck /pass")
+    } else if cfg!(target_os = "macos") {
+        format!("security add-generic-password -a agentdeck -s {name} -w")
+    } else {
+        format!("secret-tool store --label=\"AgentDeck {name}\" agentdeck {name}")
+    }
 }
 
 /// cmdkey stores UTF-16; other tools store UTF-8. Accept both.

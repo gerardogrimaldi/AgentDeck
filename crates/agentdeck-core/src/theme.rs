@@ -964,13 +964,32 @@ pub fn find_font(family: &str) -> Option<PathBuf> {
         ("tahoma", &["tahoma.ttf"]),
         ("lucidaconsole", &["lucon.ttf"]),
     ];
-    let mut dirs =
-        vec![
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        dirs.push(
             PathBuf::from(std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into()))
                 .join("Fonts"),
+        );
+        if let Some(l) = dirs::data_local_dir() {
+            dirs.push(l.join("Microsoft").join("Windows").join("Fonts"));
+        }
+    } else {
+        // Linux and macOS: the system's and the person's font folders, and the folders in them
+        // (Linux keeps fonts one or two levels down: truetype/dejavu/…)
+        let home = dirs::home_dir().unwrap_or_default();
+        let roots = [
+            home.join(".local/share/fonts"),
+            home.join(".fonts"),
+            home.join("Library/Fonts"),
+            PathBuf::from("/usr/share/fonts"),
+            PathBuf::from("/usr/local/share/fonts"),
+            PathBuf::from("/Library/Fonts"),
+            PathBuf::from("/System/Library/Fonts"),
+            PathBuf::from("/System/Library/Fonts/Supplemental"),
         ];
-    if let Some(l) = dirs::data_local_dir() {
-        dirs.push(l.join("Microsoft").join("Windows").join("Fonts"));
+        for r in roots {
+            font_dirs(&r, 3, &mut dirs);
+        }
     }
     for d in &dirs {
         if let Some((_, files)) = known.iter().find(|(k, _)| *k == want) {
@@ -1012,6 +1031,24 @@ pub fn find_font(family: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// `dir` and the folders in it, down to `depth` levels, that exist.
+fn font_dirs(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+    if !dir.is_dir() {
+        return;
+    }
+    out.push(dir.to_path_buf());
+    if depth == 0 {
+        return;
+    }
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.filter_map(|e| e.ok()) {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                font_dirs(&e.path(), depth - 1, out);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

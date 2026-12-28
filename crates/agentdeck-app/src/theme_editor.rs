@@ -84,8 +84,15 @@ impl ThemeDraft {
     /// once (they are settings, not part of the theme being edited).
     fn modes_ui(&mut self, ui: &mut egui::Ui) -> Option<Outcome> {
         let before = (self.auto, self.dark.clone(), self.light.clone());
-        ui.checkbox(&mut self.auto, "Follow Windows light or dark mode")
-            .on_hover_text("Switch between a dark and a light theme when Windows changes mode (Settings → Personalization → Colors).");
+        ui.checkbox(
+            &mut self.auto,
+            if cfg!(windows) {
+                "Follow Windows light or dark mode"
+            } else {
+                "Follow the system's light or dark mode"
+            },
+        )
+        .on_hover_text("Switch between a dark and a light theme when the system changes mode (on Windows: Settings → Personalization → Colors).");
         if self.auto {
             let names = th::list(&self.home);
             egui::Grid::new("theme-modes").show(ui, |ui| {
@@ -635,7 +642,7 @@ fn font_family(ui: &mut egui::Ui, id: &str, f: &mut th::FontSpec) {
                 .hint_text("font name"),
         )
         .on_hover_text(
-            "Any font installed on Windows, e.g. \"Cascadia Mono\" or \"JetBrains Mono\".",
+            "Any font installed on this computer, e.g. \"Cascadia Mono\" or \"JetBrains Mono\".",
         );
         egui::ComboBox::from_id_salt(id)
             .selected_text("")
@@ -658,7 +665,7 @@ fn font_row(ui: &mut egui::Ui, label: &str, id: &str, f: &mut th::FontSpec) {
                 .hint_text("font name"),
         )
         .on_hover_text(
-            "Any font installed on Windows, e.g. \"JetBrains Mono\". \"default\" = built-in.",
+            "Any font installed on this computer, e.g. \"JetBrains Mono\". \"default\" = built-in.",
         );
         egui::ComboBox::from_id_salt(id)
             .selected_text("")

@@ -154,6 +154,11 @@ pub fn check() -> Result<Option<Available>> {
     if rel.draft || rel.prerelease || !is_newer(&rel.tag_name, CURRENT) {
         return Ok(None);
     }
+    // releases are built for Windows only so far (docs/PORTING.md, step 4): nothing to offer
+    // elsewhere, rather than Windows programs
+    if !cfg!(windows) {
+        return Ok(None);
+    }
     let zip = rel
         .assets
         .iter()

@@ -107,7 +107,11 @@ pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec
         open_in: if pane.kind == crate::model::PaneKind::Web {
             OpenIn::Embedded
         } else {
-            pane.open_in.unwrap_or(cfg.settings.open_in)
+            // Windows Terminal is Windows': elsewhere (a config written on Windows) inside AgentDeck
+            match pane.open_in.unwrap_or(cfg.settings.open_in) {
+                OpenIn::WindowsTerminal if !cfg!(windows) => OpenIn::Embedded,
+                o => o,
+            }
         },
     })
 }

@@ -86,12 +86,13 @@ pub fn run(home: &crate::store::Home, exe_dir: Option<&Path>) -> Vec<Check> {
             return v;
         }
     };
-    if cfg.settings.open_in == OpenIn::WindowsTerminal
-        || cfg
-            .spaces
-            .iter()
-            .flat_map(|s| &s.panes)
-            .any(|p| p.open_in == Some(OpenIn::WindowsTerminal))
+    if cfg!(windows)
+        && (cfg.settings.open_in == OpenIn::WindowsTerminal
+            || cfg
+                .spaces
+                .iter()
+                .flat_map(|s| &s.panes)
+                .any(|p| p.open_in == Some(OpenIn::WindowsTerminal)))
     {
         match which("wt", Path::new(".")) {
             Some(p) => v.push(ok("Windows Terminal", p.display().to_string())),

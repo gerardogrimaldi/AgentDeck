@@ -663,7 +663,7 @@ impl App {
         app.pending_autostart = Some(Instant::now() + delay);
         if let Ok(exe) = std::env::current_exe() {
             if let Err(e) = autostart::sync_launch_with_windows(st.launch_with_windows, &exe) {
-                app.note(format!("launch with Windows: {e:#}"), true);
+                app.note(format!("launch at login: {e:#}"), true);
             }
         }
         // consoles still running in the background host (after an update restart): pick them up
@@ -1898,7 +1898,7 @@ impl eframe::App for App {
                             &exe,
                         ) {
                             Ok(()) => self.note("settings saved", false),
-                            Err(e) => self.note(format!("launch with Windows: {e:#}"), true),
+                            Err(e) => self.note(format!("launch at login: {e:#}"), true),
                         }
                     }
                 } else {

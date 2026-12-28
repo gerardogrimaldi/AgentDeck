@@ -510,7 +510,7 @@ impl App {
                         pick = Some(PictureClick::Tab);
                     }
                     if crate::glass::action(ui, egui::Button::new("Open with its app"), None)
-                        .on_hover_text("Windows' app for it (Photos…)")
+                        .on_hover_text("The system's app for it (Photos, an image viewer…)")
                         .clicked()
                     {
                         pick = Some(PictureClick::App);

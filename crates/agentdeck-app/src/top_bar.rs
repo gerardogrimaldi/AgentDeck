@@ -1250,7 +1250,11 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
         .num_columns(2)
         .spacing([14.0, 4.0])
         .show(ui, |ui| {
-            for (title, rows) in groups {
+            // the global hotkey is Windows-only for now: no such group elsewhere
+            for (title, rows) in groups
+                .into_iter()
+                .filter(|(t, _)| cfg!(windows) || !t.starts_with("From anywhere"))
+            {
                 ui.label(RichText::new(title).small().color(theme::muted()));
                 ui.end_row();
                 for (k, what) in rows {

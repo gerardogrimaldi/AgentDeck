@@ -561,7 +561,11 @@ impl SettingsWindow {
             } else {
                 ui.checkbox(
                     &mut st.launch_with_windows,
-                    "Launch AgentDeck when I log in to Windows",
+                    if cfg!(windows) {
+                        "Launch AgentDeck when I log in to Windows"
+                    } else {
+                        "Launch AgentDeck when I log in"
+                    },
                 );
             }
             ui.checkbox(&mut st.start_minimized, "Start minimized");
@@ -758,6 +762,8 @@ impl SettingsWindow {
             }
 
             ui.add_space(6.0);
+            // the global hotkey is Windows-only for now (X11 could, Wayland lets no app do it)
+            if cfg!(windows) {
             ui.horizontal(|ui| {
                 ui.label("Show / hide from anywhere");
                 ui.add(
@@ -774,6 +780,7 @@ impl SettingsWindow {
                         .small()
                         .color(theme::failed()),
                 );
+            }
             }
             crate::kit::section(ui, "Phone", "Watch and answer your consoles from your phone.");
             let saved_on = self.saved_phone.enabled;

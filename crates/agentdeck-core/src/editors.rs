@@ -142,6 +142,14 @@ fn program(spec: &str) -> Option<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let pf = std::env::var_os("ProgramFiles").map(PathBuf::from);
     let first = |c: Vec<Option<PathBuf>>| c.into_iter().flatten().find(|p| p.is_file());
+    // macOS: an editor in /Applications is often not on PATH (its shell command not installed)
+    let mac = |app: &str, bin: &str| -> Option<PathBuf> {
+        cfg!(target_os = "macos").then(|| {
+            PathBuf::from(format!(
+                "/Applications/{app}.app/Contents/Resources/app/bin/{bin}"
+            ))
+        })
+    };
     match id {
         // the editor's own .exe starts much faster than its bin\*.cmd (a Node.js helper)
         "code" => first(vec![
@@ -150,18 +158,21 @@ fn program(spec: &str) -> Option<PathBuf> {
                 .map(|d| d.join(r"Programs\Microsoft VS Code\Code.exe")),
             pf.as_ref().map(|d| d.join(r"Microsoft VS Code\Code.exe")),
             on_path("code"),
+            mac("Visual Studio Code", "code"),
         ]),
         "cursor" => first(vec![
             local
                 .as_ref()
                 .map(|d| d.join(r"Programs\cursor\Cursor.exe")),
             on_path("cursor"),
+            mac("Cursor", "cursor"),
         ]),
         "windsurf" => first(vec![
             local
                 .as_ref()
                 .map(|d| d.join(r"Programs\Windsurf\Windsurf.exe")),
             on_path("windsurf"),
+            mac("Windsurf", "windsurf"),
         ]),
         "zed" => first(vec![
             local.as_ref().map(|d| d.join(r"Programs\Zed\Zed.exe")),

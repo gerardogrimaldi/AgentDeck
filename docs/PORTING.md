@@ -62,6 +62,11 @@ The window can be opened with no screen through Xvfb and software OpenGL (in the
 libxi6 libgtk-3-0 fonts-dejavu-core`), then `DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 agentdeck-app`
 and `import -window root shot.png`. Nothing can be clicked this way; it shows that it draws.
 
+A clickable Linux desktop for trying it by hand: an Ubuntu image with XFCE (panel with a tray,
+xfce4-notifyd), Thunar, NetSurf, zenity, Xvfb, x11vnc and noVNC, started with the Linux build
+mounted, on 127.0.0.1:6080 (open /vnc.html). Stop the container before replacing the programs it
+runs: a copy over a running program came out damaged once and crashed (not an AgentDeck bug).
+
 ## Limits
 
 - No Mac here: macOS is only checked by GitHub's runners until someone runs it on a Mac.
@@ -130,4 +135,15 @@ and `import -window root shot.png`. Nothing can be clicked this way; it shows th
     Dec 23).
   - Not done: the global hotkey (X11 only on Linux; Wayland has none), browser tabs inside the
     window.
+- Dec 28, looking for features that did nothing off Windows (the folder picker was one):
+  - Fixed: Launch at login (an XDG autostart entry on Linux, a LaunchAgent on macOS; it was a
+    no-op), secrets (`secret:` from the Linux keyring through secret-tool, the macOS Keychain
+    through security; it failed), fonts named in a theme (searched only Windows' font folders;
+    now Linux's and macOS's, and their subfolders), editors in macOS /Applications, panes set to
+    open in Windows Terminal (inside AgentDeck elsewhere instead of failing to start wt), the
+    updater (offered the Windows download on any system; nothing off Windows until step 4).
+  - Hidden off Windows: the global hotkey (Settings and the shortcuts card), Runs on WSL.
+  - Words: messages that said Windows where any system is meant.
+  - Checked on Linux: a secret stored with secret-tool reached the pane; Launch at login wrote
+    ~/.config/autostart/agentdeck.desktop; the window runs.
 

@@ -119,8 +119,61 @@ pub fn sync_launch_with_windows(enabled: bool, exe: &std::path::Path) -> anyhow:
     Ok(())
 }
 
+/// Linux: an XDG autostart entry (~/.config/autostart/agentdeck.desktop), what desktops read at
+/// login. macOS: a LaunchAgent (~/Library/LaunchAgents/com.agentdeck.app.plist).
 #[cfg(not(windows))]
-pub fn sync_launch_with_windows(_enabled: bool, _exe: &std::path::Path) -> anyhow::Result<()> {
+pub fn sync_launch_with_windows(enabled: bool, exe: &std::path::Path) -> anyhow::Result<()> {
+    use anyhow::Context;
+    let home = dirs::home_dir().context("no home folder")?;
+    let (file, text) = if cfg!(target_os = "macos") {
+        let f = home.join("Library/LaunchAgents/com.agentdeck.app.plist");
+        let esc = |s: &str| {
+            s.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+        };
+        let t = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.agentdeck.app</string>
+  <key>ProgramArguments</key>
+  <array><string>{}</string><string>--startup</string></array>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+"#,
+            esc(&exe.display().to_string())
+        );
+        (f, t)
+    } else {
+        let dir = dirs::config_dir()
+            .unwrap_or_else(|| home.join(".config"))
+            .join("autostart");
+        // Exec quoting (desktop entry spec): the path in double quotes, \ " ` $ escaped
+        let q = exe
+            .display()
+            .to_string()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('`', "\\`")
+            .replace('$', "\\$");
+        let t = format!(
+            "[Desktop Entry]\nType=Application\nName=AgentDeck\nExec=\"{q}\" --startup\nX-GNOME-Autostart-enabled=true\nTerminal=false\n"
+        );
+        (dir.join("agentdeck.desktop"), t)
+    };
+    if enabled {
+        if let Some(d) = file.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+            std::fs::write(&file, text).with_context(|| format!("writing {}", file.display()))?;
+        }
+    } else if file.exists() {
+        std::fs::remove_file(&file).with_context(|| format!("removing {}", file.display()))?;
+    }
     Ok(())
 }
 

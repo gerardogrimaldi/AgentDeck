@@ -10,7 +10,10 @@ impl App {
         };
         let Some(exe) = self.cli.clone() else {
             self.note(
-                "agentdeck.exe (the CLI) was not found next to the app or on PATH",
+                format!(
+                    "{} (the CLI) was not found next to the app or on PATH",
+                    agentdeck_core::util::CLI_EXE
+                ),
                 true,
             );
             return;
