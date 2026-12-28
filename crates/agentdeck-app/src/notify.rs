@@ -217,9 +217,48 @@ pub fn set_hotkey(spec: &str) {
             PostMessageW(owner, SET_HOTKEY, mods as usize, vk as isize);
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let ok = crate::x11_hotkey::set(parse_hotkey(spec), toggle_window);
+        HOTKEY_OK.store(ok, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     let _ = spec;
 }
+
+/// Whether a show/hide hotkey can work here (Windows, and X11 sessions on Linux).
+pub fn hotkey_supported() -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::x11_hotkey::supported();
+    #[cfg(not(target_os = "linux"))]
+    cfg!(windows)
+}
+
+/// The hotkey on Linux: as on Windows, the app opens the space switcher.
+#[cfg(target_os = "linux")]
+fn toggle_window() {
+    let Some(ctx) = CLICK.lock().ok().and_then(|c| c.ctx.clone()) else {
+        return;
+    };
+    let (focused, minimized) = ctx.input(|i| (i.viewport().focused, i.viewport().minimized));
+    let before = if HIDDEN.load(std::sync::atomic::Ordering::Relaxed) {
+        Before::Hidden
+    } else if minimized == Some(true) {
+        Before::Minimized
+    } else if focused == Some(true) {
+        Before::InFront
+    } else {
+        Before::Behind
+    };
+    if let Ok(mut c) = CLICK.lock() {
+        c.hotkey = Some(before);
+    }
+    ctx.request_repaint();
+}
+
+/// The window is hidden in the tray (Linux: egui doesn't say).
+#[cfg(target_os = "linux")]
+static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Our hidden window (for set_hotkey).
 #[cfg(windows)]
@@ -283,8 +322,8 @@ struct Click {
 }
 
 /// How the window was when the hotkey brought it up (to put it back on Esc).
-// the hotkey is Windows-only for now (docs/PORTING.md, step 3)
-#[cfg_attr(not(windows), allow(dead_code))]
+// macOS has no hotkey yet (docs/PORTING.md)
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Before {
     InFront,
@@ -333,6 +372,7 @@ pub fn hide_to_tray() {
     #[cfg(target_os = "linux")]
     if TRAY_UP.load(std::sync::atomic::Ordering::Relaxed) {
         if let Some(c) = CLICK.lock().ok().and_then(|c| c.ctx.clone()) {
+            HIDDEN.store(true, std::sync::atomic::Ordering::Relaxed);
             c.send_viewport_cmd(eframe::egui::ViewportCommand::Visible(false));
         }
     }
@@ -406,6 +446,8 @@ pub fn take_quit() -> bool {
 pub fn bring_up() {
     if let Some(c) = CLICK.lock().ok().and_then(|c| c.ctx.clone()) {
         use eframe::egui::ViewportCommand;
+        #[cfg(target_os = "linux")]
+        HIDDEN.store(false, std::sync::atomic::Ordering::Relaxed);
         c.send_viewport_cmd(ViewportCommand::Visible(true));
         c.send_viewport_cmd(ViewportCommand::Minimized(false));
         c.send_viewport_cmd(ViewportCommand::Focus);

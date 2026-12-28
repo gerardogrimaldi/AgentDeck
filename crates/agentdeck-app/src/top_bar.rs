@@ -308,7 +308,10 @@ impl App {
                                 let url = w.url.clone();
                                 resp.context_menu(|ui| {
                                     crate::theme::roomy_menu(ui);
-                                    if ui.button("Open in its own window").clicked() {
+                                    // a page can only be moved between windows on Windows
+                                    if cfg!(windows)
+                                        && ui.button("Open in its own window").clicked()
+                                    {
                                         tab_menu = Some((w.id.clone(), TabMenu::PopOut));
                                         ui.close();
                                     }
@@ -600,7 +603,9 @@ impl App {
                             let at =
                                 origin + p.to_vec2() - Vec2::new(self.drag_off, self.drag_off_y);
                             self.popped_at.insert(dt.clone(), at);
-                            self.popped.insert(dt);
+                            if cfg!(windows) || !self.web.has(&dt) {
+                                self.popped.insert(dt);
+                            }
                         }
                     } else if self.drag_tab.as_ref().is_some_and(|d| self.web.has(d)) {
                         // a web tab let go on the bar: in front of the console after its slot
@@ -1344,7 +1349,7 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
             ],
         ),
         (
-            "From anywhere in Windows",
+            "From anywhere",
             vec![(hk, "space switcher (Enter, → for tabs)")],
         ),
         (
@@ -1380,10 +1385,10 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
         .num_columns(2)
         .spacing([14.0, 4.0])
         .show(ui, |ui| {
-            // the global hotkey is Windows-only for now: no such group elsewhere
+            // no such group where there is no global hotkey
             for (title, rows) in groups
                 .into_iter()
-                .filter(|(t, _)| cfg!(windows) || !t.starts_with("From anywhere"))
+                .filter(|(t, _)| notify::hotkey_supported() || !t.starts_with("From anywhere"))
             {
                 ui.label(RichText::new(title).small().color(theme::muted()));
                 ui.end_row();

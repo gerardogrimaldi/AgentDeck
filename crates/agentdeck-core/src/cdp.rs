@@ -266,6 +266,10 @@ pub struct Page {
 impl Page {
     /// The page of a browser AgentDeck knows: a tab's own page, or a headless browser's first.
     pub fn of(b: &Browser) -> Result<Page> {
+        // Linux's web tabs are WebKit pages: no DevTools to drive them through
+        if b.kind == BrowserKind::Tab && !cfg!(windows) {
+            bail!("browser tabs in the window can't be driven on this system: open a headless browser (without `space`)");
+        }
         if b.kind != BrowserKind::Tab {
             let mut p = Page::first(b.port)?;
             // the recording, from the next page on and in this one from now

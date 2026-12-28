@@ -762,8 +762,8 @@ impl SettingsWindow {
             }
 
             ui.add_space(6.0);
-            // the global hotkey is Windows-only for now (X11 could, Wayland lets no app do it)
-            if cfg!(windows) {
+            // Windows and X11 (Wayland lets no program take keys from the others)
+            if crate::notify::hotkey_supported() {
             ui.horizontal(|ui| {
                 ui.label("Show / hide from anywhere");
                 ui.add(

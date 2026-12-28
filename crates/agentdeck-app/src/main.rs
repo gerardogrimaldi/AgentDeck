@@ -26,6 +26,8 @@ mod host;
 mod kit;
 mod layout_engine;
 mod lifecycle;
+#[cfg(all(target_os = "linux", feature = "browser"))]
+mod linux_web;
 mod monitor;
 mod notify;
 mod osc_notify;
@@ -56,6 +58,8 @@ mod usage;
 #[cfg(all(windows, target_env = "gnu", feature = "browser"))]
 mod webview2_loader;
 mod whats_new;
+#[cfg(target_os = "linux")]
+mod x11_hotkey;
 
 use agentdeck_core::launch;
 use agentdeck_core::live::{Live, PaneLive, State};
@@ -175,6 +179,18 @@ fn main() -> eframe::Result {
                     .unwrap_or_default(),
             ),
         ..Default::default()
+    };
+    // web tabs on Linux are GTK pages inside an X11 window (XWayland on a Wayland desktop)
+    #[cfg(all(target_os = "linux", feature = "browser"))]
+    let options = {
+        let mut options = options;
+        if linux_web::init() {
+            options.event_loop_builder = Some(Box::new(|b| {
+                use winit::platform::x11::EventLoopBuilderExtX11;
+                b.with_x11();
+            }));
+        }
+        options
     };
     eframe::run_native(
         "AgentDeck",
@@ -1460,6 +1476,15 @@ impl eframe::App for App {
     /// Runs before every frame, and also while the window is minimized or hidden (when
     /// `ui` doesn't), so finished agents and crashes are noticed in the background too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(all(target_os = "linux", feature = "browser"))]
+        {
+            linux_web::pump();
+            // GTK only moves when turned: keep frames coming while there is a page
+            if self.web.has_pages() {
+                ctx.request_repaint_after(Duration::from_millis(16));
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            }
+        }
         // "Quit AgentDeck" in the tray menu: close as the × does (it may ask first)
         if notify::take_quit() {
             self.quitting = true;

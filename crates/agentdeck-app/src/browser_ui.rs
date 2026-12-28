@@ -485,6 +485,12 @@ impl Browsers {
         std::mem::take(&mut self.changed)
     }
 
+    /// Some tab has a live page.
+    #[cfg(all(target_os = "linux", feature = "browser"))]
+    pub fn has_pages(&self) -> bool {
+        self.tabs.values().any(|w| w.view.is_some())
+    }
+
     /// The page is in a window of its own.
     pub fn is_out(&self, t: &str) -> bool {
         self.tabs.get(t).is_some_and(|w| w.out.is_some())
@@ -635,8 +641,12 @@ impl Browsers {
         let seen = w.seen.clone();
         let (s1, s2, s3) = (seen.clone(), seen.clone(), seen);
         let (c1, c2, c3) = (ctx.clone(), ctx.clone(), ctx.clone());
-        use wry::WebViewBuilderExtWindows;
-        let built = wry::WebViewBuilder::new_with_web_context(wctx)
+        #[cfg(target_os = "linux")]
+        if !crate::linux_web::ready() {
+            w.failed = Some("Browser tabs need an X server (X11 or XWayland).".into());
+            return;
+        }
+        let builder = wry::WebViewBuilder::new_with_web_context(wctx)
             .with_url(&w.url)
             .with_bounds(wry::Rect {
                 position: wry::dpi::PhysicalPosition::new(PARK, PARK).into(),
@@ -644,9 +654,6 @@ impl Browsers {
             })
             .with_devtools(true)
             .with_initialization_script_for_main_only(cdp::tab_init_js(t), true)
-            .with_additional_browser_args(format!(
-                "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
-            ))
             .with_document_title_changed_handler(move |title| {
                 if let Ok(mut s) = s1.lock() {
                     s.title = Some(title);
@@ -666,17 +673,31 @@ impl Browsers {
                 }
                 c3.request_repaint();
                 wry::NewWindowResponse::Deny
-            })
-            .build_as_child(frame);
+            });
+        // WebView2 only: the DevTools port agents drive the tab through
+        #[cfg(windows)]
+        let builder = {
+            use wry::WebViewBuilderExtWindows;
+            builder.with_additional_browser_args(format!(
+                "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
+            ))
+        };
+        #[cfg(not(windows))]
+        let _ = port;
+        let built = builder.build_as_child(frame);
         match built {
             Ok(v) => {
                 w.view = Some(v);
                 self.dirty = true;
             }
             Err(e) => {
-                let msg = format!(
-                    "Browser tabs need WebView2 (the Edge engine that comes with Windows): {e}"
-                );
+                let msg = if cfg!(windows) {
+                    format!(
+                        "Browser tabs need WebView2 (the Edge engine that comes with Windows): {e}"
+                    )
+                } else {
+                    format!("Browser tabs need WebKitGTK (the libwebkit2gtk-4.1 package): {e}")
+                };
                 w.failed = Some(msg.clone());
                 self.broken = Some(msg);
             }

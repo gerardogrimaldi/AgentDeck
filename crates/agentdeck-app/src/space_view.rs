@@ -1263,6 +1263,8 @@ impl App {
 
     /// The pop-out window, once it exists: at the spot it was let go.
     fn popout_place(&mut self, ctx: &egui::Context, t: &str, title: &str) {
+        // (only Windows moves the window itself: egui places it elsewhere)
+        #[cfg_attr(not(windows), allow(unused_variables))]
         let Some(at) = self.popped_at.get(t).copied() else {
             return;
         };
