@@ -30,6 +30,11 @@ at those scripts. Use its own `CARGO_TARGET_DIR`. Then:
 
 This compiles and links; it doesn't run anything. macOS can't be checked this way (no SDK).
 
+To run the tests on Linux, build them with `cargo test … --no-run --message-format=json`, take
+the test executables from the JSON, and run them in Docker (`ubuntu:24.04`, with `git` installed
+and a git name and email set) with the target folder mounted. Tests that find repo files through
+`env!("CARGO_MANIFEST_DIR")` fail there (that path is the Windows one); on real Linux they don't.
+
 Windows-only, to fence off or replace:
 - `notify.rs` (tray, toasts, global hotkey; about 800 lines of Win32).
 - `chrome.rs` (window corners, dragging, effects), `single.rs` (one window per home).
@@ -67,3 +72,17 @@ Windows-only, to fence off or replace:
   per config folder on Unix with a lock on state/window.lock (std file locks); the Windows-only
   tray types are marked as such; a Windows-only helper in secrets.rs fenced off. Windows: fmt,
   both clippy runs and all tests still pass. macOS: only CI will tell.
+- Dec 28, Linux tests in Docker (ubuntu:24.04): 284 of 288 pass; the 4 left read repo files
+  through the compile-time Windows path (`tells_agents_about_their_space`, `package_lifecycle`,
+  `local_gallery`, `failed_load_clears_old_view_and_recovers`), to confirm on CI. Bugs found and
+  fixed:
+  - `launch::which` (finding any program) only accepted Windows extensions: on Linux and macOS
+    nothing would have started. Now the file itself, if it has an execute bit. Same in
+    `editors::on_path`.
+  - QuickJS built without optimizations (debug builds) went past its 256 KB stack on every
+    script with clang (Linux, macOS): `rquickjs-sys` is now built at opt-level 2 in debug too.
+  - File addresses (`cdp::file_url`) and Ctrl+click on full paths with spaces only knew `C:\`
+    and `\\server` paths; `/` paths now work off Windows.
+  - `is_plain_shell` reads the program name whichever separators the path uses (a Windows
+    config read on Linux), and tests that ran `cmd` use `sh` off Windows.
+

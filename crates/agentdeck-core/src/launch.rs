@@ -547,7 +547,8 @@ pub fn cli_exe() -> Option<PathBuf> {
     which("agentdeck", Path::new("."))
 }
 
-/// Find a program on PATH the way cmd does (PATHEXT), so `npm` finds `npm.cmd`.
+/// Find a program on PATH the way cmd does (PATHEXT), so `npm` finds `npm.cmd`. On Linux and
+/// macOS programs have no extension: the file itself, if it can be run.
 pub fn which(program: &str, cwd: &Path) -> Option<PathBuf> {
     let p = Path::new(program);
     let exts: Vec<String> = std::env::var("PATHEXT")
@@ -557,6 +558,9 @@ pub fn which(program: &str, cwd: &Path) -> Option<PathBuf> {
         .map(|e| e.to_ascii_lowercase())
         .collect();
     let try_file = |base: &Path| -> Option<PathBuf> {
+        if !cfg!(windows) {
+            return runnable(base).then(|| base.to_path_buf());
+        }
         if base.extension().is_some() && base.is_file() {
             return Some(base.to_path_buf());
         }
@@ -585,9 +589,31 @@ pub fn which(program: &str, cwd: &Path) -> Option<PathBuf> {
     None
 }
 
+/// A file that can be run: on Unix, one with an execute bit; on Windows, any file.
+pub fn runnable(f: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        f.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        f.is_file()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn finds_programs_without_an_extension() {
+        let sh = which("sh", Path::new("/")).expect("sh is on PATH");
+        assert!(sh.ends_with("sh"), "{}", sh.display());
+        assert!(which("no-such-program-xyz", Path::new("/")).is_none());
+    }
 
     fn cfg() -> Config {
         toml::from_str(

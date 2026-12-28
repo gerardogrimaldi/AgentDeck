@@ -15,3 +15,8 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# QuickJS (layout packages) compiled without optimizations needs far more stack: with clang
+# (Linux, macOS) even small scripts went past its 256 KB limit in debug builds
+[profile.dev.package.rquickjs-sys]
+opt-level = 2

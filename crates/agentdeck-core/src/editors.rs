@@ -179,10 +179,17 @@ fn program(spec: &str) -> Option<PathBuf> {
     }
 }
 
-/// `name` (or name.exe / .cmd / .bat) in a folder of PATH.
+/// `name` (or name.exe / .cmd / .bat) in a folder of PATH; on Linux and macOS, `name` itself.
 fn on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     for d in std::env::split_paths(&path) {
+        if !cfg!(windows) {
+            let f = d.join(name);
+            if crate::launch::runnable(&f) {
+                return Some(f);
+            }
+            continue;
+        }
         for ext in ["exe", "cmd", "bat"] {
             let f = d.join(format!("{name}.{ext}"));
             if f.is_file() {
@@ -227,22 +234,35 @@ mod tests {
             name_of("\"C:\\Tools\\My Editor\\ed.exe\" {file}"),
             "C:\\Tools\\My Editor\\ed.exe"
         );
-        // your own command: a program that is there (cmd), placeholders put in
+        // your own command: a program that is there (cmd on Windows, sh elsewhere), placeholders
+        // put in
+        let (shell, flag, keep) = if cfg!(windows) {
+            ("cmd", "/c", "/k")
+        } else {
+            ("sh", "-c", "-s")
+        };
         let (p, a) = command(
-            "cmd /c echo {file}:{line}",
+            &format!("{shell} {flag} echo {{file}}:{{line}}"),
             None,
             Some(Path::new("src/main.rs")),
             Some(12),
         )
-        .expect("cmd is on PATH");
-        assert!(p.to_string_lossy().to_lowercase().ends_with("cmd.exe"));
+        .expect("the shell is on PATH");
+        let name = p.file_stem().unwrap().to_string_lossy().to_lowercase();
+        assert_eq!(name, shell);
         assert_eq!(
             a,
-            vec![OsString::from("/c"), "echo".into(), "src/main.rs:12".into()]
+            vec![OsString::from(flag), "echo".into(), "src/main.rs:12".into()]
         );
         // no placeholder: the file goes last
-        let (_, a) = command("cmd /k", None, Some(Path::new("a.txt")), None).unwrap();
-        assert_eq!(a, vec![OsString::from("/k"), "a.txt".into()]);
+        let (_, a) = command(
+            &format!("{shell} {keep}"),
+            None,
+            Some(Path::new("a.txt")),
+            None,
+        )
+        .unwrap();
+        assert_eq!(a, vec![OsString::from(keep), "a.txt".into()]);
         // not installed: None
         assert!(command("no-such-editor-xyz {file}", None, None, None).is_none());
     }

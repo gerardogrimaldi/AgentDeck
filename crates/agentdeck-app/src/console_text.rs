@@ -166,7 +166,9 @@ pub fn spaced_path_at(
             && text[i] == '\\'
             && text[i + 1] == '\\'
             && text[i + 2].is_alphanumeric();
-        if drive || share {
+        // Linux and macOS: from the root ("/home/me/My Project/notes.txt")
+        let root = !cfg!(windows) && word_start && text[i] == '/';
+        if drive || share || root {
             starts.push(i);
         }
     }

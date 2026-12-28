@@ -698,10 +698,13 @@ impl Pane {
         let Some(cmd) = self.command.as_ref().filter(|c| !c.is_empty()) else {
             return true;
         };
-        let prog = std::path::Path::new(&cmd[0])
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
+        // the program's name, whichever separators the path uses (a config written on Windows
+        // can be read on Linux or macOS): C:\Windows\System32\cmd.exe and /bin/bash alike
+        let file = cmd[0].rsplit(['/', '\\']).next().unwrap_or_default();
+        let prog = file
+            .strip_suffix(".exe")
+            .or_else(|| file.strip_suffix(".EXE"))
+            .unwrap_or(file)
             .to_ascii_lowercase();
         const SHELLS: [&str; 9] = [
             "powershell",

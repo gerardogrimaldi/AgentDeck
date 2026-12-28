@@ -365,15 +365,23 @@ mod tests {
     #[test]
     fn restarts_on_failure_then_gives_up() {
         let cfg: Config = toml::from_str(
-            r#"
+            &r#"
             [[spaces]]
             id = "s"
             [[spaces.panes]]
             id = "p"
             kind = "server"
-            command = ["cmd", "/c", "exit 3"]
+            command = COMMAND
             startup = { restart = "on-failure", restart_delay = "10ms", max_restarts = 2 }
-        "#,
+        "#
+            .replace(
+                "COMMAND",
+                if cfg!(windows) {
+                    r#"["cmd", "/c", "exit 3"]"#
+                } else {
+                    r#"["sh", "-c", "exit 3"]"#
+                },
+            ),
         )
         .unwrap();
         let lines = std::cell::RefCell::new(Vec::new());

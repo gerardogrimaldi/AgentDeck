@@ -131,7 +131,9 @@ pub fn file_url(t: &str) -> Option<String> {
         && b[1] == b':'
         && (b[2] == b'\\' || b[2] == b'/');
     let unc = t.starts_with("\\\\");
-    if !drive && !unc {
+    // Linux and macOS: a full path starts at the root
+    let root = !cfg!(windows) && t.starts_with('/');
+    if !drive && !unc && !root {
         return None;
     }
     let path = std::path::Path::new(t);
@@ -157,6 +159,8 @@ pub fn file_url(t: &str) -> Option<String> {
         .collect();
     Some(if enc.starts_with("//") {
         format!("file:{enc}")
+    } else if enc.starts_with('/') {
+        format!("file://{enc}")
     } else {
         format!("file:///{enc}")
     })
