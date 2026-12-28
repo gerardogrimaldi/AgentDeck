@@ -44,6 +44,8 @@ mod terminal;
 mod theme;
 mod theme_editor;
 mod top_bar;
+#[cfg(target_os = "linux")]
+mod tray_linux;
 mod update_ui;
 mod updater;
 mod usage;

@@ -1133,8 +1133,9 @@ impl App {
         if !ctx.input(|i| i.viewport().close_requested()) || self.allow_close {
             return;
         }
-        // × with "close to tray": hide instead (Quit in the tray menu really closes)
-        if self.cfg.settings.startup.close_to_tray && !self.quitting {
+        // × with "close to tray": hide instead (Quit in the tray menu really closes); not
+        // without a tray icon (a desktop with no tray): nothing would bring the window back
+        if self.cfg.settings.startup.close_to_tray && !self.quitting && notify::has_tray() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             notify::hide_to_tray();
             if !self.told_tray && !notify::paused() {

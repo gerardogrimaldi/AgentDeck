@@ -110,4 +110,24 @@ and `import -window root shot.png`. Nothing can be clicked this way; it shows th
   - Still off Windows: the tray and notifications, the global hotkey, browser tabs, logging in
     to accounts from Settings (opens PowerShell), the firewall check (says nothing), the
     installer and the updater. The card's folder icon is an emoji DejaVu lacks.
+- Dec 28, step 3 on Linux:
+  - Tray: a StatusNotifierItem (`tray_linux.rs`, the `ksni` crate over the zbus the app
+    already had) with the Windows tray's menu: Open, each space with Open and Start or Stop,
+    Pause notifications, Settings…, Quit; a left click brings the window up. With no tray on the
+    desktop (no StatusNotifierWatcher, e.g. GNOME without the AppIndicator extension) there's
+    none, and "close to tray" closes normally instead of hiding the window where nothing brings
+    it back; the same if the panel goes away later. Not seen yet: Docker has no tray panel.
+  - Notifications: `notify-send` with an Open action; a click brings the window up on that
+    console. Checked: notify-send runs (exit 0) against dunst in Docker. macOS: osascript
+    (no click-through).
+  - Browser tabs: no engine off Windows yet (WebKitGTK alongside winit is its own job): the tab
+    says so and has Open in your browser. Seen on Xvfb.
+  - Agents' headless browser: Edge, Chrome or Chromium wherever each system keeps them (PATH on
+    Linux, /Applications on macOS), and cleaned up by those process names. Not run yet.
+  - The default theme's Windows fonts (Segoe UI, Consolas…) fall back to the built-in ones
+    quietly off Windows instead of an error at every start.
+  - Fixed on every system: the browser tab said "Loadingâ€¦" (a double-encoded "…" since
+    Dec 23).
+  - Not done: the global hotkey (X11 only on Linux; Wayland has none), browser tabs inside the
+    window.
 

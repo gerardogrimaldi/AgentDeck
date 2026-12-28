@@ -780,8 +780,30 @@ pub fn wait_for_tab(home: &Path, id: &str, secs: u64) -> Result<Browser> {
 /// End a headless Edge and the processes it started (Edge runs as several), if that id is
 /// still Edge: taskkill /T would follow reused ids into unrelated programs.
 fn kill_tree(pid: u32) {
-    crate::live::kill_program_tree(pid, "msedge.exe");
+    if cfg!(windows) {
+        crate::live::kill_program_tree(pid, "msedge.exe");
+        return;
+    }
+    // Linux and macOS: whichever Chromium-family browser was started (its process name)
+    for name in BROWSER_PROCESSES {
+        if crate::live::kill_program_tree(pid, name) > 0 {
+            return;
+        }
+    }
 }
+
+/// Process names of the browsers `edge_exe` finds off Windows.
+const BROWSER_PROCESSES: &[&str] = &[
+    "msedge",
+    "microsoft-edge",
+    "chrome",
+    "google-chrome",
+    "chromium",
+    "chromium-browser",
+    "Microsoft Edge",
+    "Google Chrome",
+    "Chromium",
+];
 
 /// Stop a headless browser and forget it, its profile folder too. (Tabs are closed by the
 /// window.)
@@ -818,8 +840,29 @@ fn remove_profile(home: &Path, id: &str) {
     }
 }
 
-/// Where Edge is installed (every Windows 10/11 PC has it).
+/// Where Edge is installed (every Windows 10/11 PC has it). On Linux and macOS: Edge, Chrome
+/// or Chromium, whichever is there (they all speak the same DevTools protocol).
 pub fn edge_exe() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        const MAC: &[&str] = &[
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ];
+        if let Some(p) = MAC.iter().map(PathBuf::from).find(|p| p.is_file()) {
+            return Some(p);
+        }
+        return [
+            "microsoft-edge",
+            "microsoft-edge-stable",
+            "google-chrome",
+            "google-chrome-stable",
+            "chromium",
+            "chromium-browser",
+        ]
+        .iter()
+        .find_map(|n| crate::launch::which(n, Path::new("/")));
+    }
     [
         std::env::var_os("ProgramFiles(x86)"),
         std::env::var_os("ProgramFiles"),
@@ -834,7 +877,11 @@ pub fn edge_exe() -> Option<PathBuf> {
 /// Start a headless Edge with its own profile (never the person's own Edge and logins), its
 /// DevTools on this PC only, on a port it picks. Gives the browser once it answers.
 pub fn start_headless(home: &Path, id: &str) -> Result<Browser> {
-    let exe = edge_exe().context("Microsoft Edge wasn't found on this PC")?;
+    let exe = edge_exe().context(if cfg!(windows) {
+        "Microsoft Edge wasn't found on this PC"
+    } else {
+        "no Edge, Chrome or Chromium found on this computer (install one for agents' browser)"
+    })?;
     let profile = home.join("state").join("browsers").join(id);
     std::fs::create_dir_all(&profile)?;
     let port_file = profile.join("DevToolsActivePort");

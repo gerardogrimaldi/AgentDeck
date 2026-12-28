@@ -452,7 +452,9 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
                     }
                     Err(e) => notes.push(format!("font {}: {e}", path.display())),
                 }
-            } else if spec.family != "default" || spec.file.is_some() {
+            } else if (spec.family != "default" && !windows_font_elsewhere(&spec.family))
+                || spec.file.is_some()
+            {
                 notes.push(format!(
                     "font '{}' not found; using the built-in one",
                     spec.family
@@ -561,6 +563,22 @@ const BOLD_FONTS: &[&str] = &[
     "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
 ];
+
+/// A Windows font the built-in themes name (Segoe UI, Consolas…) asked for on Linux or macOS:
+/// the built-in font is the right answer there, not an error.
+fn windows_font_elsewhere(family: &str) -> bool {
+    !cfg!(windows)
+        && matches!(
+            family.trim().to_lowercase().as_str(),
+            "segoe ui"
+                | "segoe ui variable"
+                | "consolas"
+                | "cascadia mono"
+                | "cascadia code"
+                | "lucida console"
+                | "courier new"
+        )
+}
 
 /// The first of `paths` that can be read.
 fn system_font(paths: &[&str]) -> Option<Vec<u8>> {

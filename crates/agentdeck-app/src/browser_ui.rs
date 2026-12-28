@@ -3,7 +3,7 @@
 //! a menu or a dialog of AgentDeck covers it.
 //!
 //! All tabs share one browser profile (`state/browsers/tabs`: sign in once) and one DevTools
-//! port on this PC (127.0.0.1). `state/browsers.json` lists the tabs, so `agentdeck browser â€¦`
+//! port on this PC (127.0.0.1). `state/browsers.json` lists the tabs, so `agentdeck browser …`
 //! and the MCP's browser tools drive them like a person would; each page carries its tab's name
 //! (`window.__agentdeckTab`) to be told apart.
 
@@ -489,8 +489,12 @@ impl Browsers {
     fn build(&mut self, _ctx: &egui::Context, _frame: &eframe::Frame, t: &str) {
         if let Some(w) = self.tabs.get_mut(t) {
             w.failed = Some(
-                "This AgentDeck was built without browser tabs. Agents can still use a headless browser."
-                    .into(),
+                if cfg!(windows) {
+                    "This AgentDeck was built without browser tabs. Agents can still use a headless browser."
+                } else {
+                    "Browser tabs aren't available on this system yet."
+                }
+                .into(),
             );
         }
     }
@@ -792,11 +796,24 @@ impl Browsers {
                 egui::FontId::proportional(14.0),
                 theme::muted(),
             );
+            // no browser engine in this build (Linux and macOS for now): the page in yours
+            if cfg!(not(feature = "browser")) && !w.url.trim().is_empty() {
+                let b = egui::Rect::from_center_size(
+                    page.center() + egui::vec2(0.0, 36.0),
+                    egui::vec2(220.0, 30.0),
+                );
+                if ui
+                    .put(b, egui::Button::new("Open in your browser"))
+                    .clicked()
+                {
+                    let _ = agentdeck_core::util::open_path(std::path::Path::new(&w.url));
+                }
+            }
         } else if w.loading {
             ui.painter().text(
                 page.center(),
                 egui::Align2::CENTER_CENTER,
-                "Loadingâ€¦",
+                "Loading…",
                 egui::FontId::proportional(14.0),
                 theme::muted(),
             );

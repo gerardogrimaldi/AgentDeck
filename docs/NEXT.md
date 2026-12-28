@@ -67,7 +67,8 @@ Everything from the first list is done except these (details in `docs/IDEAS.md`)
     2. Works there (done for Linux, checked in Docker): consoles with the login shell, the host,
        files and links with `xdg-open` / `open`, config under `~/.config/agentdeck` and
        `~/Library/Application Support/AgentDeck`, the window drawing its fonts and symbols.
-    3. Tray, notifications and browser tabs per system (WebKitGTK, WKWebView), or left out.
+    3. Tray, notifications and browser tabs per system (done for Linux except the hotkey and
+       in-window browser tabs, which open in your browser instead).
     4. Release builds: Linux `.tar.gz` (then AppImage), macOS unsigned `.dmg`; the updater picks
        its own asset.
 18. **Git identity per space** (decided with the maintainer):

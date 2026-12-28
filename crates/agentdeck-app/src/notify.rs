@@ -259,7 +259,6 @@ fn toggle_window() {
 
 /// Bring AgentDeck's window to the front (shown, restored).
 pub fn show_main() {
-    #[cfg(windows)]
     bring_up();
 }
 
@@ -284,7 +283,7 @@ struct Click {
 }
 
 /// How the window was when the hotkey brought it up (to put it back on Esc).
-// the tray, the hotkey and toasts are Windows-only for now (docs/PORTING.md, step 3)
+// the hotkey is Windows-only for now (docs/PORTING.md, step 3)
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Before {
@@ -300,7 +299,7 @@ pub fn take_hotkey() -> Option<Before> {
 }
 
 /// What the tray menu can do with a space.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum SpaceAction {
     Open,
@@ -320,8 +319,23 @@ pub fn take_space_action() -> Option<(String, SpaceAction)> {
     CLICK.lock().ok().and_then(|mut c| c.space_action.take())
 }
 
-/// Hide the main window to the tray (AgentDeck keeps running).
+/// There's a tray icon to come back from (Windows always; Linux when the desktop has a tray).
+pub fn has_tray() -> bool {
+    #[cfg(target_os = "linux")]
+    return TRAY_UP.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(target_os = "linux"))]
+    cfg!(windows)
+}
+
+/// Hide the main window to the tray (AgentDeck keeps running). Off Windows only when a tray
+/// icon is up (Linux), else nothing: the window would be lost.
 pub fn hide_to_tray() {
+    #[cfg(target_os = "linux")]
+    if TRAY_UP.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Some(c) = CLICK.lock().ok().and_then(|c| c.ctx.clone()) {
+            c.send_viewport_cmd(eframe::egui::ViewportCommand::Visible(false));
+        }
+    }
     #[cfg(windows)]
     {
         let main = CLICK.lock().map(|c| c.main).unwrap_or(0);
@@ -385,6 +399,77 @@ pub fn take_quit() -> bool {
         .lock()
         .map(|mut c| std::mem::take(&mut c.quit))
         .unwrap_or(false)
+}
+
+/// Off Windows: the window shown, restored and focused through egui, and the app woken up.
+#[cfg(not(windows))]
+pub fn bring_up() {
+    if let Some(c) = CLICK.lock().ok().and_then(|c| c.ctx.clone()) {
+        use eframe::egui::ViewportCommand;
+        c.send_viewport_cmd(ViewportCommand::Visible(true));
+        c.send_viewport_cmd(ViewportCommand::Minimized(false));
+        c.send_viewport_cmd(ViewportCommand::Focus);
+        c.request_repaint();
+    }
+}
+
+/// Wake the app up so it sees what the tray picked.
+#[cfg(target_os = "linux")]
+fn wake() {
+    if let Some(c) = CLICK.lock().ok().and_then(|c| c.ctx.clone()) {
+        c.request_repaint();
+    }
+}
+/// The spaces the tray menu lists: (id, name, panes running).
+#[cfg(target_os = "linux")]
+pub fn tray_spaces() -> Vec<(String, String, usize)> {
+    CLICK.lock().map(|c| c.spaces.clone()).unwrap_or_default()
+}
+/// A space's Open, Start or Stop was picked in the tray menu.
+#[cfg(target_os = "linux")]
+pub fn pick_space(id: &str, what: SpaceAction) {
+    if let Ok(mut c) = CLICK.lock() {
+        c.space_action = Some((id.to_string(), what));
+    }
+    if what == SpaceAction::Open {
+        bring_up();
+    } else {
+        wake();
+    }
+}
+/// Pause or resume notifications from the tray menu.
+#[cfg(target_os = "linux")]
+pub fn toggle_paused() {
+    set_paused(!paused());
+    if let Ok(mut c) = CLICK.lock() {
+        c.paused_changed = true;
+    }
+    wake();
+}
+/// Settings… in the tray menu.
+#[cfg(target_os = "linux")]
+pub fn pick_settings() {
+    if let Ok(mut c) = CLICK.lock() {
+        c.settings = true;
+    }
+    bring_up();
+}
+/// Quit AgentDeck in the tray menu (the window shows: closing may ask about running panes).
+#[cfg(target_os = "linux")]
+pub fn pick_quit() {
+    if let Ok(mut c) = CLICK.lock() {
+        c.quit = true;
+    }
+    bring_up();
+}
+
+/// A tray icon is up on Linux (hiding the window is only safe then: the icon brings it back).
+#[cfg(target_os = "linux")]
+static TRAY_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The Linux tray's panel came or went.
+#[cfg(target_os = "linux")]
+pub fn tray_shown(up: bool) {
+    TRAY_UP.store(up, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Bring the main window to the front (restored if minimized), and wake the app up.
@@ -657,6 +742,9 @@ pub struct Tray {
     added: bool,
     /// The tooltip last set (only changes are sent to Windows).
     tip: String,
+    /// The Linux tray icon, once put up.
+    #[cfg(target_os = "linux")]
+    linux: Option<ksni::blocking::Handle<crate::tray_linux::DeckTray>>,
 }
 
 /// The icon embedded in the exe (resource 1), else Windows' generic one.
@@ -690,6 +778,13 @@ impl Tray {
         if let Ok(mut c) = CLICK.lock() {
             c.main = main;
             c.ctx = Some(ctx.clone());
+        }
+        #[cfg(target_os = "linux")]
+        if !self.added {
+            // tried once: a desktop with no tray (plain GNOME) just has none
+            self.added = true;
+            self.linux = crate::tray_linux::spawn();
+            TRAY_UP.store(self.linux.is_some(), std::sync::atomic::Ordering::Relaxed);
         }
         #[cfg(windows)]
         {
@@ -742,7 +837,15 @@ impl Tray {
                 Shell_NotifyIconW(NIM_MODIFY, &d);
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        if self.tip != tip {
+            self.tip = tip.to_string();
+            if let Some(h) = &self.linux {
+                let t = tip.to_string();
+                h.update(move |tray| tray.tip = t);
+            }
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
         let _ = tip;
     }
 
@@ -799,10 +902,60 @@ impl Tray {
         }
         #[cfg(not(windows))]
         {
-            let _ = (main, title, body);
-            false
+            let _ = main;
+            desktop_notification(title, body)
         }
     }
+}
+
+/// A desktop notification off Windows. Linux: notify-send (libnotify), whose "Open" action
+/// (a click) brings the window up on that console, as on Windows. macOS: osascript (shown;
+/// a click there opens Script Editor's owner, not the console). False when neither runs.
+#[cfg(not(windows))]
+fn desktop_notification(title: &str, body: &str) -> bool {
+    use std::process::{Command, Stdio};
+    if cfg!(target_os = "macos") {
+        let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        return Command::new("osascript")
+            .arg("-e")
+            .arg(format!(
+                "display notification \"{}\" with title \"{}\"",
+                q(body),
+                q(title)
+            ))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok();
+    }
+    let child = Command::new("notify-send")
+        .args([
+            "--app-name=AgentDeck",
+            "--action=default=Open",
+            "--wait",
+            "--",
+        ])
+        .arg(title)
+        .arg(body)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(child) = child else {
+        return false;
+    };
+    // it waits for a click or for the notification to close: off the window's thread
+    std::thread::spawn(move || {
+        let Ok(out) = child.wait_with_output() else {
+            return;
+        };
+        if String::from_utf8_lossy(&out.stdout).trim() == "default" {
+            if let Ok(mut c) = CLICK.lock() {
+                c.clicked = c.target.clone();
+            }
+            bring_up();
+        }
+    });
+    true
 }
 
 impl Drop for Tray {
