@@ -82,6 +82,8 @@ impl App {
                 let mut strip_y: Option<f32> = None;
                 let mut tab_order: Vec<String> = Vec::new();
                 let mut tab_target: Option<usize> = None;
+                // a web tab let go on the bar: the console it goes in front of (None: the end)
+                let mut web_target: Option<Option<String>> = None;
                 let mut float_tab: Option<String> = None;
                 let mut tab_menu: Option<(String, TabMenu)> = None;
                 // "Move to space": the other spaces, and the pick (console, space)
@@ -143,23 +145,50 @@ impl App {
                                 })
                                 .unwrap_or(usize::MAX)
                         };
-                        let mut list: Vec<(&String, &terminal::Session)> = self
+                        let mut consoles: Vec<String> = self
                             .sessions
-                            .iter()
-                            .filter(|(t, _)| t.starts_with(&format!("{sid}/")))
+                            .keys()
+                            .filter(|t| t.starts_with(&format!("{sid}/")))
+                            .cloned()
                             .collect();
-                        list.sort_by_key(|(t, _)| order(t));
+                        consoles.sort_by_key(|t| order(t));
+                        // browser tabs among them: each before the console it was dropped in
+                        // front of (remembered here, not in the config), else at the end
+                        let mut list: Vec<String> = consoles.clone();
+                        for w in self.web.of_space(&sid) {
+                            let at = self
+                                .web_anchor
+                                .get(&w.id)
+                                .and_then(|a| list.iter().position(|t| t == a))
+                                .unwrap_or(list.len());
+                            list.insert(at, w.id.clone());
+                        }
+                        let is_web = |t: &str| self.web.has(t);
                         // dragging one of these tabs: it floats under the pointer and an
                         // empty slot opens where it will land (like the spaces in the sidebar)
                         let dragging = self
                             .drag_tab
                             .clone()
-                            .filter(|d| list.iter().any(|(t, _)| *t == d));
+                            .filter(|d| list.iter().any(|t| t == d));
                         let strip_top = ui.cursor().top();
                         strip_y = Some(strip_top);
                         let ptr = ui.ctx().pointer_latest_pos();
-                        let over_strip = ptr.is_none_or(|p| p.y <= strip_top + chrome::TAB_H + 8.0);
+                        // on the bar's own row only: above it the tab is pulled up and out
+                        let over_strip = ptr.is_none_or(|p| {
+                            p.y >= strip_top - 8.0 && p.y <= strip_top + chrome::TAB_H + 8.0
+                        });
                         let look = |t: &str| {
+                            if let Some(w) = self.web.tabs.get(t) {
+                                let named = space
+                                    .as_ref()
+                                    .and_then(|s| s.pane(&t[sid.len() + 1..]))
+                                    .and_then(|p| p.name.clone());
+                                return (
+                                    named.unwrap_or_else(|| w.label()),
+                                    theme::hex(space.as_ref().and_then(|s| s.color.as_deref()))
+                                        .unwrap_or(theme::accent()),
+                                );
+                            }
                             let pid = &t[sid.len() + 1..];
                             let pane = space.as_ref().and_then(|s| s.pane(pid));
                             let name = pane
@@ -176,10 +205,12 @@ impl App {
                         let mut gap_w = 0.0;
                         if let Some(d) = &dragging {
                             gap_w = chrome::tab_width(ui, &look(d).0, true, true, true);
-                            let others: Vec<&String> =
-                                list.iter().map(|(t, _)| *t).filter(|t| *t != d).collect();
-                            let own = list.iter().position(|(t, _)| *t == d).unwrap_or(0);
-                            gap_at = Some(match ptr.filter(|_| over_strip) {
+                            let others: Vec<&String> = list.iter().filter(|t| *t != d).collect();
+                            let own = list.iter().position(|t| t == d).unwrap_or(0);
+                            // on the bar, or above it (pulled up and out): the slot under the pointer
+                            // stays put, so the other tabs don't slide away while it leaves
+                            let above = ptr.is_some_and(|p| p.y < strip_top - 8.0);
+                            gap_at = Some(match ptr.filter(|_| over_strip || above) {
                                 // the slot whose middle the dragged tab's middle hasn't passed
                                 Some(p) => {
                                     let mid = p.x - self.drag_off + gap_w / 2.0;
@@ -198,12 +229,34 @@ impl App {
                                 // over the consoles: it keeps its own place
                                 None => own,
                             });
-                            tab_order = others.iter().map(|t| (*t).clone()).collect();
-                            tab_target = gap_at;
+                            // where it lands, counted among the consoles only (their order is the
+                            // config's): the consoles before the slot; a web tab is put in front
+                            // of the first console after it
+                            let at = gap_at.unwrap_or(own);
+                            tab_order = others
+                                .iter()
+                                .filter(|t| !is_web(t))
+                                .map(|t| (*t).clone())
+                                .collect();
+                            tab_target = Some(
+                                others[..at.min(others.len())]
+                                    .iter()
+                                    .filter(|t| !is_web(t))
+                                    .count(),
+                            );
+                            web_target = Some(
+                                others[at.min(others.len())..]
+                                    .iter()
+                                    .find(|t| !is_web(t))
+                                    .map(|t| (*t).clone()),
+                            );
                             float_tab = Some(d.clone());
                         }
+                        // browser tabs take the space's color (a pane of theirs, its own)
+                        let pipe = theme::hex(space.as_ref().and_then(|s| s.color.as_deref()))
+                            .unwrap_or(theme::accent());
                         let mut shown = 0;
-                        for (t, sess) in list {
+                        for t in &list {
                             if dragging.as_deref() == Some(t.as_str()) {
                                 continue;
                             }
@@ -215,6 +268,73 @@ impl App {
                                 );
                             }
                             shown += 1;
+                            // a browser tab
+                            if let Some(w) = self.web.tabs.get(t.as_str()) {
+                                // a browser pane named in its config says that name; else the page
+                                let pane =
+                                    space.as_ref().and_then(|s| s.pane(&w.id[sid.len() + 1..]));
+                                let label = pane
+                                    .and_then(|p| p.name.clone())
+                                    .unwrap_or_else(|| w.label());
+                                let pipe = theme::hex(pane.and_then(|p| p.color.as_deref()))
+                                    .unwrap_or(pipe);
+                                tab_list.push((
+                                    w.id.clone(),
+                                    label.clone(),
+                                    current.as_deref() == Some(w.id.as_str()),
+                                ));
+                                let (clicked, close, resp) = chrome::tab(
+                                    ui,
+                                    egui::Id::unique(("tab", Some(w.id.as_str()))),
+                                    &label,
+                                    None,
+                                    Some(pipe),
+                                    Some(chrome::Glyph::Web),
+                                    current.as_deref() == Some(w.id.as_str()),
+                                    true,
+                                );
+                                tab_rects.push(resp.rect);
+                                if resp.clicked() {
+                                    resp.scroll_to_me(None);
+                                }
+                                // dragged out of the window: the page in a window of its own
+                                if resp.drag_started() {
+                                    tab_drag = Some(Some(w.id.clone()));
+                                    if let Some(o) = ui.input(|i| i.pointer.press_origin()) {
+                                        self.drag_off = o.x - resp.rect.left();
+                                        self.drag_off_y = o.y - resp.rect.top();
+                                    }
+                                }
+                                let url = w.url.clone();
+                                resp.context_menu(|ui| {
+                                    crate::theme::roomy_menu(ui);
+                                    if ui.button("Open in its own window").clicked() {
+                                        tab_menu = Some((w.id.clone(), TabMenu::PopOut));
+                                        ui.close();
+                                    }
+                                    if ui.button("Open in your browser").clicked() {
+                                        ui.ctx().open_url(egui::OpenUrl::new_tab(&url));
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    if ui.button("Close").clicked() {
+                                        act = Some(TabAct::Close(w.id.clone()));
+                                        ui.close();
+                                    }
+                                });
+                                if close {
+                                    act = Some(TabAct::Close(w.id.clone()));
+                                } else if clicked {
+                                    act = Some(TabAct::Show(w.id.clone()));
+                                }
+                                if self.drag_tab.is_none() {
+                                    resp.on_hover_text(format!("{}\n{}", w.title, w.url));
+                                }
+                                continue;
+                            }
+                            let Some(sess) = self.sessions.get(t.as_str()) else {
+                                continue;
+                            };
                             let pid = &t[sid.len() + 1..];
                             let pane = space.as_ref().and_then(|s| s.pane(pid));
                             let name = pane
@@ -276,6 +396,7 @@ impl App {
                                 // where the pointer grabbed it, from its left
                                 if let Some(o) = ui.input(|i| i.pointer.press_origin()) {
                                     self.drag_off = o.x - resp.rect.left();
+                                    self.drag_off_y = o.y - resp.rect.top();
                                 }
                             }
                             if resp.drag_stopped() {
@@ -371,45 +492,6 @@ impl App {
                                 });
                             }
                         }
-                        // browser tabs, after the consoles
-                        let pipe = theme::hex(space.as_ref().and_then(|s| s.color.as_deref()))
-                            .unwrap_or(theme::accent());
-                        for w in self.web.of_space(&sid) {
-                            // a browser pane named in its config says that name; else the page
-                            let pane = space.as_ref().and_then(|s| s.pane(&w.id[sid.len() + 1..]));
-                            let label = pane
-                                .and_then(|p| p.name.clone())
-                                .unwrap_or_else(|| w.label());
-                            let pipe =
-                                theme::hex(pane.and_then(|p| p.color.as_deref())).unwrap_or(pipe);
-                            tab_list.push((
-                                w.id.clone(),
-                                label.clone(),
-                                current.as_deref() == Some(w.id.as_str()),
-                            ));
-                            let (clicked, close, resp) = chrome::tab(
-                                ui,
-                                egui::Id::unique(("tab", Some(w.id.as_str()))),
-                                &label,
-                                None,
-                                Some(pipe),
-                                Some(chrome::Glyph::Web),
-                                current.as_deref() == Some(w.id.as_str()),
-                                true,
-                            );
-                            tab_rects.push(resp.rect);
-                            if resp.clicked() {
-                                resp.scroll_to_me(None);
-                            }
-                            if close {
-                                act = Some(TabAct::Close(w.id.clone()));
-                            } else if clicked {
-                                act = Some(TabAct::Show(w.id.clone()));
-                            }
-                            if self.drag_tab.is_none() {
-                                resp.on_hover_text(format!("{}\n{}", w.title, w.url));
-                            }
-                        }
                         // the empty slot goes last
                         if gap_at == Some(shown) {
                             chrome::tab_gap(
@@ -429,17 +511,31 @@ impl App {
                     .pointer_latest_pos()
                     .or(self.drag_ptr.filter(|_| self.drag_tab.is_some()));
                 self.drag_ptr = ptr.filter(|_| self.drag_tab.is_some());
-                let over_strip = ptr.is_none_or(|p| p.y <= strip_bottom);
+                let strip_top_y = strip_y.map_or(f32::MIN, |y| y - 8.0);
+                let over_strip = ptr.is_none_or(|p| p.y >= strip_top_y && p.y <= strip_bottom);
+                // above the bar (pulling it up, toward the top edge)
+                let above_strip = ptr.is_some_and(|p| p.y < strip_top_y);
                 // the dragged tab under the pointer: along the bar, or free over the consoles
-                if let (Some(dt), Some(p), Some(y)) = (&float_tab, ptr, strip_y) {
+                if let (Some(dt), Some(p), Some(_)) = (&float_tab, ptr, strip_y) {
                     let pid = &dt[sid.len() + 1..];
                     let pane = space.as_ref().and_then(|s| s.pane(pid));
-                    let name = pane
-                        .map(|p| p.display_name().to_string())
-                        .unwrap_or_else(|| pane_fallback(pid));
+                    // a browser tab says its page (or the name its pane gives it), as on the bar
+                    let web = self.web.tabs.get(dt.as_str());
+                    let name = match (pane.and_then(|p| p.name.clone()), web) {
+                        (Some(n), _) => n,
+                        (None, Some(w)) => w.label(),
+                        (None, None) => pane
+                            .map(|p| p.display_name().to_string())
+                            .unwrap_or_else(|| pane_fallback(pid)),
+                    };
                     let pipe = theme::hex(pane.and_then(|p| p.color.as_deref()))
                         .or_else(|| theme::hex(space.as_ref().and_then(|s| s.color.as_deref())))
                         .unwrap_or(theme::accent());
+                    let glyph = if web.is_some() {
+                        chrome::Glyph::Web
+                    } else {
+                        pane.map(chrome::Glyph::of).unwrap_or(chrome::Glyph::Shell)
+                    };
                     let dot = self
                         .attention
                         .contains_key(dt.as_str())
@@ -456,23 +552,40 @@ impl App {
                         })
                     });
                     let w = chrome::tab_width(ui, &name, true, true, true);
-                    let top = if over_strip {
-                        y
-                    } else {
-                        p.y - chrome::TAB_H / 2.0
-                    };
+                    // it follows the pointer everywhere (no snapping to the bar's row: pulling it
+                    // up and out stays one smooth move); the bar shows where it would land
+                    // where it was grabbed stays under the pointer (no jump when it starts)
+                    let top = p.y - self.drag_off_y;
+                    // on whole pixels: the picture that takes over lands on the very same ones
+                    let ppp = ui.ctx().pixels_per_point();
+                    let snap = |v: f32| (v * ppp).round() / ppp;
                     let r = egui::Rect::from_min_size(
-                        egui::pos2(p.x - self.drag_off, top),
-                        Vec2::new(w, chrome::TAB_H),
+                        egui::pos2(snap(p.x - self.drag_off), snap(top)),
+                        Vec2::new(snap(w), snap(chrome::TAB_H)),
                     );
-                    chrome::tab_float(
-                        ui.ctx(),
-                        r,
-                        &name,
-                        dot.map(chrome::Mark::Dot),
-                        Some(pipe),
-                        Some(pane.map(chrome::Glyph::of).unwrap_or(chrome::Glyph::Shell)),
-                    );
+                    // painted here for the first frames, then a picture of it follows the pointer,
+                    // also past the window's edge and over web pages (drag_ghost.rs)
+                    #[cfg(windows)]
+                    let here = {
+                        let origin = ui
+                            .ctx()
+                            .input(|i| i.viewport().inner_rect)
+                            .map_or(egui::Pos2::ZERO, |v| v.min);
+                        self.drag_ghost
+                            .frame(ui.ctx(), r, origin, chrome::tab_float_radius())
+                    };
+                    #[cfg(not(windows))]
+                    let here = Some(r);
+                    if let Some(r) = here {
+                        chrome::tab_float(
+                            ui.ctx(),
+                            r,
+                            &name,
+                            dot.map(chrome::Mark::Dot),
+                            Some(pipe),
+                            Some(glyph),
+                        );
+                    }
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 }
                 if tab_drop || (self.drag_tab.is_some() && !ui.input(|i| i.pointer.any_down())) {
@@ -484,10 +597,27 @@ impl App {
                                 .ctx()
                                 .input(|i| i.viewport().inner_rect)
                                 .map_or(egui::Pos2::ZERO, |r| r.min);
-                            let at = origin + p.to_vec2() - Vec2::new(self.drag_off, 16.0);
+                            let at =
+                                origin + p.to_vec2() - Vec2::new(self.drag_off, self.drag_off_y);
                             self.popped_at.insert(dt.clone(), at);
                             self.popped.insert(dt);
                         }
+                    } else if self.drag_tab.as_ref().is_some_and(|d| self.web.has(d)) {
+                        // a web tab let go on the bar: in front of the console after its slot
+                        // (it has no place in the config's order, and no split)
+                        if let (Some(dt), true) = (self.drag_tab.take(), over_strip) {
+                            match web_target.flatten() {
+                                Some(c) => {
+                                    self.web_anchor.insert(dt, c);
+                                }
+                                None => {
+                                    self.web_anchor.remove(&dt);
+                                }
+                            }
+                        }
+                    } else if above_strip {
+                        // let go above the bar, still in the window: nothing changes
+                        self.drag_tab = None;
                     } else if !over_strip {
                         // let go over the consoles: the space view splits with it
                         self.split_drop = self.drag_tab.take();

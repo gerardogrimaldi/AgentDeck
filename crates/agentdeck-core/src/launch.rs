@@ -50,6 +50,11 @@ pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec
     // from the widest to the narrowest, the later one winning: the space's account, the space's
     // git identity, the pane's own profile, the pane's own variables
     let mut env = BTreeMap::new();
+    // which console this is (`space/pane`): its agents' AgentDeck tools keep to its space
+    env.insert(
+        "AGENTDECK_CONSOLE".to_string(),
+        format!("{space_id}/{pane_id}"),
+    );
     let apply_profile = |env: &mut BTreeMap<String, String>, pr: &str| -> Result<()> {
         let vars = cfg
             .profiles

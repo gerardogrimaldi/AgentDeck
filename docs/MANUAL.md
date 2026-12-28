@@ -109,7 +109,9 @@ bar) to read it, and **Ctrl+K** finds any section by name.
   **Its own window** puts that console in a window of its own (a normal window: put it on another
   monitor, resize it); the tab says so and has *Bring it back to this tab*, and closing the window
   does the same. **Dragging a tab out of the window** and letting go does it too: the window
-  opens where you let go. **Move to space** moves the pane to another space (a running one is stopped and
+  opens where you let go. Browser tabs do all of this too: drag one along the bar to put it among
+  the consoles, or out of the window to give its page a window of its own (the page moves as it
+  is, no reload). **Move to space** moves the pane to another space (a running one is stopped and
   started again there; what it waited for stays behind; `agentdeck pane move <space>/<pane> <to>`).
 
 ## Browser tabs
@@ -612,7 +614,9 @@ DevTools command (`browser_open`, `browser_read`, `browser_click`, `browser_type
 `agentdeck browser …`). `browser_devtools` gives the DevTools address for Playwright or Chrome
 DevTools MCP. Its DevTools only listen on this PC. `show_image` puts a file in front of you: a
 screenshot, a chart, an SVG, a PDF or an HTML page an agent made opens as a browser tab of its
-space.
+space. A tab an agent opens is temporary (gone when closed, not reopened at the next start)
+unless you ask it to keep the page as a browser pane of the space. An agent AgentDeck started
+works with its own space's tabs only: it can't open, read or drive another space's.
 
 ### Workspace gallery
 
