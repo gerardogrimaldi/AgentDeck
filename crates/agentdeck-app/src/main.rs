@@ -854,7 +854,9 @@ impl App {
     /// Open a pane's folder (Explorer, Finder, the Linux file manager).
     fn open_pane_folder(&mut self, space: &str, pane: &str) {
         if let Some(dir) = self.pane_folder(space, pane) {
-            let _ = agentdeck_core::util::open_path(&dir);
+            if let Err(e) = agentdeck_core::util::open_path(&dir) {
+                self.note(e.to_string(), true);
+            }
         }
     }
 

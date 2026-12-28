@@ -17,16 +17,43 @@ pub const CLI_EXE: &str = if cfg!(windows) {
 };
 
 /// Open a file or folder the way a double-click would: Explorer on Windows, `open` on macOS,
-/// `xdg-open` on Linux (the desktop's default app).
+/// `xdg-open` on Linux (the desktop's default app). Off Windows it waits a moment for the
+/// opener's answer: an error when nothing on the system opens that kind of file.
 pub fn open_path(p: &std::path::Path) -> std::io::Result<()> {
-    let prog = if cfg!(windows) {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
+    if cfg!(windows) {
+        return std::process::Command::new("explorer")
+            .arg(p)
+            .spawn()
+            .map(|_| ());
+    }
+    let prog = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
     };
-    std::process::Command::new(prog).arg(p).spawn().map(|_| ())
+    let mut child = std::process::Command::new(prog)
+        .arg(p)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    // the opener hands the file to its app and ends; a failure comes back quickly
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    while std::time::Instant::now() < until {
+        if let Some(st) = child.try_wait()? {
+            return if st.success() {
+                Ok(())
+            } else {
+                Err(std::io::Error::other(format!(
+                    "nothing on this system opens {} ({prog} found no app for it)",
+                    p.display()
+                )))
+            };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // still busy: its app took it (some openers wait for the app)
+    Ok(())
 }
 
 /// Show a file selected in its folder: Explorer on Windows, Finder on macOS; on Linux, where

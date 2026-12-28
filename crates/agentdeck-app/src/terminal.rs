@@ -466,8 +466,10 @@ fn open_file(f: &Path, line: Option<u32>, editor: Option<&str>) -> String {
         let _ = agentdeck_core::util::reveal(f);
         return format!("Showing {name} in its folder (a program isn't run from a click)");
     }
-    let _ = agentdeck_core::util::open_path(f);
-    format!("Opening {name}…")
+    match agentdeck_core::util::open_path(f) {
+        Ok(()) => format!("Opening {name}…"),
+        Err(e) => e.to_string(),
+    }
 }
 
 /// The text of the screen line `at` together with the lines it wraps into (one char per

@@ -1223,8 +1223,10 @@ fn open_with_app(f: &std::path::Path) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    let _ = agentdeck_core::util::open_path(f);
-    format!("Opening {name}…")
+    match agentdeck_core::util::open_path(f) {
+        Ok(()) => format!("Opening {name}…"),
+        Err(e) => e.to_string(),
+    }
 }
 
 /// Show a file selected in its folder.

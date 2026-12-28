@@ -1669,9 +1669,19 @@ fn card_controls(
         {
             *act = Some(CardAct::TempTerminal);
         }
-        if glass::button(ui, None, |ui| ui.button("📁"))
-            .on_hover_text("Open its folder")
-            .clicked()
+        // drawn, not the 📁 emoji: Linux and macOS fonts may not have it (an empty box)
+        if glass::button(ui, None, |ui| {
+            let r = ui.button("    ");
+            let col = if r.hovered() {
+                theme::text()
+            } else {
+                ui.visuals().widgets.inactive.fg_stroke.color
+            };
+            paint_folder(ui.painter(), r.rect.center(), col);
+            r
+        })
+        .on_hover_text("Open its folder")
+        .clicked()
         {
             *act = Some(CardAct::Folder);
         }
@@ -1754,6 +1764,20 @@ pub(crate) fn pane_reflection(p: &egui::Painter, r: egui::Rect, strength: f32) {
 /// and "Closing…" in the middle, and clicks no longer reach it.
 /// Over a console being closed: "Closing…" and a Close now button (true when clicked: close
 /// it without waiting for it to end).
+/// A folder, about 14 × 11, centered on `c`: a body with a tab on its top left.
+fn paint_folder(p: &egui::Painter, c: egui::Pos2, col: egui::Color32) {
+    let stroke = egui::Stroke::new(1.4, col);
+    let body = egui::Rect::from_center_size(c + egui::vec2(0.0, 1.0), egui::vec2(14.0, 9.5));
+    p.rect_stroke(body, 1.5, stroke, egui::StrokeKind::Middle);
+    let tab = [
+        body.left_top(),
+        body.left_top() + egui::vec2(0.0, -2.5),
+        body.left_top() + egui::vec2(5.0, -2.5),
+        body.left_top() + egui::vec2(6.5, 0.0),
+    ];
+    p.add(egui::Shape::line(tab.to_vec(), stroke));
+}
+
 fn closing_veil(ui: &mut egui::Ui, area: egui::Rect) -> bool {
     let _ = ui.interact(
         area,

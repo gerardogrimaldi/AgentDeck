@@ -788,6 +788,7 @@ impl Browsers {
         // under the page (seen while it loads, or when a menu hides it)
         ui.painter()
             .rect_filled(page, theme::radius(), theme::panel());
+        let mut open_err = None;
         if let Some(msg) = &w.failed {
             ui.painter().text(
                 page.center(),
@@ -806,7 +807,9 @@ impl Browsers {
                     .put(b, egui::Button::new("Open in your browser"))
                     .clicked()
                 {
-                    let _ = agentdeck_core::util::open_path(std::path::Path::new(&w.url));
+                    open_err = agentdeck_core::util::open_path(std::path::Path::new(&w.url))
+                        .err()
+                        .map(|e| format!("No browser to open it in: {e}"));
                 }
             }
         } else if w.loading {
@@ -817,6 +820,9 @@ impl Browsers {
                 egui::FontId::proportional(14.0),
                 theme::muted(),
             );
+        }
+        if open_err.is_some() {
+            w.failed = open_err;
         }
         w.rect = Some(page);
     }

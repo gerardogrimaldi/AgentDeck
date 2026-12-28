@@ -1112,9 +1112,10 @@ impl SettingsWindow {
                     for ph in &self.phones {
                         let notified = self.push_on.contains(&ph.id);
                         ui.horizontal(|ui| {
-                            ui.label(format!("📱 {}", ph.name));
+                            ui.label(&ph.name);
                             if notified {
-                                ui.label("🔔").on_hover_text("Notifications are on on this phone");
+                                ui.label(RichText::new("notifications on").small().color(theme::muted()))
+                                    .on_hover_text("Notifications are on on this phone");
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if crate::kit::small_button(ui, "Revoke").on_hover_text("This phone can't get in any more").clicked() {
