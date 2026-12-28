@@ -29,3 +29,26 @@ jobs:
           path: |
             target/release/agentdeck.exe
             target/release/agentdeck-app.exe
+
+  # Linux and macOS (docs/PORTING.md): being made to build; not required until they pass
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.os }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      # the browser feature (WebView2) and the installer (agentdeck-setup) are Windows-only for now
+      - run: cargo clippy --workspace --exclude agentdeck-setup --all-targets --no-default-features -- -D warnings
+      - run: cargo test --workspace --exclude agentdeck-setup --no-default-features
+

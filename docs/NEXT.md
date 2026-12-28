@@ -60,8 +60,16 @@ Everything from the first list is done except these (details in `docs/IDEAS.md`)
 14. **Shortcuts**: one table of actions → default keys; `[keys]` in config overrides; Settings editor
     with conflict warning.
 15. **Windows**: egui viewports; a tab moves by handing its console id to the new viewport.
-17. **Linux/macOS**: replace ConPTY-specific bits, tray, and the named pipe with a Unix socket;
-    CI matrix. Last.
+17. **Linux/macOS** (in progress, branch `port/unix`; details and evidence in
+    [PORTING.md](PORTING.md)):
+    1. Compiles and passes its tests on Linux and macOS: CI jobs on ubuntu and macos (browser
+       off there); Windows-only code behind `cfg(windows)` with a plain fallback.
+    2. Works there: consoles with the login shell (bash/zsh) instead of PowerShell, the host over
+       its existing local TCP socket, files and links with `xdg-open` / `open`, config under
+       `~/.config/agentdeck` and `~/Library/Application Support/AgentDeck`.
+    3. Tray, notifications and browser tabs per system (WebKitGTK, WKWebView), or left out.
+    4. Release builds: Linux `.tar.gz` (then AppImage), macOS unsigned `.dmg`; the updater picks
+       its own asset.
 18. **Git identity per space** (decided with the maintainer):
     - **Settings → Accounts** holds any number of git identities: name + email (the label on
       commits) **and** how pushes prove who you are (an SSH key, or a `gh` login folder). Both
