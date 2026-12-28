@@ -1350,6 +1350,7 @@ impl App {
             None => "Layouts".to_string(),
         };
         ui.menu_button(label, |ui| {
+            crate::theme::roomy_menu(ui);
             for (id, script) in &self.engine.scripts {
                 if let Ok(script) = script {
                     if !script.unsupported.is_empty() {

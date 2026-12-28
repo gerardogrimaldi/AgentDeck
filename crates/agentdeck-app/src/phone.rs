@@ -43,6 +43,7 @@ impl App {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                         ui.menu_button("+", |ui| {
+                            crate::theme::roomy_menu(ui);
                             if ui.button("New space").clicked() {
                                 self.new_space();
                                 ui.close();

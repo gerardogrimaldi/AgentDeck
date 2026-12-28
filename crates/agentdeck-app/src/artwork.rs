@@ -225,6 +225,7 @@ impl App {
                     ui.strong("AgentDeck");
                     let mut menu = None;
                     ui.menu_button("File", |ui| {
+                        crate::theme::roomy_menu(ui);
                         if ui.button("New space").clicked() {
                             self.new_space();
                             ui.close();
@@ -235,6 +236,7 @@ impl App {
                         }
                     });
                     ui.menu_button("Edit", |ui| {
+                        crate::theme::roomy_menu(ui);
                         for (label, item) in [
                             ("Settings", MenuItem::Settings),
                             ("Theme", MenuItem::Theme),
@@ -247,6 +249,7 @@ impl App {
                         }
                     });
                     ui.menu_button("View", |ui| {
+                        crate::theme::roomy_menu(ui);
                         if ui.button("Toggle sidebar").clicked() {
                             self.toggle_sidebar();
                             ui.close();
@@ -257,6 +260,7 @@ impl App {
                         }
                     });
                     ui.menu_button("Window", |ui| {
+                        crate::theme::roomy_menu(ui);
                         for (label, step) in [("Previous space", -1), ("Next space", 1)] {
                             if ui.button(label).clicked() {
                                 self.cycle_space(step);
@@ -265,6 +269,7 @@ impl App {
                         }
                     });
                     ui.menu_button("Help", |ui| {
+                        crate::theme::roomy_menu(ui);
                         if ui.button("Diagnostics").clicked() {
                             self.run_doctor();
                             ui.close();
