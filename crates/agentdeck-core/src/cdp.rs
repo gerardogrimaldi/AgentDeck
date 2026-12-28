@@ -697,6 +697,28 @@ pub fn open_headless(home: &Path, url: Option<&str>) -> Result<Browser> {
     Ok(b)
 }
 
+/// The space of the console this program (an agent or its tools) runs in, when AgentDeck started it
+/// (`AGENTDECK_CONSOLE` = space/pane): its browser tools keep to that space's tabs.
+pub fn own_space() -> Option<String> {
+    std::env::var("AGENTDECK_CONSOLE")
+        .ok()
+        .and_then(|c| c.split_once('/').map(|(s, _)| s.to_string()))
+        .filter(|s| !s.is_empty())
+}
+
+/// A tab of another space is the person's or another agent's: not this agent's to drive.
+pub fn tab_allowed(b: &Browser) -> anyhow::Result<()> {
+    match (own_space(), b.space.as_deref()) {
+        (Some(own), Some(space)) if b.kind == BrowserKind::Tab && own != space => {
+            anyhow::bail!(
+                "{} is a tab of the space '{space}'; this agent works in '{own}' (open its own with browser_open)",
+                b.id
+            )
+        }
+        _ => Ok(()),
+    }
+}
+
 /// A free name for a temporary tab the window is asked to open in `space` ("space/page-N";
 /// browser panes of the config are "space/<pane id>").
 pub fn free_tab_id(home: &Path, space: &str) -> String {

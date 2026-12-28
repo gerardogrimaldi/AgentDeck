@@ -612,7 +612,9 @@ DevTools command (`browser_open`, `browser_read`, `browser_click`, `browser_type
 `agentdeck browser …`). `browser_devtools` gives the DevTools address for Playwright or Chrome
 DevTools MCP. Its DevTools only listen on this PC. `show_image` puts a file in front of you: a
 screenshot, a chart, an SVG, a PDF or an HTML page an agent made opens as a browser tab of its
-space.
+space. A tab an agent opens is temporary (gone when closed, not reopened at the next start)
+unless you ask it to keep the page as a browser pane of the space. An agent AgentDeck started
+works with its own space's tabs only: it can't open, read or drive another space's.
 
 ### Workspace gallery
 

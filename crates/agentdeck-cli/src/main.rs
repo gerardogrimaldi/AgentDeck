@@ -252,6 +252,10 @@ enum BrowserCmd {
         /// Bring the tab to the front.
         #[arg(long)]
         show: bool,
+        /// Keep it as a browser pane of the space (saved, there at the next start); without, the
+        /// tab is temporary (gone when closed). Only when the person asks for it.
+        #[arg(long)]
+        keep: bool,
     },
     /// Go to a page.
     Go {
@@ -2149,11 +2153,19 @@ fn this_console() -> Result<String> {
 
 fn browser_cmd(home: &Home, json: bool, c: BrowserCmd) -> Result<ExitCode> {
     use agentdeck_core::cdp;
-    let page = |id: &str| -> Result<cdp::Page> { cdp::Page::of(&cdp::find(&home.dir, id)?) };
+    // a console AgentDeck started keeps to its own space's tabs
+    let page = |id: &str| -> Result<cdp::Page> {
+        let b = cdp::find(&home.dir, id)?;
+        cdp::tab_allowed(&b)?;
+        cdp::Page::of(&b)
+    };
     let pretty = |v: &serde_json::Value| serde_json::to_string_pretty(v).unwrap_or_default();
     match c {
         BrowserCmd::List => {
-            let l = cdp::browsers(&home.dir);
+            let l: Vec<_> = cdp::browsers(&home.dir)
+                .into_iter()
+                .filter(|b| cdp::tab_allowed(b).is_ok())
+                .collect();
             out(json, serde_json::to_value(&l)?, || {
                 if l.is_empty() {
                     return "no browsers".into();
@@ -2172,13 +2184,25 @@ fn browser_cmd(home: &Home, json: bool, c: BrowserCmd) -> Result<ExitCode> {
                     .join("\n")
             });
         }
-        BrowserCmd::Open { url, space, show } => {
+        BrowserCmd::Open {
+            url,
+            space,
+            show,
+            keep,
+        } => {
             let b = match space {
                 Some(space) => {
                     if !agentdeck_core::live::app_running() {
                         bail!("tabs open in the AgentDeck window: open it first (or leave out --space for a headless browser)");
                     }
-                    let id = cdp::free_tab_id(&home.dir, &space);
+                    if let Some(own) = cdp::own_space().filter(|o| *o != space) {
+                        bail!("this console is in the space '{own}': open tabs there");
+                    }
+                    let id = if keep {
+                        cdp::free_tab_id(&home.dir, &space)
+                    } else {
+                        cdp::free_tab_id_as(&home.dir, &space, "view")
+                    };
                     home.push_request(&agentdeck_core::store::Request::BrowserOpen {
                         space,
                         url: url.unwrap_or_default(),
@@ -2280,6 +2304,7 @@ fn browser_cmd(home: &Home, json: bool, c: BrowserCmd) -> Result<ExitCode> {
         }
         BrowserCmd::Devtools { id } => {
             let b = cdp::find(&home.dir, &id)?;
+            cdp::tab_allowed(&b)?;
             let v = json!({
                 "id": id,
                 "devtools": format!("http://127.0.0.1:{}", b.port),
@@ -2294,6 +2319,7 @@ fn browser_cmd(home: &Home, json: bool, c: BrowserCmd) -> Result<ExitCode> {
         }
         BrowserCmd::Close { id } => {
             let b = cdp::find(&home.dir, &id)?;
+            cdp::tab_allowed(&b)?;
             if b.kind == cdp::BrowserKind::Tab {
                 home.push_request(&agentdeck_core::store::Request::BrowserClose {
                     id: id.clone(),

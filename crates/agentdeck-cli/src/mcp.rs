@@ -30,6 +30,7 @@ async fn on_page<T: Send + 'static>(
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(move || {
         let b = cdp::find(&home, &id)?;
+        cdp::tab_allowed(&b)?;
         let mut p = cdp::Page::of(&b)?;
         f(&mut p)
     })
@@ -355,6 +356,10 @@ pub struct BrowserOpenArg {
     /// Bring the tab to the front (default: only when the space shows nothing else).
     #[serde(default)]
     pub show: bool,
+    /// Keep it as a browser pane of the space (saved in the config, there at the next start).
+    /// Only when the person asks for that: otherwise the tab is temporary (gone when closed).
+    #[serde(default)]
+    pub keep: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -1789,11 +1794,19 @@ impl AgentDeckMcp {
         description = "Browsers agents can use: tabs in the AgentDeck window (the person sees them) and headless ones. Each with its DevTools port on 127.0.0.1."
     )]
     async fn browser_list(&self) -> Out {
-        ok(json!({ "browsers": cdp::browsers(&self.home.dir) }))
+        // an agent AgentDeck started sees its own space's tabs (and the headless browsers)
+        let all = cdp::browsers(&self.home.dir);
+        let (mine, other): (Vec<_>, Vec<_>) =
+            all.into_iter().partition(|b| cdp::tab_allowed(b).is_ok());
+        let mut v = json!({ "browsers": mine });
+        if !other.is_empty() {
+            v["other_spaces_tabs"] = json!(other.len());
+        }
+        ok(v)
     }
 
     #[tool(
-        description = "Open a browser: with `space`, a tab in that space of the AgentDeck window (to show the person, or test their web app), kept as a browser pane of the space (kind web); without, a headless Edge (no window). Gives its id for the other browser_ tools."
+        description = "Open a browser: with `space`, a tab in that space of the AgentDeck window (to show the person, or test their web app); without, a headless browser (no window). The tab is temporary (not saved, gone when closed): set `keep` only when the person asks to keep it as a browser pane of the space. An agent AgentDeck started opens tabs in its own space only. Gives its id for the other browser_ tools."
     )]
     async fn browser_open(&self, Parameters(a): Parameters<BrowserOpenArg>) -> Out {
         let home = self.home.clone();
@@ -1815,7 +1828,18 @@ impl AgentDeckMcp {
                     if cfg.space(&space).is_none() {
                         anyhow::bail!("no space '{space}'");
                     }
-                    let id = cdp::free_tab_id(&home.dir, &space);
+                    if let Some(own) = cdp::own_space().filter(|o| *o != space) {
+                        anyhow::bail!(
+                            "this agent works in the space '{own}': open tabs there (another space's tabs are the person's or another agent's)"
+                        );
+                    }
+                    // a temporary tab unless asked to keep it (a viewer tab: not saved as a pane,
+                    // not reopened, gone when closed)
+                    let id = if a.keep {
+                        cdp::free_tab_id(&home.dir, &space)
+                    } else {
+                        cdp::free_tab_id_as(&home.dir, &space, "view")
+                    };
                     home.push_request(&Request::BrowserOpen {
                         space,
                         url: a.url.unwrap_or_default(),
@@ -2045,7 +2069,8 @@ impl AgentDeckMcp {
         description = "Where a browser's DevTools listen, for other tools: Playwright (chromium.connectOverCDP), Puppeteer (browserURL) or Chrome DevTools MCP (--browserUrl)."
     )]
     async fn browser_devtools(&self, Parameters(a): Parameters<BrowserIdArg>) -> Out {
-        let b = match cdp::find(&self.home.dir, &a.id) {
+        let b = match cdp::find(&self.home.dir, &a.id).and_then(|b| cdp::tab_allowed(&b).map(|_| b))
+        {
             Ok(b) => b,
             Err(e) => return fail(e),
         };
@@ -2064,7 +2089,8 @@ impl AgentDeckMcp {
 
     #[tool(description = "Close a tab of the window, or stop a headless browser.")]
     async fn browser_close(&self, Parameters(a): Parameters<BrowserIdArg>) -> Out {
-        let b = match cdp::find(&self.home.dir, &a.id) {
+        let b = match cdp::find(&self.home.dir, &a.id).and_then(|b| cdp::tab_allowed(&b).map(|_| b))
+        {
             Ok(b) => b,
             Err(e) => return fail(e),
         };
