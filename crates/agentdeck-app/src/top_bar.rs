@@ -806,11 +806,11 @@ impl App {
                 let Some(text) = self.sessions.get(t).map(|s| s.all_text()) else {
                     return;
                 };
-                let file = rfd::FileDialog::new()
-                    .set_title("Save the console's output")
-                    .set_file_name(format!("{}.txt", t.replace('/', "-")))
-                    .add_filter("Text", &["txt", "log"])
-                    .save_file();
+                let file = crate::pick::save(
+                    "Save the console's output",
+                    &format!("{}.txt", t.replace('/', "-")),
+                    Some(("Text", &["txt", "log"])),
+                );
                 if let Some(f) = file {
                     match std::fs::write(&f, text) {
                         Ok(()) => self.note(format!("Saved {}", f.display()), false),

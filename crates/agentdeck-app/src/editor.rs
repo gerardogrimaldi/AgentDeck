@@ -83,12 +83,8 @@ fn folder_field(ui: &mut egui::Ui, s: &mut String, hint: &str) {
                     .desired_width(ui.available_width().max(80.0)),
             );
             if browse.clicked() {
-                let mut d = rfd::FileDialog::new();
                 let start = agentdeck_core::util::expand(s);
-                if std::path::Path::new(&start).is_dir() {
-                    d = d.set_directory(start);
-                }
-                if let Some(p) = d.pick_folder() {
+                if let Some(p) = crate::pick::folder(Some(std::path::Path::new(&start))) {
                     *s = p.display().to_string();
                 }
             }
@@ -111,12 +107,8 @@ fn file_field(ui: &mut egui::Ui, s: &mut String, hint: &str) {
                     .desired_width(ui.available_width().max(80.0)),
             );
             if browse.clicked() {
-                let mut d = rfd::FileDialog::new();
                 let start = std::path::PathBuf::from(agentdeck_core::util::expand(s));
-                if let Some(dir) = start.parent().filter(|p| p.is_dir()) {
-                    d = d.set_directory(dir);
-                }
-                if let Some(p) = d.pick_file() {
+                if let Some(p) = crate::pick::file(start.parent(), None) {
                     *s = p.display().to_string();
                 }
             }
@@ -272,12 +264,11 @@ fn share_space_file(cfg: &Config, id: &str) -> String {
             Ok(s) => s,
             Err(e) => return format!("{e:#}"),
         };
-    let Some(path) = rfd::FileDialog::new()
-        .set_title("Share this space")
-        .set_file_name(format!("{id}.agentdeck-space.toml"))
-        .add_filter("AgentDeck space", &["toml"])
-        .save_file()
-    else {
+    let Some(path) = crate::pick::save(
+        "Share this space",
+        &format!("{id}.agentdeck-space.toml"),
+        Some(("AgentDeck space", &["toml"])),
+    ) else {
         return "Cancelled.".into();
     };
     match std::fs::write(&path, &shared.text) {

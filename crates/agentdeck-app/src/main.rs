@@ -29,6 +29,7 @@ mod notify;
 mod osc_notify;
 mod palette;
 mod phone_revive;
+mod pick;
 mod repos_ui;
 mod settings;
 mod shortcuts;

@@ -2232,11 +2232,9 @@ impl App {
                             continue;
                         }
                         let file = if folder {
-                            rfd::FileDialog::new().pick_folder()
+                            crate::pick::folder(None)
                         } else {
-                            rfd::FileDialog::new()
-                                .add_filter("Packages", &["json", "zip"])
-                                .pick_file()
+                            crate::pick::file(None, Some(("Packages", &["json", "zip"])))
                         };
                         if let Some(path) = file {
                             e.install_name =
