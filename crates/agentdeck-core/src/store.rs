@@ -40,6 +40,25 @@ pub fn read_sync_pointer(pointer: &Path) -> Option<PathBuf> {
     p.is_dir().then_some(p)
 }
 
+/// AgentDeck's own folder: Documents\AgentDeck on Windows (where people find and back it up),
+/// ~/.config/agentdeck on Linux, ~/Library/Application Support/AgentDeck on macOS.
+fn default_dir() -> Result<PathBuf> {
+    if cfg!(windows) {
+        let docs = dirs::document_dir()
+            .or_else(|| dirs::home_dir().map(|h| h.join("Documents")))
+            .context("could not find the Documents folder; set AGENTDECK_HOME")?;
+        return Ok(docs.join("AgentDeck"));
+    }
+    let base = dirs::config_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join(".config")))
+        .context("could not find the config folder; set AGENTDECK_HOME")?;
+    Ok(base.join(if cfg!(target_os = "macos") {
+        "AgentDeck"
+    } else {
+        "agentdeck"
+    }))
+}
+
 impl Home {
     /// Resolve the home folder (does not create it).
     pub fn locate() -> Result<Home> {
@@ -52,11 +71,8 @@ impl Home {
                 });
             }
         }
-        let docs = dirs::document_dir()
-            .or_else(|| dirs::home_dir().map(|h| h.join("Documents")))
-            .context("could not find the Documents folder; set AGENTDECK_HOME")?;
         Ok(Home {
-            dir: docs.join("AgentDeck"),
+            dir: default_dir()?,
             sync: sync_pointer().and_then(|p| read_sync_pointer(&p)),
         })
     }

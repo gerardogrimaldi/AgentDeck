@@ -1179,21 +1179,30 @@ fn script_trusted(trusted: &[String], f: &std::path::Path) -> bool {
 }
 
 /// Run a script as a double-click in Explorer would: in a window of its own, in its folder.
+/// macOS: in Terminal. Linux: in the desktop's terminal (x-terminal-emulator), when there is one.
 fn run_script(f: &std::path::Path) -> String {
     let name = f
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
     let dir = f.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    match std::process::Command::new("cmd")
-        .arg("/c")
-        .arg("start")
-        .arg("")
-        .arg("/D")
-        .arg(&dir)
-        .arg(f)
-        .spawn()
-    {
+    let mut c = if cfg!(windows) {
+        let mut c = std::process::Command::new("cmd");
+        c.arg("/c").arg("start").arg("").arg("/D").arg(&dir).arg(f);
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("open");
+        c.arg("-a").arg("Terminal").arg(f);
+        c
+    } else {
+        let Some(term) = agentdeck_core::launch::which("x-terminal-emulator", &dir) else {
+            return format!("No terminal window to run {name} in: run it from a console");
+        };
+        let mut c = std::process::Command::new(term);
+        c.arg("-e").arg(f).current_dir(&dir);
+        c
+    };
+    match c.spawn() {
         Ok(_) => format!("Running {name}"),
         Err(e) => format!("Couldn't run {name}: {e}"),
     }
@@ -1207,25 +1216,23 @@ fn script_in_editor(editor: &str, f: &std::path::Path) -> String {
     }
 }
 
-/// Open a file with its Windows app, as a double-click in Explorer would.
+/// Open a file with its app, as a double-click in Explorer (or Finder, or Files) would.
 fn open_with_app(f: &std::path::Path) -> String {
     let name = f
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    let _ = std::process::Command::new("explorer").arg(f).spawn();
+    let _ = agentdeck_core::util::open_path(f);
     format!("Opening {name}…")
 }
 
-/// Show a file selected in Explorer.
+/// Show a file selected in its folder.
 fn show_in_folder(f: &std::path::Path) -> String {
     let name = f
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    let _ = std::process::Command::new("explorer")
-        .arg(format!("/select,{}", f.display()))
-        .spawn();
+    let _ = agentdeck_core::util::reveal(f);
     format!("Showing {name} in its folder")
 }
 

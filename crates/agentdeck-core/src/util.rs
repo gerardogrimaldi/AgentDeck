@@ -3,6 +3,51 @@
 use std::time::Duration;
 
 /// "500ms", "2s", "10m", "1h", "0" → Duration.
+/// The window program's file name on this system (next to the CLI).
+pub const APP_EXE: &str = if cfg!(windows) {
+    "agentdeck-app.exe"
+} else {
+    "agentdeck-app"
+};
+/// The CLI's file name on this system.
+pub const CLI_EXE: &str = if cfg!(windows) {
+    "agentdeck.exe"
+} else {
+    "agentdeck"
+};
+
+/// Open a file or folder the way a double-click would: Explorer on Windows, `open` on macOS,
+/// `xdg-open` on Linux (the desktop's default app).
+pub fn open_path(p: &std::path::Path) -> std::io::Result<()> {
+    let prog = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(prog).arg(p).spawn().map(|_| ())
+}
+
+/// Show a file selected in its folder: Explorer on Windows, Finder on macOS; on Linux, where
+/// there's no common way to select a file, its folder opens.
+pub fn reveal(p: &std::path::Path) -> std::io::Result<()> {
+    if cfg!(windows) {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", p.display()))
+            .spawn()
+            .map(|_| ())
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(p)
+            .spawn()
+            .map(|_| ())
+    } else {
+        open_path(p.parent().unwrap_or(p))
+    }
+}
+
 pub fn parse_duration(s: &str) -> Result<Duration, String> {
     let t = s.trim();
     if t == "0" {

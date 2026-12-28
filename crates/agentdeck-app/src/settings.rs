@@ -1403,8 +1403,14 @@ impl SettingsWindow {
                     egui::ComboBox::from_id_salt("shell")
                         .selected_text(d.default_shell.clone())
                         .show_ui(ui, |ui| {
-                            for s in ["powershell", "pwsh", "cmd", "bash"] {
-                                ui.selectable_value(&mut d.default_shell, s.to_string(), s);
+                            // the shells of this system ("login" = your login shell, $SHELL)
+                            let shells: &[&str] = if cfg!(windows) {
+                                &["powershell", "pwsh", "cmd", "bash"]
+                            } else {
+                                &["login", "bash", "zsh", "fish", "sh", "pwsh"]
+                            };
+                            for s in shells {
+                                ui.selectable_value(&mut d.default_shell, s.to_string(), *s);
                             }
                         });
                     ui.end_row();

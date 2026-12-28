@@ -424,14 +424,9 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
     let changed = FONTS_KEY.read().map(|k| *k != key).unwrap_or(true);
     if changed {
         let mut defs = FontDefinitions::default();
-        // symbols (▸ ⋯ ✎ ■ …) come from Windows' symbol font, as a fallback after the
+        // symbols (▸ ⋯ ✎ ■ …) come from the system's symbol font, as a fallback after the
         // theme and built-in fonts; loading only this one keeps memory low
-        let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
-        if let Ok(bytes) = std::fs::read(
-            std::path::Path::new(&windir)
-                .join("Fonts")
-                .join("seguisym.ttf"),
-        ) {
+        if let Some(bytes) = system_font(SYMBOL_FONTS) {
             defs.font_data
                 .insert("symbols".into(), Arc::new(FontData::from_owned(bytes)));
             for fam in [FontFamily::Proportional, FontFamily::Monospace] {
@@ -492,13 +487,9 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
                 Err(e) => notes.push(format!("font {}: {e}", path.display())),
             }
         }
-        // a bold face for **bold** text (release notes), when Windows has Segoe UI Bold
-        let bold_ok = match std::fs::read(
-            std::path::Path::new(&windir)
-                .join("Fonts")
-                .join("segoeuib.ttf"),
-        ) {
-            Ok(bytes) => {
+        // a bold face for **bold** text (release notes), when the system has one
+        let bold_ok = match system_font(BOLD_FONTS) {
+            Some(bytes) => {
                 defs.font_data
                     .insert("bold".into(), Arc::new(FontData::from_owned(bytes)));
                 let mut list = vec!["bold".to_string()];
@@ -511,7 +502,7 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
                 defs.families.insert(FontFamily::Name("bold".into()), list);
                 true
             }
-            Err(_) => false,
+            None => false,
         };
         BOLD.store(bold_ok, std::sync::atomic::Ordering::Relaxed);
         ctx.set_fonts(defs);
@@ -547,6 +538,37 @@ pub fn modal_frame() -> egui::Frame {
             spread: 0,
             color: Color32::from_black_alpha(140),
         })
+}
+
+/// Where each system keeps a font with the symbols the interface uses (▸ ⋯ ✎ ■ …): the
+/// first that exists is taken. `%WINDIR%` is filled in.
+const SYMBOL_FONTS: &[&str] = &[
+    "%WINDIR%\\Fonts\\seguisym.ttf",
+    "/System/Library/Fonts/Apple Symbols.ttf",
+    "/Library/Fonts/Arial Unicode.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/truetype/ancient-scripts/Symbola_hint.ttf",
+];
+/// A bold face for **bold** text, per system.
+const BOLD_FONTS: &[&str] = &[
+    "%WINDIR%\\Fonts\\segoeuib.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
+];
+
+/// The first of `paths` that can be read.
+fn system_font(paths: &[&str]) -> Option<Vec<u8>> {
+    let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+    paths
+        .iter()
+        .filter(|p| cfg!(windows) == p.starts_with("%WINDIR%"))
+        .find_map(|p| std::fs::read(p.replace("%WINDIR%", &windir)).ok())
 }
 
 /// Inside a menu (⋯, right-click, +, the gear…): egui's menu style pads items by 2 px, so text

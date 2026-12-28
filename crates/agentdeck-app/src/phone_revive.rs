@@ -37,7 +37,7 @@ impl Consoles for ViaHost {
         let cfg = home.load().map_err(|e| format!("{e:#}"))?;
         let cli = std::env::current_exe()
             .map_err(|e| e.to_string())?
-            .with_file_name("agentdeck.exe");
+            .with_file_name(agentdeck_core::util::CLI_EXE);
         let _ = console::close(&self.0, target);
         console::start_pane(&home, &cfg, target, &cli).map_err(|e| format!("{e:#}"))
     }

@@ -942,7 +942,7 @@ impl AgentDeckMcp {
                 };
             }
             let app = std::env::current_exe()
-                .map(|e| e.with_file_name("agentdeck-app.exe"))
+                .map(|e| e.with_file_name(agentdeck_core::util::APP_EXE))
                 .unwrap_or_default();
             let mut cmd = std::process::Command::new(&app);
             cmd.args(["--start", &t.to_string()]);
@@ -1774,7 +1774,7 @@ impl AgentDeckMcp {
             };
         }
         let app = std::env::current_exe()
-            .map(|e| e.with_file_name("agentdeck-app.exe"))
+            .map(|e| e.with_file_name(agentdeck_core::util::APP_EXE))
             .unwrap_or_default();
         match std::process::Command::new(&app)
             .args(["--edit", &a.target])

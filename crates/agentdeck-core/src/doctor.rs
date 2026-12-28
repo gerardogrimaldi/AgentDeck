@@ -49,7 +49,7 @@ pub fn run(home: &crate::store::Home, exe_dir: Option<&Path>) -> Vec<Check> {
     v.push(ok("AgentDeck version", crate::update::CURRENT));
     if let Some(d) = exe_dir {
         v.push(ok("Installed in", d.display().to_string()));
-        for f in ["agentdeck.exe", "agentdeck-app.exe"] {
+        for f in [crate::util::CLI_EXE, crate::util::APP_EXE] {
             if d.join(f).is_file() {
                 v.push(ok(f, "present"));
             } else {

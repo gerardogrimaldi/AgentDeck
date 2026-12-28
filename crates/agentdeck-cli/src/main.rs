@@ -30,7 +30,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Create Documents\AgentDeck (config, AGENTS.md, schema) if missing.
+    /// Create the config folder (config, AGENTS.md, schema) if missing: Documents\AgentDeck on Windows, ~/.config/agentdeck on Linux, ~/Library/Application Support/AgentDeck on macOS.
     Init,
     /// Print the config folder.
     Path,
@@ -79,7 +79,7 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
-    /// Open a space (or one pane) in Windows Terminal, dependencies first.
+    /// Open a space (or one pane) in the AgentDeck window (Windows Terminal when set so), dependencies first.
     Start {
         target: Target,
         /// Only panes marked autostart (whole space only).
@@ -1230,7 +1230,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                         format!("asked the AgentDeck window to start {target}"),
                     );
                 } else {
-                    let app = std::env::current_exe()?.with_file_name("agentdeck-app.exe");
+                    let app =
+                        std::env::current_exe()?.with_file_name(agentdeck_core::util::APP_EXE);
                     let mut cmd = std::process::Command::new(&app);
                     cmd.args(["--start", &target.to_string()]);
                     if autostart_only {

@@ -64,9 +64,9 @@ Everything from the first list is done except these (details in `docs/IDEAS.md`)
     [PORTING.md](PORTING.md)):
     1. Compiles and passes its tests on Linux and macOS: CI jobs on ubuntu and macos (browser
        off there); Windows-only code behind `cfg(windows)` with a plain fallback.
-    2. Works there: consoles with the login shell (bash/zsh) instead of PowerShell, the host over
-       its existing local TCP socket, files and links with `xdg-open` / `open`, config under
-       `~/.config/agentdeck` and `~/Library/Application Support/AgentDeck`.
+    2. Works there (done for Linux, checked in Docker): consoles with the login shell, the host,
+       files and links with `xdg-open` / `open`, config under `~/.config/agentdeck` and
+       `~/Library/Application Support/AgentDeck`, the window drawing its fonts and symbols.
     3. Tray, notifications and browser tabs per system (WebKitGTK, WKWebView), or left out.
     4. Release builds: Linux `.tar.gz` (then AppImage), macOS unsigned `.dmg`; the updater picks
        its own asset.

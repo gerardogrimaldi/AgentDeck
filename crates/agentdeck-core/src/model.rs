@@ -66,7 +66,8 @@ pub struct Settings {
     /// The theme for light mode when `theme_auto` is on.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub theme_light: String,
-    /// Shell for console panes without a command: pwsh | powershell | cmd | bash | <path>.
+    /// Shell for console panes without a command: pwsh | powershell | cmd | bash | login | <path>.
+    /// `login` is the person's login shell ($SHELL), the default on Linux and macOS.
     pub default_shell: String,
     /// Where panes open by default.
     pub open_in: OpenIn,
@@ -243,7 +244,7 @@ impl Default for Settings {
             theme_auto: false,
             theme_dark: String::new(),
             theme_light: String::new(),
-            default_shell: "powershell".into(),
+            default_shell: if cfg!(windows) { "powershell" } else { "login" }.into(),
             open_in: OpenIn::Embedded,
             startup: AppStartup::default(),
             updates: Updates::default(),

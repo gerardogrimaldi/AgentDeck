@@ -16,7 +16,7 @@ impl App {
                 match agentdeck_core::editors::open(&ed, Some(&folder), None, None) {
                     Ok(said) => self.note(said, false),
                     Err(e) => {
-                        let _ = std::process::Command::new("explorer").arg(&folder).spawn();
+                        let _ = agentdeck_core::util::open_path(std::path::Path::new(&folder));
                         self.note(format!("{e:#}: opened the folder instead"), false);
                     }
                 }

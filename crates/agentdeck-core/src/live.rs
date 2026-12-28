@@ -180,7 +180,7 @@ pub fn app_running() -> bool {
         pid.as_u32() != me
             && p.name()
                 .to_string_lossy()
-                .eq_ignore_ascii_case("agentdeck-app.exe")
+                .eq_ignore_ascii_case(crate::util::APP_EXE)
     })
 }
 

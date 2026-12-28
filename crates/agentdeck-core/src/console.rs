@@ -270,11 +270,13 @@ pub fn read(home: &Path, target: &str, lines: u32) -> Result<String> {
                 Hello {
                     op: "read".into(),
                     target: target.into(),
-                    lines,
+                    // the screen's bottom rows can be empty (output near the top): ask for more,
+                    // then keep the last `lines` that have something on them
+                    lines: lines.saturating_mul(2).max(lines + 200),
                     ..Default::default()
                 },
             ) {
-                Ok(t) => return Ok(t),
+                Ok(t) => return Ok(screen_tail(&t, lines)),
                 Err(e) if !e.to_string().starts_with("no console") => return Err(e),
                 Err(_) => None,
             }
@@ -325,6 +327,17 @@ pub fn forget_ended(home: &Path, target: &str) {
 }
 
 /// The header line and the last `n` lines of a kept screen (0 = all).
+/// The last `n` lines of a live screen that has blank rows at the bottom (all of it for 0).
+fn screen_tail(text: &str, n: u32) -> String {
+    let all: Vec<&str> = text.trim_end().lines().collect();
+    let from = if n == 0 {
+        0
+    } else {
+        all.len().saturating_sub(n as usize)
+    };
+    all[from..].join("\n") + "\n"
+}
+
 fn last_lines(kept: &str, n: u32) -> String {
     let mut it = kept.lines();
     let head = it.next().unwrap_or_default();
@@ -486,11 +499,7 @@ pub fn start_pane(
     cli_exe: &Path,
 ) -> Result<()> {
     let (program, args, cwd) = pane_command(home, cfg, target, cli_exe)?;
-    let app = cli_exe.with_file_name(if cfg!(windows) {
-        "agentdeck-app.exe"
-    } else {
-        "agentdeck-app"
-    });
+    let app = cli_exe.with_file_name(crate::util::APP_EXE);
     start(&home.dir, &app, target, &program, &args, &cwd)
 }
 
@@ -634,5 +643,12 @@ mod tests {
         forget_ended(&home, "api/server");
         assert!(read(&home, "api/server", 2).is_err());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_screens_tail_skips_its_blank_rows() {
+        let screen = "$ echo hi\nhi\n$\n\n\n\n";
+        assert_eq!(super::screen_tail(screen, 2), "hi\n$\n");
+        assert_eq!(super::screen_tail(screen, 0), "$ echo hi\nhi\n$\n");
     }
 }

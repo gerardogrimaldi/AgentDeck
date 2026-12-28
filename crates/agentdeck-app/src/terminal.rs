@@ -395,7 +395,7 @@ pub fn is_script(f: &Path) -> bool {
     matches!(
         ext.as_str(),
         "bat" | "cmd" | "ps1" | "vbs" | "vbe" | "js" | "jse" | "wsf" | "wsh" | "hta" | "reg"
-    )
+    ) || (!cfg!(windows) && matches!(ext.as_str(), "sh" | "command"))
 }
 
 /// A file Windows would run (a program, script or shortcut) instead of showing.
@@ -463,12 +463,10 @@ fn open_file(f: &Path, line: Option<u32>, editor: Option<&str>) -> String {
     // a program, script or shortcut is never run from a click on text a console printed:
     // shown selected in its folder instead
     if f.is_file() && runs_something(f) {
-        let _ = std::process::Command::new("explorer")
-            .arg(format!("/select,{}", f.display()))
-            .spawn();
+        let _ = agentdeck_core::util::reveal(f);
         return format!("Showing {name} in its folder (a program isn't run from a click)");
     }
-    let _ = std::process::Command::new("explorer").arg(f).spawn();
+    let _ = agentdeck_core::util::open_path(f);
     format!("Opening {name}…")
 }
 

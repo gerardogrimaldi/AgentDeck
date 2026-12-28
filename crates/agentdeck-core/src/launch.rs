@@ -387,7 +387,21 @@ fn local_argv(cfg: &Config, pane: &Pane) -> Result<Vec<String>> {
 }
 
 pub fn shell_argv(shell: &str) -> Vec<String> {
+    // off Windows there's no Windows PowerShell or cmd (a config written on Windows): the login
+    // shell instead; pwsh is kept, it exists on Linux and macOS too
+    let shell = if !cfg!(windows) && matches!(shell, "powershell" | "cmd") {
+        "login"
+    } else {
+        shell
+    };
     match shell {
+        "login" => {
+            let sh = std::env::var("SHELL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "/bin/sh".into());
+            vec![sh, "-l".into()]
+        }
         "powershell" => vec!["powershell".into(), "-NoLogo".into()],
         "pwsh" => vec!["pwsh".into(), "-NoLogo".into()],
         "cmd" => vec!["cmd".into()],
@@ -538,7 +552,7 @@ pub fn cli_exe() -> Option<PathBuf> {
             return Some(me);
         }
         if let Some(dir) = me.parent() {
-            let c = dir.join("agentdeck.exe");
+            let c = dir.join(crate::util::CLI_EXE);
             if c.is_file() {
                 return Some(c);
             }

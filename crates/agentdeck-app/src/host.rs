@@ -321,11 +321,7 @@ impl agentdeck_core::phone::Consoles for PhoneApi {
         let cfg = home.load().map_err(|e| format!("{e:#}"))?;
         let cli = std::env::current_exe()
             .map_err(|e| e.to_string())?
-            .with_file_name(if cfg!(windows) {
-                "agentdeck.exe"
-            } else {
-                "agentdeck"
-            });
+            .with_file_name(agentdeck_core::util::CLI_EXE);
         let (program, args, cwd) = agentdeck_core::console::pane_command(&home, &cfg, target, &cli)
             .map_err(|e| format!("{e:#}"))?;
         // the same size as before, so the program is not redrawn for a new one

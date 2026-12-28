@@ -827,7 +827,7 @@ impl App {
 
     pub fn open_folder(&mut self) {
         if let Some(h) = &self.home {
-            let _ = std::process::Command::new("explorer").arg(&h.dir).spawn();
+            let _ = agentdeck_core::util::open_path(&h.dir);
         }
     }
 
@@ -849,10 +849,10 @@ impl App {
         }
     }
 
-    /// Open a pane's folder in Explorer.
+    /// Open a pane's folder (Explorer, Finder, the Linux file manager).
     fn open_pane_folder(&mut self, space: &str, pane: &str) {
         if let Some(dir) = self.pane_folder(space, pane) {
-            let _ = std::process::Command::new("explorer").arg(dir).spawn();
+            let _ = agentdeck_core::util::open_path(&dir);
         }
     }
 
@@ -1051,7 +1051,7 @@ impl App {
                 .map(|p| p.to_path_buf())
                 .unwrap_or(h.dir.clone());
             let _ = std::fs::create_dir_all(&dir);
-            let _ = std::process::Command::new("explorer").arg(dir).spawn();
+            let _ = agentdeck_core::util::open_path(&dir);
         }
     }
 

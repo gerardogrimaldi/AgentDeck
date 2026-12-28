@@ -57,6 +57,11 @@ Windows-only, to fence off or replace:
 3. Tray, notifications, browser tabs per system.
 4. Release assets and the updater.
 
+The window can be opened with no screen through Xvfb and software OpenGL (in the container:
+`xvfb imagemagick libgl1 libegl1 libgl1-mesa-dri libxkbcommon-x11-0 libxcursor1 libxrandr2
+libxi6 libgtk-3-0 fonts-dejavu-core`), then `DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 agentdeck-app`
+and `import -window root shot.png`. Nothing can be clicked this way; it shows that it draws.
+
 ## Limits
 
 - No Mac here: macOS is only checked by GitHub's runners until someone runs it on a Mac.
@@ -85,4 +90,24 @@ Windows-only, to fence off or replace:
     and `\\server` paths; `/` paths now work off Windows.
   - `is_plain_shell` reads the program name whichever separators the path uses (a Windows
     config read on Linux), and tests that ran `cmd` use `sh` off Windows.
+- Dec 28, step 2 on Linux (Docker):
+  - The config folder is ~/.config/agentdeck (macOS: ~/Library/Application Support/AgentDeck);
+    Windows keeps Documents\AgentDeck.
+  - Consoles without a command run the login shell (`$SHELL -l`, `login` in Settings, the
+    default off Windows); a config saying powershell or cmd gets it too. Settings lists the
+    system's shells.
+  - Verified: `agentdeck init`, `space add`, `pane add`, `console start` (the host starts from
+    `agentdeck-app`, found by its Linux name), `console send`, `console read` (bash in the pane's
+    folder answered).
+  - The window opens on Xvfb: spaces, cards, tabs, status bar, and the console started from the
+    CLI shown running in its tab.
+  - Fixed: the program names were `agentdeck.exe` / `agentdeck-app.exe` in several places
+    (`util::CLI_EXE` / `APP_EXE` now); files and folders open with `xdg-open` / `open` and show
+    in their folder with Finder (`util::open_path`, `util::reveal`); scripts run in Terminal on
+    macOS or x-terminal-emulator on Linux, and .sh files count as scripts there; the symbol and
+    bold fonts come from each system's usual places; `console read --lines N` gave the screen's
+    blank bottom rows (any system): now the last N lines with something on them; CLI help texts.
+  - Still off Windows: the tray and notifications, the global hotkey, browser tabs, logging in
+    to accounts from Settings (opens PowerShell), the firewall check (says nothing), the
+    installer and the updater. The card's folder icon is an emoji DejaVu lacks.
 
