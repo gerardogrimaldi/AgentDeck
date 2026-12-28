@@ -941,6 +941,11 @@ fn paint_tab_face(
         .galley(Pos2::new(x, mid - g.size().y / 2.0), g, text);
 }
 
+/// How round the dragged tab's corners are.
+pub fn tab_float_radius() -> f32 {
+    theme::panel_radius().min(10.0)
+}
+
 /// A tab being dragged: it floats above everything at `rect`, lifted off the bar.
 pub fn tab_float(
     ctx: &egui::Context,
@@ -954,7 +959,8 @@ pub fn tab_float(
         egui::Order::Tooltip,
         egui::Id::unique("tab-drag"),
     ));
-    let r = theme::panel_radius().min(10.0);
+    let r = tab_float_radius();
+    // (drag_ghost.rs draws the same shadow around the tab's picture)
     p.add(
         egui::Shadow {
             offset: [0, 6],

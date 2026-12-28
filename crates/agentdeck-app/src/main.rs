@@ -15,6 +15,8 @@ mod config_ops;
 mod console_text;
 mod dialogs;
 mod discover_panel;
+#[cfg(windows)]
+mod drag_ghost;
 mod drop_import;
 mod editor;
 mod git_ui;
@@ -311,6 +313,13 @@ pub struct App {
     popped: HashSet<String>,
     /// Where a console dragged out of the window opens its own (screen position, points).
     popped_at: std::collections::HashMap<String, egui::Pos2>,
+    /// The titles of web tabs' own windows (how each is found to move its page in).
+    web_titles: std::collections::HashMap<String, String>,
+    /// Frames a pop-out has been put back in place (it settles in its first few).
+    popped_frames: std::collections::HashMap<String, u8>,
+    /// Where a browser tab was dragged to in its space's tab bar: in front of this console
+    /// (temporary tabs aren't in the config, so their place is kept here).
+    web_anchor: std::collections::HashMap<String, String>,
     /// Where the pointer was last seen while a tab is dragged (let go outside the window, the
     /// pointer can be reported gone in the same frame).
     drag_ptr: Option<egui::Pos2>,
@@ -372,6 +381,11 @@ pub struct App {
     pub help: help::Help,
     /// Where the pointer grabbed the dragged item, from its top.
     drag_off: f32,
+    /// How far below the dragged tab's top edge it was grabbed.
+    drag_off_y: f32,
+    /// The dragged tab's picture, following the pointer past the window's edge too.
+    #[cfg(windows)]
+    drag_ghost: drag_ghost::DragGhost,
     /// Last measured height of each pane card, for the drag layout.
     card_h: std::collections::HashMap<String, f32>,
     updater: updater::Updater,
@@ -503,6 +517,9 @@ impl App {
             init_repo_ask: None,
             popped: Default::default(),
             popped_at: Default::default(),
+            web_titles: Default::default(),
+            popped_frames: Default::default(),
+            web_anchor: Default::default(),
             drag_ptr: None,
             acct_cache: Default::default(),
             mismatch: Default::default(),
@@ -533,6 +550,9 @@ impl App {
             whats_new: Default::default(),
             help: Default::default(),
             drag_off: 0.0,
+            drag_off_y: 0.0,
+            #[cfg(windows)]
+            drag_ghost: Default::default(),
             card_h: Default::default(),
             updater: updater::Updater::new(),
             sidebar_w: 260.0,
@@ -1126,6 +1146,8 @@ impl App {
 
     fn close_tab(&mut self, t: &str) {
         self.popped.remove(t);
+        self.web_titles.remove(t);
+        self.web_anchor.remove(t);
         if let Some(s) = self.sessions.remove(t) {
             s.close();
         }
@@ -1565,6 +1587,10 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if self.drag_tab.is_none() {
+            self.drag_ghost.idle(ui.ctx());
+        }
         self.web.frame_start(ui.ctx(), frame);
         for id in std::mem::take(&mut self.web.opened) {
             if let Some(w) = self.web.tabs.get(&id) {

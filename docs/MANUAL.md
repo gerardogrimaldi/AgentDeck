@@ -109,7 +109,9 @@ bar) to read it, and **Ctrl+K** finds any section by name.
   **Its own window** puts that console in a window of its own (a normal window: put it on another
   monitor, resize it); the tab says so and has *Bring it back to this tab*, and closing the window
   does the same. **Dragging a tab out of the window** and letting go does it too: the window
-  opens where you let go. **Move to space** moves the pane to another space (a running one is stopped and
+  opens where you let go. Browser tabs do all of this too: drag one along the bar to put it among
+  the consoles, or out of the window to give its page a window of its own (the page moves as it
+  is, no reload). **Move to space** moves the pane to another space (a running one is stopped and
   started again there; what it waited for stays behind; `agentdeck pane move <space>/<pane> <to>`).
 
 ## Browser tabs

@@ -44,6 +44,8 @@ pub struct WebTab {
     rect: Option<Rect>,
     bounds: Option<(i32, i32, u32, u32)>,
     failed: Option<String>,
+    /// In a window of its own: that window (its page lives there, not in the tab).
+    out: Option<isize>,
 }
 
 impl WebTab {
@@ -266,6 +268,16 @@ mod engine {
             size: wry::dpi::PhysicalSize::new(b.2, b.3).into(),
         });
     }
+    /// Move the live page into another window (no reload: same page, same login).
+    #[cfg(windows)]
+    pub fn reparent(v: &View, hwnd: isize) -> bool {
+        use wry::WebViewExtWindows;
+        v.reparent(hwnd).is_ok()
+    }
+    #[cfg(not(windows))]
+    pub fn reparent(_: &View, _: isize) -> bool {
+        false
+    }
 }
 
 #[cfg(not(feature = "browser"))]
@@ -289,6 +301,50 @@ mod engine {
         pub fn open_devtools(&self) {}
     }
     pub fn place(_: &View, _: (i32, i32, u32, u32)) {}
+    pub fn reparent(_: &View, _: isize) -> bool {
+        false
+    }
+}
+
+/// The top-level window with exactly this title (a pop-out window, to move a page into).
+#[cfg(windows)]
+pub fn window_titled(title: &str) -> Option<isize> {
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(class: *const u16, title: *const u16) -> isize;
+    }
+    let w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: a NUL-terminated title; a plain lookup.
+    let h = unsafe { FindWindowW(std::ptr::null(), w.as_ptr()) };
+    (h != 0).then_some(h)
+}
+#[cfg(not(windows))]
+pub fn window_titled(_: &str) -> Option<isize> {
+    None
+}
+
+/// Put a window's top-left corner at (x, y) screen pixels, its size and stacking kept.
+#[cfg(windows)]
+pub fn move_window(hwnd: isize, x: i32, y: i32) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowPos(h: isize, after: isize, x: i32, y: i32, w: i32, hh: i32, f: u32) -> i32;
+    }
+    const SWP_NOSIZE: u32 = 0x1;
+    const SWP_NOZORDER: u32 = 0x4;
+    const SWP_NOACTIVATE: u32 = 0x10;
+    // SAFETY: a window of this process; a plain move.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            0,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
 }
 
 /// Where a page not shown is put: far out of the window, which clips it.
@@ -323,6 +379,8 @@ pub struct Browsers {
     egui: Option<egui::Context>,
     /// The config's panes, see `set_panes`.
     panes: std::collections::HashSet<String>,
+    /// Pages whose "Bring it back" was clicked (the window takes them back).
+    pub back: Vec<String>,
 }
 
 impl Browsers {
@@ -340,6 +398,7 @@ impl Browsers {
             pressed: false,
             egui: None,
             panes: Default::default(),
+            back: Vec::new(),
         };
         // tabs of an earlier run are gone
         b.write_registry();
@@ -394,6 +453,7 @@ impl Browsers {
                 rect: None,
                 bounds: None,
                 failed: None,
+                out: None,
             },
         );
         self.dirty = true;
@@ -423,6 +483,59 @@ impl Browsers {
     /// Whether the tabs or their pages changed (to save them for the next start).
     pub fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
+    }
+
+    /// The page is in a window of its own.
+    pub fn is_out(&self, t: &str) -> bool {
+        self.tabs.get(t).is_some_and(|w| w.out.is_some())
+    }
+
+    /// Move the tab's live page into the window `hwnd` (a pop-out). False when it has no page
+    /// yet or the engine can't.
+    pub fn pop_out(&mut self, t: &str, hwnd: isize) -> bool {
+        let Some(w) = self.tabs.get_mut(t) else {
+            return false;
+        };
+        let Some(v) = &w.view else { return false };
+        if !engine::reparent(v, hwnd) {
+            return false;
+        }
+        w.out = Some(hwnd);
+        w.bounds = None;
+        true
+    }
+
+    /// Fill the pop-out window with the page: w × h physical pixels.
+    pub fn place_out(&mut self, t: &str, size: (u32, u32)) {
+        let Some(w) = self.tabs.get_mut(t).filter(|w| w.out.is_some()) else {
+            return;
+        };
+        let b = (0, 0, size.0.max(1), size.1.max(1));
+        if let Some(v) = &w.view {
+            if w.bounds != Some(b) {
+                engine::place(v, b);
+                w.bounds = Some(b);
+            }
+        }
+    }
+
+    /// The page back into AgentDeck's window `main` (before its pop-out window closes: the page
+    /// would go with it).
+    pub fn pop_in(&mut self, t: &str, main: isize) {
+        let Some(w) = self.tabs.get_mut(t) else {
+            return;
+        };
+        if w.out.take().is_some() {
+            if let Some(v) = &w.view {
+                engine::reparent(v, main);
+            }
+            w.bounds = None;
+        }
+    }
+
+    /// The tab's title for its window.
+    pub fn title_of(&self, t: &str) -> Option<String> {
+        self.tabs.get(t).map(|w| w.label())
     }
 
     pub fn take_asks(&mut self) -> Vec<Ask> {
@@ -573,6 +686,28 @@ impl Browsers {
             return;
         };
         let given = ui.available_rect_before_wrap();
+        // in a window of its own: here only a note, and a way back
+        if w.out.is_some() {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(given), |ui| {
+                ui.add_space(24.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("This page is open in its own window.").color(theme::muted()),
+                    );
+                    ui.add_space(6.0);
+                    if crate::glass::action(
+                        ui,
+                        egui::Button::new("Bring it back to this tab"),
+                        None,
+                    )
+                    .clicked()
+                    {
+                        self.back.push(t.to_string());
+                    }
+                });
+            });
+            return;
+        }
         ui.allocate_rect(given, egui::Sense::hover());
         // the same room on all four sides: the panel's own margins are 22 at the sides, 14 at
         // the top and 18 at the bottom (main.rs, the space view's frame)
@@ -821,6 +956,10 @@ impl Browsers {
         let pressed = self.pressed;
         for w in self.tabs.values_mut() {
             let Some(v) = &w.view else { continue };
+            // in a window of its own: placed by that window (pop_out / place_out)
+            if w.out.is_some() {
+                continue;
+            }
             let show = w.rect.filter(|r| !over.iter().any(|o| o.intersects(*r)));
             let b = match show {
                 Some(r) => (

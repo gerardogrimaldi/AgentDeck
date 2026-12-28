@@ -1189,7 +1189,17 @@ impl App {
     /// The consoles that are in a window of their own, one OS window each (any monitor). Closing
     /// the window puts the console back in its tab.
     pub(crate) fn popout_windows(&mut self, ctx: &egui::Context) {
+        // "Bring it back" in a web tab's place
+        for t in std::mem::take(&mut self.web.back) {
+            self.web.pop_in(&t, self.hwnd);
+            self.popped.remove(&t);
+            self.web_titles.remove(&t);
+        }
         for t in self.popped.clone() {
+            if self.web.has(&t) {
+                self.web_popout(ctx, &t);
+                continue;
+            }
             let space = self.cfg.space_of(&t).cloned();
             let Some(space) = space.filter(|_| self.sessions.contains_key(&t)) else {
                 self.popped.remove(&t);
@@ -1208,35 +1218,152 @@ impl App {
                 .and_then(|p| theme::hex(p.color.as_deref()))
                 .or_else(|| theme::hex(space.color.as_deref()))
                 .unwrap_or(theme::accent());
-            let mut builder = egui::ViewportBuilder::default()
-                .with_title(title)
+            let builder = egui::ViewportBuilder::default()
+                .with_title(title.clone())
                 .with_inner_size([900.0, 600.0])
                 .with_min_inner_size([360.0, 240.0]);
-            // dragged out: where it was let go (only when the window is made)
-            if let Some(at) = self.popped_at.remove(&t) {
-                builder = builder.with_position(at);
-            }
+            let builder = self.popout_builder(&t, builder);
+            let id = egui::ViewportId::from_hash_of(("agentdeck-popout", &t));
             let mut back = false;
-            ctx.show_viewport_immediate(
-                egui::ViewportId::from_hash_of(("agentdeck-popout", &t)),
-                builder,
-                |ctx, _class| {
-                    if ctx.input(|i| i.viewport().close_requested()) {
-                        back = true;
-                    }
-                    egui::CentralPanel::default()
-                        .frame(egui::Frame::new().fill(theme::panel()).inner_margin(8))
-                        .show(ctx, |ui| {
-                            self.console(ui, &space, &t, color);
-                        });
-                },
-            );
+            ctx.show_viewport_immediate(id, builder, |ctx, _class| {
+                if ctx.input(|i| i.viewport().close_requested()) {
+                    back = true;
+                }
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(theme::panel()).inner_margin(8))
+                    .show(ctx, |ui| {
+                        self.console(ui, &space, &t, color);
+                    });
+            });
+            self.popout_place(ctx, &t, &title);
             if back {
                 self.popped.remove(&t);
                 if let Some(s) = self.sessions.get_mut(&t) {
                     s.want_focus = true;
                 }
             }
+        }
+    }
+
+    /// A pop-out window dragged to a spot: on Windows made out of sight, then put there in screen
+    /// pixels (`popout_place`); egui's own placing put it there and then, on its first
+    /// frame, somewhere else on a scaled display (a sideways jump). Elsewhere egui places it.
+    fn popout_builder(&mut self, t: &str, b: egui::ViewportBuilder) -> egui::ViewportBuilder {
+        // made where it goes (on the same display, so Windows doesn't rescale it and move it);
+        // on Windows then kept exactly there for its first frames (popout_place)
+        match self.popped_at.get(t).copied() {
+            Some(at) if cfg!(windows) => b.with_position(at),
+            Some(_) => {
+                let at = self.popped_at.remove(t).unwrap_or_default();
+                b.with_position(at)
+            }
+            None => b,
+        }
+    }
+
+    /// The pop-out window, once it exists: at the spot it was let go.
+    fn popout_place(&mut self, ctx: &egui::Context, t: &str, title: &str) {
+        let Some(at) = self.popped_at.get(t).copied() else {
+            return;
+        };
+        // put back in place for its first frames: settling in, the window can be nudged
+        let n = self.popped_frames.entry(t.to_string()).or_insert(0);
+        *n += 1;
+        let done = *n >= 12;
+        match crate::browser_ui::window_titled(title) {
+            Some(_h) => {
+                // the main window's scale: the spot was measured there
+                #[cfg(windows)]
+                {
+                    let ppp = ctx.pixels_per_point();
+                    crate::browser_ui::move_window(
+                        _h,
+                        (at.x * ppp).round() as i32,
+                        (at.y * ppp).round() as i32,
+                    );
+                }
+                if done {
+                    self.popped_at.remove(t);
+                    self.popped_frames.remove(t);
+                } else {
+                    ctx.request_repaint();
+                }
+            }
+            None => ctx.request_repaint(),
+        }
+    }
+
+    /// A web tab in a window of its own: a plain window the live page is moved into (no reload),
+    /// sized to fill it; closing it puts the page back in its tab.
+    fn web_popout(&mut self, ctx: &egui::Context, t: &str) {
+        let Some(space) = self.cfg.space_of(t).cloned() else {
+            self.popped.remove(t);
+            return;
+        };
+        // the window's title is how it's found to move the page in: kept the same while open
+        let title = self
+            .web_titles
+            .entry(t.to_string())
+            .or_insert_with(|| {
+                format!(
+                    "{} · {} · AgentDeck",
+                    self.web.title_of(t).unwrap_or_else(|| tab_fallback(t)),
+                    space.display_name()
+                )
+            })
+            .clone();
+        let builder = egui::ViewportBuilder::default()
+            .with_title(title.clone())
+            .with_inner_size([1100.0, 760.0])
+            .with_min_inner_size([360.0, 240.0]);
+        let builder = self.popout_builder(t, builder);
+        let id = egui::ViewportId::from_hash_of(("agentdeck-web-popout", t));
+        let mut back = false;
+        let mut size = (0u32, 0u32);
+        let out = self.web.is_out(t);
+        ctx.show_viewport_immediate(id, builder, |ctx, _class| {
+            if ctx.input(|i| i.viewport().close_requested()) {
+                back = true;
+            }
+            let ppp = ctx.pixels_per_point();
+            if let Some(r) = ctx.input(|i| i.viewport().inner_rect) {
+                size = (
+                    (r.width() * ppp).round() as u32,
+                    (r.height() * ppp).round() as u32,
+                );
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(theme::panel()))
+                .show(ctx, |ui| {
+                    if !out {
+                        ui.centered_and_justified(|ui| {
+                            ui.label(RichText::new("Opening the page…").color(theme::muted()));
+                        });
+                    }
+                });
+        });
+        self.popout_place(ctx, t, &title);
+        if back {
+            // the page goes back before its window closes (it would be closed with it)
+            self.web.pop_in(t, self.hwnd);
+            self.popped.remove(t);
+            self.web_titles.remove(t);
+            return;
+        }
+        if !out {
+            match crate::browser_ui::window_titled(&title) {
+                Some(h) if self.web.pop_out(t, h) => {}
+                // the window isn't there yet (made this frame): next frame; no page to move
+                // (no engine, or it failed): say so and close it
+                Some(_) => {
+                    self.popped.remove(t);
+                    self.web_titles.remove(t);
+                    self.note("this page can't be moved to a window of its own", true);
+                }
+                None => ctx.request_repaint(),
+            }
+        } else if size.0 > 0 {
+            self.web.place_out(t, size);
         }
     }
 
