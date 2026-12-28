@@ -1341,6 +1341,29 @@ impl App {
         rows
     }
 
+    /// The installed layouts and the one in use, for the Theme panel's Layout picker.
+    pub fn layout_choices(&self) -> (Vec<String>, String) {
+        let list = self
+            .home
+            .as_ref()
+            .map(|h| layouts::list(h.shared_dir()))
+            .unwrap_or_default();
+        (list, self.engine.name.clone())
+    }
+    /// Switch to a layout (from the Theme panel).
+    pub fn pick_layout(&mut self, name: &str) {
+        let Some(h) = self.home.as_ref().map(|h| h.shared_dir().to_owned()) else {
+            return;
+        };
+        if let Err(e) = layouts::select(&h, name) {
+            self.note(e.to_string(), true);
+        }
+        self.engine.checked = None;
+    }
+    /// Open the window that installs a layout package.
+    pub fn open_layout_installer(&mut self) {
+        self.engine.install_open = true;
+    }
     pub fn layout_menu(&mut self, ui: &mut egui::Ui) {
         let Some(h) = self.home.as_ref().map(|h| h.shared_dir().to_owned()) else {
             return;

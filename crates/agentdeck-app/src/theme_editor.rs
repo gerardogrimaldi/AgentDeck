@@ -16,6 +16,12 @@ pub struct ThemeDraft {
     auto: bool,
     dark: String,
     light: String,
+    /// Layouts: the installed ones and the one in use (the window fills these in), and what
+    /// was chosen here (the window acts on it).
+    pub layouts: Vec<String>,
+    pub layout_now: String,
+    pub layout_pick: Option<String>,
+    pub layout_install: bool,
 }
 
 /// Monospaced fonts offered for consoles.
@@ -59,6 +65,10 @@ impl ThemeDraft {
             auto: false,
             dark: String::new(),
             light: String::new(),
+            layouts: Vec::new(),
+            layout_now: String::new(),
+            layout_pick: None,
+            layout_install: false,
         }
     }
 
@@ -155,6 +165,29 @@ impl ThemeDraft {
                     }
                 });
         });
+        // the whole interface: AgentDeck's own, or an installed layout package
+        ui.horizontal(|ui| {
+            ui.label("Layout");
+            let now = if self.layout_now.is_empty() {
+                "default".to_string()
+            } else {
+                self.layout_now.clone()
+            };
+            egui::ComboBox::from_id_salt("theme-layout")
+                .selected_text(&now)
+                .show_ui(ui, |ui| {
+                    for name in &self.layouts {
+                        if ui.selectable_label(*name == now, name).clicked() {
+                            self.layout_pick = Some(name.clone());
+                        }
+                    }
+                });
+            if crate::kit::small_button(ui, "Install layout…").clicked() {
+                self.layout_install = true;
+            }
+        })
+        .response
+        .on_hover_text("The whole interface: AgentDeck's own (default) or a layout package you installed. A layout applies right away.");
         ui.horizontal(|ui| {
             ui.label("Save as");
             ui.add(egui::TextEdit::singleline(&mut self.save_name).desired_width(200.0));

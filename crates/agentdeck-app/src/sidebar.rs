@@ -551,7 +551,6 @@ impl App {
         }
         egui::Popup::menu(&gear).show(|ui| {
             crate::theme::roomy_menu(ui);
-            self.layout_menu(ui);
             for (key, label) in [
                 (MenuItem::Discover, "Discover sessions"),
                 (MenuItem::Theme, "Theme"),

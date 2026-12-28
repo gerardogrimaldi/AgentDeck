@@ -2,7 +2,7 @@
 
 ## Try one
 
-1. Open the gear menu, then Layouts and Install layout. An active package also has a Layouts menu at the top.
+1. Open the gear menu, then Theme: Layout picks the interface (default or an installed package) and Install layout… adds one. An active package also has a Layouts menu at the top.
 2. Enter the layout filename without its extension. Choose a package folder, ZIP, standalone JSON file or paste a GitHub URL. For the bundled example use name `pulse` and select the whole [Pulse folder](../examples/pulse). Selecting its raw JSON alone omits the JS.
 3. Install without activating. Review the component report and source before selecting the package under Layouts. Missing components and JS runtime errors can leave individual blocks unusable.
 4. Switch back with Layouts → default. If necessary, close the demo and write `default` into the shared home's active-layout.txt.

@@ -2243,6 +2243,10 @@ impl App {
                                 // leave room for the scrollbar so it never covers buttons or fields
                                 ui.set_max_width(ui.available_width() - 16.0);
                                 let cfg = self.cfg.clone();
+                                let layouts = self.layout_choices();
+                                if let Some(editor::Editor::Theme(d)) = &mut self.editor {
+                                    (d.layouts, d.layout_now) = layouts;
+                                }
                                 if let Some(ed) = &mut self.editor {
                                     outcome = match ed {
                                         editor::Editor::Space(d) => d.ui(ui, &cfg),
@@ -2251,6 +2255,20 @@ impl App {
                                         editor::Editor::Theme(d) => d.ui(ui),
                                         editor::Editor::Discover(d) => d.ui(ui, &cfg),
                                     };
+                                }
+                                // a layout picked in the Theme panel
+                                let picked = match &mut self.editor {
+                                    Some(editor::Editor::Theme(d)) => (
+                                        d.layout_pick.take(),
+                                        std::mem::take(&mut d.layout_install),
+                                    ),
+                                    _ => (None, false),
+                                };
+                                if let Some(name) = picked.0 {
+                                    self.pick_layout(&name);
+                                }
+                                if picked.1 {
+                                    self.open_layout_installer();
                                 }
                                 // breathing room below the buttons at the end of the panel
                                 ui.add_space(24.0);
