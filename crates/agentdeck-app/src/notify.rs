@@ -284,6 +284,8 @@ struct Click {
 }
 
 /// How the window was when the hotkey brought it up (to put it back on Esc).
+// the tray, the hotkey and toasts are Windows-only for now (docs/PORTING.md, step 3)
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Before {
     InFront,
@@ -298,6 +300,7 @@ pub fn take_hotkey() -> Option<Before> {
 }
 
 /// What the tray menu can do with a space.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum SpaceAction {
     Open,
@@ -646,6 +649,7 @@ fn message_window() -> isize {
 }
 
 /// The tray icon that carries notifications; removed again when dropped.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Default)]
 pub struct Tray {
     /// Our hidden window that owns the icon (0 until the first notification).

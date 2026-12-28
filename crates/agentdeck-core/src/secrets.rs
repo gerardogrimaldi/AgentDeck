@@ -62,6 +62,8 @@ pub fn read(_name: &str) -> Result<String> {
 }
 
 /// cmdkey stores UTF-16; other tools store UTF-8. Accept both.
+// Windows stores it as UTF-16 or UTF-8; other systems have no store yet (tests still use it)
+#[cfg(any(windows, test))]
 fn decode(bytes: &[u8]) -> String {
     if bytes.len().is_multiple_of(2) && bytes.len() >= 2 && bytes.chunks(2).any(|c| c[1] == 0) {
         let units: Vec<u16> = bytes

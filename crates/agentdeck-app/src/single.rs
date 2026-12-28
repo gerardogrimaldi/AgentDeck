@@ -1,10 +1,12 @@
 //! One AgentDeck window per config folder. A second launch brings the open window to the
 //! front, hands it any request (--start / --edit) and exits.
 
-/// Holds the named mutex for the life of the process.
+/// Holds the named mutex (Windows) or the locked file (elsewhere) for the life of the process.
 pub struct Guard {
     #[cfg(windows)]
     _handle: isize,
+    #[cfg(not(windows))]
+    _file: std::fs::File,
 }
 
 #[cfg(windows)]
@@ -36,6 +38,7 @@ mod win {
 }
 
 /// Name of the lock for this config folder (so a test copy with another AGENTDECK_HOME can run).
+#[cfg(windows)]
 fn lock_name(home: &std::path::Path) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -66,9 +69,31 @@ pub fn acquire(home: &std::path::Path, wait: std::time::Duration) -> Option<Guar
     }
 }
 
+/// Elsewhere: an exclusive lock on state/window.lock in the config folder, held while the window
+/// lives (the system lets go of it when the process ends, even if it crashes).
 #[cfg(not(windows))]
-pub fn acquire(_home: &std::path::Path, _wait: std::time::Duration) -> Option<Guard> {
-    Some(Guard {})
+pub fn acquire(home: &std::path::Path, wait: std::time::Duration) -> Option<Guard> {
+    let dir = home.join("state");
+    let _ = std::fs::create_dir_all(&dir);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("window.lock"))
+        .ok()?;
+    let until = std::time::Instant::now() + wait;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Some(Guard { _file: file }),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            // held by another window, or the system can't lock files here: run anyway rather
+            // than refuse to start when locks aren't supported
+            Err(std::fs::TryLockError::WouldBlock) => return None,
+            Err(std::fs::TryLockError::Error(_)) => return Some(Guard { _file: file }),
+        }
+    }
 }
 
 /// Bring the already-open AgentDeck window to the front.

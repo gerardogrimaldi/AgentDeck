@@ -226,42 +226,88 @@ pub fn pump(
 pub fn run(home: &Path, target: &str) -> Result<i32> {
     let info =
         running(home).context("AgentDeck's consoles are not running (open AgentDeck first)")?;
-    #[cfg(windows)]
-    {
-        let guard = term::Raw::enter()
-            .context("attach needs a terminal (run it in Windows Terminal, PowerShell or cmd)")?;
-        let stream = connect(
-            &info,
-            Hello {
-                op: "attach".into(),
-                target: target.into(),
-                ..Default::default()
-            },
-        )?;
-        let ended = pump(
-            stream,
-            Box::new(std::io::stdin()),
-            Box::new(std::io::stdout()),
-            Box::new(term::size),
-        );
-        drop(guard);
-        // the screen as it was, and what happened
-        let ended = ended?;
-        let (msg, code) = match ended {
-            Ended::Detached => (format!("[detached from {target}; it keeps running]"), 0),
-            Ended::Exited(c) => (format!("[{target} ended with exit code {c}]"), 0),
-            Ended::Closed => (
-                format!("[{target} was taken over by another terminal or the window, or AgentDeck closed]"),
-                0,
+    let guard = term::Raw::enter().context(if cfg!(windows) {
+        "attach needs a terminal (run it in Windows Terminal, PowerShell or cmd)"
+    } else {
+        "attach needs a terminal"
+    })?;
+    let stream = connect(
+        &info,
+        Hello {
+            op: "attach".into(),
+            target: target.into(),
+            ..Default::default()
+        },
+    )?;
+    let ended = pump(
+        stream,
+        Box::new(std::io::stdin()),
+        Box::new(std::io::stdout()),
+        Box::new(term::size),
+    );
+    drop(guard);
+    // the screen as it was, and what happened
+    let ended = ended?;
+    let (msg, code) = match ended {
+        Ended::Detached => (format!("[detached from {target}; it keeps running]"), 0),
+        Ended::Exited(c) => (format!("[{target} ended with exit code {c}]"), 0),
+        Ended::Closed => (
+            format!(
+                "[{target} was taken over by another terminal or the window, or AgentDeck closed]"
             ),
-        };
-        println!("{msg}");
-        Ok(code)
+            0,
+        ),
+    };
+    println!("{msg}");
+    Ok(code)
+}
+
+/// A Unix terminal (Linux, macOS): raw input, the screen kept for afterwards.
+#[cfg(unix)]
+mod term {
+    /// Raw input while it lives; the terminal as it was after.
+    pub struct Raw {
+        old: libc::termios,
     }
-    #[cfg(not(windows))]
-    {
-        let _ = (info, target);
-        bail!("console attach works on Windows only for now")
+
+    impl Raw {
+        pub fn enter() -> Option<Raw> {
+            unsafe {
+                let mut old = std::mem::zeroed::<libc::termios>();
+                if libc::isatty(0) == 0 || libc::tcgetattr(0, &mut old) != 0 {
+                    return None; // not a terminal
+                }
+                // keys arrive as they are typed (Ctrl+C included, for the program in the console)
+                let mut raw = old;
+                libc::cfmakeraw(&mut raw);
+                libc::tcsetattr(0, libc::TCSANOW, &raw);
+                // a screen of its own: the terminal comes back as it was
+                print!("\x1b[?1049h\x1b[2J\x1b[H");
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+                Some(Raw { old })
+            }
+        }
+    }
+
+    impl Drop for Raw {
+        fn drop(&mut self) {
+            print!("\x1b[?1049l\x1b[0m\x1b[?25h");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            unsafe {
+                libc::tcsetattr(0, libc::TCSANOW, &self.old);
+            }
+        }
+    }
+
+    /// The terminal's size: columns, rows.
+    pub fn size() -> (u16, u16) {
+        unsafe {
+            let mut w = std::mem::zeroed::<libc::winsize>();
+            if libc::ioctl(1, libc::TIOCGWINSZ, &mut w) != 0 || w.ws_col == 0 {
+                return (100, 30);
+            }
+            (w.ws_col.max(10), w.ws_row.max(3))
+        }
     }
 }
 

@@ -13,6 +13,23 @@ Portable already:
 - Several modules already have a non-Windows branch: `update.rs`, `secrets.rs`, `notify.rs`,
   `single.rs`, `chrome.rs`, `attach.rs`.
 
+## Checking Linux from Windows
+
+Rust's Linux target plus zig as the C compiler and linker (rquickjs and aws-lc-sys compile C):
+
+    rustup target add x86_64-unknown-linux-gnu
+    winget install zig.zig
+
+The C builder passes `--target=x86_64-unknown-linux-gnu`, which zig refuses: wrap it in a script
+that drops that flag and calls `zig cc -target x86_64-linux-gnu` (`zig c++` for C++, `zig ar`), then
+point `CC_x86_64_unknown_linux_gnu`, `CXX_…`, `AR_…` and `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER`
+at those scripts. Use its own `CARGO_TARGET_DIR`. Then:
+
+    cargo clippy --target x86_64-unknown-linux-gnu --workspace --exclude agentdeck-setup --all-targets --no-default-features -- -D warnings
+    cargo build  --target x86_64-unknown-linux-gnu -p agentdeck -p agentdeck-app --no-default-features
+
+This compiles and links; it doesn't run anything. macOS can't be checked this way (no SDK).
+
 Windows-only, to fence off or replace:
 - `notify.rs` (tray, toasts, global hotkey; about 800 lines of Win32).
 - `chrome.rs` (window corners, dragging, effects), `single.rs` (one window per home).
@@ -44,3 +61,9 @@ Windows-only, to fence off or replace:
 
 - Dec 28: plan written; CI jobs for ubuntu-latest and macos-latest added, not required yet
   (`continue-on-error`) so main stays green while they're fixed.
+- Dec 28, step 1 for Linux: clippy with warnings denied passes for x86_64-unknown-linux-gnu, and
+  both programs build and link (agentdeck 79 MB, agentdeck-app 189 MB, debug). Not run yet.
+  Changes: `console attach` has a Unix terminal (raw mode and size through libc); one window
+  per config folder on Unix with a lock on state/window.lock (std file locks); the Windows-only
+  tray types are marked as such; a Windows-only helper in secrets.rs fenced off. Windows: fmt,
+  both clippy runs and all tests still pass. macOS: only CI will tell.
