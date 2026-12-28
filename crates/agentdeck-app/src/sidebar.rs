@@ -138,6 +138,7 @@ impl App {
                         .count();
                     let hidden = self.tasks_hidden.contains(&s.id);
                     resp.context_menu(|ui| {
+                        crate::theme::roomy_menu(ui);
                         // items as wide as the menu, their highlights lined up
                         ui.set_min_width(210.0);
                         ui.with_layout(
@@ -381,18 +382,38 @@ impl App {
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 6)))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
+                    // what runs, centred on the gear's column: a dot alone for none or one, else the
+                    // dot and the number centred together (digits in the monospace font, each
+                    // centred in its cell: a proportional "1" sits off its own middle)
                     let running = self.running_count();
-                    ui.label(
-                        RichText::new(format!("● {running}"))
-                            .small()
-                            .color(if running > 0 {
-                                theme::running()
-                            } else {
-                                theme::muted()
-                            }),
-                    )
-                    .on_hover_text(format!("{running} running"));
-                    ui.add_space(4.0);
+                    let col = if running > 0 {
+                        theme::running()
+                    } else {
+                        theme::muted()
+                    };
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(26.0, 18.0), Sense::hover());
+                    let p = ui.painter();
+                    let c = r.center();
+                    // none: a grey dot; one: a green dot; more: the dot and how many
+                    if running <= 1 {
+                        p.circle_filled(c, 3.5, col);
+                    } else {
+                        let size = theme::fs(13.0);
+                        let g = p.layout_no_wrap(
+                            running.to_string(),
+                            egui::FontId::monospace(size),
+                            col,
+                        );
+                        let (dot, gap) = (5.6, 3.5);
+                        let left = c.x - (dot + gap + g.size().x) / 2.0;
+                        p.circle_filled(egui::pos2(left + dot / 2.0, c.y), dot / 2.0, col);
+                        // the digits sit high in their line (room below for descenders): moved
+                        // down so their middle is level with the dot
+                        let y = c.y - g.size().y / 2.0 + size * 0.25;
+                        p.galley(egui::pos2(left + dot + gap, y), g, col);
+                    }
+                    resp.on_hover_text(format!("{running} running"));
+                    ui.add_space(6.0);
                     menu = self.gear_menu(ui);
                     // beside the strip, level with its bottom
                     let r = ui.min_rect();
@@ -530,6 +551,7 @@ impl App {
             );
         }
         egui::Popup::menu(&gear).show(|ui| {
+            crate::theme::roomy_menu(ui);
             self.layout_menu(ui);
             if self.theme.layout.phone_inbox
                 && self.phone.desktop

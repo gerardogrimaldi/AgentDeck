@@ -685,6 +685,7 @@ impl Browsers {
         egui::Popup::menu(&info_resp)
             .id(egui::Id::unique(("web-info-pop", t)))
             .show(|ui| {
+                crate::theme::roomy_menu(ui);
                 ui.set_min_width(300.0);
                 let host = host_of(&w.url).unwrap_or_else(|| w.url.clone());
                 ui.label(RichText::new(host).strong().size(crate::theme::fs(15.0)));

@@ -137,12 +137,30 @@ pictures, the console and the network), also while you look at another tab.
   While a full-screen program uses the mouse, hold **Shift** to select.
 - **Pictures for Claude Code.** Copy a screenshot (Win+Shift+S) and press **Ctrl+V** or
   **Alt+V** in a Claude console.
-- **Links and files.** **Ctrl+click** a web link to open it, or a file path
+- **Links and files.** **Ctrl+click** a web link to open it (a browser's own page, like
+  `chrome://settings`, is copied instead: paste it in the address bar), or a file path
   (`src/main.rs:42`, also a full path with spaces, even wrapped onto the next line) to open
   the file: code and text in your editor (Settings → Editor: VS Code, Cursor, Zed…) at that
-  line when it's installed; pictures, PDFs, media and Office files with their own Windows app,
-  like a double-click in Explorer (Settings → Consoles). A program or shortcut (`.exe`, `.lnk`…)
-  is never run from a click: it's shown selected in its folder.
+  line when it's installed; a **picture** asks where: **Open in a tab** (inside AgentDeck, in a
+  tab of that space, gone when closed), **Open with its app** (Photos…) or **Show in folder**
+  (*Always do this for pictures* skips the question; Settings → Consoles changes it); PDFs, media
+  and Office files open with their own Windows app, like a double-click in Explorer. A path the
+  program cut onto the next line (Codex and Claude Code wrap their own lines) still opens, and so
+  does a relative one with spaces, as agents print them (`My Game (v2)/art/logo.png`, from the
+  console's folder). A program or shortcut (`.exe`, `.lnk`…)
+  is never run from a click: it's shown selected in its folder. A **script** (`.bat`, `.cmd`,
+  `.ps1`…) asks first, in a box: **Run it** (in a window of its own, in its folder, as a
+  double-click in Explorer), **Open in editor** or **Show in folder**. *Don't ask again for scripts
+  in this folder* makes Ctrl+click run that folder's scripts straight away; Settings → Consoles
+  lists those folders (Remove takes one off) and can make every script open in the editor, show
+  in its folder or run instead of asking.
+- **Selecting text.** Drag to select (it's copied when you let go); double-click selects a word,
+  triple-click a line. When a program takes the mouse (Claude Code, full-screen apps), a drag goes
+  to the program and the pointer stays an arrow: hold **Shift** to select there.
+- **Closing a tab.** **×** on a running console sends Ctrl+C, a second one a second later
+  (agents and many tools want two; a batch file's *Terminate batch job (Y/N)?* gets its Y), and
+  closes it after 3 seconds if it's still running (a pane's own stop timeout, when set, wins).
+  **Close now** on the *Closing…* veil doesn't wait.
 - **Find.** **Ctrl+Shift+F** searches everything the console printed. **Enter** goes to
   older matches, **Shift+Enter** to newer ones, **Esc** closes it.
 - **Text size.** **Ctrl+=** bigger, **Ctrl+−** smaller, **Ctrl+0** back to normal, or
@@ -330,11 +348,15 @@ serves a small web page, and the phone opens it in its browser.
   (like `my-pc.tail1234.ts.net`). Turn on **HTTPS Certificates** once on the DNS page of the
   Tailscale admin console (Settings → Phone has a link when it's off); AgentDeck asks Tailscale
   for the certificate by itself (within 10 minutes) and renews it. Settings → Phone then shows an
-  **HTTPS** row with the name, and new pairing QR codes open `https://<name>:<port>`. On HTTPS the
-  phone shows no *Not Secure* label, offers its own install, and the page keeps itself so it
-  opens even with no connection. The plain address keeps working on the same port, so icons added
-  before still open; pair once more from the HTTPS code to move a phone over. An HTTPS page only
-  uses Tailscale: a phone browser won't let a secure page talk to the plain Wi-Fi address.
+  **HTTPS** row with the name, and the page answers `https://<name>:<port>` too. On HTTPS the
+  phone shows no *Not Secure* label, offers its own install, keeps the page so it opens with no
+  connection, and can get notifications. But an HTTPS page only uses Tailscale: a phone browser
+  won't let a secure page talk to the plain Wi-Fi address.
+- **One pairing code, both networks.** Settings → Phone shows one QR code. With Wi-Fi on, it opens
+  the Wi-Fi address: a page (or Home Screen icon) from there uses whichever answers, Wi-Fi at home
+  and Tailscale when you're away, by itself (no notifications there: an iPhone only gives them to
+  HTTPS pages). To get notifications instead, open `https://<name>:<port>` in Safari and add that to
+  the Home Screen; it then needs Tailscale on (at home it still goes straight over the Wi-Fi).
 - **From anywhere, with no VPN on the phone (Tailscale Funnel).** Off unless you turn it on, under
   the HTTPS row: *Also from anywhere, with no VPN on the phone*. It asks first, then publishes the
   page on the internet at `https://<this PC's Tailscale name>` through Tailscale Funnel, so a paired
@@ -356,6 +378,12 @@ serves a small web page, and the phone opens it in its browser.
     they came from: same age, named after it, and revoked with it.
   - **Watch only** lets phones read the consoles there without typing, pictures, restarts or new logins.
   A phone tries Wi-Fi first, then Tailscale, then the internet address.
+- **Windows Firewall.** The first time AgentDeck takes connections, Windows asks once, with a box
+  for private and one for public networks, and blocks the one left unticked. Tailscale counts as a
+  private network, so a phone can be shut out of it without anything else saying so. Settings →
+  Phone checks: if the firewall blocks AgentDeck on one of the networks the page listens on, it
+  says so (*Windows Firewall blocks AgentDeck on Tailscale…*) and **Allow it** fixes the rule
+  (Windows asks for an administrator first).
 - **Pair a phone once:** Settings → Phone → **Pair a phone**, scan the QR code with the phone's
   camera, or type the **6-digit code** shown under it (the Home Screen copy of the page can't scan: a
   scan opens Safari). The code works once, for five minutes, and five wrong tries throw it away. The phone keeps a long random token; only a
@@ -378,11 +406,15 @@ serves a small web page, and the phone opens it in its browser.
   right-click its tab → *Mute on the phone*.
 - **When a phone connects** the PC shows a notification (*Pixel connected (Tailscale)*), the first
   time and again whenever it comes back after half an hour or more away.
-- **On the phone:** the consoles that are waiting for you come first (amber), then the ones
-  working (green) and the ones that ended. Tap one to read its screen and type straight into it.
+- **On the phone:** the consoles grouped by space (in the space's color), each with what it
+  printed last and how it is: *Needs you* (an agent waiting for you, amber, first), *Working*
+  (green), *Idle* (a console at its prompt) or *Ended*. Tap one to read its screen, in the same
+  colors as on the PC, and type straight into it.
   The screen is **live**: the PC sends it each time it changes (within a tenth of a second), with
   the cursor shown as a blinking block;
   an old phone browser that can't take that asks every second or so instead.
+  The small handle above the keys hides the letters (and shows them again): more of the console,
+  with the digits, arrows and ⏎ still there for answering a menu.
   Above the phone's keyboard: Esc, Tab, ~ | / -, the arrows, a sticky Ctrl (tap it, then a letter)
   and the digits. The keyboard key at the right opens a panel in its place, with F1–F10,
   brackets and symbols, Home, End, PgUp, PgDn, Ins and Del, and **picture or screenshot…**:

@@ -405,6 +405,228 @@ impl App {
     }
 
     /// The confirmation of "Delete pane…": what it removes, and Delete or Cancel.
+    /// A script was Ctrl+clicked in a console: run it straight away when its folder is trusted or
+    /// Settings says so, else do what Settings says (editor, folder), else ask in a box.
+    pub(crate) fn script_clicked(&mut self, f: std::path::PathBuf) {
+        use agentdeck_core::model::ScriptClick;
+        if script_trusted(&self.cfg.settings.trusted_script_folders, &f) {
+            let m = run_script(&f);
+            self.note(m, false);
+            return;
+        }
+        match self.cfg.settings.script_click {
+            ScriptClick::Ask => {
+                self.script_ask = Some(f);
+                self.script_trust = false;
+            }
+            ScriptClick::Run => {
+                let m = run_script(&f);
+                self.note(m, false);
+            }
+            ScriptClick::Editor => {
+                let m = script_in_editor(&self.cfg.settings.editor, &f);
+                self.note(m, false);
+            }
+            ScriptClick::Folder => {
+                let m = show_in_folder(&f);
+                self.note(m, false);
+            }
+        }
+    }
+
+    /// A picture was Ctrl+clicked in a console of `space`: do what Settings says, or ask.
+    pub(crate) fn picture_clicked(&mut self, f: std::path::PathBuf, space: String) {
+        use agentdeck_core::model::PictureClick;
+        match self.cfg.settings.picture_click {
+            PictureClick::Ask => {
+                self.picture_ask = Some((f, space));
+                self.picture_always = false;
+            }
+            PictureClick::Tab => self.picture_in_tab(&f, &space),
+            PictureClick::App => {
+                let m = open_with_app(&f);
+                self.note(m, false);
+            }
+            PictureClick::Folder => {
+                let m = show_in_folder(&f);
+                self.note(m, false);
+            }
+        }
+    }
+
+    /// Show a picture in a tab of `space`, inside AgentDeck (a viewer tab: gone when closed).
+    fn picture_in_tab(&mut self, f: &std::path::Path, space: &str) {
+        let (Some(home), Some(url)) = (
+            self.home.as_ref().map(|h| h.dir.clone()),
+            agentdeck_core::cdp::file_url(&f.to_string_lossy()),
+        ) else {
+            let m = open_with_app(f);
+            self.note(m, false);
+            return;
+        };
+        if self.cfg.space(space).is_none() {
+            return;
+        }
+        let want = agentdeck_core::cdp::free_tab_id_as(&home, space, "view");
+        let id = self.web.open(space, &url, Some(&want));
+        self.tabs.insert(space.to_string(), Some(id.clone()));
+        self.ensure_web_pane(&id);
+        self.save_ui_state();
+    }
+
+    /// The box for a Ctrl+clicked picture: in a tab, with its app, or in its folder.
+    pub(crate) fn picture_dialog(&mut self, ctx: &egui::Context) {
+        use agentdeck_core::model::PictureClick;
+        let Some((f, space)) = self.picture_ask.clone() else {
+            return;
+        };
+        let name = f
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| f.display().to_string());
+        let mut pick: Option<PictureClick> = None;
+        let mut always = self.picture_always;
+        let resp = egui::Modal::new(egui::Id::unique("picture-click"))
+            .frame(theme::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(480.0);
+                ui.label(RichText::new(&name).size(theme::fs(19.0)).strong());
+                ui.label(
+                    RichText::new(f.display().to_string())
+                        .small()
+                        .monospace()
+                        .color(theme::muted()),
+                );
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if crate::glass::action(
+                        ui,
+                        egui::Button::new(RichText::new("Open in a tab").strong()),
+                        Some(theme::accent()),
+                    )
+                    .on_hover_text("Inside AgentDeck, in a tab of this space")
+                    .clicked()
+                    {
+                        pick = Some(PictureClick::Tab);
+                    }
+                    if crate::glass::action(ui, egui::Button::new("Open with its app"), None)
+                        .on_hover_text("Windows' app for it (Photos…)")
+                        .clicked()
+                    {
+                        pick = Some(PictureClick::App);
+                    }
+                    if crate::glass::action(ui, egui::Button::new("Show in folder"), None).clicked()
+                    {
+                        pick = Some(PictureClick::Folder);
+                    }
+                });
+                ui.add_space(8.0);
+                ui.checkbox(&mut always, "Always do this for pictures")
+                    .on_hover_text("Change it in Settings → Consoles.");
+            });
+        self.picture_always = always;
+        if resp.should_close() && pick.is_none() {
+            self.picture_ask = None;
+            return;
+        }
+        let Some(p) = pick else {
+            return;
+        };
+        self.picture_ask = None;
+        if always {
+            self.edit(|c| c.settings.picture_click = p);
+        }
+        match p {
+            PictureClick::Tab => self.picture_in_tab(&f, &space),
+            PictureClick::App => {
+                let m = open_with_app(&f);
+                self.note(m, false);
+            }
+            _ => {
+                let m = show_in_folder(&f);
+                self.note(m, false);
+            }
+        }
+    }
+
+    /// The box for a Ctrl+clicked script: run it, open it in the editor, show it in its folder.
+    pub(crate) fn script_dialog(&mut self, ctx: &egui::Context) {
+        let Some(f) = self.script_ask.clone() else {
+            return;
+        };
+        let name = f
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| f.display().to_string());
+        let folder = f
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let mut pick: Option<u8> = None; // 0 run, 1 editor, 2 folder
+        let mut trust = self.script_trust;
+        let resp = egui::Modal::new(egui::Id::unique("script-click"))
+            .frame(theme::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(480.0);
+                ui.label(RichText::new(&name).size(theme::fs(19.0)).strong());
+                ui.label(RichText::new(f.display().to_string()).small().monospace().color(theme::muted()));
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("A script runs commands on this PC. Run it only if you know what it does.")
+                        .color(theme::attention()),
+                );
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if crate::glass::action(ui, egui::Button::new(RichText::new("Run it").strong()), Some(theme::accent()))
+                        .clicked()
+                    {
+                        pick = Some(0);
+                    }
+                    if crate::glass::action(ui, egui::Button::new("Open in editor"), None).clicked() {
+                        pick = Some(1);
+                    }
+                    if crate::glass::action(ui, egui::Button::new("Show in folder"), None).clicked() {
+                        pick = Some(2);
+                    }
+                });
+                ui.add_space(8.0);
+                ui.checkbox(&mut trust, "Don't ask again for scripts in this folder")
+                    .on_hover_text(format!(
+                        "Ctrl+click then runs scripts from {folder} (and its subfolders) straight away. Undo it in Settings → Consoles."
+                    ));
+            });
+        self.script_trust = trust;
+        if resp.should_close() && pick.is_none() {
+            self.script_ask = None;
+            return;
+        }
+        let Some(p) = pick else {
+            return;
+        };
+        self.script_ask = None;
+        let m = match p {
+            0 => {
+                if trust && !folder.is_empty() {
+                    let dir = folder.clone();
+                    self.edit(|c| {
+                        if !c
+                            .settings
+                            .trusted_script_folders
+                            .iter()
+                            .any(|t| t.eq_ignore_ascii_case(&dir))
+                        {
+                            c.settings.trusted_script_folders.push(dir);
+                        }
+                    });
+                }
+                run_script(&f)
+            }
+            1 => script_in_editor(&self.cfg.settings.editor, &f),
+            _ => show_in_folder(&f),
+        };
+        self.note(m, false);
+    }
+
     pub(crate) fn delete_pane_ui(&mut self, ctx: &egui::Context) {
         let Some((sid, pid)) = self.delete_pane.clone() else {
             return;
@@ -474,6 +696,7 @@ impl App {
                     self.close_tab(&target);
                 } else {
                     self.close_when_done.insert(target.clone());
+                    self.hurry_close(&target);
                 }
             }
             let mut c = self.cfg.clone();
@@ -942,5 +1165,91 @@ impl App {
                 self.close_dialog = true;
             }
         }
+    }
+}
+
+/// Whether `f` is in one of the trusted folders (or below one), compared without case.
+fn script_trusted(trusted: &[String], f: &std::path::Path) -> bool {
+    let p = f.to_string_lossy().to_lowercase().replace('/', "\\");
+    trusted.iter().any(|t| {
+        let t = t.to_lowercase().replace('/', "\\");
+        let t = t.trim_end_matches('\\');
+        !t.is_empty() && p.starts_with(&format!("{t}\\"))
+    })
+}
+
+/// Run a script as a double-click in Explorer would: in a window of its own, in its folder.
+fn run_script(f: &std::path::Path) -> String {
+    let name = f
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let dir = f.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    match std::process::Command::new("cmd")
+        .arg("/c")
+        .arg("start")
+        .arg("")
+        .arg("/D")
+        .arg(&dir)
+        .arg(f)
+        .spawn()
+    {
+        Ok(_) => format!("Running {name}"),
+        Err(e) => format!("Couldn't run {name}: {e}"),
+    }
+}
+
+/// Open a script in the editor (Settings → Editor) to read it, else show it in its folder.
+fn script_in_editor(editor: &str, f: &std::path::Path) -> String {
+    match agentdeck_core::editors::open(editor, None, Some(f), None) {
+        Ok(said) => said,
+        Err(_) => show_in_folder(f),
+    }
+}
+
+/// Open a file with its Windows app, as a double-click in Explorer would.
+fn open_with_app(f: &std::path::Path) -> String {
+    let name = f
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let _ = std::process::Command::new("explorer").arg(f).spawn();
+    format!("Opening {name}…")
+}
+
+/// Show a file selected in Explorer.
+fn show_in_folder(f: &std::path::Path) -> String {
+    let name = f
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let _ = std::process::Command::new("explorer")
+        .arg(format!("/select,{}", f.display()))
+        .spawn();
+    format!("Showing {name} in its folder")
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::script_trusted;
+    use std::path::Path;
+
+    #[test]
+    fn trusted_folders_cover_their_subfolders_only() {
+        let t = vec![r"C:\Games\RE2".to_string()];
+        assert!(script_trusted(
+            &t,
+            Path::new(r"C:\Games\RE2\remote\play.bat")
+        ));
+        assert!(
+            script_trusted(&t, Path::new(r"c:\games\re2\play.bat")),
+            "any case"
+        );
+        assert!(
+            !script_trusted(&t, Path::new(r"C:\Games\RE2-other\play.bat")),
+            "not a sibling"
+        );
+        assert!(!script_trusted(&t, Path::new(r"C:\Games\play.bat")));
+        assert!(!script_trusted(&[], Path::new(r"C:\Games\RE2\play.bat")));
     }
 }

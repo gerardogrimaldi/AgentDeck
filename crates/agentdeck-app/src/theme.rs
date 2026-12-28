@@ -849,3 +849,12 @@ pub fn scene(ui: &egui::Ui) {
         Off => (),
     }
 }
+
+/// Inside a menu (⋯, right-click, +, the gear…): egui's menu style pads items by 2 px, so text
+/// touches its highlight and rows sit tight. Call first thing in a menu's contents.
+pub fn roomy_menu(ui: &mut egui::Ui) {
+    let s = ui.spacing_mut();
+    s.button_padding = egui::vec2(12.0, 7.0);
+    s.item_spacing.y = 3.0;
+    ui.set_min_width(190.0);
+}

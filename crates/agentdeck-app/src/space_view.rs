@@ -107,6 +107,7 @@ impl App {
                 chrome::flat_buttons(ui);
                 glass::button(ui, None, |ui| {
                     ui.menu_button(RichText::new("⋯").size(crate::theme::fs(15.0)), |ui| {
+                        crate::theme::roomy_menu(ui);
                         // in a console tab the menu starts with that pane, then the space
                         if let Some((name, _, _)) = &pane_head {
                             if ui
@@ -121,6 +122,7 @@ impl App {
                                     ("Split down with", split::Side::Bottom),
                                 ] {
                                     ui.menu_button(label, |ui| {
+                                        crate::theme::roomy_menu(ui);
                                         for (t, name) in &split_with {
                                             if ui.button(name).clicked() {
                                                 split_act = Some((t.clone(), Some(side)));
@@ -1134,6 +1136,7 @@ impl App {
         }
         let closing = self.close_when_done.contains(t);
         let area = ui.available_rect_before_wrap();
+        let mut close_now = false;
         if let Some(sess) = self.sessions.get_mut(t) {
             sess.files_in_editor = self.cfg.settings.open_files_in_vscode;
             if sess.editor != self.cfg.settings.editor {
@@ -1154,10 +1157,12 @@ impl App {
                 .and_then(theme::pane_font_family)
                 .unwrap_or(egui::FontFamily::Monospace);
             sess.ui(ui, &colors, size, family, pane_color);
-            if closing {
-                closing_veil(ui, area);
+            if closing && closing_veil(ui, area) {
+                close_now = true;
             }
             let opened = sess.opened.take();
+            let script = sess.script_click.take();
+            let picture = sess.picture_click.take();
             let typed = sess.take_typed();
             if !typed.is_empty() {
                 for o in &members {
@@ -1169,6 +1174,15 @@ impl App {
             if let Some(m) = opened {
                 self.note(m, false);
             }
+            if let Some(f) = script {
+                self.script_clicked(f);
+            }
+            if let Some(f) = picture {
+                self.picture_clicked(f, space.id.clone());
+            }
+        }
+        if close_now {
+            self.close_now(t);
         }
     }
 
@@ -1609,6 +1623,7 @@ fn card_controls(
     ui.spacing_mut().button_padding = Vec2::new(9.0, 5.0);
     glass::button(ui, None, |ui| {
         ui.menu_button(RichText::new("⋯").size(crate::theme::fs(15.0)), |ui| {
+            crate::theme::roomy_menu(ui);
             if ui.button("Edit pane").clicked() {
                 *act = Some(CardAct::Edit);
             }
@@ -1737,7 +1752,9 @@ pub(crate) fn pane_reflection(p: &egui::Painter, r: egui::Rect, strength: f32) {
 
 /// Over a console that is closing (its program was asked to stop): greyed out, a spinner
 /// and "Closing…" in the middle, and clicks no longer reach it.
-fn closing_veil(ui: &mut egui::Ui, area: egui::Rect) {
+/// Over a console being closed: "Closing…" and a Close now button (true when clicked: close
+/// it without waiting for it to end).
+fn closing_veil(ui: &mut egui::Ui, area: egui::Rect) -> bool {
     let _ = ui.interact(
         area,
         ui.scope_id().with("closing"),
@@ -1762,4 +1779,8 @@ fn closing_veil(ui: &mut egui::Ui, area: egui::Rect) {
         text,
         theme::text(),
     );
+    let b = egui::Rect::from_center_size(egui::pos2(c.x, c.y + 40.0), egui::vec2(110.0, 30.0));
+    ui.put(b, egui::Button::new("Close now"))
+        .on_hover_text("Close it without waiting for the program to end")
+        .clicked()
 }

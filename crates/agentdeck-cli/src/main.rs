@@ -2487,8 +2487,18 @@ fn phone_cmd(home: &Home, json: bool, c: PhoneCmd) -> Result<ExitCode> {
                 json!({ "code": code, "short_code": short, "urls": urls, "expires_in_seconds": 300, "note": note }),
                 || {
                     let mut s = String::new();
-                    for u in &urls {
+                    // one code for both networks: the Wi-Fi address when there is one (an app on
+                    // it can use Wi-Fi and Tailscale; one on Tailscale's HTTPS address never Wi-Fi)
+                    let pick = urls
+                        .iter()
+                        .find(|u| !(u.contains(".ts.net") || u.contains("//100.")))
+                        .or(urls.first());
+                    if let Some(u) = pick {
                         s += &format!("{u}\n{}\n", qr_text(u));
+                    }
+                    if urls.len() > 1 {
+                        s +=
+                            "One code for Wi-Fi and Tailscale: the phone uses whichever answers.\n";
                     }
                     if !note.is_empty() {
                         s += &format!("Note: {note}\n");

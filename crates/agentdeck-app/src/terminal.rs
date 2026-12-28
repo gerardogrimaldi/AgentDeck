@@ -211,6 +211,8 @@ pub struct Session {
     mouse_down: Option<u8>,
     /// When text was last copied (for the "Copied" badge).
     copied_at: Option<std::time::Instant>,
+    /// What the badge says ("Copied", or a longer hint shown a bit longer).
+    badge: &'static str,
     /// Frame whose input was already handled (see `fresh` in `ui`).
     input_frame: Option<u64>,
     last_cell: Option<(usize, usize)>,
@@ -229,6 +231,10 @@ pub struct Session {
     pub editor: String,
     /// A file was just opened from it (what to say in the status line).
     pub opened: Option<String>,
+    /// A script was Ctrl+clicked in it: the window decides (ask, run, editor, folder).
+    pub script_click: Option<PathBuf>,
+    /// A picture was Ctrl+clicked in it: the window decides (ask, tab, app, folder).
+    pub picture_click: Option<PathBuf>,
     /// Last path checked for Ctrl+click, and where it is (stat once, not every frame).
     link_cache: Option<(String, Option<PathBuf>)>,
     /// The last look for a path with spaces: (the text looked in, the column, what was found).
@@ -320,6 +326,25 @@ fn spaced_text(grid: &Grid<Cell>, p: Point) -> Option<(Vec<char>, Vec<Option<Poi
     Some((text, pts, col))
 }
 
+/// The text around a click with runs of neighbouring line breaks glued (no space): a program
+/// that wraps its own lines can cut a path once, or twice in a narrow pane.
+type Glued = (Vec<char>, Vec<Option<Point>>, usize);
+fn glued_variants(text: &[char], pts: &[Option<Point>], p: Point) -> Vec<Glued> {
+    let joins: Vec<usize> = (0..pts.len()).filter(|&i| pts[i].is_none()).collect();
+    let mut out = Vec::new();
+    for len in 1..=joins.len().min(3) {
+        for w in joins.windows(len) {
+            let keep: Vec<usize> = (0..pts.len()).filter(|i| !w.contains(i)).collect();
+            let glued: Vec<char> = keep.iter().map(|&i| text[i]).collect();
+            let gpts: Vec<Option<Point>> = keep.iter().map(|&i| pts[i]).collect();
+            if let Some(gcol) = gpts.iter().position(|q| *q == Some(p)) {
+                out.push((glued, gpts, gcol));
+            }
+        }
+    }
+    out
+}
+
 /// A file Windows opens better with its own app than with a code editor: pictures, documents,
 /// media, archives, programs.
 fn opens_in_its_app(f: &Path) -> bool {
@@ -335,6 +360,42 @@ fn opens_in_its_app(f: &Path) -> bool {
         "zip", "7z", "rar", "gz", "tar", "iso",
     ];
     APP.contains(&ext.as_str())
+}
+
+/// A web address a browser opens from another program (not a browser's own chrome:// page).
+fn is_web_url(u: &str) -> bool {
+    let l = u.to_ascii_lowercase();
+    l.starts_with("http://") || l.starts_with("https://") || l.starts_with("file://")
+}
+
+/// The path with Windows' backslashes ("C:/x/y.png" → "C:\\x\\y.png"): Explorer and other
+/// programs given forward slashes open the wrong thing.
+pub fn windows_path(f: &Path) -> PathBuf {
+    PathBuf::from(f.to_string_lossy().replace('/', "\\"))
+}
+
+/// A picture: shown in a tab, with its app or in its folder (asked).
+pub fn is_picture(f: &Path) -> bool {
+    let ext = f
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "ico" | "avif"
+    )
+}
+
+/// A script: text Windows runs on a double-click (.bat, .cmd, .ps1…).
+pub fn is_script(f: &Path) -> bool {
+    let ext = f
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "bat" | "cmd" | "ps1" | "vbs" | "vbe" | "js" | "jse" | "wsf" | "wsh" | "hta" | "reg"
+    )
 }
 
 /// A file Windows would run (a program, script or shortcut) instead of showing.
@@ -376,6 +437,8 @@ type SpacedHit = (usize, usize, String, Option<u32>);
 /// wanted and installed, else with Windows' default app (a folder opens in Explorer). Says
 /// what it did, for the status line.
 fn open_file(f: &Path, line: Option<u32>, editor: Option<&str>) -> String {
+    // "C:/x/y.png" (as programs print it) given to Explorer opens a folder, not the file
+    let f = &windows_path(f);
     let name = f
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -542,6 +605,7 @@ impl Session {
             selecting: false,
             mouse_down: None,
             copied_at: None,
+            badge: "Copied",
             input_frame: None,
             last_cell: None,
             cwd: None,
@@ -551,6 +615,8 @@ impl Session {
             files_in_editor: true,
             editor: "code".into(),
             opened: None,
+            script_click: None,
+            picture_click: None,
             link_cache: None,
             spaced_cache: None,
             exists_cache: Default::default(),
@@ -684,6 +750,7 @@ impl Session {
             selecting: false,
             mouse_down: None,
             copied_at: None,
+            badge: "Copied",
             input_frame: None,
             last_cell: None,
             cwd: None,
@@ -693,6 +760,8 @@ impl Session {
             files_in_editor: true,
             editor: "code".into(),
             opened: None,
+            script_click: None,
+            picture_click: None,
             link_cache: None,
             spaced_cache: None,
             exists_cache: Default::default(),
@@ -808,6 +877,26 @@ impl Session {
             let term = self.term.lock();
             spaced_text(term.grid(), p)?
         };
+        // also the lines glued without the space: a program that wraps its own lines can cut a
+        // path with no spaces in it anywhere ("…exec-4a05-" / "f144-….png")
+        if let Some(hit) = self.spaced_lookup(&text, &pts, col) {
+            return Some(hit);
+        }
+        for (glued, gpts, gcol) in glued_variants(&text, &pts, p) {
+            if let Some(hit) = self.spaced_lookup(&glued, &gpts, gcol) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    /// The longest existing full path around `col` in `text` (cached for the same text).
+    fn spaced_lookup(
+        &mut self,
+        text: &[char],
+        pts: &[Option<Point>],
+        col: usize,
+    ) -> Option<(Vec<Point>, Target)> {
         let key: String = text.iter().collect();
         let found = match &self.spaced_cache {
             Some((k, c, v)) if *k == key && *c == col => v.clone(),
@@ -816,13 +905,21 @@ impl Session {
                     self.exists_cache.clear();
                 }
                 let memo = std::cell::RefCell::new(std::mem::take(&mut self.exists_cache));
-                let v = crate::console_text::spaced_path_at(&text, col, |s| {
+                let exists = |s: &str| {
                     if let Some(&e) = memo.borrow().get(s) {
                         return e;
                     }
                     let e = std::path::Path::new(s).exists();
                     memo.borrow_mut().insert(s.to_string(), e);
                     e
+                };
+                // a full path, else one relative to the console's folder (agents print those:
+                // "Space Race 3 (Gold Edition)/art/logo.png")
+                let v = crate::console_text::spaced_path_at(text, col, exists).or_else(|| {
+                    let cwd = self.cwd.as_deref()?;
+                    let join = |s: &str| cwd.join(s).to_string_lossy().to_string();
+                    crate::console_text::relative_spaced_path_at(text, col, |s| exists(&join(s)))
+                        .map(|(a, b, p, l)| (a, b, join(&p), l))
                 });
                 self.exists_cache = memo.into_inner();
                 self.spaced_cache = Some((key, col, v.clone()));
@@ -1038,11 +1135,34 @@ impl Session {
         } else {
             None
         };
+        // the text cursor where a drag selects (not where the program has the mouse, unless
+        // Shift is held: then a drag selects there too)
+        if link.is_none() && resp.hovered() {
+            let program_mouse = self.term.lock().mode().intersects(TermMode::MOUSE_MODE);
+            if !program_mouse || ui.input(|i| i.modifiers.shift) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+            }
+        }
         if let Some((_, target)) = &link {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             if fresh && resp.clicked() {
                 match target {
+                    // a browser's own page (chrome://settings…): browsers don't let another
+                    // program open those, so it's copied to paste in the address bar
+                    Target::Url(u) if !is_web_url(u) => {
+                        ui.ctx().copy_text(u.clone());
+                        self.badge = "Copied: paste it in the browser's address bar";
+                        self.badge = "Copied";
+                        self.copied_at = Some(std::time::Instant::now());
+                    }
                     Target::Url(u) => ui.ctx().open_url(egui::OpenUrl::new_tab(u)),
+                    // a script: the window asks what to do (or does what Settings says)
+                    Target::File(f, _) if f.is_file() && is_script(f) => {
+                        self.script_click = Some(windows_path(f));
+                    }
+                    Target::File(f, _) if f.is_file() && is_picture(f) => {
+                        self.picture_click = Some(windows_path(f));
+                    }
                     Target::File(f, line) => {
                         self.opened = Some(open_file(
                             f,
@@ -1130,6 +1250,11 @@ impl Session {
                 if resp.clicked() || resp.secondary_clicked() {
                     term.selection = None;
                 }
+                // a drag here goes to the program (it asked for the mouse): say how to select
+                if fresh && resp.drag_started_by(egui::PointerButton::Primary) {
+                    self.badge = "The program has the mouse: Shift+drag selects text";
+                    self.copied_at = Some(std::time::Instant::now());
+                }
             } else {
                 // selection with the mouse: drag = characters, double click = word,
                 // triple click = line; the text is copied as soon as you let go
@@ -1148,7 +1273,12 @@ impl Session {
                         copy_now = true;
                     }
                 } else if resp.drag_started() {
-                    if let Some(pos) = resp.interact_pointer_pos() {
+                    // from where the button went down: a drag is only noticed a few pixels
+                    // later, which would leave out the first character
+                    let origin = ui
+                        .input(|i| i.pointer.press_origin())
+                        .or(resp.interact_pointer_pos());
+                    if let Some(pos) = origin {
                         let (p, side) = point_at(pos, display_offset);
                         term.selection = Some(Selection::new(SelectionType::Simple, p, side));
                         self.selecting = true;
@@ -1171,6 +1301,7 @@ impl Session {
                 if copy_now {
                     if let Some(t) = term.selection_to_string().filter(|t| !t.trim().is_empty()) {
                         ui.ctx().copy_text(t);
+                        self.badge = "Copied";
                         self.copied_at = Some(std::time::Instant::now());
                     }
                 }
@@ -1180,6 +1311,7 @@ impl Session {
                     match term.selection_to_string().filter(|t| !t.is_empty()) {
                         Some(t) => {
                             ui.ctx().copy_text(t);
+                            self.badge = "Copied";
                             self.copied_at = Some(std::time::Instant::now());
                             term.selection = None;
                         }
@@ -1290,6 +1422,7 @@ impl Session {
                         egui::Event::Copy => match &selection_text {
                             Some(s) if !s.is_empty() => {
                                 ui.ctx().copy_text(s.clone());
+                                self.badge = "Copied";
                                 self.copied_at = Some(std::time::Instant::now());
                                 term.selection = None;
                             }
@@ -1693,10 +1826,11 @@ impl Session {
         // "Copied" badge for a moment after copying
         if let Some(at) = self.copied_at {
             let age = at.elapsed().as_secs_f32();
-            if age < 1.2 {
-                let a = (1.2 - age).min(0.3) / 0.3;
+            let life = if self.badge == "Copied" { 1.2 } else { 3.5 };
+            if age < life {
+                let a = (life - age).min(0.3) / 0.3;
                 let g = painter.layout_no_wrap(
-                    "Copied".into(),
+                    self.badge.into(),
                     FontId::proportional(crate::theme::fs(12.0)),
                     Color32::WHITE.gamma_multiply(a),
                 );
@@ -2143,6 +2277,95 @@ impl LiveScreen {
         };
         grid_tail(grid, lines, cursor)
     }
+
+    /// Like [`LiveScreen::tail`], with each line's colors and styles too: per line, runs of
+    /// `[text, fg, bg, flags]` (colors as `#rrggbb`, "" for the default; flags: 1 bold, 2 dim,
+    /// 4 italic, 8 underline). The runs of a line add up to its text.
+    pub fn styled_tail(
+        &self,
+        lines: usize,
+    ) -> (String, Option<(usize, usize)>, Vec<Vec<serde_json::Value>>) {
+        let (text, cursor) = self.tail(lines);
+        let grid = self.term.grid();
+        let pal = Palette::new(&TerminalColors::default());
+        let overrides = self.term.colors();
+        let cols = grid.columns();
+        let screen = grid.screen_lines() as i32;
+        let first = (screen - lines as i32).max(-(grid.history_size() as i32));
+        let hexs = |c: Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
+        let mut out: Vec<Vec<serde_json::Value>> = Vec::new();
+        // the runs of the line being joined: (text, fg, bg, flags)
+        let mut runs: Vec<(String, String, String, u8)> = Vec::new();
+        let finish = |runs: &mut Vec<(String, String, String, u8)>| -> Vec<serde_json::Value> {
+            // trailing blanks go, as in the text (only where nothing shows: no background)
+            while let Some(last) = runs.last_mut() {
+                if !last.2.is_empty() {
+                    break;
+                }
+                let t = last.0.trim_end().to_string();
+                if t.is_empty() {
+                    runs.pop();
+                } else {
+                    last.0 = t;
+                    break;
+                }
+            }
+            runs.drain(..)
+                .map(|(t, f, b, fl)| serde_json::json!([t, f, b, fl]))
+                .collect()
+        };
+        for l in first..screen {
+            let row = &grid[Line(l)];
+            for c in 0..cols {
+                let cell = &row[Column(c)];
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                let mut fg = pal.color(&cell.fg, overrides, true, cell.flags);
+                let mut bg = pal.color(&cell.bg, overrides, false, cell.flags);
+                if cell.flags.contains(Flags::INVERSE) {
+                    std::mem::swap(&mut fg, &mut bg);
+                }
+                let f = if fg == pal.fg {
+                    String::new()
+                } else {
+                    hexs(fg)
+                };
+                let b = if bg == pal.bg {
+                    String::new()
+                } else {
+                    hexs(bg)
+                };
+                let mut fl = 0u8;
+                if cell.flags.contains(Flags::BOLD) {
+                    fl |= 1;
+                }
+                if cell.flags.contains(Flags::DIM) {
+                    fl |= 2;
+                }
+                if cell.flags.contains(Flags::ITALIC) {
+                    fl |= 4;
+                }
+                if cell.flags.intersects(Flags::ALL_UNDERLINES) {
+                    fl |= 8;
+                }
+                let ch = if cell.c == '\t' { ' ' } else { cell.c };
+                match runs.last_mut() {
+                    Some(r) if r.1 == f && r.2 == b && r.3 == fl => r.0.push(ch),
+                    _ => runs.push((ch.to_string(), f, b, fl)),
+                }
+            }
+            if !row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+                out.push(finish(&mut runs));
+            }
+        }
+        if !runs.is_empty() {
+            out.push(finish(&mut runs));
+        }
+        // as many lines as the text has (its blank lines at the end were dropped)
+        out.truncate(text.lines().count());
+        (text, cursor, out)
+    }
 }
 
 /// A cursor a program draws itself: the lowest single cell in reverse video on the screen.
@@ -2464,6 +2687,38 @@ mod tests {
         assert_eq!(found.map(|f| f.2), Some(shown));
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    #[test]
+    fn finds_a_picture_path_cut_by_the_program() {
+        // as Codex prints it: the path cut mid-name onto an indented line, ")" after it
+        let d = std::env::temp_dir().join(format!("agentdeck-glued-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("exec-4a054153-f144-42cb-a1fb-bb5d581b5ac1.png");
+        std::fs::write(&f, b"png").unwrap();
+        let shown = f.display().to_string().replace('\\', "/");
+        let cut = shown.find("f144").unwrap();
+        let text = format!(
+            "  Download the original PNG ({}\r\n  {})\r\n\r\n  Generated image\r\n",
+            &shown[..cut],
+            &shown[cut..]
+        );
+        let s = LiveScreen::new(text.as_bytes(), 400, 10);
+        let grid = s.term.grid();
+        for p in [
+            Point::new(Line(1), Column(6)),
+            Point::new(Line(0), Column(40)),
+        ] {
+            let (chars, pts, col) = spaced_text(grid, p).unwrap();
+            let exists = |x: &str| std::path::Path::new(x).exists();
+            let plain = crate::console_text::spaced_path_at(&chars, col, exists);
+            assert!(plain.is_none(), "not with the space where it was cut");
+            let found = glued_variants(&chars, &pts, p)
+                .into_iter()
+                .find_map(|(g, _, c)| crate::console_text::spaced_path_at(&g, c, exists));
+            assert_eq!(found.map(|f| f.2), Some(shown.clone()), "clicked at {p:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
     use egui::{Key, Modifiers};
 
     #[test]
@@ -2532,6 +2787,42 @@ mod tests {
         assert_eq!(p.indexed(16), Color32::from_rgb(0, 0, 0));
         assert_eq!(p.indexed(231), Color32::from_rgb(255, 255, 255));
         assert_eq!(p.indexed(232), Color32::from_rgb(8, 8, 8));
+    }
+
+    #[test]
+    fn live_screen_gives_colored_runs() {
+        let s = LiveScreen::new(
+            b"plain \x1b[32mgreen\x1b[0m and \x1b[1mbold\x1b[0m\r\n\x1b[7mrev\x1b[0m",
+            30,
+            4,
+        );
+        let (text, _, runs) = s.styled_tail(100);
+        assert_eq!(text, "plain green and bold\nrev\n");
+        assert_eq!(runs.len(), 2);
+        let first: Vec<(String, String, u64)> = runs[0]
+            .iter()
+            .map(|r| {
+                (
+                    r[0].as_str().unwrap().to_string(),
+                    r[1].as_str().unwrap().to_string(),
+                    r[3].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(first[0].0, "plain ");
+        assert_eq!(first[1].0, "green");
+        assert!(first[1].1.starts_with('#'), "green has a color");
+        assert_eq!(first[2], (" and ".to_string(), String::new(), 0));
+        assert_eq!((first[3].0.as_str(), first[3].2), ("bold", 1));
+        // reverse video: the background gets the text color
+        assert_eq!(runs[1][0][0].as_str(), Some("rev"));
+        assert!(!runs[1][0][2].as_str().unwrap().is_empty());
+        // the runs add up to the text
+        let joined: Vec<String> = runs
+            .iter()
+            .map(|l| l.iter().map(|r| r[0].as_str().unwrap()).collect())
+            .collect();
+        assert_eq!(joined.join("\n") + "\n", text);
     }
 
     #[test]

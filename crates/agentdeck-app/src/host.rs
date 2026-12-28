@@ -102,20 +102,53 @@ impl Console {
     /// kept up to date (made from the recent output the first time, and again when its size
     /// changed).
     fn screen(&self, lines: u32) -> (String, Option<(usize, usize)>) {
+        self.with_screen(|s| s.tail(lines.clamp(1, 100_000) as usize))
+            .unwrap_or_default()
+    }
+    /// Its last line with something on it, for the phone's list (asked for every console every
+    /// few seconds): from the kept screen if a phone has one open, else from the end of its
+    /// recent output, rendered once and dropped (no screen kept for every console).
+    fn last_line(&self) -> Option<String> {
+        let last = |t: &str| {
+            t.lines()
+                .rev()
+                .map(str::trim)
+                .find(|x| !x.is_empty())
+                .map(String::from)
+        };
+        if let Ok(sc) = self.screen.lock() {
+            if let Some(s) = sc.as_ref() {
+                return last(&s.tail(200).0);
+            }
+        }
         let size = self.size.lock().map(|s| *s).unwrap_or((120, 40));
-        let Ok(o) = self.out.lock() else {
-            return (String::new(), None);
+        let tail: Vec<u8> = {
+            let o = self.out.lock().ok()?;
+            let from = o.0.len().saturating_sub(16 * 1024);
+            o.0[from..].to_vec()
         };
-        let Ok(mut sc) = self.screen.lock() else {
-            return (String::new(), None);
-        };
+        last(&crate::terminal::render_text(
+            &tail,
+            usize::from(size.0),
+            usize::from(size.1),
+        ))
+    }
+    /// Like `screen`, with each line's colors (see `LiveScreen::styled_tail`).
+    fn styled(&self, lines: u32) -> agentdeck_core::phone::Styled {
+        self.with_screen(|s| s.styled_tail(lines.clamp(1, 100_000) as usize))
+            .unwrap_or_default()
+    }
+    /// The screen kept up to date (made from the recent output the first time, and again when
+    /// its size changed).
+    fn with_screen<R>(&self, f: impl FnOnce(&crate::terminal::LiveScreen) -> R) -> Option<R> {
+        let size = self.size.lock().map(|s| *s).unwrap_or((120, 40));
+        let o = self.out.lock().ok()?;
+        let mut sc = self.screen.lock().ok()?;
         if sc.as_ref().is_none_or(|s| s.size != size) {
             *sc = Some(crate::terminal::LiveScreen::new(&o.0, size.0, size.1));
         }
         drop(o);
-        sc.as_ref()
-            .map(|s| s.tail(lines.clamp(1, 100_000) as usize))
-            .unwrap_or_default()
+        sc.as_ref().map(f)
     }
     fn text(&self, lines: u32) -> String {
         if lines > 0 {
@@ -233,6 +266,12 @@ impl agentdeck_core::phone::Consoles for PhoneApi {
     }
     fn screen(&self, target: &str, lines: u32) -> Option<(String, Option<(usize, usize)>)> {
         self.0.get(target).map(|c| c.screen(lines))
+    }
+    fn last_line(&self, target: &str) -> Option<String> {
+        self.0.get(target).and_then(|c| c.last_line())
+    }
+    fn styled(&self, target: &str, lines: u32) -> Option<agentdeck_core::phone::Styled> {
+        self.0.get(target).map(|c| c.styled(lines))
     }
     fn input(&self, target: &str, data: &[u8], paste: bool) -> std::result::Result<(), String> {
         let Some(c) = self.0.get(target) else {

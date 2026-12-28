@@ -26,6 +26,9 @@ pub struct SettingsWindow {
     phones: Vec<agentdeck_core::phone::Paired>,
     /// This PC's addresses, looked up when the window opens (and on "Check again").
     addrs: Addrs,
+    /// What Windows Firewall blocks the phone page on (checked in the background when Settings
+    /// opens, and again after "Allow it"); None while checking.
+    firewall: std::sync::Arc<std::sync::Mutex<Option<Vec<agentdeck_core::firewall::Blocked>>>>,
     /// Wi-Fi was picked while it was off: waits for a yes (it is not encrypted), keeping what was picked.
     wifi_ask: Option<PhoneNetwork>,
     /// Whether the page really answers at its addresses, and when that was last tried.
@@ -321,6 +324,29 @@ fn public_controls(ui: &mut egui::Ui, ask: &mut bool, phone: &mut Phone) {
     }
 }
 
+/// Ask Windows Firewall, in the background, whether it blocks this program on the networks the
+/// phone page listens on; the answer lands in `slot` (None while asking).
+fn check_firewall(
+    slot: &std::sync::Arc<std::sync::Mutex<Option<Vec<agentdeck_core::firewall::Blocked>>>>,
+    phone: &Phone,
+) {
+    let (slot, phone) = (slot.clone(), phone.clone());
+    if let Ok(mut f) = slot.lock() {
+        *f = None;
+    }
+    std::thread::spawn(move || {
+        let found = match (phone.enabled, std::env::current_exe()) {
+            (true, Ok(exe)) => {
+                agentdeck_core::firewall::check(&exe, &agentdeck_core::phone::addresses(&phone))
+            }
+            _ => Vec::new(),
+        };
+        if let Ok(mut f) = slot.lock() {
+            *f = Some(found);
+        }
+    });
+}
+
 /// Whether the Tailscale address also serves HTTPS (the phone page's host says so in
 /// `state/phone-https.json`), or what is missing.
 fn https_row(ui: &mut egui::Ui, port: u16) {
@@ -455,8 +481,13 @@ impl SettingsWindow {
         self.saved_phone = current.phone.clone();
         self.pairing = None;
         self.addrs = detect_addrs();
+        self.check_firewall();
         self.refresh_phones();
         self.error = None;
+    }
+
+    fn check_firewall(&mut self) {
+        check_firewall(&self.firewall, &self.saved_phone);
     }
 
     fn refresh_phones(&mut self) {
@@ -673,6 +704,58 @@ impl SettingsWindow {
                     }
                 ),
             );
+            // Ctrl+click on a script: a click on console text never runs one without this
+            ui.horizontal(|ui| {
+                use agentdeck_core::model::ScriptClick;
+                ui.label("Ctrl+click on a script (.bat, .cmd, .ps1…)");
+                egui::ComboBox::from_id_salt("script-click")
+                    .selected_text(match d.script_click {
+                        ScriptClick::Ask => "asks what to do",
+                        ScriptClick::Editor => "opens it in the editor",
+                        ScriptClick::Folder => "shows it in its folder",
+                        ScriptClick::Run => "runs it",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut d.script_click, ScriptClick::Ask, "asks what to do");
+                        ui.selectable_value(&mut d.script_click, ScriptClick::Editor, "opens it in the editor");
+                        ui.selectable_value(&mut d.script_click, ScriptClick::Folder, "shows it in its folder");
+                        ui.selectable_value(&mut d.script_click, ScriptClick::Run, "runs it");
+                    });
+            })
+            .response
+            .on_hover_text("Anything a console prints can be clicked, so asking is the safe choice. Scripts in a trusted folder (below) always run.");
+            ui.horizontal(|ui| {
+                use agentdeck_core::model::PictureClick;
+                ui.label("Ctrl+click on a picture");
+                egui::ComboBox::from_id_salt("picture-click")
+                    .selected_text(match d.picture_click {
+                        PictureClick::Ask => "asks what to do",
+                        PictureClick::Tab => "opens it in a tab",
+                        PictureClick::App => "opens it with its app",
+                        PictureClick::Folder => "shows it in its folder",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut d.picture_click, PictureClick::Ask, "asks what to do");
+                        ui.selectable_value(&mut d.picture_click, PictureClick::Tab, "opens it in a tab");
+                        ui.selectable_value(&mut d.picture_click, PictureClick::App, "opens it with its app");
+                        ui.selectable_value(&mut d.picture_click, PictureClick::Folder, "shows it in its folder");
+                    });
+            });
+            if !d.trusted_script_folders.is_empty() {
+                ui.label(RichText::new("Scripts in these folders run without asking:").small().color(theme::muted()));
+                let mut drop = None;
+                for (i, f) in d.trusted_script_folders.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(f).small().monospace());
+                        if crate::kit::small_button(ui, "Remove").clicked() {
+                            drop = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = drop {
+                    d.trusted_script_folders.remove(i);
+                }
+            }
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -871,8 +954,47 @@ impl SettingsWindow {
                             "no local network address found",
                         );
                     }
+                    // Windows Firewall shutting phones out of one of these networks
+                    let blocked = self.firewall.lock().ok().and_then(|f| f.clone()).unwrap_or_default();
+                    if d.phone.enabled && !blocked.is_empty() {
+                        for b in &blocked {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Windows Firewall blocks AgentDeck on {} (a {} network): phones can't reach it there.",
+                                    b.network,
+                                    b.profile.to_lowercase()
+                                ))
+                                .small()
+                                .color(theme::attention()),
+                            );
+                        }
+                        if crate::kit::small_button(ui, "Allow it")
+                            .on_hover_text("Lets AgentDeck take connections on those networks. Windows asks for an administrator first.")
+                            .clicked()
+                        {
+                            let profiles: Vec<String> = blocked.iter().map(|b| b.profile.clone()).collect();
+                            let slot = self.firewall.clone();
+                            let phone = self.saved_phone.clone();
+                            if let Ok(mut f) = slot.lock() {
+                                *f = None;
+                            }
+                            std::thread::spawn(move || {
+                                if let Ok(exe) = std::env::current_exe() {
+                                    agentdeck_core::firewall::allow(&exe, &profiles);
+                                    let found = agentdeck_core::firewall::check(
+                                        &exe,
+                                        &agentdeck_core::phone::addresses(&phone),
+                                    );
+                                    if let Ok(mut f) = slot.lock() {
+                                        *f = Some(found);
+                                    }
+                                }
+                            });
+                        }
+                    }
                     if crate::kit::small_button(ui, "Check again").on_hover_text("Look for this PC's addresses again").clicked() {
                         self.addrs = detect_addrs();
+                        check_firewall(&self.firewall, &self.saved_phone);
                     }
 
                     ui.add_space(10.0);
@@ -928,27 +1050,43 @@ impl SettingsWindow {
                                 );
                             });
                             ui.add_space(6.0);
-                            ui.horizontal_wrapped(|ui| {
-                                for (m, url) in p.qrs.iter().zip(&p.urls) {
-                                    let host = url.split('#').next().unwrap_or(url);
-                                    let tail = host.contains("//100.");
-                                    ui.vertical(|ui| {
-                                        draw_qr(ui, m);
-                                        ui.add_space(4.0);
-                                        ui.label(RichText::new(if tail { "Tailscale" } else { "Wi-Fi" }).strong());
-                                        ui.label(
-                                            RichText::new(if tail {
-                                                "works anywhere"
-                                            } else {
-                                                "same Wi-Fi only"
-                                            })
-                                            .small()
-                                            .color(theme::muted()),
-                                        );
-                                    });
-                                    ui.add_space(10.0);
-                                }
-                            });
+                            // one code for both networks: the Wi-Fi address when there is one. An
+                            // app on it can use both (Wi-Fi, and Tailscale by its plain address); an
+                            // app on the Tailscale address (HTTPS) may never call the Wi-Fi one
+                            let is_tail = |u: &str| u.contains(".ts.net") || u.contains("//100.");
+                            let pick = p
+                                .urls
+                                .iter()
+                                .position(|u| !is_tail(u))
+                                .unwrap_or(0);
+                            if let (Some(m), Some(url)) = (p.qrs.get(pick), p.urls.get(pick)) {
+                                let both = p.urls.len() > 1;
+                                ui.vertical(|ui| {
+                                    draw_qr(ui, m);
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new(if both {
+                                            "Wi-Fi and Tailscale"
+                                        } else if is_tail(url) {
+                                            "Tailscale"
+                                        } else {
+                                            "Wi-Fi"
+                                        })
+                                        .strong(),
+                                    );
+                                    ui.label(
+                                        RichText::new(if both {
+                                            "opens over Wi-Fi (scan it at home); the phone then knows both addresses and uses whichever answers, Tailscale when away"
+                                        } else if is_tail(url) {
+                                            "works anywhere"
+                                        } else {
+                                            "same Wi-Fi only"
+                                        })
+                                        .small()
+                                        .color(theme::muted()),
+                                    );
+                                });
+                            }
                             ui.add_space(4.0);
                             ui.add(
                                 egui::ProgressBar::new(left as f32 / 300.0)

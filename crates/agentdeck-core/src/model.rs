@@ -106,6 +106,17 @@ pub struct Settings {
     /// "zed", or your own command with {file}, {line} and {folder} ("rscode {file}").
     #[serde(skip_serializing_if = "is_vscode")]
     pub editor: String,
+    /// Ctrl+click on a script (.bat, .cmd, .ps1…) printed in a console: ask (a box: run it, open
+    /// it in the editor, show it in its folder), or always do one of those.
+    #[serde(skip_serializing_if = "is_default")]
+    pub script_click: ScriptClick,
+    /// Ctrl+click on a picture printed in a console: ask (a box: in a tab of AgentDeck, with its
+    /// Windows app, or shown in its folder), or always do one of those.
+    #[serde(skip_serializing_if = "is_default")]
+    pub picture_click: PictureClick,
+    /// Folders whose scripts Ctrl+click runs without asking ("Don't ask again for this folder").
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trusted_script_folders: Vec<String>,
     /// Claude Code and Codex panes AgentDeck starts get AgentDeck's tools (its MCP server,
     /// unless already set up) and a note on the other consoles of their space, to read and
     /// restart them instead of running servers in their own shell.
@@ -240,6 +251,9 @@ impl Default for Settings {
             ctrl_wheel_zoom: true,
             open_files_in_vscode: true,
             editor: "code".into(),
+            script_click: ScriptClick::default(),
+            picture_click: PictureClick::default(),
+            trusted_script_folders: Vec::new(),
             agents_know_space: true,
             bottom_bar: true,
             hover_delay_ms: 300,
@@ -290,6 +304,36 @@ impl Default for Phone {
             mute: Vec::new(),
         }
     }
+}
+
+/// What Ctrl+click on a picture in a console does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PictureClick {
+    /// A box asks: a tab of AgentDeck, its Windows app, or its folder.
+    #[default]
+    Ask,
+    /// In a tab of the console's space, inside AgentDeck.
+    Tab,
+    /// With its Windows app (Photos…).
+    App,
+    /// Shown selected in Explorer.
+    Folder,
+}
+
+/// What Ctrl+click on a script in a console does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScriptClick {
+    /// A box asks: run it, open it in the editor, or show it in its folder.
+    #[default]
+    Ask,
+    /// Open it in the editor (to read it).
+    Editor,
+    /// Show it selected in Explorer.
+    Folder,
+    /// Run it, as a double-click in Explorer would.
+    Run,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
