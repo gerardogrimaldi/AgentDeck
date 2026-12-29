@@ -420,6 +420,57 @@ impl GitView {
         }
     }
 
+    /// How the last git action went: a short line when it worked, a box in the middle of the
+    /// window when it didn't (git's own words, which stay until closed).
+    fn show_note(&mut self, ui: &mut egui::Ui) {
+        let Some((text, failed, at)) = self.note.lock().ok().and_then(|n| n.clone()) else {
+            return;
+        };
+        if !failed {
+            if at.elapsed() < Duration::from_secs(6) {
+                ui.label(RichText::new(text).small().color(theme::running()));
+            }
+            return;
+        }
+        let mut close = false;
+        let resp = egui::Modal::new(egui::Id::unique("git-failed"))
+            .frame(theme::modal_frame())
+            .show(ui.ctx(), |ui| {
+                ui.set_width(520.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Git couldn't do that")
+                            .size(theme::fs(18.0))
+                            .strong(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close |= crate::chrome::close_x(ui).clicked();
+                    });
+                });
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical()
+                    .max_height(260.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(&text).color(theme::text_dim())).wrap(),
+                        );
+                    });
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    close |= crate::glass::action(ui, egui::Button::new("Close"), None).clicked();
+                    if crate::glass::action(ui, egui::Button::new("Copy"), None).clicked() {
+                        ui.ctx().copy_text(text.clone());
+                    }
+                });
+            });
+        if close || resp.should_close() {
+            if let Ok(mut n) = self.note.lock() {
+                *n = None;
+            }
+        }
+    }
+
     /// Draw the view; a config change it asks for comes back to the window.
     pub fn show(&mut self, ui: &mut egui::Ui, space: &Space, cfg: &Config) -> Option<GitEdit> {
         if self.editor != cfg.settings.editor {
@@ -664,8 +715,15 @@ impl GitView {
                             "Look for new commits without changing anything",
                         ),
                     ] {
-                        if crate::kit::button_enabled(ui, !busy, egui::Button::new(label))
+                        // a branch that was never pushed has nothing to pull
+                        let can = !busy && (what != "pull" || has_up);
+                        if crate::kit::button_enabled(ui, can, egui::Button::new(label))
                             .on_hover_text(tip)
+                            .on_disabled_hover_text(if what == "pull" && !has_up {
+                                "Nothing to pull: this branch isn't on the server yet. Push puts it there."
+                            } else {
+                                "Git is busy"
+                            })
                             .clicked()
                         {
                             let (r, i) = (repo.to_path_buf(), id.clone());
@@ -678,16 +736,7 @@ impl GitView {
                 });
             }
         });
-        if let Some((text, failed, at)) = self.note.lock().ok().and_then(|n| n.clone()) {
-            if at.elapsed() < Duration::from_secs(if failed { 20 } else { 6 }) {
-                let col = if failed {
-                    theme::failed()
-                } else {
-                    theme::running()
-                };
-                ui.label(RichText::new(text).small().color(col));
-            }
-        }
+        self.show_note(ui);
         ui.add_space(4.0);
 
         let st = match state {
