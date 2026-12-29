@@ -439,8 +439,14 @@ impl App {
                         self.tools.moved = true;
                     }
                 }
-                // a thin bar when pointed at; none at all while everything fits
-                ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
+                // a thin bar in a lane of its own, so it never covers a row (a floating one
+                // swells over them when pointed at); none at all while everything fits
+                let mut scroll = egui::style::ScrollStyle::solid();
+                scroll.bar_width = 4.0;
+                scroll.bar_inner_margin = 4.0;
+                scroll.bar_outer_margin = 0.0;
+                scroll.foreground_color = false;
+                ui.spacing_mut().scroll = scroll;
                 let bar = if wanted <= limit {
                     egui::scroll_area::ScrollBarVisibility::AlwaysHidden
                 } else {

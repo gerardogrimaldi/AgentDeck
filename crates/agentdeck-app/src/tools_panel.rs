@@ -207,19 +207,12 @@ fn section(
     resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     state.show_body_unindented(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.add_space(10.0);
-            let inner = ui.vertical(|ui| {
+            ui.add_space(14.0);
+            ui.vertical(|ui| {
                 ui.add_space(2.0);
                 body(ui);
                 ui.add_space(4.0);
             });
-            // a thin line down the side ties the rows to their title
-            let r = inner.response.rect;
-            ui.painter().vline(
-                r.left() - 4.0,
-                r.y_range().shrink(4.0),
-                egui::Stroke::new(1.0, theme::muted().gamma_multiply(0.25)),
-            );
         });
     });
 }
