@@ -644,6 +644,9 @@ impl GitView {
                 let branches = self.branches.lock().map(|b| b.clone()).unwrap_or_default();
                 egui::ComboBox::from_id_salt("git-branch")
                     .selected_text(format!("⎇ {}", st.branch))
+                    // room for the branches and the rows under them: the default height cut
+                    // the last one off
+                    .height((ui.ctx().content_rect().height() * 0.6).max(360.0))
                     .show_ui(ui, |ui| {
                         for b in branches {
                             if ui.selectable_label(b == st.branch, &b).clicked() && b != st.branch {
