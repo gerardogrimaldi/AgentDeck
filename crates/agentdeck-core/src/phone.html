@@ -473,7 +473,12 @@
     nolinkTimer = setInterval(tryNow, 4000);
   }
 
-  function unpair(msg) { stop(); token = ""; localStorage.removeItem(KEY); current = null; showPair(msg || ""); }
+  function unpair(msg) {
+    stop(); token = ""; localStorage.removeItem(KEY); current = null;
+    // the Home Screen code was this login's: the next login gets its own, at once
+    clearInterval(carryTimer); carryOn = false;
+    showPair(msg || "");
+  }
 
   // ---------------------------------------------------------------- pairing
   function showPair(msg) {
@@ -537,7 +542,7 @@
     if (p === "android") return "In Chrome, tap the ⋮ menu, then “Install app” or “Add to Home screen”.";
     return "Use your browser’s “Install” or “Add to Home screen” option.";
   }
-  var carryTimer = null, carryOn = false;
+  var carryTimer = null, carryOn = false, carryWatched = false;
   // On an iPhone, in Safari, while paired: keep a one-time transfer code (good for half an hour,
   // renewed every ten minutes) in the address. iOS saves the address the page is at when it is
   // added to the Home Screen; its manifest would give the copy another start address, without the
@@ -554,10 +559,13 @@
       }, function () {});
     };
     put();
+    clearInterval(carryTimer);
     carryTimer = setInterval(put, 600000);
     // a code works once: after an icon was added (and opened) the address has a used-up one, so a
     // new one is fetched whenever the page comes back to the front
-    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") put(); });
+    if (carryWatched) return;
+    carryWatched = true;
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && token) put(); });
   }
   function installBanner() {
     var gone = false; try { gone = localStorage.getItem(KEYI) === "no"; } catch (e) {}
