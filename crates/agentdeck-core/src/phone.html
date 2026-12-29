@@ -247,9 +247,13 @@
   // the page fits what is visible: above the phone's own keyboard when it is up
   function fit() {
     var h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-    document.body.style.height = h + "px";
+    var typing = /^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName);
+    // iOS gives a Home Screen app a height short by the status bar, leaving a strip under the
+    // keyboard: there the whole screen (100vh), except while the phone's own keyboard is up
+    document.body.style.height = platform() === "ios" && standalone() && !typing ? "100vh" : h + "px";
     window.scrollTo(0, 0);
   }
+  window.addEventListener("focusout", function () { setTimeout(fit, 80); });
   if (window.visualViewport) { window.visualViewport.addEventListener("resize", fit); window.visualViewport.addEventListener("scroll", fit); }
   window.addEventListener("resize", fit); fit();
 
