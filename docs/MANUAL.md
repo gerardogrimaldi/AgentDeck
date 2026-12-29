@@ -5,8 +5,8 @@ project. This manual covers everything you can do in the window; the command lin
 MCP server for agents are at the end. Inside AgentDeck press **F1** (or the **?** in the top
 bar) to read it, and **Ctrl+K** finds any section by name.
 
-It describes AgentDeck on Windows. The Linux download is experimental: how to install it and
-what differs is in its `INSTALL.md` (AgentDeck's folder there is `~/.config/agentdeck`).
+It describes AgentDeck on Windows. There is also an experimental Linux version: see
+*AgentDeck on Linux* for how to get it and what differs there.
 
 ## Getting started
 
@@ -19,6 +19,33 @@ what differs is in its `INSTALL.md` (AgentDeck's folder there is `~/.config/agen
 4. **Come back to it.** Spaces and panes are saved in `Documents\AgentDeck\agentdeck.toml`,
    so they survive reinstalling. Already have `.bat` launchers? Drop them on the window to
    import them.
+
+## AgentDeck on Linux
+
+The Linux version is **experimental**, for 64-bit (x86-64) desktops: Ubuntu 22.04 or newer and
+others of its age. It has been tried in containers and on build machines, not yet on many real
+desktops.
+
+1. Download `AgentDeck-linux-x64.tar.gz` from the
+   [latest release](https://github.com/gerardogrimaldi/AgentDeck/releases/latest) and unpack it.
+2. Install what it needs (Ubuntu, Debian and their relatives):
+
+       sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 libxkbcommon-x11-0 libgl1 libegl1 \
+         libx11-xcb1 libxcursor1 libxi6 libxrandr2 git
+
+3. In the unpacked folder run `./install.sh` (no sudo). The programs go to `~/.local/bin`, and
+   AgentDeck appears in your applications menu.
+
+**To update**, download the newer file and run its `install.sh`: AgentDeck doesn't update itself
+on Linux yet. **To remove it**, run `./install.sh --uninstall`; your spaces and settings stay.
+
+What differs from Windows:
+
+- AgentDeck's folder is `~/.config/agentdeck` (not `Documents\AgentDeck`).
+- A browser tab can't be pulled out into its own window, and agents can't drive the tabs in the
+  window (they use a headless Chrome or Chromium, if one is installed).
+- On Wayland desktops there's no show/hide hotkey, and AgentDeck runs through XWayland.
+- On GNOME, the tray icon needs the AppIndicator extension.
 
 ## Spaces and panes
 
