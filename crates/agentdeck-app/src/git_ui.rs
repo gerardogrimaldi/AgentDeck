@@ -884,7 +884,11 @@ impl GitView {
         id: Option<&agentdeck_core::model::GitIdentity>,
         busy: bool,
     ) {
-        let list_h = (ui.available_height() - 100.0).max(160.0);
+        // room under the list for the message box and its button, at the theme's text size
+        let row = ui.text_style_height(&egui::TextStyle::Body);
+        let gap = ui.spacing().item_spacing.y;
+        let under = row * 2.0 + ui.spacing().interact_size.y + gap * 4.0 + 36.0;
+        let list_h = (ui.available_height() - under).max(80.0);
         egui::ScrollArea::vertical()
             .id_salt("git-files")
             .max_height(list_h)
