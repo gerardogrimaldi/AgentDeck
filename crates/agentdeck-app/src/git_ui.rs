@@ -505,21 +505,30 @@ impl GitView {
                                     .color(theme::attention()),
                             );
                         }
-                        // the agents' accounts on one line; where to change it on hover
+                        // what the agents run on: not a git login, and said so
                         if !w.panes.is_empty() {
                             ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new("AI runs on").small().color(theme::muted()),
+                                )
+                                .on_hover_text(
+                                    "The subscription each agent uses. It has nothing to do with commits or pushes.",
+                                );
                                 for (pane, agent, profile, login) in &w.panes {
-                                    ui.label(RichText::new(pane).small().strong());
+                                    // "claude: Claude" said the same twice
+                                    let name = if pane.eq_ignore_ascii_case(agent) {
+                                        String::new()
+                                    } else {
+                                        format!("{pane}: ")
+                                    };
+                                    let who = login
+                                        .as_ref()
+                                        .map(|l| format!(" ({l})"))
+                                        .unwrap_or_default();
                                     ui.label(
-                                        RichText::new(format!(
-                                            "{agent} · {profile}{}",
-                                            login
-                                                .as_ref()
-                                                .map(|l| format!(" ({l})"))
-                                                .unwrap_or_default()
-                                        ))
-                                        .small()
-                                        .color(theme::muted()),
+                                        RichText::new(format!("{name}{agent}, {profile}{who}"))
+                                            .small()
+                                            .strong(),
                                     );
                                     ui.add_space(8.0);
                                 }
