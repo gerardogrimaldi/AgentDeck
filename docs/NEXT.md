@@ -25,6 +25,10 @@ Everything from the first list is done except these (details in `docs/IDEAS.md`)
 | # | Item | Size |
 |---|------|------|
 | 17 | Linux/macOS builds | L |
+| 24 | Linux: a browser tab in a window of its own (pop-out and drag out), as on Windows | M |
+| 25 | Linux: agents drive the window's browser tabs (WebKit has no DevTools; they use a headless browser) | M |
+| 26 | Linux on Wayland: the global hotkey (none now; maybe the desktop's global shortcuts portal) | M |
+| 27 | Linux on Wayland: web tabs without XWayland (the whole app runs through it now) | L |
 | 23 | A file viewer tab: pending investigation (what AgentDeck should do with files; no editor inside for now) | ? |
 | — | Code signing: skip (paid) | — |
 
