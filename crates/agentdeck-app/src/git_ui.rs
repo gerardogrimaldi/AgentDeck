@@ -420,16 +420,14 @@ impl GitView {
         }
     }
 
-    /// How the last git action went: a short line when it worked, a box in the middle of the
-    /// window when it didn't (git's own words, which stay until closed).
+    /// A git action that failed: a box in the middle of the
+    /// window (git's own words, which stay until closed).
     fn show_note(&mut self, ui: &mut egui::Ui) {
-        let Some((text, failed, at)) = self.note.lock().ok().and_then(|n| n.clone()) else {
+        let Some((text, failed, _)) = self.note.lock().ok().and_then(|n| n.clone()) else {
             return;
         };
+        // (what worked is said beside the buttons)
         if !failed {
-            if at.elapsed() < Duration::from_secs(6) {
-                ui.label(RichText::new(text).small().color(theme::running()));
-            }
             return;
         }
         let mut close = false;
@@ -730,8 +728,18 @@ impl GitView {
                             self.act(&ctx, move || gitview::sync(&r, i.as_ref(), what, has_up));
                         }
                     }
+                    // how it went, beside the buttons that did it
                     if busy {
                         ui.spinner();
+                    } else if let Some((text, false, at)) =
+                        self.note.lock().ok().and_then(|n| n.clone())
+                    {
+                        if at.elapsed() < Duration::from_secs(6) {
+                            ui.add(
+                                egui::Label::new(RichText::new(text).color(theme::running()))
+                                    .truncate(),
+                            );
+                        }
                     }
                 });
             }
