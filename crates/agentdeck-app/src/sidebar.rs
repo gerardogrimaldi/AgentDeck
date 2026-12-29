@@ -388,7 +388,8 @@ impl App {
             .clamp(GRIP + 24.0, most.max(34.0));
         // nothing to show (a space without agents): no panel, no line
         let wanted = if self.tools.height > 0.0 {
-            self.tools.height + GRIP + 6.0
+            // the grip, the gap under it and the content
+            self.tools.height + GRIP + ui.spacing().item_spacing.y + 16.0
         } else {
             0.0
         };
@@ -435,7 +436,15 @@ impl App {
                         self.tools.moved = true;
                     }
                 }
+                // a thin bar when pointed at; none at all while everything fits
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
+                let bar = if wanted <= limit {
+                    egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+                } else {
+                    egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
+                };
                 let shown = egui::ScrollArea::vertical()
+                    .scroll_bar_visibility(bar)
                     .id_salt("space-tools")
                     .auto_shrink([false, false])
                     .show(ui, |ui| self.space_tools(ui));

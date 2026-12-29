@@ -187,10 +187,24 @@ fn collect(
         }
     }
     skills_in(skills, &dir.join("skills"), "yours");
-    // the ones claude.ai syncs down, a folder for each account
+    // the ones claude.ai syncs down, a folder for each account that signed in here: only the
+    // signed-in one's (all of them when that can't be told)
+    let ids: Vec<&str> = ["accountUuid", "organizationUuid"]
+        .iter()
+        .filter_map(|k| state["oauthAccount"][k].as_str())
+        .collect();
     if let Ok(rd) = std::fs::read_dir(dir.join("skills").join("synced")) {
-        for e in rd.flatten() {
-            skills_in(skills, &e.path(), "from claude.ai");
+        let folders: Vec<_> = rd
+            .flatten()
+            .map(|e| (e.file_name().to_string_lossy().to_string(), e.path()))
+            .filter(|(n, _)| !n.starts_with('.'))
+            .collect();
+        let mine = |n: &str| !ids.is_empty() && ids.iter().all(|id| n.contains(id));
+        let known = folders.iter().any(|(n, _)| mine(n));
+        for (name, path) in &folders {
+            if !known || mine(name) {
+                skills_in(skills, path, "from claude.ai");
+            }
         }
     }
     // the plugins switched on
@@ -240,6 +254,7 @@ mod tests {
             &serde_json::json!({
                 "mcpServers": {"mine": {"command": "secret-command"}},
                 "claudeAiMcpEverConnected": ["claude.ai Gmail"],
+                "oauthAccount": {"accountUuid": "a1", "organizationUuid": "o1"},
                 "projects": {
                     folder.to_string_lossy().replace('\\', "/"): {"mcpServers": {"db": {}}},
                     "C:/elsewhere": {"mcpServers": {"not-this": {}}}
@@ -264,8 +279,18 @@ mod tests {
             login
                 .join("skills")
                 .join("synced")
-                .join("acc")
+                .join("a1_o1")
                 .join("docs")
+                .join("SKILL.md"),
+            "x",
+        );
+        // another account's, left from before
+        write(
+            login
+                .join("skills")
+                .join("synced")
+                .join("a2_o2")
+                .join("old-one")
                 .join("SKILL.md"),
             "x",
         );
