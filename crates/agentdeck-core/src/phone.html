@@ -79,7 +79,7 @@
   /* the page's own keyboard, in the iPhone's colours (light or dark as the phone is set) */
   :root { --kbbg:#d1d4da; --kl:#ffffff; --ks:#acb1bb; --kt:#000000; --kshadow:#898a8d; }
   @media (prefers-color-scheme: dark) { :root { --kbbg:#1c1c1e; --kl:#6b6b6e; --ks:#454548; --kt:#ffffff; --kshadow:#000000; } }
-  .own { margin:6px -4px 0; padding:9px 3px calc(4px + env(safe-area-inset-bottom)); background:var(--kbbg); }
+  .own { margin:6px -4px 0; padding:9px 3px max(4px, calc(env(safe-area-inset-bottom) - 14px)); background:var(--kbbg); }
   .own .row { gap:6px; margin-bottom:11px; }
   .own .row.inset { padding:0 5%; }
   .own .row.last { margin-bottom:4px; }
