@@ -54,3 +54,21 @@ jobs:
       - run: cargo clippy --workspace --exclude agentdeck-setup --all-targets ${{ runner.os == 'macOS' && '--no-default-features' || '' }} -- -D warnings
       - run: cargo test --workspace --exclude agentdeck-setup ${{ runner.os == 'macOS' && '--no-default-features' || '' }}
 
+  # The Linux download, built and tried as the release will (packaging/linux).
+  linux-package:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-package
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxkbcommon-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - run: packaging/linux/package.sh v0.0.0-test
+      - run: docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 bash /src/packaging/linux/smoke.sh
+      - run: docker run --rm -v "$PWD:/src:ro" ubuntu:22.04 bash /src/packaging/linux/smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentdeck-linux
+          path: dist/*
+
