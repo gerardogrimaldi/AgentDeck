@@ -443,100 +443,20 @@ impl GitView {
             .and_then(|w| w.clone())
             .filter(|(s, _)| *s == space.id)
             .map(|(_, w)| w);
-        crate::kit::card()
-            .inner_margin(egui::Margin::symmetric(12, 6))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                match &who {
-                    None => {
-                        ui.label(
-                            RichText::new("Looking up who this space acts as…")
-                                .small()
-                                .color(theme::muted()),
-                        );
-                    }
-                    Some(w) => {
-                        let r = ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new("Commits as").small().color(theme::muted()));
-                            ui.label(
-                                RichText::new(
-                                    w.commits_as.clone().unwrap_or_else(|| {
-                                        "nobody: git has no name set here".into()
-                                    }),
-                                )
-                                .strong(),
-                            );
-                            ui.label(RichText::new("·").color(theme::muted()));
-                            ui.label(RichText::new("pushes with").small().color(theme::muted()));
-                            let push = match (&w.gh, &w.ssh_key) {
-                                (Some(g), _) => format!("GitHub {g}"),
-                                (None, Some(k)) => format!("SSH key {k}"),
-                                (None, None) => match w.pc_push.as_deref() {
-                                    Some("SSH") => "SSH (this PC's keys)".into(),
-                                    Some(u) => format!("GitHub {u}"),
-                                    None => "whichever login Windows has saved".into(),
-                                },
-                            };
-                            ui.label(RichText::new(push).strong());
-                            ui.label(
-                                RichText::new(if w.own_identity {
-                                    "(set by this space)"
-                                } else {
-                                    "(from this PC's git)"
-                                })
-                                .small()
-                                .color(theme::muted()),
-                            );
-                            if crate::kit::small_button(ui, "Git accounts…")
-                                .on_hover_text(
-                                    "Edit your git accounts and pick which spaces use each",
-                                )
-                                .clicked()
-                            {
-                                self.logins.open();
-                            }
-                        });
-                        r.response
-                            .on_hover_text("Change who it acts as: Edit space → Accounts");
-                        if let Some(n) = &w.owner_note {
-                            ui.label(
-                                RichText::new(format!("⚠ {n}"))
-                                    .small()
-                                    .color(theme::attention()),
-                            );
-                        }
-                        // what the agents run on: not a git login, and said so
-                        if !w.panes.is_empty() {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(
-                                    RichText::new("AI runs on").small().color(theme::muted()),
-                                )
-                                .on_hover_text(
-                                    "The subscription each agent uses. It has nothing to do with commits or pushes.",
-                                );
-                                for (pane, agent, profile, login) in &w.panes {
-                                    // "claude: Claude" said the same twice
-                                    let name = if pane.eq_ignore_ascii_case(agent) {
-                                        String::new()
-                                    } else {
-                                        format!("{pane}: ")
-                                    };
-                                    let who = login
-                                        .as_ref()
-                                        .map(|l| format!(" ({l})"))
-                                        .unwrap_or_default();
-                                    ui.label(
-                                        RichText::new(format!("{name}{agent}, {profile}{who}"))
-                                            .small()
-                                            .strong(),
-                                    );
-                                    ui.add_space(8.0);
-                                }
-                            });
-                        }
-                    }
+        match &who {
+            None => {
+                ui.label(
+                    RichText::new("Looking up who this space acts as…")
+                        .small()
+                        .color(theme::muted()),
+                );
+            }
+            Some(w) => {
+                if self.who_card(ui, w) {
+                    self.logins.open();
                 }
-            });
+            }
+        }
         ui.add_space(6.0);
 
         if self.repos.is_empty() {
@@ -2396,6 +2316,109 @@ impl GitView {
     }
 
     // ---------------------------------------------------------------- the Logins window
+    /// Who the space acts as, a tile each: signing commits, uploading, and what the agents run
+    /// on. True when "Git accounts…" was asked for.
+    fn who_card(&self, ui: &mut egui::Ui, w: &Who) -> bool {
+        let (name, email) = match w.commits_as.as_deref() {
+            Some(c) => match c.split_once(" <") {
+                Some((n, e)) => (n.to_string(), e.trim_end_matches('>').to_string()),
+                None => (c.trim_matches(['<', '>']).to_string(), String::new()),
+            },
+            None => ("git has no name set here".to_string(), String::new()),
+        };
+        let push = match (&w.gh, &w.ssh_key) {
+            (Some(g), _) => ("GitHub".to_string(), g.clone()),
+            (None, Some(k)) => ("SSH key".to_string(), k.clone()),
+            (None, None) => match w.pc_push.as_deref() {
+                Some("SSH") => ("SSH".into(), "this PC's keys".into()),
+                Some(u) => ("GitHub".into(), u.to_string()),
+                None => ("GitHub".into(), "whichever login Windows has saved".into()),
+            },
+        };
+        // one tile per login: what it is for, who, and a quieter detail
+        let mut tiles: Vec<(String, &str, String, String)> = vec![
+            (
+                "Commits signed as".into(),
+                "The signature on each change: anyone reading the history sees it",
+                name,
+                email,
+            ),
+            (
+                "Pushes as".into(),
+                "The account that uploads: used by Push, Pull and Fetch",
+                push.1,
+                push.0,
+            ),
+        ];
+        for (pane, agent, profile, login) in &w.panes {
+            // "claude: Claude" would say the same twice
+            let label = if pane.eq_ignore_ascii_case(agent) {
+                "AI runs on".to_string()
+            } else {
+                format!("AI runs on ({pane})")
+            };
+            tiles.push((
+                label,
+                "The subscription the agent uses: nothing to do with git",
+                format!("{agent} · {profile}"),
+                login.clone().unwrap_or_else(|| "not signed in".into()),
+            ));
+        }
+        // side by side while each gets room for an email address, at most three in a row
+        let gap = 8.0;
+        let width = ui.available_width();
+        let per_row = ((width + gap) / (250.0 + gap))
+            .floor()
+            .clamp(1.0, tiles.len().min(3) as f32) as usize;
+        let tile_w = (width - gap * (per_row as f32 - 1.0)) / per_row as f32;
+        for row in tiles.chunks(per_row) {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (label, tip, who, more) in row {
+                    crate::kit::card()
+                        .inner_margin(egui::Margin::symmetric(14, 10))
+                        .show(ui, |ui| {
+                            ui.set_width(tile_w - 28.0);
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(label).small().color(theme::muted()))
+                                    .on_hover_text(*tip);
+                                ui.add(egui::Label::new(RichText::new(who).strong()).truncate());
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(more).small().color(theme::muted()),
+                                    )
+                                    .truncate(),
+                                );
+                            });
+                        });
+                }
+            });
+        }
+        let mut asked = false;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(if w.own_identity {
+                    "Git identity set by this space"
+                } else {
+                    "Git identity from this PC's settings"
+                })
+                .small()
+                .color(theme::muted()),
+            );
+            asked = crate::kit::small_button(ui, "Git accounts…")
+                .on_hover_text("Edit your git accounts and pick which spaces use each")
+                .clicked();
+        });
+        if let Some(n) = &w.owner_note {
+            ui.label(
+                RichText::new(format!("⚠ {n}"))
+                    .small()
+                    .color(theme::attention()),
+            );
+        }
+        asked
+    }
+
     fn logins_window(&mut self, ctx: &egui::Context, cfg: &Config) {
         if let Some(e) = self.logins.show(ctx, cfg) {
             // who the space acts as changed: look again
