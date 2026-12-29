@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 pub struct ToolsPanel {
     /// How tall what it drew was, so its place in the sidebar fits it.
     pub height: f32,
+    /// How tall the person dragged it (None: never dragged).
+    pub limit: Option<f32>,
+    /// The line was let go of: remember where.
+    pub moved: bool,
     /// The space last looked up, and when (its files are read off the UI thread).
     asked: Option<(String, Instant)>,
     found: Arc<Mutex<Option<(String, Tools)>>>,

@@ -17,31 +17,8 @@ impl App {
                 bottom: 0,
             }))
             .show(ui, |ui| self.sidebar_footer(ui));
-        // the selected space's agents, servers and skills, above the footer: at most half the
-        // height, so the spaces keep their room
-        let most = ui.available_height() * 0.55;
-        // as tall as what is in it (known from the frame before)
-        let tall = (self.tools.height + 10.0).min(most);
-        egui::Panel::bottom("sidebar-tools")
-            .exact_size(tall)
-            .show_separator_line(self.tools.height > 0.0)
-            .frame(egui::Frame::new().inner_margin(egui::Margin {
-                left: 0,
-                right: 0,
-                top: 6,
-                bottom: 4,
-            }))
-            .show(ui, |ui| {
-                let shown = egui::ScrollArea::vertical()
-                    .id_salt("space-tools")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.space_tools(ui));
-                let height = shown.content_size.y;
-                if (height - self.tools.height).abs() > 0.5 {
-                    self.tools.height = height;
-                    ui.ctx().request_repaint();
-                }
-            });
+        // the selected space's agents, servers and skills, above the footer
+        self.tools_below(ui);
         ui.add_space(6.0);
         let mut new_space = false;
         ui.horizontal(|ui| {
@@ -394,6 +371,86 @@ impl App {
             self.move_space_before(&id, drop_before.as_deref());
         } else if self.drag_space.is_some() && !down {
             self.drag_space = None;
+        }
+    }
+
+    /// The fold-outs under the spaces. Their top line drags up and down (a double click puts it
+    /// back); they are never taller than what is in them.
+    fn tools_below(&mut self, ui: &mut egui::Ui) {
+        const GRIP: f32 = 10.0;
+        let room = ui.available_height();
+        // the spaces always keep a couple of rows
+        let most = (room - 90.0).max(GRIP);
+        let limit = self
+            .tools
+            .limit
+            .unwrap_or(room * 0.5)
+            .clamp(GRIP + 24.0, most.max(34.0));
+        // nothing to show (a space without agents): no panel, no line
+        let wanted = if self.tools.height > 0.0 {
+            self.tools.height + GRIP + 6.0
+        } else {
+            0.0
+        };
+        let tall = wanted.min(limit);
+        let mut dragged = None;
+        egui::Panel::bottom("sidebar-tools")
+            .exact_size(tall)
+            .show_separator_line(false)
+            .frame(egui::Frame::new())
+            .show(ui, |ui| {
+                if tall > 0.0 {
+                    let (grip, resp) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), GRIP),
+                        egui::Sense::click_and_drag(),
+                    );
+                    let hot = resp.hovered() || resp.dragged();
+                    let color = if hot {
+                        theme::accent()
+                    } else {
+                        theme::muted().gamma_multiply(0.4)
+                    };
+                    ui.painter().hline(
+                        grip.x_range(),
+                        grip.center().y,
+                        egui::Stroke::new(1.0, color.gamma_multiply(0.6)),
+                    );
+                    // a short thick part in the middle says it can be held
+                    ui.painter().hline(
+                        egui::Rangef::new(grip.center().x - 16.0, grip.center().x + 16.0),
+                        grip.center().y,
+                        egui::Stroke::new(3.0, color),
+                    );
+                    if hot {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                    }
+                    if resp.dragged() {
+                        // from the height seen now, so it follows the pointer at once
+                        dragged = Some(Some(tall - resp.drag_delta().y));
+                    }
+                    if resp.double_clicked() {
+                        dragged = Some(None);
+                    }
+                    if resp.drag_stopped() || resp.double_clicked() {
+                        self.tools.moved = true;
+                    }
+                }
+                let shown = egui::ScrollArea::vertical()
+                    .id_salt("space-tools")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.space_tools(ui));
+                let height = shown.content_size.y;
+                if (height - self.tools.height).abs() > 0.5 {
+                    self.tools.height = height;
+                    ui.ctx().request_repaint();
+                }
+            });
+        if let Some(to) = dragged {
+            self.tools.limit = to.map(|h| h.clamp(GRIP + 24.0, most.max(34.0)));
+            ui.ctx().request_repaint();
+        }
+        if std::mem::take(&mut self.tools.moved) {
+            self.save_ui_state();
         }
     }
 

@@ -657,6 +657,7 @@ impl App {
                 .and_then(|v| v["notifications_paused"].as_bool())
                 .unwrap_or(false),
         );
+        app.tools.limit = ui_saved["tools_height"].as_f64().map(|h| h as f32);
         app.sidebar_slim = Some(&ui_saved)
             .and_then(|v| v["sidebar_slim"].as_bool())
             .unwrap_or(false);

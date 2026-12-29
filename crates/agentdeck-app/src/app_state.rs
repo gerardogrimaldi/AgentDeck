@@ -191,6 +191,7 @@ impl App {
                 .unwrap_or_default();
             let mut v = serde_json::json!({
                 "sidebar_slim": self.sidebar_slim,
+                "tools_height": self.tools.limit,
                 "panes_view": match self.panes_view { PanesView::Board => "board", PanesView::Git => "git", PanesView::Cards => "cards" },
                 "git_tab": self.git.tab_name(),
                 "git_lanes": self.git.lanes_name(),

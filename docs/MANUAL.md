@@ -125,7 +125,8 @@ What differs from Windows:
 agents and how each is doing (working, idle, needs you; click one to go there), and the MCP
 servers and skills they are set up with, grouped by where they come from. It reads the files
 Claude Code and Codex read, names only, and shows what an agent *can* use, not what it is using
-at that moment.
+at that moment. Drag the line above it to give it, or the spaces, more room (double-click the
+line to reset); AgentDeck remembers where you left it.
 
 ## Tabs
 
