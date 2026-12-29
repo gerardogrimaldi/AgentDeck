@@ -238,6 +238,8 @@ fn list(ui: &mut egui::Ui, items: &[Item]) {
         "AgentDeck" => (3, ""),
         s => (4, s),
     });
+    // a row of text is as tall as its text, not as tall as a button
+    ui.spacing_mut().interact_size.y = theme::fs(13.0) + 4.0;
     // names and where they come from start under the title
     let indented = |ui: &mut egui::Ui, label: egui::Label| {
         ui.horizontal(|ui| {
