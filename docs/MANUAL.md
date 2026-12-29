@@ -126,7 +126,8 @@ agents and how each is doing (working, idle, needs you; click one to go there), 
 servers and skills they are set up with, grouped by where they come from. It reads the files
 Claude Code and Codex read, names only, and shows what an agent *can* use, not what it is using
 at that moment. Drag the line above it to give it, or the spaces, more room (double-click the
-line to reset); AgentDeck remembers where you left it.
+line to reset); AgentDeck remembers where you left it. To hide the section, switch off *Show the
+space's agents, MCP servers and skills in the sidebar* in Settings → Consoles.
 
 ## Tabs
 

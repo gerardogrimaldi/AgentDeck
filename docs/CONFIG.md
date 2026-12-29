@@ -66,6 +66,7 @@ script_click = "ask"               # Ctrl+click on a script (.bat, .cmd, .ps1…
 picture_click = "ask"              # Ctrl+click on a picture: ask | tab | app | folder
 trusted_script_folders = []       # folders whose scripts Ctrl+click runs without asking
 agents_know_space = true          # agent panes get AgentDeck's MCP tools and a note on their space
+sidebar_tools = true              # agents, MCP servers and skills of the space, under the spaces
 bottom_bar = true                 # the bar under the consoles
 hover_delay_ms = 300              # how long the mouse rests before a hover card opens
 

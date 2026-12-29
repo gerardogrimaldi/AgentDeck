@@ -18,7 +18,9 @@ impl App {
             }))
             .show(ui, |ui| self.sidebar_footer(ui));
         // the selected space's agents, servers and skills, above the footer
-        self.tools_below(ui);
+        if self.cfg.settings.sidebar_tools {
+            self.tools_below(ui);
+        }
         ui.add_space(6.0);
         let mut new_space = false;
         ui.horizontal(|ui| {
@@ -377,7 +379,7 @@ impl App {
     /// The fold-outs under the spaces. Their top line drags up and down (a double click puts it
     /// back); they are never taller than what is in them.
     fn tools_below(&mut self, ui: &mut egui::Ui) {
-        const GRIP: f32 = 10.0;
+        const GRIP: f32 = 22.0;
         let room = ui.available_height();
         // the spaces always keep a couple of rows
         let most = (room - 90.0).max(GRIP);
@@ -406,21 +408,22 @@ impl App {
                         egui::Sense::click_and_drag(),
                     );
                     let hot = resp.hovered() || resp.dragged();
+                    let text = ui.painter().text(
+                        grip.left_center() + egui::vec2(2.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        "In this space",
+                        egui::FontId::proportional(theme::fs(12.0)),
+                        if hot { theme::text() } else { theme::muted() },
+                    );
                     let color = if hot {
                         theme::accent()
                     } else {
-                        theme::muted().gamma_multiply(0.4)
+                        theme::muted().gamma_multiply(0.3)
                     };
                     ui.painter().hline(
-                        grip.x_range(),
+                        egui::Rangef::new(text.right() + 10.0, grip.right() - 2.0),
                         grip.center().y,
-                        egui::Stroke::new(1.0, color.gamma_multiply(0.6)),
-                    );
-                    // a short thick part in the middle says it can be held
-                    ui.painter().hline(
-                        egui::Rangef::new(grip.center().x - 16.0, grip.center().x + 16.0),
-                        grip.center().y,
-                        egui::Stroke::new(3.0, color),
+                        egui::Stroke::new(1.0, color),
                     );
                     if hot {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);

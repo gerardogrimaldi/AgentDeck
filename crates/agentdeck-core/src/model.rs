@@ -123,6 +123,9 @@ pub struct Settings {
     /// restart them instead of running servers in their own shell.
     #[serde(skip_serializing_if = "is_true")]
     pub agents_know_space: bool,
+    /// The selected space's agents, MCP servers and skills at the bottom of the sidebar.
+    #[serde(skip_serializing_if = "is_true")]
+    pub sidebar_tools: bool,
     /// The phone page: a web page AgentDeck serves so a phone can watch and answer the consoles.
     #[serde(skip_serializing_if = "is_default")]
     pub phone: Phone,
@@ -256,6 +259,7 @@ impl Default for Settings {
             picture_click: PictureClick::default(),
             trusted_script_folders: Vec::new(),
             agents_know_space: true,
+            sidebar_tools: true,
             bottom_bar: true,
             hover_delay_ms: 300,
             bar: BarParts::default(),

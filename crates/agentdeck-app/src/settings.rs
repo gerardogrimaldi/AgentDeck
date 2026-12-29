@@ -702,6 +702,10 @@ impl SettingsWindow {
                 .on_hover_text("How long the mouse rests on something before its card opens (the bottom bar's cards, tips)");
             });
             ui.checkbox(
+                &mut d.sidebar_tools,
+                "Show the space's agents, MCP servers and skills in the sidebar",
+            );
+            ui.checkbox(
                 &mut d.agents_know_space,
                 "Agents get AgentDeck's tools and know the other consoles of their space",
             )
