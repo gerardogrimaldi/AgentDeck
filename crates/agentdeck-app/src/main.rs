@@ -2420,7 +2420,9 @@ impl App {
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()
-                    .fill(glass.tint(theme::chrome(), 1.0))
+                    // see-through like the top bar: painted solid, it cut the glow behind
+                    // the window with a hard line
+                    .fill(glass.tint(theme::chrome(), 0.0))
                     .inner_margin(egui::Margin {
                         left: 4,
                         right: theme::m(14.0),
