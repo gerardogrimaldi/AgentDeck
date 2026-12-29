@@ -310,7 +310,8 @@ pub struct Label {
     pub login: Option<String>,
 }
 
-/// Who the agent of `pane` (or of the space, when None) logs in as, by the profile it uses.
+/// Who the agent of `pane` (or of the space, when None) logs in as: by the login folder it is
+/// started with, in the order a launch applies them (the profile, then the pane's own variables).
 pub fn label(cfg: &Config, space: &Space, pane: Option<&Pane>) -> Label {
     let agent = pane
         .and_then(|p| p.agent.as_ref())
@@ -324,7 +325,14 @@ pub fn label(cfg: &Config, space: &Space, pane: Option<&Pane>) -> Label {
     let codex = matches!(agent, Some(crate::model::AgentKind::Codex));
     let var = if codex { CODEX_VAR } else { CLAUDE_VAR };
     let profile = profile_of(space, pane);
-    let dir = profile.and_then(|p| dir_of(cfg, p, var));
+    let own = pane
+        .and_then(|p| p.env.get(var))
+        .filter(|d| !d.trim().is_empty());
+    let dir = own
+        .cloned()
+        .or_else(|| profile.and_then(|p| dir_of(cfg, p, var)));
+    // a folder set on the pane itself is named after it: ".claude-personal" is "personal"
+    let named = own.map(|d| folder_name(d));
     let dir = dir.as_ref().map(|d| PathBuf::from(expand(d)));
     let login = if codex {
         codex_login(dir.as_deref())
@@ -332,9 +340,22 @@ pub fn label(cfg: &Config, space: &Space, pane: Option<&Pane>) -> Label {
         claude_login(dir.as_deref())
     };
     Label {
-        profile: profile.unwrap_or("default").to_string(),
+        profile: named.unwrap_or_else(|| profile.unwrap_or("default").to_string()),
         login,
     }
+}
+
+fn folder_name(dir: &str) -> String {
+    let last = dir
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(dir);
+    [".claude-", ".codex-"]
+        .iter()
+        .find_map(|p| last.strip_prefix(p))
+        .unwrap_or(last)
+        .to_string()
 }
 
 /// A note when the space's repo belongs to a different GitHub account than the one the space acts
@@ -472,5 +493,22 @@ mod tests {
         s.profile = None;
         let none = Pane::default();
         assert_eq!(label(&cfg, &s, Some(&none)).profile, "default");
+    }
+}
+
+#[cfg(test)]
+mod pane_folder_tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_set_on_the_pane_is_the_account_shown() {
+        assert_eq!(folder_name("C:\\Users\\me\\.claude-personal"), "personal");
+        assert_eq!(folder_name("~/.codex-work/"), "work");
+        assert_eq!(folder_name("D:\\logins\\side"), "side");
+        let mut pane = Pane::default();
+        pane.env
+            .insert(CLAUDE_VAR.into(), "C:\\nowhere\\.claude-personal".into());
+        let l = label(&Config::default(), &Space::default(), Some(&pane));
+        assert_eq!(l.profile, "personal");
     }
 }
