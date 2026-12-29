@@ -793,6 +793,10 @@ pub fn wait_for_tab(home: &Path, id: &str, secs: u64) -> Result<Browser> {
     let until = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < until {
         if let Some(b) = browsers(home).into_iter().find(|b| b.id == id) {
+            // (off Windows the window's tabs have no DevTools: listed is all there is)
+            if !cfg!(windows) {
+                return Ok(b);
+            }
             if let Ok(mut p) = Page::of(&b) {
                 p.wait_loaded(15);
                 return Ok(b);

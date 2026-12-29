@@ -2215,7 +2215,12 @@ fn browser_cmd(home: &Home, json: bool, c: BrowserCmd) -> Result<ExitCode> {
                 None => cdp::open_headless(&home.dir, url.as_deref())?,
             };
             out(json, serde_json::to_value(&b)?, || {
-                format!("{} ({}), DevTools at 127.0.0.1:{}", b.id, b.kind, b.port)
+                if b.port == 0 {
+                    // a tab on Linux: a page to look at, not to drive
+                    format!("{} ({})", b.id, b.kind)
+                } else {
+                    format!("{} ({}), DevTools at 127.0.0.1:{}", b.id, b.kind, b.port)
+                }
             });
         }
         BrowserCmd::Go { id, url } => {

@@ -146,4 +146,20 @@ runs: a copy over a running program came out damaged once and crashed (not an Ag
   - Words: messages that said Windows where any system is meant.
   - Checked on Linux: a secret stored with secret-tool reached the pane; Launch at login wrote
     ~/.config/autostart/agentdeck.desktop; the window runs.
+- Dec 29: browser tabs and the global hotkey on Linux (main v0.1.71 merged first).
+  - Browser tabs: WebKitGTK pages as X11 children of the window (`linux_web.rs`), GTK on a thread
+    of its own (turning it from the window's loop meant 60 redraws a second: 326% of a core in
+    software rendering; now 2%). Under Wayland the app runs through XWayland.
+  - Found by testing: winit catches the X errors of every connection, and GTK's harmless
+    GLXBadWindow made the next window (the space switcher) fail and crash the app. Errors from
+    other connections are ignored (`linux_web::keep_errors_apart`).
+  - Hotkey: a key grab on the X root window (`x11_hotkey.rs`); hidden on Wayland, which lets no
+    program take keys from the others.
+  - Checked in Docker (Xvfb, xfwm4): a page loads, takes typing, the address bar navigates, a
+    menu hides it, another tab parks it, closing the tab removes it; the hotkey opens the
+    switcher with and without a page, window shown or minimized.
+  - Not on Linux: a browser tab in a window of its own, agents driving the window's tabs (no
+    DevTools in WebKit; they use a headless browser).
+  - Needs `libwebkit2gtk-4.1` at run time and its -dev package to build (an image with Rust and
+    it, built on Ubuntu 24.04, compiles on this PC; zig can't, it has no WebKitGTK).
 

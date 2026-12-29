@@ -257,7 +257,22 @@ fn site_icon(p: &Painter, r: Rect, c: Color32, kind: Site) {
 pub const AVAILABLE: bool = cfg!(feature = "browser");
 
 /// The browser engine: WebView2 (wry) in builds with the `browser` feature, nothing without.
-#[cfg(feature = "browser")]
+#[cfg(all(feature = "browser", target_os = "linux"))]
+mod engine {
+    pub type View = crate::linux_web::View;
+    /// The profile lives on the GTK thread.
+    pub struct Context;
+    /// Put a page at (x, y), w × h physical pixels.
+    pub fn place(v: &View, b: (i32, i32, u32, u32)) {
+        v.place(b);
+    }
+    /// Pages can't be moved between windows here.
+    pub fn reparent(_: &View, _: isize) -> bool {
+        false
+    }
+}
+
+#[cfg(all(feature = "browser", not(target_os = "linux")))]
 mod engine {
     pub type View = wry::WebView;
     pub type Context = wry::WebContext;
@@ -364,6 +379,7 @@ pub struct Browsers {
     /// The DevTools port of the tabs' browser, once it runs.
     port: Option<u16>,
     #[cfg_attr(not(feature = "browser"), allow(dead_code))]
+    #[cfg_attr(target_os = "linux", allow(dead_code))] // there: on the GTK thread
     ctx: Option<engine::Context>,
     /// WebView2 isn't there (or failed): why, said once.
     pub broken: Option<String>,
@@ -483,12 +499,6 @@ impl Browsers {
     /// Whether the tabs or their pages changed (to save them for the next start).
     pub fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
-    }
-
-    /// Some tab has a live page.
-    #[cfg(all(target_os = "linux", feature = "browser"))]
-    pub fn has_pages(&self) -> bool {
-        self.tabs.values().any(|w| w.view.is_some())
     }
 
     /// The page is in a window of its own.
@@ -618,7 +628,63 @@ impl Browsers {
         }
     }
 
-    #[cfg(feature = "browser")]
+    #[cfg(all(feature = "browser", target_os = "linux"))]
+    fn build(&mut self, ctx: &egui::Context, frame: &eframe::Frame, t: &str) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Some(home) = self.home.clone() else {
+            return;
+        };
+        let Some(w) = self.tabs.get_mut(t) else {
+            return;
+        };
+        let parent = match frame.window_handle().map(|h| h.as_raw()) {
+            Ok(RawWindowHandle::Xlib(h)) => h.window,
+            _ => {
+                w.failed = Some("Browser tabs need an X11 window (X11 or XWayland).".into());
+                return;
+            }
+        };
+        let data = home.join("state").join("browsers").join("tabs");
+        let _ = std::fs::create_dir_all(&data);
+        let seen = w.seen.clone();
+        let ctx = ctx.clone();
+        let told = move || {
+            let (s1, s2, s3) = (seen.clone(), seen.clone(), seen);
+            let (c1, c2, c3) = (ctx.clone(), ctx.clone(), ctx);
+            crate::linux_web::Told {
+                title: Box::new(move |title| {
+                    if let Ok(mut s) = s1.lock() {
+                        s.title = Some(title);
+                    }
+                    c1.request_repaint();
+                }),
+                load: Box::new(move |loading, url| {
+                    if let Ok(mut s) = s2.lock() {
+                        s.url = Some(url);
+                        s.loading = Some(loading);
+                    }
+                    c2.request_repaint();
+                }),
+                new_window: Box::new(move |url| {
+                    if let Ok(mut s) = s3.lock() {
+                        s.new_windows.push(url);
+                    }
+                    c3.request_repaint();
+                }),
+            }
+        };
+        // listed with a port, as on Windows (there is nothing listening on it here)
+        self.port.get_or_insert(0);
+        match crate::linux_web::open(parent, data, w.url.clone(), cdp::tab_init_js(t), told) {
+            Ok(v) => {
+                w.view = Some(v);
+                self.dirty = true;
+            }
+            Err(e) => w.failed = Some(e),
+        }
+    }
+
+    #[cfg(all(feature = "browser", not(target_os = "linux")))]
     fn build(&mut self, ctx: &egui::Context, frame: &eframe::Frame, t: &str) {
         let Some(home) = self.home.clone() else {
             return;
@@ -641,12 +707,8 @@ impl Browsers {
         let seen = w.seen.clone();
         let (s1, s2, s3) = (seen.clone(), seen.clone(), seen);
         let (c1, c2, c3) = (ctx.clone(), ctx.clone(), ctx.clone());
-        #[cfg(target_os = "linux")]
-        if !crate::linux_web::ready() {
-            w.failed = Some("Browser tabs need an X server (X11 or XWayland).".into());
-            return;
-        }
-        let builder = wry::WebViewBuilder::new_with_web_context(wctx)
+        use wry::WebViewBuilderExtWindows;
+        let built = wry::WebViewBuilder::new_with_web_context(wctx)
             .with_url(&w.url)
             .with_bounds(wry::Rect {
                 position: wry::dpi::PhysicalPosition::new(PARK, PARK).into(),
@@ -654,6 +716,9 @@ impl Browsers {
             })
             .with_devtools(true)
             .with_initialization_script_for_main_only(cdp::tab_init_js(t), true)
+            .with_additional_browser_args(format!(
+                "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
+            ))
             .with_document_title_changed_handler(move |title| {
                 if let Ok(mut s) = s1.lock() {
                     s.title = Some(title);
@@ -673,31 +738,17 @@ impl Browsers {
                 }
                 c3.request_repaint();
                 wry::NewWindowResponse::Deny
-            });
-        // WebView2 only: the DevTools port agents drive the tab through
-        #[cfg(windows)]
-        let builder = {
-            use wry::WebViewBuilderExtWindows;
-            builder.with_additional_browser_args(format!(
-                "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
-            ))
-        };
-        #[cfg(not(windows))]
-        let _ = port;
-        let built = builder.build_as_child(frame);
+            })
+            .build_as_child(frame);
         match built {
             Ok(v) => {
                 w.view = Some(v);
                 self.dirty = true;
             }
             Err(e) => {
-                let msg = if cfg!(windows) {
-                    format!(
-                        "Browser tabs need WebView2 (the Edge engine that comes with Windows): {e}"
-                    )
-                } else {
-                    format!("Browser tabs need WebKitGTK (the libwebkit2gtk-4.1 package): {e}")
-                };
+                let msg = format!(
+                    "Browser tabs need WebView2 (the Edge engine that comes with Windows): {e}"
+                );
                 w.failed = Some(msg.clone());
                 self.broken = Some(msg);
             }
