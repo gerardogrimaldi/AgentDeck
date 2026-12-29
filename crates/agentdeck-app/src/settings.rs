@@ -530,8 +530,16 @@ impl SettingsWindow {
                 .entry(spec.to_string())
                 .or_insert_with(|| agentdeck_core::editors::found(spec))
         };
-        let resp = egui::Modal::new(egui::Id::unique("agentdeck-settings")).frame(crate::theme::modal_frame()).show(ctx, |ui| {
-            ui.set_width(520.0);
+        // narrow sides, and less on the right: the close button sits in the corner and the
+        // scrollbar by the edge
+        let frame = crate::theme::modal_frame().inner_margin(egui::Margin {
+            left: crate::theme::m(22.0),
+            right: crate::theme::m(8.0),
+            top: crate::theme::m(14.0),
+            bottom: crate::theme::m(20.0),
+        });
+        let resp = egui::Modal::new(egui::Id::unique("agentdeck-settings")).frame(frame).show(ctx, |ui| {
+            ui.set_width(560.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Settings").size(crate::theme::fs(18.0)).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -547,6 +555,8 @@ impl SettingsWindow {
                 .max_height(max_h)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
+            // one column: a long row must wrap, not push the scrollbar away from the rest
+            ui.set_max_width(ui.available_width() - 6.0);
             crate::kit::section(ui, "Startup", "How AgentDeck starts and closes.");
             let st = &mut d.startup;
             if agentdeck_core::packaged::is_packaged() {

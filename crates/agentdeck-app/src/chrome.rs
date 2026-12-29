@@ -173,7 +173,7 @@ pub fn drag_area(ui: &mut egui::Ui, rect: Rect) {
 /// Minimize / maximize / close, drawn as thin icons (right-to-left layout expected).
 /// How far the top bar's buttons sit above the middle of their row: the row ends on the
 /// panel, so the middle reads low.
-const BAR_LIFT: f32 = 3.0;
+const BAR_LIFT: f32 = 1.5;
 
 /// Room for a top-bar button, and the smaller box its hover background fills, centered a
 /// little higher so it stays clear of the panel below.

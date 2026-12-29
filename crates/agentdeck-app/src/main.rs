@@ -1247,7 +1247,7 @@ fn write_state(home: &std::path::Path, name: &str, v: &serde_json::Value) {
 
 /// Room under the bottom bar (the window's edge), as much as the panels above keep.
 fn bar_bottom() -> i8 {
-    theme::m(12.0).max(6)
+    theme::m(6.0).max(4)
 }
 
 /// An agent's reply must take this long for its end to show a Windows notification; shorter
@@ -2122,7 +2122,7 @@ impl App {
             ui
         };
         egui::Panel::top("topbar")
-            .exact_size(40.0 + 18.0 * theme::room())
+            .exact_size(40.0 + 11.0 * theme::room())
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()
@@ -2130,7 +2130,7 @@ impl App {
                     .inner_margin(egui::Margin {
                         left: theme::m(18.0),
                         right: theme::m(12.0),
-                        top: theme::m(16.0),
+                        top: theme::m(9.0),
                         bottom: 0,
                     }),
             )
@@ -2139,7 +2139,7 @@ impl App {
                 artwork::draw(
                     ui.painter(),
                     egui::Rect::from_min_max(
-                        r.min - egui::vec2(theme::m(18.) as f32, theme::m(16.) as f32),
+                        r.min - egui::vec2(theme::m(18.) as f32, theme::m(9.) as f32),
                         r.max + egui::vec2(theme::m(12.) as f32, 0.),
                     ),
                     2,
@@ -2208,7 +2208,7 @@ impl App {
                         .inner_margin(egui::Margin {
                             left: theme::m(18.0),
                             right: theme::m(12.0),
-                            top: theme::m(10.0),
+                            top: theme::m(5.0),
                             // with the bottom bar, its footer row sits on the bar's line
                             bottom: if status == StatusPosition::Bottom {
                                 bar_bottom() - 2
@@ -2245,7 +2245,7 @@ impl App {
                         left: 0,
                         right: theme::m(14.0),
                         top: 0,
-                        bottom: theme::m(14.0),
+                        bottom: theme::m(5.0),
                     }),
             )
             .show(ui, |ui| {
@@ -2410,7 +2410,7 @@ impl App {
             } else {
                 egui::Panel::bottom("bottombar")
             })
-            .exact_size(30.0 + f32::from(bar_bottom()))
+            .exact_size(27.0 + f32::from(bar_bottom()))
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()
@@ -2428,13 +2428,13 @@ impl App {
             });
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(glass.tint(theme::chrome(), 0.0)).inner_margin(egui::Margin { left: if right {theme::m(14.)}else{0}, right: if right {0}else{theme::m(14.)}, top: 0, bottom: theme::m(14.0) }))
+            .frame(egui::Frame::new().fill(glass.tint(theme::chrome(), 0.0)).inner_margin(egui::Margin { left: if right {theme::m(14.)}else{0}, right: if right {0}else{theme::m(14.)}, top: 0, bottom: theme::m(5.0) }))
             .show(ui, |ui| {
               glass.panel_corner(ui);
               egui::Frame::new()
                 .fill(glass.panel())
                 .corner_radius(theme::panel_radius())
-                .inner_margin(egui::Margin { left: theme::m(shown.layout.workspace_padding), right: theme::m(shown.layout.workspace_padding), top: theme::m(14.0), bottom: theme::m(18.0) })
+                .inner_margin(egui::Margin { left: theme::m(shown.layout.workspace_padding), right: theme::m(shown.layout.workspace_padding), top: theme::m(14.0), bottom: theme::m(9.0) })
                 .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 if art.inset == 0. { artwork::draw(ui.painter(), ui.max_rect(), 0, art); }
