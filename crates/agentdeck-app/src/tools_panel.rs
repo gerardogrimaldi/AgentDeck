@@ -21,18 +21,23 @@ pub struct ToolsPanel {
     found: Arc<Mutex<Option<(String, Tools)>>>,
 }
 
+/// From a row's left edge: the middle of the icon, and where the text starts.
+const ICON_AT: f32 = 17.0;
+const TEXT_AT: f32 = 34.0;
+
 /// A row: a name, and on the right what it is doing.
 fn row(ui: &mut egui::Ui, dot: egui::Color32, name: &str, state: &str) -> egui::Response {
     let h = theme::fs(13.0) + 10.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click());
     if resp.hovered() {
         ui.painter()
-            .rect_filled(rect, 6.0, theme::card().gamma_multiply(0.8));
+            .rect_filled(rect, 8.0, theme::card().gamma_multiply(0.8));
     }
     let p = ui.painter();
-    p.circle_filled(rect.left_center() + Vec2::new(8.0, 0.0), 3.5, dot);
+    // (a touch low: small letters sit under the middle of their line)
+    p.circle_filled(rect.left_center() + Vec2::new(ICON_AT, 1.0), 3.5, dot);
     let state_at = p.text(
-        rect.right_center() - Vec2::new(4.0, 0.0),
+        rect.right_center() - Vec2::new(10.0, 0.0),
         egui::Align2::RIGHT_CENTER,
         state,
         egui::FontId::proportional(theme::fs(11.5)),
@@ -40,7 +45,7 @@ fn row(ui: &mut egui::Ui, dot: egui::Color32, name: &str, state: &str) -> egui::
     );
     // the name stops before the state
     let room = egui::Rect::from_min_max(
-        rect.min + Vec2::new(18.0, 0.0),
+        rect.min + Vec2::new(TEXT_AT, 0.0),
         egui::pos2(state_at.left() - 6.0, rect.bottom()),
     );
     p.with_clip_rect(room).text(
@@ -167,10 +172,15 @@ fn section(
     } else {
         theme::muted()
     };
-    icon(ui, rect.left_center() + Vec2::new(17.0, 0.0), what, color);
+    icon(
+        ui,
+        rect.left_center() + Vec2::new(ICON_AT, 0.0),
+        what,
+        color,
+    );
     let p = ui.painter();
     let name = p.text(
-        rect.left_center() + Vec2::new(34.0, 0.0),
+        rect.left_center() + Vec2::new(TEXT_AT, 0.0),
         egui::Align2::LEFT_CENTER,
         title,
         egui::FontId::proportional(theme::fs(14.0)),
@@ -206,14 +216,9 @@ fn section(
     ));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     state.show_body_unindented(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.add_space(14.0);
-            ui.vertical(|ui| {
-                ui.add_space(2.0);
-                body(ui);
-                ui.add_space(4.0);
-            });
-        });
+        ui.add_space(2.0);
+        body(ui);
+        ui.add_space(4.0);
     });
 }
 
@@ -233,23 +238,32 @@ fn list(ui: &mut egui::Ui, items: &[Item]) {
         "AgentDeck" => (3, ""),
         s => (4, s),
     });
+    // names and where they come from start under the title
+    let indented = |ui: &mut egui::Ui, label: egui::Label| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(TEXT_AT);
+            ui.add(label)
+        })
+        .inner
+    };
     for source in sources {
         ui.add_space(4.0);
-        ui.label(
-            RichText::new(source.to_uppercase())
-                .size(theme::fs(10.0))
-                .color(theme::muted().gamma_multiply(0.8)),
-        );
+        let from = RichText::new(source.to_uppercase())
+            .size(theme::fs(10.0))
+            .color(theme::muted().gamma_multiply(0.8));
+        indented(ui, egui::Label::new(from).truncate());
         for i in items.iter().filter(|i| i.from == source) {
-            let r =
-                ui.add(egui::Label::new(RichText::new(&i.name).size(theme::fs(13.0))).truncate());
+            let name = RichText::new(&i.name).size(theme::fs(13.0));
+            let r = indented(ui, egui::Label::new(name).truncate());
             if !i.about.is_empty() {
                 r.on_hover_text(&i.about);
             }
         }
     }
     if items.is_empty() {
-        ui.label(RichText::new("none").small().color(theme::muted()));
+        let none = RichText::new("none").small().color(theme::muted());
+        indented(ui, egui::Label::new(none));
     }
 }
 
