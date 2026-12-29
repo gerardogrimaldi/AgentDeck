@@ -1405,6 +1405,7 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
 /// (a rounded rectangle with the sidebar part filled).
 fn sidebar_toggle(ui: &mut egui::Ui, collapsed: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(28.0, 24.0), Sense::click());
+    let rect = rect.translate(Vec2::new(0.0, chrome::TOP_DROP));
     crate::glass::icon(ui, rect, &resp, 5.0);
     let col = if resp.hovered() {
         theme::text()

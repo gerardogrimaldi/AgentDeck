@@ -89,7 +89,7 @@ impl DiscoverDraft {
                 .color(theme::muted()),
         );
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
                     .hint_text("Filter…")
@@ -103,7 +103,7 @@ impl DiscoverDraft {
                 self.remotes = remotes();
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (v, label) in [
                 (None, "all"),
                 (Some(Source::Claude), "Claude"),
@@ -122,7 +122,7 @@ impl DiscoverDraft {
             }
             ui.checkbox(&mut self.hide_used, "hide added");
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Add to");
             egui::ComboBox::from_id_salt("discover-space")
                 .selected_text(

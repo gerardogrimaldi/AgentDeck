@@ -91,6 +91,7 @@ impl App {
                 });
                 ui.add_space(6.0);
                 egui::ScrollArea::vertical()
+                    .auto_shrink([false, true])
                     .max_height(360.0)
                     .show(ui, |ui| {
                         for s in &o.spaces {
@@ -740,6 +741,7 @@ impl App {
                 ui.add_space(8.0);
                 egui::ScrollArea::vertical()
                     .max_height(420.0)
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
                         for c in &checks {
                             let (mark, col) = match c.level {

@@ -904,7 +904,19 @@ impl App {
                     // one line for all: text of two sizes shares its bottom (near enough its
                     // baseline), and the square and the dot sit on the letters' middle, which is
                     // a little under the middle of their line
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Max), |ui| {
+                    // a row only as tall as the title, so it sits level with the buttons
+                    let big_line = ui
+                        .painter()
+                        .layout_no_wrap(
+                            "Hg".into(),
+                            egui::FontId::proportional(crate::theme::fs(15.0)),
+                            theme::text(),
+                        )
+                        .size()
+                        .y;
+                    let row = Vec2::new(ui.available_width(), big_line);
+                    let bottom = egui::Layout::left_to_right(egui::Align::Max);
+                    ui.allocate_ui_with_layout(row, bottom, |ui| {
                         let line_h = |ui: &egui::Ui, f: egui::FontId| {
                             ui.painter()
                                 .layout_no_wrap("Hg".into(), f, theme::text())

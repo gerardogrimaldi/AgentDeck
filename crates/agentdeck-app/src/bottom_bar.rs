@@ -342,7 +342,11 @@ impl App {
                                     .count();
                                 fit_label(
                                     ui,
-                                    small(format!("{} panes · {live} running", s.panes.len())),
+                                    small(format!(
+                                        "{} {} · {live} running",
+                                        s.panes.len(),
+                                        if s.panes.len() == 1 { "pane" } else { "panes" }
+                                    )),
                                 );
                                 let mine = spend.iter().filter(|(k, _)| k.starts_with(&prefix));
                                 let (cost, toks): (f64, u64) = mine

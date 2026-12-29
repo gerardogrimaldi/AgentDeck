@@ -429,9 +429,14 @@ pub fn drop_taken_id() -> egui::Id {
     egui::Id::unique("agentdeck-drop-taken")
 }
 
+/// How far the top bar's left block sits below the middle of its row, to be level with the
+/// tabs' names.
+pub const TOP_DROP: f32 = 4.0;
+
 /// A search-field-looking button that opens the command palette.
 pub fn search_button(ui: &mut egui::Ui, width: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
+    let rect = rect.translate(Vec2::new(0.0, TOP_DROP));
     let p = ui.painter();
     crate::glass::control(ui, rect, &resp, theme::radius(), theme::card());
     // magnifier
@@ -465,8 +470,17 @@ pub fn search_button(ui: &mut egui::Ui, width: f32) -> egui::Response {
 
 /// A small icon button with a hand-drawn "+".
 pub fn plus_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
+    plus(ui, tip, -BAR_LIFT)
+}
+
+/// The "+" beside a heading (the sidebar's "Spaces"): level with its text.
+pub fn plus_by_text(ui: &mut egui::Ui, tip: &str) -> egui::Response {
+    plus(ui, tip, 1.5)
+}
+
+fn plus(ui: &mut egui::Ui, tip: &str, down: f32) -> egui::Response {
     let (slot, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
-    let r = slot.translate(Vec2::new(0.0, -BAR_LIFT));
+    let r = slot.translate(Vec2::new(0.0, down));
     crate::glass::icon(ui, r, &resp, 6.0);
     let c = r.center();
     let s = Stroke::new(

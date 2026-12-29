@@ -22,7 +22,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Spaces").color(theme::muted()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if chrome::plus_button(ui, "New space").clicked() {
+                if chrome::plus_by_text(ui, "New space").clicked() {
                     new_space = true;
                 }
             });

@@ -2208,7 +2208,7 @@ impl App {
                         .inner_margin(egui::Margin {
                             left: theme::m(18.0),
                             right: theme::m(12.0),
-                            top: theme::m(5.0),
+                            top: theme::m(9.0),
                             // with the bottom bar, its footer row sits on the bar's line
                             bottom: if status == StatusPosition::Bottom {
                                 bar_bottom() - 2
@@ -2245,7 +2245,12 @@ impl App {
                         left: 0,
                         right: theme::m(14.0),
                         top: 0,
-                        bottom: theme::m(5.0),
+                        // ending where the console does: the status bar is drawn after
+                        bottom: if status == StatusPosition::Bottom {
+                            27 + bar_bottom() + theme::m(5.0)
+                        } else {
+                            theme::m(5.0)
+                        },
                     }),
             )
             .show(ui, |ui| {
