@@ -20,12 +20,9 @@ pub const CLI_EXE: &str = if cfg!(windows) {
 /// `xdg-open` on Linux (the desktop's default app). Off Windows it waits a moment for the
 /// opener's answer: an error when nothing on the system opens that kind of file.
 pub fn open_path(p: &std::path::Path) -> std::io::Result<()> {
-    if cfg!(windows) {
-        return std::process::Command::new("explorer")
-            .arg(p)
-            .spawn()
-            .map(|_| ());
-    }
+    #[cfg(windows)]
+    return explorer(&format!("\"{}\"", explorer_path(p)));
+    #[cfg_attr(windows, allow(unreachable_code))]
     let prog = if cfg!(target_os = "macos") {
         "open"
     } else {
@@ -59,12 +56,10 @@ pub fn open_path(p: &std::path::Path) -> std::io::Result<()> {
 /// Show a file selected in its folder: Explorer on Windows, Finder on macOS; on Linux, where
 /// there's no common way to select a file, its folder opens.
 pub fn reveal(p: &std::path::Path) -> std::io::Result<()> {
-    if cfg!(windows) {
-        std::process::Command::new("explorer")
-            .arg(format!("/select,{}", p.display()))
-            .spawn()
-            .map(|_| ())
-    } else if cfg!(target_os = "macos") {
+    #[cfg(windows)]
+    return explorer(&format!("/select,\"{}\"", explorer_path(p)));
+    #[cfg_attr(windows, allow(unreachable_code))]
+    if cfg!(target_os = "macos") {
         std::process::Command::new("open")
             .arg("-R")
             .arg(p)
@@ -73,6 +68,29 @@ pub fn reveal(p: &std::path::Path) -> std::io::Result<()> {
     } else {
         open_path(p.parent().unwrap_or(p))
     }
+}
+
+/// A path as Explorer reads it: with `\` only (one `/` and it opens Documents instead). A web
+/// address stays as it is.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn explorer_path(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy();
+    if s.contains("://") {
+        s.into_owned()
+    } else {
+        s.replace('/', "\\")
+    }
+}
+
+/// Explorer with its command line as written: it wants the quotes around the path alone
+/// (`/select,"C:\a b\x"`), not around the whole argument as Rust would put them.
+#[cfg(windows)]
+fn explorer(args: &str) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("explorer")
+        .raw_arg(args)
+        .spawn()
+        .map(|_| ())
 }
 
 pub fn parse_duration(s: &str) -> Result<Duration, String> {
@@ -315,5 +333,23 @@ mod home_path_tests {
                 "{written}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod explorer_tests {
+    use super::explorer_path;
+    use std::path::Path;
+
+    #[test]
+    fn paths_for_explorer() {
+        assert_eq!(
+            explorer_path(Path::new("C:\\Me\\My App/portable/My App.exe")),
+            "C:\\Me\\My App\\portable\\My App.exe"
+        );
+        assert_eq!(
+            explorer_path(Path::new("https://example.com/a/b?x=1,2")),
+            "https://example.com/a/b?x=1,2"
+        );
     }
 }

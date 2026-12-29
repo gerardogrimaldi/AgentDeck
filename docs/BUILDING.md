@@ -63,6 +63,9 @@ on the GNU toolchain, `rc.exe` on MSVC); the window uses `assets/icon-256.png`.
 
 ## Releasing
 
+The same tag also builds the Linux download (`packaging/linux/package.sh`, on Ubuntu 22.04),
+tries it on a clean Ubuntu (`smoke.sh`) and adds it to the release.
+
 Add the notes as `docs/releases/vX.Y.Z.md`, bump `version` in the root `Cargo.toml`, commit, then:
 
 ```

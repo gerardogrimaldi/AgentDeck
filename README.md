@@ -178,8 +178,11 @@ reports recent errors. The log file is located at `Documents\AgentDeck\logs\agen
 
 ## Platform support
 
-AgentDeck currently targets Windows. It is written in Rust; support for Linux and macOS is
-planned.
+AgentDeck is made for Windows. **Linux** (x86-64, Ubuntu 22.04 or newer and others of its age)
+is experimental: download `AgentDeck-linux-x64.tar.gz` from the
+[latest release](https://github.com/gerardogrimaldi/AgentDeck/releases/latest) and follow the
+[install notes](packaging/linux/INSTALL.md), which also list what differs from Windows. macOS
+compiles and passes its tests but has no download yet.
 
 ## Code signing policy
 

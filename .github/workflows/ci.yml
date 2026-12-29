@@ -2,8 +2,7 @@ name: CI
 
 on:
   push:
-    # port/unix: until it's merged, so Linux and macOS are built and tested
-    branches: [main, port/unix]
+    branches: [main]
   pull_request:
 
 jobs:

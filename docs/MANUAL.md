@@ -5,6 +5,9 @@ project. This manual covers everything you can do in the window; the command lin
 MCP server for agents are at the end. Inside AgentDeck press **F1** (or the **?** in the top
 bar) to read it, and **Ctrl+K** finds any section by name.
 
+It describes AgentDeck on Windows. The Linux download is experimental: how to install it and
+what differs is in its `INSTALL.md` (AgentDeck's folder there is `~/.config/agentdeck`).
+
 ## Getting started
 
 1. **Make a space.** Click **+** next to *Spaces* in the sidebar. Give it a name, the

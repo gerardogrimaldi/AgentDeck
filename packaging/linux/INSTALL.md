@@ -8,7 +8,7 @@ For 64-bit (x86-64) desktops: Ubuntu 22.04 or newer and others of its age.
          libx11-xcb1 libxcursor1 libxi6 libxrandr2 git
 
 2. In the unpacked folder, run `./install.sh` (no sudo). AgentDeck appears in your applications
-   menu. Your configuration is created in `Documents/AgentDeck/`.
+   menu. Your configuration is created in `~/.config/agentdeck/`.
 
 To update, download the newer file and run its `install.sh`: AgentDeck doesn't update itself
 on Linux yet. `./install.sh --uninstall` removes it and keeps your spaces.
