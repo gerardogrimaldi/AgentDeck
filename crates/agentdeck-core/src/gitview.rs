@@ -37,8 +37,8 @@ pub struct State {
     pub unstaged: Vec<Change>,
 }
 
-/// The environment for git as this space: its identity, and for a GitHub CLI login the
-/// credential helper that makes HTTPS pushes go out as that account.
+/// The environment for git as this space: its identity, and for a GitHub CLI login what makes
+/// HTTPS pushes go out as that account (the same as in its consoles, see `launch::git_env`).
 pub(crate) fn command(repo: &Path, id: Option<&GitIdentity>) -> Command {
     let mut c = Command::new("git");
     c.arg("-C").arg(repo);
@@ -49,14 +49,6 @@ pub(crate) fn command(repo: &Path, id: Option<&GitIdentity>) -> Command {
     c.env("GIT_OPTIONAL_LOCKS", "0");
     if let Some(i) = id {
         let env: BTreeMap<String, String> = crate::launch::git_env(i);
-        if env.contains_key("GH_CONFIG_DIR") {
-            c.args([
-                "-c",
-                "credential.helper=",
-                "-c",
-                "credential.helper=!gh auth git-credential",
-            ]);
-        }
         c.envs(env);
     }
     #[cfg(windows)]

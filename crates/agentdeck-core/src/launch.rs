@@ -145,8 +145,48 @@ pub fn git_env(i: &GitIdentity) -> BTreeMap<String, String> {
     }
     if let Some(d) = set(&i.gh_config) {
         e.insert("GH_CONFIG_DIR".into(), expand(d));
+        // git config the environment already carries keeps its places
+        let first = std::env::var("GIT_CONFIG_COUNT")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        let user = crate::accounts::gh_login(Path::new(&expand(d)));
+        github_as_gh(&mut e, first, user.as_deref());
     }
     e
+}
+
+/// `git push` to github.com (in a console as well as the window's buttons) uses the account
+/// GH_CONFIG_DIR is signed in to, through git config given in the environment (`GIT_CONFIG_*`,
+/// read last): Windows' saved login is left out for github.com only, and the helper gives the user
+/// itself, so a `user@` in the remote's address or a `credential.username` setting can't ask for
+/// another account.
+///
+/// The account is named to `gh`: without a name it hands out its main account's login whatever
+/// the folder says. Not signed in there: no helper at all, so git asks and never pushes as
+/// somebody else.
+fn github_as_gh(e: &mut BTreeMap<String, String>, first: usize, user: Option<&str>) {
+    const KEY: &str = "credential.https://github.com.helper";
+    // the empty one first: it clears the helpers configured before
+    let mut values = vec![String::new()];
+    // (the name goes into a shell line: only what GitHub names can be)
+    if let Some(u) = user.filter(|u| {
+        !u.is_empty()
+            && u.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    }) {
+        values.push(format!(
+            "!f() {{ test \"$1\" = get || return 0; \
+             t=$(gh auth token -h github.com -u {u}) || return 0; \
+             echo username=x-access-token; echo \"password=$t\"; }}; f"
+        ));
+    }
+    let count = first + values.len();
+    for (n, value) in values.into_iter().enumerate() {
+        e.insert(format!("GIT_CONFIG_KEY_{}", first + n), KEY.into());
+        e.insert(format!("GIT_CONFIG_VALUE_{}", first + n), value);
+    }
+    e.insert("GIT_CONFIG_COUNT".into(), count.to_string());
 }
 
 /// The tmux session of a pane that outlives its connection: `agentdeck-<space>-<pane>`.
@@ -888,6 +928,22 @@ mod tests {
         assert_eq!(e["GIT_AUTHOR_EMAIL"], "a@b.co");
         assert!(git_env(&GitIdentity::default()).is_empty());
         assert!(GitIdentity::default().is_empty());
+    }
+
+    #[test]
+    fn a_github_sign_in_is_also_what_git_pushes_with() {
+        let mut e = BTreeMap::new();
+        github_as_gh(&mut e, 2, Some("work-me"));
+        assert_eq!(e["GIT_CONFIG_COUNT"], "4");
+        assert_eq!(e["GIT_CONFIG_VALUE_2"], "");
+        assert!(e["GIT_CONFIG_VALUE_3"].contains("gh auth token -h github.com -u work-me)"));
+        // not signed in, or a name that isn't one: the saved logins are left out, nothing else
+        for user in [None, Some("x; rm -rf /")] {
+            let mut e = BTreeMap::new();
+            github_as_gh(&mut e, 0, user);
+            assert_eq!(e["GIT_CONFIG_COUNT"], "1");
+            assert_eq!(e["GIT_CONFIG_VALUE_0"], "");
+        }
     }
 
     #[test]

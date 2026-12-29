@@ -297,7 +297,9 @@ The bar under the consoles tells you about the tab in front and about this PC:
   - **Stash:** put your changes aside (new files too) and *Pop*, *Apply* or *Drop* them later.
 - **Git accounts.** Your accounts on the left, the picked one's form on the right: its name, the
   name and email for commits, how it pushes (this PC's login, *Sign in…* to GitHub in a terminal
-  for this account only, or an SSH key file), and a box for each space that uses it. **Save**
+  for this account only, or an SSH key file), and a box for each space that uses it. With a
+  sign-in or a key, **Push** on the Git view and `git push` in the space's consoles both go out as
+  that account (restart consoles already open). **Save**
   changes it everywhere it is used; **Delete** forgets it and its spaces go back to this PC's own.
   *This PC* lists every space with what it commits and pushes as, and a box to give it another
   account there.
