@@ -183,6 +183,8 @@
   pre#out .cursor { border-radius:2px; }
   pre#out .b { font-weight:700; } pre#out .d { opacity:.6; } pre#out .i { font-style:italic; } pre#out .u { text-decoration:underline; }
   .kb { background:var(--bg); border-top:1px solid var(--line); padding:4px 4px; padding-bottom:max(4px, env(safe-area-inset-bottom)); }
+  /* the page's own keyboard clears the home bar itself: the box around it mustn't add it again */
+  .kb:has(> .own:not(.hidden)) { padding-bottom:0; }
   .grab { display:flex; justify-content:center; padding:2px 0 6px; }
   .grab span { width:38px; height:5px; border-radius:99px; background:var(--key2); }
   .row { gap:5px; margin-bottom:5px; }
