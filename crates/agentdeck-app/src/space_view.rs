@@ -591,11 +591,11 @@ impl App {
                             s.git_identity = id;
                         }
                     }
-                    git_ui::GitEdit::Save(name, id) => {
-                        c.git_logins.insert(name, id);
+                    git_ui::GitEdit::Account(change) => {
+                        agentdeck_core::logins::apply(c, &change, false);
                     }
-                    git_ui::GitEdit::Remove(name) => {
-                        c.git_logins.remove(&name);
+                    git_ui::GitEdit::DeleteAccount(change) => {
+                        agentdeck_core::logins::apply(c, &change, true);
                     }
                 });
             }

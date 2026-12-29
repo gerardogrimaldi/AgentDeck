@@ -273,7 +273,7 @@ The bar under the consoles tells you about the tab in front and about this PC:
   For the repo open:
   - **Who it acts as:** the name and email on its commits, what it pushes with (its GitHub login,
     SSH key, or this PC's own), and each agent pane's account; a warning when the repository
-    belongs to another account. **Manage logins…** opens the *Git logins* window (below).
+    belongs to another account. **Git accounts…** opens the *Git accounts* box (below).
   - **Changes:** the files staged and not, with + (stage), − (unstage), ↶ (throw the changes away;
     it asks first) and *Stage all*. The first changed file opens by itself; click another for its
     diff: line numbers, the words that changed inside a line brighter, the text selectable,
@@ -295,11 +295,12 @@ The bar under the consoles tells you about the tab in front and about this PC:
     VS Code does: lanes move left as others end and keep their colour, the checked out branch in
     its own.
   - **Stash:** put your changes aside (new files too) and *Pop*, *Apply* or *Drop* them later.
-- **Git logins.** One window for every login spaces commit and push as: this PC's own, the saved
-  ones, and the ones a space has. Each shows who it commits as, what it pushes with, and which
-  spaces use it; **Use in → space** gives it to a space with one click. *Add a login*: a name, the
-  name and email for commits, and either *Sign in to GitHub…* (a terminal opens with
-  `gh auth login` for that login's own folder: you sign in there) or an SSH key file.
+- **Git accounts.** Your accounts on the left, the picked one's form on the right: its name, the
+  name and email for commits, how it pushes (this PC's login, *Sign in…* to GitHub in a terminal
+  for this account only, or an SSH key file), and a box for each space that uses it. **Save**
+  changes it everywhere it is used; **Delete** forgets it and its spaces go back to this PC's own.
+  *This PC* lists every space with what it commits and pushes as, and a box to give it another
+  account there.
 - **Recent**, at the bottom of the inbox, lists the last things consoles wanted (needs you,
   finished, crashed) with how long ago; click one to go there.
 - **When does a console need you?** When an agent finished and waits for your next

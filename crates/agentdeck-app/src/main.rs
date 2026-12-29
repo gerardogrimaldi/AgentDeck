@@ -19,6 +19,7 @@ mod discover_panel;
 mod drag_ghost;
 mod drop_import;
 mod editor;
+mod git_accounts;
 mod git_ui;
 mod glass;
 mod help;

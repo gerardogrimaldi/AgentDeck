@@ -74,6 +74,36 @@ pub fn all(cfg: &Config) -> Vec<Login> {
     v
 }
 
+/// An account as the window's editor saves it: under `name`, used by exactly `spaces`.
+#[derive(Debug, Clone, Default)]
+pub struct Change {
+    /// The saved name it had (renamed or taken out when saving).
+    pub was: Option<String>,
+    pub name: String,
+    pub identity: GitIdentity,
+    pub spaces: Vec<String>,
+    /// The spaces that had it before: the ones not in `spaces` go back to this PC's own.
+    pub had: Vec<String>,
+}
+
+/// Save an account (`delete`: forget it, and its spaces go back to this PC's own).
+pub fn apply(cfg: &mut Config, c: &Change, delete: bool) {
+    if let Some(w) = &c.was {
+        cfg.git_logins.remove(w);
+    }
+    if !delete {
+        cfg.git_logins.insert(c.name.clone(), c.identity.clone());
+    }
+    for s in &mut cfg.spaces {
+        let wanted = !delete && c.spaces.contains(&s.id);
+        if wanted {
+            s.git_identity = Some(c.identity.clone());
+        } else if c.had.contains(&s.id) {
+            s.git_identity = None;
+        }
+    }
+}
+
 /// The spaces with no login of their own (they use this PC's git identity and login).
 pub fn spaces_without(cfg: &Config) -> Vec<(String, String)> {
     cfg.spaces
@@ -92,6 +122,9 @@ pub struct InFolder {
     pub email: Option<String>,
     /// The account or "SSH": None when git would take whatever login is saved.
     pub push: Option<String>,
+    /// The folder is in a repository (else these are only git's general settings: a project
+    /// inside it may have its own, by a folder rule).
+    pub repo: bool,
 }
 
 pub fn in_folder(dir: &std::path::Path) -> InFolder {
@@ -121,6 +154,7 @@ pub fn in_folder(dir: &std::path::Path) -> InFolder {
         ]),
     };
     InFolder {
+        repo: git(&["rev-parse", "--git-dir"]).is_some(),
         name: git(&["config", "user.name"]),
         email: git(&["config", "user.email"]),
         push,
@@ -295,5 +329,55 @@ mod remote_tests {
         assert_eq!(url_account("git@github.com:a/b.git"), Remote::Ssh);
         assert_eq!(url_account("ssh://git@host/a/b"), Remote::Ssh);
         assert_eq!(url_account("C:\\repos\\bare.git"), Remote::Plain);
+    }
+}
+
+#[cfg(test)]
+mod change_tests {
+    use super::*;
+    use crate::model::Space;
+
+    #[test]
+    fn an_edited_account_reaches_its_spaces_and_leaves_the_others() {
+        let id = |e: &str| GitIdentity {
+            email: Some(e.into()),
+            ..Default::default()
+        };
+        let mut cfg = Config::default();
+        for (s, i) in [
+            ("a", Some("old@x")),
+            ("b", Some("old@x")),
+            ("c", Some("other@x")),
+            ("d", None),
+        ] {
+            cfg.spaces.push(Space {
+                id: s.into(),
+                git_identity: i.map(id),
+                ..Default::default()
+            });
+        }
+        cfg.git_logins.insert("me".into(), id("old@x"));
+        let mut change = Change {
+            was: Some("me".into()),
+            name: "personal".into(),
+            identity: id("new@x"),
+            spaces: vec!["a".into(), "d".into()],
+            had: vec!["a".into(), "b".into()],
+        };
+        apply(&mut cfg, &change, false);
+        let got = |c: &Config| -> Vec<Option<String>> {
+            c.spaces
+                .iter()
+                .map(|s| s.git_identity.as_ref().and_then(|i| i.email.clone()))
+                .collect()
+        };
+        let s = |e: &str| Some(e.to_string());
+        assert_eq!(got(&cfg), [s("new@x"), None, s("other@x"), s("new@x")]);
+        assert_eq!(cfg.git_logins.keys().collect::<Vec<_>>(), ["personal"]);
+        change.was = Some("personal".into());
+        change.had = change.spaces.clone();
+        apply(&mut cfg, &change, true);
+        assert_eq!(got(&cfg), [None, None, s("other@x"), None]);
+        assert!(cfg.git_logins.is_empty());
     }
 }
