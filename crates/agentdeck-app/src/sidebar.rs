@@ -17,6 +17,31 @@ impl App {
                 bottom: 0,
             }))
             .show(ui, |ui| self.sidebar_footer(ui));
+        // the selected space's agents, servers and skills, above the footer: at most half the
+        // height, so the spaces keep their room
+        let most = ui.available_height() * 0.55;
+        // as tall as what is in it (known from the frame before)
+        let tall = (self.tools.height + 10.0).min(most);
+        egui::Panel::bottom("sidebar-tools")
+            .exact_size(tall)
+            .show_separator_line(self.tools.height > 0.0)
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                left: 0,
+                right: 0,
+                top: 6,
+                bottom: 4,
+            }))
+            .show(ui, |ui| {
+                let shown = egui::ScrollArea::vertical()
+                    .id_salt("space-tools")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.space_tools(ui));
+                let height = shown.content_size.y;
+                if (height - self.tools.height).abs() > 0.5 {
+                    self.tools.height = height;
+                    ui.ctx().request_repaint();
+                }
+            });
         ui.add_space(6.0);
         let mut new_space = false;
         ui.horizontal(|ui| {

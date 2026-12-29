@@ -38,6 +38,7 @@ pub mod sync;
 pub mod task;
 pub mod telemetry;
 pub mod theme;
+pub mod tools;
 pub mod update;
 pub mod util;
 pub mod validate;

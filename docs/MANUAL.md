@@ -121,6 +121,12 @@ What differs from Windows:
   Ollama models on this PC, newest first; add one as a pane in one click and it resumes in
   its folder.
 
+**Agents, MCP servers and skills.** At the bottom of the sidebar, for the selected space: its
+agents and how each is doing (working, idle, needs you; click one to go there), and the MCP
+servers and skills they are set up with, grouped by where they come from. It reads the files
+Claude Code and Codex read, names only, and shows what an agent *can* use, not what it is using
+at that moment.
+
 ## Tabs
 
 - Every running pane has a **tab**. Click to show it, **×** or a **middle click** to close it (a running program

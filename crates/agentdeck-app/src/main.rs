@@ -49,6 +49,7 @@ mod tasks_ui;
 mod terminal;
 mod theme;
 mod theme_editor;
+mod tools_panel;
 mod top_bar;
 #[cfg(target_os = "linux")]
 mod tray_linux;
@@ -391,6 +392,7 @@ pub struct App {
     tray_ready: bool,
     /// The space switcher (hotkey), how the window was before it, spaces by recent use.
     switcher: switcher::Switcher,
+    tools: tools_panel::ToolsPanel,
     switcher_before: Option<notify::Before>,
     recent_spaces: Vec<String>,
     hotkey_applied: Option<String>,
@@ -565,6 +567,7 @@ impl App {
             quitting: false,
             tray_ready: false,
             switcher: Default::default(),
+            tools: Default::default(),
             switcher_before: None,
             recent_spaces: Vec::new(),
             hotkey_applied: None,
