@@ -83,6 +83,74 @@ pub fn spaces_without(cfg: &Config) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What git itself would do in `dir`, for a space that doesn't say: the name and email it would
+/// commit with (the repo's, or a folder's `includeIf` file, or the global ones) and the account
+/// it would push as.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InFolder {
+    pub name: Option<String>,
+    pub email: Option<String>,
+    /// The account or "SSH": None when git would take whatever login is saved.
+    pub push: Option<String>,
+}
+
+pub fn in_folder(dir: &std::path::Path) -> InFolder {
+    let git = |args: &[&str]| {
+        let mut c = std::process::Command::new("git");
+        c.arg("-C").arg(dir).args(args);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(crate::util::CREATE_NO_WINDOW);
+        }
+        c.output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let url = git(&["remote", "get-url", "--push", "origin"]);
+    let push = match url.as_deref().map(url_account) {
+        Some(Remote::Ssh) => Some("SSH".to_string()),
+        Some(Remote::User(u)) => Some(u),
+        _ => git(&[
+            "config",
+            "--get-urlmatch",
+            "credential.username",
+            url.as_deref().unwrap_or("https://github.com"),
+        ]),
+    };
+    InFolder {
+        name: git(&["config", "user.name"]),
+        email: git(&["config", "user.email"]),
+        push,
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Remote {
+    Ssh,
+    User(String),
+    Plain,
+}
+
+/// Who a remote's address names (never the password in it).
+fn url_account(url: &str) -> Remote {
+    match url.split_once("://") {
+        Some(("ssh", _)) => Remote::Ssh,
+        Some((_, rest)) => {
+            let host = rest.split('/').next().unwrap_or("");
+            match host.rsplit_once('@') {
+                Some((user, _)) => Remote::User(user.split(':').next().unwrap_or("").to_string()),
+                None => Remote::Plain,
+            }
+        }
+        // "git@github.com:me/x.git"
+        None if url.contains('@') && url.contains(':') => Remote::Ssh,
+        None => Remote::Plain,
+    }
+}
+
 /// This PC's own git name and email (`git config --global`), what spaces without a login use.
 pub fn pc_identity() -> (Option<String>, Option<String>) {
     let get = |k: &str| {
@@ -206,5 +274,26 @@ mod tests {
             vec![("c".to_string(), "c".to_string())]
         );
         assert_eq!(new_gh_dir("My Work!"), crate::util::in_home(".gh-my-work"));
+    }
+}
+
+#[cfg(test)]
+mod remote_tests {
+    use super::*;
+
+    #[test]
+    fn the_account_a_remote_names() {
+        assert_eq!(
+            url_account("https://me@github.com/a/b.git"),
+            Remote::User("me".into())
+        );
+        assert_eq!(
+            url_account("https://me:secret@github.com/a/b.git"),
+            Remote::User("me".into())
+        );
+        assert_eq!(url_account("https://github.com/a/b.git"), Remote::Plain);
+        assert_eq!(url_account("git@github.com:a/b.git"), Remote::Ssh);
+        assert_eq!(url_account("ssh://git@host/a/b"), Remote::Ssh);
+        assert_eq!(url_account("C:\\repos\\bare.git"), Remote::Plain);
     }
 }

@@ -9,7 +9,7 @@ use agentdeck_core::gitview::{self, Blamed, Change, Commit, Line, Part, Pick, Ro
 use agentdeck_core::merge3;
 use agentdeck_core::{Config, Space};
 use eframe::egui::{self, Color32, RichText, Sense, Vec2};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,8 +21,12 @@ type DiffSlot = Shared<Option<((PathBuf, String, bool), Result<Arc<Vec<Line>>, S
 /// Who a space acts as, looked up off the UI thread (it reads login files).
 #[derive(Clone, Default)]
 struct Who {
-    /// "Name <email>", or None for the machine's own git identity.
+    /// "Name <email>" its commits carry, or None when git has none set there.
     commits_as: Option<String>,
+    /// The space sets it (else it is what git has for that folder).
+    own_identity: bool,
+    /// Who git would push as there, when the space doesn't say.
+    pc_push: Option<String>,
     ssh_key: Option<String>,
     /// The GitHub CLI login of the space (its GH_CONFIG_DIR), if it has one.
     gh: Option<String>,
@@ -199,15 +203,15 @@ impl GitView {
         self.split = on;
     }
     /// Unified | Side by side, saved like the tab.
-    fn split_switch(&mut self, ui: &mut egui::Ui) {
+    fn split_switch(&mut self, ui: &mut egui::Ui, right_to_left: bool) {
         let before = self.split;
         // the normal size: it sits beside normal buttons
-        crate::kit::segmented(
-            ui,
-            &mut self.split,
-            // listed backwards: the row it sits in runs right to left
-            &[(true, "Side by side"), (false, "Unified")],
-        );
+        let mut options = [(false, "Unified"), (true, "Side by side")];
+        // listed backwards in a row that runs right to left
+        if right_to_left {
+            options.reverse();
+        }
+        crate::kit::segmented(ui, &mut self.split, &options);
         if before != self.split {
             self.tab_changed = true;
         }
@@ -300,17 +304,19 @@ impl GitView {
             let first = self.repos.first().map(|(_, p)| p.clone());
             self.set_repo(first);
         }
-        // who the space acts as: every 30 s
+        // who the space acts as: every 30 s, and when another repo is picked
+        let asked = format!("{} {:?}", space.id, self.repo);
         if self
             .who_at
             .as_ref()
-            .is_none_or(|(s, t)| *s != space.id || t.elapsed() > Duration::from_secs(30))
+            .is_none_or(|(s, t)| *s != asked || t.elapsed() > Duration::from_secs(30))
         {
-            self.who_at = Some((space.id.clone(), Instant::now()));
+            self.who_at = Some((asked, Instant::now()));
             let (space, cfg, out, ctx) =
                 (space.clone(), cfg.clone(), self.who.clone(), ctx.clone());
+            let repo = self.repo.clone();
             std::thread::spawn(move || {
-                let w = who(&space, &cfg);
+                let w = who(&space, &cfg, repo.as_deref());
                 if let Ok(mut o) = out.lock() {
                     *o = Some((space.id.clone(), w));
                 }
@@ -473,9 +479,9 @@ impl GitView {
                             ui.label(RichText::new("Commits as").small().color(theme::muted()));
                             ui.label(
                                 RichText::new(
-                                    w.commits_as
-                                        .clone()
-                                        .unwrap_or_else(|| "this PC's git identity".into()),
+                                    w.commits_as.clone().unwrap_or_else(|| {
+                                        "nobody: git has no name set here".into()
+                                    }),
                                 )
                                 .strong(),
                             );
@@ -484,9 +490,22 @@ impl GitView {
                             let push = match (&w.gh, &w.ssh_key) {
                                 (Some(g), _) => format!("GitHub {g}"),
                                 (None, Some(k)) => format!("SSH key {k}"),
-                                (None, None) => "this PC's git login".into(),
+                                (None, None) => match w.pc_push.as_deref() {
+                                    Some("SSH") => "SSH (this PC's keys)".into(),
+                                    Some(u) => format!("GitHub {u}"),
+                                    None => "whichever login Windows has saved".into(),
+                                },
                             };
                             ui.label(RichText::new(push).strong());
+                            ui.label(
+                                RichText::new(if w.own_identity {
+                                    "(set by this space)"
+                                } else {
+                                    "(from this PC's git)"
+                                })
+                                .small()
+                                .color(theme::muted()),
+                            );
                             if crate::kit::small_button(ui, "Manage logins…")
                                 .on_hover_text("Every git login, which space uses which, add one")
                                 .clicked()
@@ -1103,31 +1122,30 @@ impl GitView {
             ui.label(RichText::new(format!("+{added}")).color(theme::running()));
             ui.label(RichText::new(format!("−{removed}")).color(theme::failed()));
         });
-        // the actions on a row of their own: beside the name they covered it in a narrow panel
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::kit::small_button(ui, "Copy")
-                    .on_hover_text("Copy this diff (select lines to copy only some)")
+        // the actions on a row of their own (beside the name they covered it), wrapping in a
+        // narrow panel: from the right they spilled over the file list
+        ui.horizontal_wrapped(|ui| {
+            if c.kind != "untracked"
+                && c.kind != "new"
+                && crate::kit::small_button(ui, "Who changed each line")
+                    .on_hover_text("git blame: the commit, author and age of every line")
                     .clicked()
-                {
-                    ui.ctx().copy_text(diff_text(&c.path, &lines));
+            {
+                self.blame_on = true;
+                if let Ok(mut b) = self.blame.lock() {
+                    *b = None;
                 }
-                if c.kind != "deleted" {
-                    self.editor_button(ui, repo, &c.path, first_line(&lines));
-                }
-                self.split_switch(ui);
-                if c.kind != "untracked"
-                    && c.kind != "new"
-                    && crate::kit::small_button(ui, "Who changed each line")
-                        .on_hover_text("git blame: the commit, author and age of every line")
-                        .clicked()
-                {
-                    self.blame_on = true;
-                    if let Ok(mut b) = self.blame.lock() {
-                        *b = None;
-                    }
-                }
-            });
+            }
+            self.split_switch(ui, false);
+            if c.kind != "deleted" {
+                self.editor_button(ui, repo, &c.path, first_line(&lines));
+            }
+            if crate::kit::small_button(ui, "Copy")
+                .on_hover_text("Copy this diff (select lines to copy only some)")
+                .clicked()
+            {
+                ui.ctx().copy_text(diff_text(&c.path, &lines));
+            }
         });
         ui.add_space(2.0);
         draw_lines(ui, ("git-diff", &c.path, staged), &lines, self.split);
@@ -1545,7 +1563,7 @@ impl GitView {
                         if repo.join(&path).is_file() {
                             self.editor_button(ui, repo, &path, first_line(&lines));
                         }
-                        self.split_switch(ui);
+                        self.split_switch(ui, true);
                     });
                 });
                 draw_lines(ui, ("git-commit-diff", &c.hash, &path), &lines, self.split);
@@ -3042,7 +3060,7 @@ fn diff_text(path: &str, lines: &[Line]) -> String {
 }
 
 /// Who `space` acts as: its git identity, its GitHub login, the account of each agent pane.
-fn who(space: &Space, cfg: &Config) -> Who {
+fn who(space: &Space, cfg: &Config, repo: Option<&Path>) -> Who {
     let gi = space.git_identity.clone().unwrap_or_default();
     let set = |o: &Option<String>| {
         o.as_deref()
@@ -3050,7 +3068,21 @@ fn who(space: &Space, cfg: &Config) -> Who {
             .filter(|s| !s.is_empty())
             .map(String::from)
     };
-    let commits_as = match (set(&gi.name), set(&gi.email)) {
+    // what the space doesn't set is git's own for the repo (or the space's folder)
+    let folder = repo.map(Path::to_path_buf).or_else(|| {
+        space
+            .folder
+            .as_deref()
+            .map(|f| PathBuf::from(agentdeck_core::util::expand(f)))
+    });
+    let pc = folder
+        .map(|f| agentdeck_core::logins::in_folder(&f))
+        .unwrap_or_default();
+    let own_identity = set(&gi.name).is_some() || set(&gi.email).is_some();
+    let commits_as = match (
+        set(&gi.name).or(pc.name.clone()),
+        set(&gi.email).or(pc.email.clone()),
+    ) {
         (Some(n), Some(e)) => Some(format!("{n} <{e}>")),
         (Some(n), None) => Some(n),
         (None, Some(e)) => Some(format!("<{e}>")),
@@ -3075,6 +3107,8 @@ fn who(space: &Space, cfg: &Config) -> Who {
         .collect();
     Who {
         commits_as,
+        own_identity,
+        pc_push: pc.push,
         ssh_key: set(&gi.ssh_key),
         gh,
         owner_note: agentdeck_core::accounts::owner_mismatch(space),
