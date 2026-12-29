@@ -2581,7 +2581,7 @@ impl GitView {
                             ui.label("Key file");
                             ui.add(
                                 egui::TextEdit::singleline(&mut w.ssh_key)
-                                    .hint_text("~\\.ssh\\id_ed25519_work")
+                                    .hint_text(if cfg!(windows) { "~\\.ssh\\id_ed25519_work" } else { "~/.ssh/id_ed25519_work" })
                                     .desired_width(300.0),
                             );
                             ui.end_row();

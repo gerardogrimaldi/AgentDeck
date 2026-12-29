@@ -144,12 +144,23 @@ pub fn is_color(s: &str) -> bool {
     (h.len() == 6 || h.len() == 8) && h.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// A path in the home folder as configs write it, with this system's separator: `~\name` on
+/// Windows, `~/name` elsewhere.
+pub fn in_home(name: &str) -> String {
+    format!("~{}{name}", std::path::MAIN_SEPARATOR)
+}
+
 /// Expand a leading `~` and `%VAR%` references. Unknown variables are left as is.
 pub fn expand(s: &str) -> String {
     let mut s = s.to_string();
     if s == "~" || s.starts_with("~\\") || s.starts_with("~/") {
         if let Some(home) = dirs::home_dir() {
-            s = format!("{}{}", home.display(), &s[1..]);
+            let mut rest = s[1..].to_string();
+            // a config written on Windows: its separators, in a path under the home folder
+            if !cfg!(windows) && rest.starts_with('\\') {
+                rest = rest.replace('\\', "/");
+            }
+            s = format!("{}{rest}", home.display());
         }
     }
     let mut out = String::with_capacity(s.len());
@@ -287,5 +298,22 @@ mod tests {
         assert_eq!(expand("a%AGENTDECK_TEST_VAR%b"), "aXb");
         assert_eq!(expand("%NOPE_NOT_SET_123%"), "%NOPE_NOT_SET_123%");
         assert_eq!(expand("100%"), "100%");
+    }
+}
+
+#[cfg(test)]
+mod home_path_tests {
+    use super::*;
+
+    #[test]
+    fn home_paths_work_here() {
+        let home = dirs::home_dir().unwrap();
+        for written in [in_home("x"), "~\\x".to_string(), "~/x".to_string()] {
+            assert_eq!(
+                std::path::PathBuf::from(expand(&written)),
+                home.join("x"),
+                "{written}"
+            );
+        }
     }
 }

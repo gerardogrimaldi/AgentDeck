@@ -126,7 +126,10 @@ pub fn new_gh_dir(name: &str) -> String {
         .collect::<String>()
         .trim_matches('-')
         .to_string();
-    format!("~\\.gh-{}", if clean.is_empty() { "login" } else { &clean })
+    crate::util::in_home(&format!(
+        ".gh-{}",
+        if clean.is_empty() { "login" } else { &clean }
+    ))
 }
 
 /// Open a terminal window that signs in to GitHub for the folder `dir` (`gh auth login` with
@@ -202,6 +205,6 @@ mod tests {
             spaces_without(&cfg),
             vec![("c".to_string(), "c".to_string())]
         );
-        assert_eq!(new_gh_dir("My Work!"), "~\\.gh-my-work");
+        assert_eq!(new_gh_dir("My Work!"), crate::util::in_home(".gh-my-work"));
     }
 }

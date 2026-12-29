@@ -599,7 +599,17 @@ impl SpaceDraft {
                     ui,
                     "Folder",
                     "Default working folder for its panes. ~ and %VARS% work.",
-                    |ui| folder_field(ui, &mut self.folder, "~\\code\\my-project"),
+                    |ui| {
+                        folder_field(
+                            ui,
+                            &mut self.folder,
+                            if cfg!(windows) {
+                                "~\\code\\my-project"
+                            } else {
+                                "~/code/my-project"
+                            },
+                        )
+                    },
                 );
                 row(ui, "Tags", "Comma separated, used by search", |ui| {
                     text(ui, &mut self.tags, "work, web");
@@ -662,13 +672,13 @@ impl SpaceDraft {
                         ui,
                         "SSH key",
                         "Private key file git uses over SSH in this space (ssh -i … -o IdentitiesOnly=yes)",
-                        |ui| file_field(ui, &mut self.git_ssh_key, "~\\.ssh\\id_work"),
+                        |ui| file_field(ui, &mut self.git_ssh_key, if cfg!(windows) { "~\\.ssh\\id_work" } else { "~/.ssh/id_work" }),
                     );
                     row(
                         ui,
                         "GitHub login folder",
                         "A folder for this space's GitHub CLI login (GH_CONFIG_DIR). Run `gh auth login` once in a pane of this space.",
-                        |ui| folder_field(ui, &mut self.git_gh_config, "~\\.config\\gh-work"),
+                        |ui| folder_field(ui, &mut self.git_gh_config, if cfg!(windows) { "~\\.config\\gh-work" } else { "~/.config/gh-work" }),
                     );
                 });
             if cfg.profiles.is_empty() {

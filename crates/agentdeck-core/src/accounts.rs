@@ -219,8 +219,8 @@ fn clean_name(name: &str) -> String {
 /// PC's home, so the same config works on every PC).
 pub fn default_dir(agent: Agent, name: &str) -> String {
     match agent {
-        Agent::Claude => format!("~\\.claude-{name}"),
-        Agent::Codex => format!("~\\.codex-{name}"),
+        Agent::Claude => crate::util::in_home(&format!(".claude-{name}")),
+        Agent::Codex => crate::util::in_home(&format!(".codex-{name}")),
     }
 }
 
@@ -426,7 +426,7 @@ mod tests {
         assert!(dir.is_dir());
         assert_eq!(
             cfg.profiles["Work-Acct"][CLAUDE_VAR],
-            "~\\.claude-Work-Acct"
+            crate::util::in_home(".claude-Work-Acct")
         );
         // the same account for Codex adds a second variable
         let (_, dir2) = add(&mut cfg, "Work-Acct", Agent::Codex).unwrap();
