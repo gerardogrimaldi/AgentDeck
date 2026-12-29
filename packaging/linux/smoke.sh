@@ -19,7 +19,7 @@ set -euo pipefail
 export HOME=/home/t SHELL=/bin/bash
 cd /tmp/try/AgentDeck-*/
 ./install.sh | tee /tmp/try/install.log
-! grep -q "libraries are missing" /tmp/try/install.log
+if grep -q "libraries are missing" /tmp/try/install.log; then exit 1; fi
 export PATH="$HOME/.local/bin:$PATH"
 agentdeck --version
 agentdeck init >/dev/null
