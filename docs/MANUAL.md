@@ -50,7 +50,7 @@ What differs from Windows:
 ## Setting up your agents
 
 On a PC with no coding agent, AgentDeck opens **Set up your agents** the first time it starts. It
-is also in the gear menu, in Diagnostics, and opens when you start a pane whose agent isn't
+is also under **Settings → AI accounts → Set up agents…**, in Diagnostics, and opens when you start a pane whose agent isn't
 installed (a pane that runs over SSH, in WSL or in Docker uses the agent installed there). It offers Claude Code, Codex CLI, Antigravity CLI, GitHub Copilot CLI, OpenCode,
 Gemini CLI and Ollama (local models).
 

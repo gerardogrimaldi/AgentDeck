@@ -446,6 +446,8 @@ pub enum Outcome {
     EditProfiles,
     /// The box with the accounts that commit and push.
     GitAccounts,
+    /// The card that installs coding agents and signs them in.
+    SetUpAgents,
     /// The folder the config is in, in the file manager.
     OpenFolder,
 }
@@ -1418,6 +1420,9 @@ impl SettingsWindow {
                 }
                 if crate::kit::small_button(ui, "Edit the variables…").clicked() {
                     outcome = Outcome::EditProfiles;
+                }
+                if crate::kit::small_button(ui, "Set up agents…").clicked() {
+                    outcome = Outcome::SetUpAgents;
                 }
                 if crate::kit::small_button(ui, "Git accounts…").clicked() {
                     outcome = Outcome::GitAccounts;

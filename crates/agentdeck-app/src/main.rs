@@ -2030,6 +2030,10 @@ impl eframe::App for App {
                         .set_accounts(agentdeck_core::accounts::all(&self.cfg));
                 }
                 settings::Outcome::OpenFolder => self.open_folder(),
+                settings::Outcome::SetUpAgents => {
+                    self.settings.open = false;
+                    self.agent_setup.show_card();
+                }
                 settings::Outcome::GitAccounts => {
                     self.settings.open = false;
                     self.git.open_accounts();
@@ -2177,9 +2181,7 @@ enum MenuItem {
     Theme,
     Profiles,
     Settings,
-    Folder,
     Update,
-    Agents,
     Doctor,
     Logs,
 }
