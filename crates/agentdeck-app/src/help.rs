@@ -1,6 +1,7 @@
 //! The manual inside the window (F1, the ? in the top bar, or "Manual: …" in Ctrl+K): the
 //! sections of docs/MANUAL.md on the left with a search box, the one picked on the right.
 
+use crate::kit::GlassUi;
 use crate::theme;
 use agentdeck_core::manual::{self, Section};
 use eframe::egui::{self, FontId, RichText};
@@ -109,7 +110,7 @@ impl Help {
                                         for s in &shown {
                                             let on =
                                                 cur.as_ref().is_some_and(|c| c.title == s.title);
-                                            if ui.selectable_label(on, &s.title).clicked() {
+                                            if ui.pick(on, &s.title).clicked() {
                                                 self.current = s.slug();
                                             }
                                         }

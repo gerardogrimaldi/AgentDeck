@@ -1,6 +1,7 @@
 //! Tasks in the window: the New task dialog, the merge / discard confirmations, the nested
 //! row in the sidebar, and each task's changed lines (counted by git in the background).
 
+use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
 use agentdeck_core::task::{self, Changes, Starter};
 use agentdeck_core::{Config, Space};
@@ -201,9 +202,9 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
                 egui::ComboBox::from_id_salt("task-repo")
                     .width(ui.available_width())
                     .selected_text(d.repos[d.repo].0.clone())
-                    .show_ui(ui, |ui| {
+                    .show_glass(ui, |ui| {
                         for (i, (name, path)) in d.repos.iter().enumerate() {
-                            ui.selectable_value(&mut d.repo, i, name.as_str())
+                            ui.pick_value(&mut d.repo, i, name.as_str())
                                 .on_hover_text(path.display().to_string());
                         }
                     });
@@ -248,9 +249,9 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
             egui::ComboBox::from_id_salt("task-from")
                 .width(ui.available_width())
                 .selected_text(label(d.base_branch()))
-                .show_ui(ui, |ui| {
+                .show_glass(ui, |ui| {
                     for (i, b) in d.branches.iter().enumerate() {
-                        ui.selectable_value(&mut d.from, i, label(b));
+                        ui.pick_value(&mut d.from, i, label(b));
                     }
                 });
             ui.add_space(8.0);
@@ -277,10 +278,10 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
                 egui::ComboBox::from_id_salt("task-account")
                     .width(ui.available_width())
                     .selected_text(d.account.clone().unwrap_or_else(|| same.clone()))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut d.account, None, same);
+                    .show_glass(ui, |ui| {
+                        ui.pick_value(&mut d.account, None, same);
                         for a in d.accounts.clone() {
-                            ui.selectable_value(&mut d.account, Some(a.clone()), a);
+                            ui.pick_value(&mut d.account, Some(a.clone()), a);
                         }
                     });
             }

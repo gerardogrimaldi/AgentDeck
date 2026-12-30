@@ -1,4 +1,5 @@
 use super::*;
+use crate::kit::GlassUi;
 use agentdeck_core::layouts::{self, Package};
 use agentdeck_core::{model::Config, telemetry};
 use egui::{vec2, Rect};
@@ -1385,10 +1386,7 @@ impl App {
                 }
             }
             for name in layouts::list(&h) {
-                if ui
-                    .selectable_label(name == self.engine.name, &name)
-                    .clicked()
-                {
+                if ui.pick(name == self.engine.name, &name).clicked() {
                     if let Err(e) = layouts::select(&h, &name) {
                         self.note(e.to_string(), true);
                     }
@@ -1611,10 +1609,7 @@ impl App {
                             let (r, _) = ui.allocate_exact_size(Vec2::splat(18.), Sense::hover());
                             ui.painter().circle_filled(r.center(), 4., theme::accent());
                             if ui
-                                .selectable_label(
-                                    self.selected.as_ref() == Some(&sp.id),
-                                    sp.display_name(),
-                                )
+                                .pick(self.selected.as_ref() == Some(&sp.id), sp.display_name())
                                 .clicked()
                             {
                                 pick = Some(sp.id.clone());
@@ -1635,7 +1630,7 @@ impl App {
                     egui::ScrollArea::horizontal().show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let cur = self.tabs.get(&sid).cloned().flatten();
-                            if ui.selectable_label(cur.is_none(), "Overview").clicked() {
+                            if ui.pick(cur.is_none(), "Overview").clicked() {
                                 self.tabs.insert(sid.clone(), None);
                             }
                             for row in self
@@ -1682,10 +1677,7 @@ impl App {
                                 .map(|w| (w.id.clone(), w.label()))
                                 .collect();
                             for (id, label) in browser {
-                                if ui
-                                    .selectable_label(cur.as_ref() == Some(&id), label)
-                                    .clicked()
-                                {
+                                if ui.pick(cur.as_ref() == Some(&id), label).clicked() {
                                     self.tabs.insert(sid.clone(), Some(id));
                                 }
                             }

@@ -1,5 +1,6 @@
 //! Settings window: app startup and defaults.
 
+use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
 use agentdeck_core::shortcuts as sc;
 use agentdeck_core::util::parse_duration;
@@ -106,9 +107,9 @@ fn quick_menu_card(ui: &mut egui::Ui, d: &mut Settings, cmds: &mut Vec<String>) 
                                 .map(|(_, l)| *l)
                                 .unwrap_or(""),
                         )
-                        .show_ui(ui, |ui| {
+                        .show_glass(ui, |ui| {
                             for (k, l) in kinds {
-                                ui.selectable_value(&mut q.kind, k, l);
+                                ui.pick_value(&mut q.kind, k, l);
                             }
                         });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -122,10 +123,10 @@ fn quick_menu_card(ui: &mut egui::Ui, d: &mut Settings, cmds: &mut Vec<String>) 
                     let shown = q.icon.clone().unwrap_or_else(|| "automatic".into());
                     egui::ComboBox::from_id_salt(("quick-icon", i))
                         .selected_text(shown)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut q.icon, None, "automatic");
+                        .show_glass(ui, |ui| {
+                            ui.pick_value(&mut q.icon, None, "automatic");
                             for name in QUICK_ICONS {
-                                ui.selectable_value(&mut q.icon, Some((*name).to_string()), *name);
+                                ui.pick_value(&mut q.icon, Some((*name).to_string()), *name);
                             }
                         });
                     match q.kind {
@@ -272,14 +273,14 @@ fn public_controls(ui: &mut egui::Ui, ask: &mut bool, phone: &mut Phone) {
                     0 => "never".to_string(),
                     h => format!("{h} h"),
                 })
-                .show_ui(ui, |ui| {
+                .show_glass(ui, |ui| {
                     for h in [1u32, 4, 12, 24, 0] {
                         let label = if h == 0 {
                             "never".to_string()
                         } else {
                             format!("{h} h")
                         };
-                        ui.selectable_value(&mut phone.public_hours, h, label);
+                        ui.pick_value(&mut phone.public_hours, h, label);
                     }
                 });
             ui.checkbox(&mut phone.public_read_only, "Watch only (no typing)");
@@ -594,18 +595,18 @@ impl SettingsWindow {
                             OnAppStart::Autostart => "start autostart spaces",
                             OnAppStart::Restore => "restore what was running",
                         })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
+                        .show_glass(ui, |ui| {
+                            ui.pick_value(
                                 &mut st.on_app_start,
                                 OnAppStart::Nothing,
                                 "start nothing",
                             );
-                            ui.selectable_value(
+                            ui.pick_value(
                                 &mut st.on_app_start,
                                 OnAppStart::Autostart,
                                 "start autostart spaces",
                             );
-                            ui.selectable_value(
+                            ui.pick_value(
                                 &mut st.on_app_start,
                                 OnAppStart::Restore,
                                 "restore what was running",
@@ -620,14 +621,14 @@ impl SettingsWindow {
                             OnAppClose::StopAll => "stop everything",
                             OnAppClose::Ask => "ask",
                         })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut st.on_app_close, OnAppClose::Ask, "ask");
-                            ui.selectable_value(
+                        .show_glass(ui, |ui| {
+                            ui.pick_value(&mut st.on_app_close, OnAppClose::Ask, "ask");
+                            ui.pick_value(
                                 &mut st.on_app_close,
                                 OnAppClose::KeepRunning,
                                 "keep everything running",
                             );
-                            ui.selectable_value(
+                            ui.pick_value(
                                 &mut st.on_app_close,
                                 OnAppClose::StopAll,
                                 "stop everything",
@@ -733,11 +734,11 @@ impl SettingsWindow {
                         ScriptClick::Folder => "shows it in its folder",
                         ScriptClick::Run => "runs it",
                     })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut d.script_click, ScriptClick::Ask, "asks what to do");
-                        ui.selectable_value(&mut d.script_click, ScriptClick::Editor, "opens it in the editor");
-                        ui.selectable_value(&mut d.script_click, ScriptClick::Folder, "shows it in its folder");
-                        ui.selectable_value(&mut d.script_click, ScriptClick::Run, "runs it");
+                    .show_glass(ui, |ui| {
+                        ui.pick_value(&mut d.script_click, ScriptClick::Ask, "asks what to do");
+                        ui.pick_value(&mut d.script_click, ScriptClick::Editor, "opens it in the editor");
+                        ui.pick_value(&mut d.script_click, ScriptClick::Folder, "shows it in its folder");
+                        ui.pick_value(&mut d.script_click, ScriptClick::Run, "runs it");
                     });
             })
             .response
@@ -752,11 +753,11 @@ impl SettingsWindow {
                         PictureClick::App => "opens it with its app",
                         PictureClick::Folder => "shows it in its folder",
                     })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut d.picture_click, PictureClick::Ask, "asks what to do");
-                        ui.selectable_value(&mut d.picture_click, PictureClick::Tab, "opens it in a tab");
-                        ui.selectable_value(&mut d.picture_click, PictureClick::App, "opens it with its app");
-                        ui.selectable_value(&mut d.picture_click, PictureClick::Folder, "shows it in its folder");
+                    .show_glass(ui, |ui| {
+                        ui.pick_value(&mut d.picture_click, PictureClick::Ask, "asks what to do");
+                        ui.pick_value(&mut d.picture_click, PictureClick::Tab, "opens it in a tab");
+                        ui.pick_value(&mut d.picture_click, PictureClick::App, "opens it with its app");
+                        ui.pick_value(&mut d.picture_click, PictureClick::Folder, "shows it in its folder");
                     });
             });
             if !d.trusted_script_folders.is_empty() {
@@ -1424,7 +1425,7 @@ impl SettingsWindow {
                     ui.label("Shell for console panes");
                     egui::ComboBox::from_id_salt("shell")
                         .selected_text(d.default_shell.clone())
-                        .show_ui(ui, |ui| {
+                        .show_glass(ui, |ui| {
                             // the shells of this system ("login" = your login shell, $SHELL)
                             let shells: &[&str] = if cfg!(windows) {
                                 &["powershell", "pwsh", "cmd", "bash"]
@@ -1432,7 +1433,7 @@ impl SettingsWindow {
                                 &["login", "bash", "zsh", "fish", "sh", "pwsh"]
                             };
                             for s in shells {
-                                ui.selectable_value(&mut d.default_shell, s.to_string(), *s);
+                                ui.pick_value(&mut d.default_shell, s.to_string(), *s);
                             }
                         });
                     ui.end_row();
@@ -1448,16 +1449,16 @@ impl SettingsWindow {
                             } else {
                                 "Your own command".into()
                             })
-                            .show_ui(ui, |ui| {
+                            .show_glass(ui, |ui| {
                                 for (id, name) in agentdeck_core::editors::KNOWN {
                                     let label = if editor_found(id) {
                                         name.to_string()
                                     } else {
                                         format!("{name} (not found)")
                                     };
-                                    ui.selectable_value(&mut d.editor, id.to_string(), label);
+                                    ui.pick_value(&mut d.editor, id.to_string(), label);
                                 }
-                                if ui.selectable_label(!known, "Your own command…").clicked() && known {
+                                if ui.pick(!known, "Your own command…").clicked() && known {
                                     d.editor = "rscode {file}".into();
                                 }
                             });

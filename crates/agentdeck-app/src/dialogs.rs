@@ -381,7 +381,7 @@ impl App {
                     {
                         yes = true;
                     }
-                    if ui.button(if folder.is_some() { "Cancel" } else { "OK" }).clicked() {
+                    if crate::kit::button(ui, if folder.is_some() { "Cancel" } else { "OK" }).clicked() {
                         cancel = true;
                     }
                 });

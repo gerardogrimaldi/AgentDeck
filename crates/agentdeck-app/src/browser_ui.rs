@@ -1010,9 +1010,10 @@ impl Browsers {
                     page.center() + egui::vec2(0.0, 36.0),
                     egui::vec2(220.0, 30.0),
                 );
-                if ui
-                    .put(b, egui::Button::new("Open in your browser"))
-                    .clicked()
+                if crate::kit::glassed(ui, false, |ui| {
+                    ui.put(b, egui::Button::new("Open in your browser"))
+                })
+                .clicked()
                 {
                     open_err = agentdeck_core::util::open_path(std::path::Path::new(&w.url))
                         .err()

@@ -1,6 +1,7 @@
 //! Theme editor: every token with a color picker / slider, previewed live on the whole window.
 
 use crate::editor::Outcome;
+use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
 use agentdeck_core::theme::{self as th, Density, Theme};
 use eframe::egui::{self, RichText};
@@ -108,15 +109,12 @@ impl ThemeDraft {
                     };
                     egui::ComboBox::from_id_salt(("theme-mode", label))
                         .selected_text(shown)
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(pick.is_empty(), "the main theme")
-                                .clicked()
-                            {
+                        .show_glass(ui, |ui| {
+                            if ui.pick(pick.is_empty(), "the main theme").clicked() {
                                 pick.clear();
                             }
                             for (n, _) in &names {
-                                if ui.selectable_label(pick == n, n).clicked() {
+                                if ui.pick(pick == n, n).clicked() {
                                     *pick = n.clone();
                                 }
                             }
@@ -149,14 +147,14 @@ impl ThemeDraft {
             ui.label("Start from");
             egui::ComboBox::from_id_salt("theme-base")
                 .selected_text(self.draft.name.clone())
-                .show_ui(ui, |ui| {
+                .show_glass(ui, |ui| {
                     for (n, builtin) in th::list(&self.home) {
                         let label = if builtin {
                             format!("{n}  (built-in)")
                         } else {
                             n.clone()
                         };
-                        if ui.selectable_label(self.draft.name == n, label).clicked() {
+                        if ui.pick(self.draft.name == n, label).clicked() {
                             match th::load(&self.home, &n) {
                                 Ok(t) => {
                                     self.save_name = if builtin {
@@ -182,9 +180,9 @@ impl ThemeDraft {
             };
             egui::ComboBox::from_id_salt("theme-layout")
                 .selected_text(&now)
-                .show_ui(ui, |ui| {
+                .show_glass(ui, |ui| {
                     for name in &self.layouts {
-                        if ui.selectable_label(*name == now, name).clicked() {
+                        if ui.pick(*name == now, name).clicked() {
                             self.layout_pick = Some(name.clone());
                         }
                     }
@@ -238,7 +236,10 @@ impl ThemeDraft {
                     "lunar",
                     "midnight",
                 ] {
-                    if ui.selectable_label(self.draft.name == name, name).clicked() {
+                    let on = self.draft.name == name;
+                    // each is a button (it loads that look), so each looks like one
+                    let b = egui::Button::selectable(on, name);
+                    if crate::kit::glassed(ui, on, |ui| ui.add(b)).clicked() {
                         match th::load(&self.home, name) {
                             Ok(t) => {
                                 self.draft = t;
@@ -254,18 +255,18 @@ impl ThemeDraft {
             ui.add(egui::Slider::new(&mut l.terminal_opacity, 0.25..=1.).text("Terminal opacity"));
             ui.horizontal_wrapped(|ui| {
                 ui.label("Spaces");
-                ui.selectable_value(&mut l.sidebar_right, false, "Left");
-                ui.selectable_value(&mut l.sidebar_right, true, "Right");
+                ui.pick_value(&mut l.sidebar_right, false, "Left");
+                ui.pick_value(&mut l.sidebar_right, true, "Right");
                 ui.separator();
                 ui.label("Editor");
-                ui.selectable_value(&mut l.editor_left, true, "Left");
-                ui.selectable_value(&mut l.editor_left, false, "Right");
+                ui.pick_value(&mut l.editor_left, true, "Left");
+                ui.pick_value(&mut l.editor_left, false, "Right");
             });
             ui.horizontal_wrapped(|ui| {
                 use th::StatusPosition::*;
                 ui.label("Status bar");
                 for position in [Bottom, Top, Hidden] {
-                    ui.selectable_value(&mut l.status_position, position, format!("{position:?}"));
+                    ui.pick_value(&mut l.status_position, position, format!("{position:?}"));
                 }
             })
             .response
@@ -279,7 +280,7 @@ impl ThemeDraft {
                     th::TabStyle::Underline,
                     th::TabStyle::Block,
                 ] {
-                    ui.selectable_value(&mut l.tab_style, style, format!("{style:?}"));
+                    ui.pick_value(&mut l.tab_style, style, format!("{style:?}"));
                 }
             });
             egui::Grid::new("workspace-settings").show(ui, |ui| {
@@ -315,12 +316,9 @@ impl ThemeDraft {
             egui::ComboBox::from_id_salt("decoration-style")
                 .width(205.)
                 .selected_text(name)
-                .show_ui(ui, |ui| {
+                .show_glass(ui, |ui| {
                     for (style, label) in styles {
-                        if ui
-                            .selectable_value(&mut w.decoration, style, label)
-                            .clicked()
-                        {
+                        if ui.pick_value(&mut w.decoration, style, label).clicked() {
                             w.glass = true;
                             w.christmas_lights = true;
                         }
@@ -492,13 +490,9 @@ impl ThemeDraft {
                 .show(ui, |ui| {
                     ui.label("Density");
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut d.layout.density, Density::Compact, "compact");
-                        ui.selectable_value(
-                            &mut d.layout.density,
-                            Density::Comfortable,
-                            "comfortable",
-                        );
-                        ui.selectable_value(&mut d.layout.density, Density::Spacious, "spacious");
+                        ui.pick_value(&mut d.layout.density, Density::Compact, "compact");
+                        ui.pick_value(&mut d.layout.density, Density::Comfortable, "comfortable");
+                        ui.pick_value(&mut d.layout.density, Density::Spacious, "spacious");
                     });
                     ui.end_row();
                     slider(ui, "Spacing", &mut d.layout.spacing, 0.0..=32.0);
@@ -647,9 +641,9 @@ fn font_family(ui: &mut egui::Ui, id: &str, f: &mut th::FontSpec) {
         egui::ComboBox::from_id_salt(id)
             .selected_text("")
             .width(18.0)
-            .show_ui(ui, |ui| {
+            .show_glass(ui, |ui| {
                 for s in FONT_SUGGESTIONS {
-                    ui.selectable_value(&mut f.family, s.to_string(), *s);
+                    ui.pick_value(&mut f.family, s.to_string(), *s);
                 }
             });
     });
@@ -670,9 +664,9 @@ fn font_row(ui: &mut egui::Ui, label: &str, id: &str, f: &mut th::FontSpec) {
         egui::ComboBox::from_id_salt(id)
             .selected_text("")
             .width(18.0)
-            .show_ui(ui, |ui| {
+            .show_glass(ui, |ui| {
                 for s in FONT_SUGGESTIONS {
-                    ui.selectable_value(&mut f.family, s.to_string(), *s);
+                    ui.pick_value(&mut f.family, s.to_string(), *s);
                 }
             });
         ui.add(

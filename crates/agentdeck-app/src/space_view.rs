@@ -1945,7 +1945,7 @@ fn closing_veil(ui: &mut egui::Ui, area: egui::Rect) -> bool {
         theme::text(),
     );
     let b = egui::Rect::from_center_size(egui::pos2(c.x, c.y + 40.0), egui::vec2(110.0, 30.0));
-    ui.put(b, egui::Button::new("Close now"))
+    crate::kit::glassed(ui, false, |ui| ui.put(b, egui::Button::new("Close now")))
         .on_hover_text("Close it without waiting for the program to end")
         .clicked()
 }

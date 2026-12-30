@@ -227,3 +227,107 @@ pub fn segmented_small<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, it
         }
     });
 }
+
+/// Is this ui inside a menu or a dropdown's list? Their entries stay flat.
+fn in_popup(ui: &egui::Ui) -> bool {
+    ui.stack()
+        .iter()
+        .any(|s| matches!(s.kind(), Some(egui::UiKind::Menu | egui::UiKind::Popup)))
+}
+
+/// The selectable items that follow the theme: with glass on, the picked one is a glass surface
+/// like the buttons around it (the others stay plain, so a long list stays calm).
+pub trait GlassUi {
+    fn pick(&mut self, on: bool, text: impl Into<egui::WidgetText>) -> egui::Response;
+    fn pick_value<T: PartialEq>(
+        &mut self,
+        current: &mut T,
+        value: T,
+        text: impl Into<egui::WidgetText>,
+    ) -> egui::Response;
+}
+
+impl GlassUi for egui::Ui {
+    fn pick(&mut self, on: bool, text: impl Into<egui::WidgetText>) -> egui::Response {
+        let text: egui::WidgetText = text.into();
+        if !on || !theme::pal().glass.enabled || in_popup(self) {
+            return self.selectable_label(on, text);
+        }
+        crate::glass::button(self, Some(theme::accent()), |ui| {
+            ui.scope(|ui| {
+                crate::chrome::flat_buttons(ui);
+                ui.visuals_mut().selection.bg_fill = egui::Color32::TRANSPARENT;
+                ui.visuals_mut().selection.stroke.color = theme::text();
+                ui.selectable_label(true, text)
+            })
+            .inner
+        })
+    }
+
+    fn pick_value<T: PartialEq>(
+        &mut self,
+        current: &mut T,
+        value: T,
+        text: impl Into<egui::WidgetText>,
+    ) -> egui::Response {
+        let mut response = self.pick(*current == value, text);
+        if response.clicked() && *current != value {
+            *current = value;
+            response.mark_changed();
+        }
+        response
+    }
+}
+
+/// A dropdown that follows the theme: with glass on, its button is a glass surface.
+pub trait GlassCombo {
+    fn show_glass<R>(
+        self,
+        ui: &mut egui::Ui,
+        list: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> egui::InnerResponse<Option<R>>;
+}
+
+impl GlassCombo for egui::ComboBox<'_> {
+    fn show_glass<R>(
+        self,
+        ui: &mut egui::Ui,
+        list: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> egui::InnerResponse<Option<R>> {
+        if !theme::pal().glass.enabled {
+            return self.show_ui(ui, list);
+        }
+        let style = ui.style().clone();
+        let mut out = None;
+        let response = crate::glass::button(ui, None, |ui| {
+            ui.scope(|ui| {
+                crate::chrome::flat_buttons(ui);
+                let shown = self.show_ui(ui, |ui| {
+                    // the list's entries keep their own look
+                    ui.set_style(style);
+                    list(ui)
+                });
+                out = shown.inner;
+                shown.response
+            })
+            .inner
+        });
+        egui::InnerResponse::new(out, response)
+    }
+}
+
+/// With glass on, `add`'s button as a glass surface (tinted when it is the picked one); else
+/// just the button. For buttons that are placed or sized by hand.
+pub fn glassed(
+    ui: &mut egui::Ui,
+    on: bool,
+    add: impl FnOnce(&mut egui::Ui) -> egui::Response,
+) -> egui::Response {
+    crate::glass::button(ui, on.then(theme::accent), |ui| {
+        ui.scope(|ui| {
+            glass_flat(ui);
+            add(ui)
+        })
+        .inner
+    })
+}

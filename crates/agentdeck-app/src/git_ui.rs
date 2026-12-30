@@ -4,6 +4,7 @@
 //! make a branch, fetch, pull, push. The work is done by `agentdeck_core::gitview` on threads of
 //! their own, so the window never waits for git.
 
+use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
 use agentdeck_core::gitview::{self, Blamed, Change, Commit, Line, Part, Pick, Row, State};
 use agentdeck_core::merge3;
@@ -192,7 +193,32 @@ impl GitView {
         if right_to_left {
             options.reverse();
         }
-        crate::kit::segmented(ui, &mut self.split, &options);
+        // as tall as the small buttons it sits beside
+        let h = (ui.spacing().interact_size.y * 0.8).round();
+        let glass = theme::pal().glass.enabled;
+        for (value, label) in options {
+            let on = self.split == value;
+            let b = egui::Button::new(RichText::new(label).color(if on {
+                theme::text()
+            } else {
+                theme::muted()
+            }))
+            .min_size(Vec2::new(0.0, h))
+            .fill(if on && !glass {
+                theme::accent().gamma_multiply(0.4)
+            } else {
+                Color32::TRANSPARENT
+            });
+            let r = ui
+                .scope(|ui| {
+                    ui.spacing_mut().button_padding.y = 2.0;
+                    crate::kit::glassed(ui, on, |ui| ui.add(b))
+                })
+                .inner;
+            if r.clicked() {
+                self.split = value;
+            }
+        }
         if before != self.split {
             self.tab_changed = true;
         }
@@ -584,7 +610,7 @@ impl GitView {
                         }
                     }
                     let b = egui::Button::new(job)
-                        .fill(if on {
+                        .fill(if on && !theme::pal().glass.enabled {
                             theme::accent().gamma_multiply(0.3)
                         } else {
                             Color32::TRANSPARENT
@@ -603,7 +629,12 @@ impl GitView {
                         ),
                         _ => format!("{n}\n{}\nnothing changed", p.display()),
                     };
-                    if ui.add(b).on_hover_text(tip).clicked() && !on {
+                    let chip = if on {
+                        crate::kit::glassed(ui, true, |ui| ui.add(b))
+                    } else {
+                        ui.add(b)
+                    };
+                    if chip.on_hover_text(tip).clicked() && !on {
                         self.set_repo(Some(p));
                     }
                 }
@@ -611,7 +642,7 @@ impl GitView {
                     let mut pick = None;
                     egui::ComboBox::from_id_salt("git-repo-more")
                         .selected_text(format!("+{} more", rest.len()))
-                        .show_ui(ui, |ui| {
+                        .show_glass(ui, |ui| {
                             for (n, p) in &rest {
                                 let label = match statuses.get(p) {
                                     Some(st) if !st.files.is_empty() => {
@@ -620,7 +651,7 @@ impl GitView {
                                     Some(st) => format!("{n}   ⎇ {}", st.branch),
                                     None => n.clone(),
                                 };
-                                if ui.selectable_label(false, label).clicked() {
+                                if ui.pick(false, label).clicked() {
                                     pick = Some(p.clone());
                                 }
                             }
@@ -647,9 +678,9 @@ impl GitView {
                     // room for the branches and the rows under them: the default height cut
                     // the last one off
                     .height((ui.ctx().content_rect().height() * 0.6).max(360.0))
-                    .show_ui(ui, |ui| {
+                    .show_glass(ui, |ui| {
                         for b in branches {
-                            if ui.selectable_label(b == st.branch, &b).clicked() && b != st.branch {
+                            if ui.pick(b == st.branch, &b).clicked() && b != st.branch {
                                 let (r, b2) = (repo.to_path_buf(), b.clone());
                                 self.act(&ctx, move || {
                                     gitview::switch(&r, &b2).map(|_| format!("on {b2} now"))
@@ -1002,7 +1033,7 @@ impl GitView {
             .trim_end_matches('/');
         let row = ui.horizontal(|ui| {
             ui.label(RichText::new(letter).monospace().strong().color(col));
-            let r = ui.selectable_label(picked, RichText::new(&name));
+            let r = ui.pick(picked, RichText::new(&name));
             if !dir.is_empty() {
                 ui.label(RichText::new(dir).small().color(theme::muted()));
             }
@@ -1486,7 +1517,7 @@ impl GitView {
                     ui.horizontal(|ui| {
                         let (letter, col) = letter_of(f.kind);
                         ui.label(RichText::new(letter).monospace().strong().color(col));
-                        if ui.selectable_label(picked, &f.path).clicked() {
+                        if ui.pick(picked, &f.path).clicked() {
                             self.commit_file = Some(f.path.clone());
                             let (r, h, p, out, ctx2) = (
                                 repo.to_path_buf(),
@@ -1891,7 +1922,7 @@ impl GitView {
                                         ("Keep theirs", Pick::Theirs),
                                         ("Keep both", Pick::Both),
                                     ] {
-                                        if ui.selectable_label(pick == Some(p), label).clicked() {
+                                        if ui.pick(pick == Some(p), label).clicked() {
                                             picks[k] = Some(p);
                                         }
                                     }

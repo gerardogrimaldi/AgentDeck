@@ -3,6 +3,7 @@
 //! given an account there.
 
 use crate::git_ui::GitEdit;
+use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
 use agentdeck_core::logins::{self, Change, InFolder, Login};
 use agentdeck_core::model::GitIdentity;
@@ -123,16 +124,19 @@ fn entry(ui: &mut egui::Ui, on: bool, title: &str, under: &str) -> bool {
     );
     job.wrap.max_width = ui.available_width() - 16.0;
     job.wrap.max_rows = 2;
-    let fill = if on {
+    let fill = if on && !theme::pal().glass.enabled {
         theme::accent().gamma_multiply(0.3)
     } else {
         egui::Color32::TRANSPARENT
     };
-    ui.add_sized(
-        Vec2::new(ui.available_width(), 46.0),
-        egui::Button::new(job).fill(fill).corner_radius(8.0),
-    )
-    .clicked()
+    let size = Vec2::new(ui.available_width(), 46.0);
+    let b = egui::Button::new(job).fill(fill).corner_radius(8.0);
+    let row = if on {
+        crate::kit::glassed(ui, true, |ui| ui.add_sized(size, b))
+    } else {
+        ui.add_sized(size, b)
+    };
+    row.clicked()
 }
 
 fn field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
@@ -293,13 +297,13 @@ impl Accounts {
                             egui::ComboBox::from_id_salt(("git-space", &s.id))
                                 .selected_text(current.map_or("This PC", |l| l.name.as_str()))
                                 .width(150.0)
-                                .show_ui(ui, |ui| {
-                                    if ui.selectable_label(own.is_none(), "This PC").clicked() {
+                                .show_glass(ui, |ui| {
+                                    if ui.pick(own.is_none(), "This PC").clicked() {
                                         edit = Some(GitEdit::SetSpace(s.id.clone(), None));
                                     }
                                     for l in &self.list {
                                         let on = current.is_some_and(|c| c.name == l.name);
-                                        if ui.selectable_label(on, &l.name).clicked() {
+                                        if ui.pick(on, &l.name).clicked() {
                                             edit = Some(GitEdit::SetSpace(
                                                 s.id.clone(),
                                                 Some(l.identity.clone()),
@@ -353,11 +357,15 @@ impl Accounts {
                 field(ui, "Name", &mut f.user, "Your Name (on commits)");
                 field(ui, "Email", &mut f.email, "you@example.com (on commits)");
                 ui.label("Pushes with");
-                ui.horizontal_wrapped(|ui| {
-                    ui.radio_value(&mut f.push, Push::Pc, "this PC's login");
-                    ui.radio_value(&mut f.push, Push::GitHub, "a GitHub sign-in");
-                    ui.radio_value(&mut f.push, Push::Ssh, "an SSH key");
-                });
+                crate::kit::segmented(
+                    ui,
+                    &mut f.push,
+                    &[
+                        (Push::Pc, "This PC's"),
+                        (Push::GitHub, "GitHub"),
+                        (Push::Ssh, "SSH key"),
+                    ],
+                );
                 ui.end_row();
                 match f.push {
                     Push::Ssh => field(ui, "Key file", &mut f.ssh_key, "~\\.ssh\\id_ed25519"),

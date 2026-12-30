@@ -2,6 +2,7 @@
 //! addable as a pane in one click (to an existing space or a new one for its folder).
 
 use crate::editor::Outcome;
+use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
 use agentdeck_core::discover::{self, Found, Source};
 use agentdeck_core::util::slugify;
@@ -111,12 +112,12 @@ impl DiscoverDraft {
                 (Some(Source::Ollama), "Ollama"),
             ] {
                 let on = !self.remote_only && self.source == v;
-                if ui.selectable_label(on, label).clicked() {
+                if ui.pick(on, label).clicked() {
                     self.source = v;
                     self.remote_only = false;
                 }
             }
-            if ui.selectable_label(self.remote_only, "SSH / WSL").clicked() {
+            if ui.pick(self.remote_only, "SSH / WSL").clicked() {
                 self.remote_only = true;
                 self.source = None;
             }
@@ -131,9 +132,9 @@ impl DiscoverDraft {
                         .unwrap_or_else(|| "(pick a space)".into()),
                 )
                 .width(220.0)
-                .show_ui(ui, |ui| {
+                .show_glass(ui, |ui| {
                     for s in &cfg.spaces {
-                        ui.selectable_value(&mut self.space, s.id.clone(), s.display_name());
+                        ui.pick_value(&mut self.space, s.id.clone(), s.display_name());
                     }
                 });
         });

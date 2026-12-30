@@ -2,6 +2,7 @@
 //! Each editor works on a draft; Save applies it to a copy of the config, which core
 //! validates before writing. Problems are shown in the editor and nothing is saved.
 
+use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
 use agentdeck_core::edit::{dependents, rename_pane, rename_space};
 use agentdeck_core::util::{is_slug, parse_duration, slugify, split_command};
@@ -543,10 +544,10 @@ impl SpaceDraft {
             egui::ComboBox::from_id_salt("space-template")
                 .selected_text(shown)
                 .width(260.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.template, None, "An empty space");
+                .show_glass(ui, |ui| {
+                    ui.pick_value(&mut self.template, None, "An empty space");
                     for (i, t) in self.templates.iter().enumerate() {
-                        ui.selectable_value(&mut self.template, Some(i), &t.name)
+                        ui.pick_value(&mut self.template, Some(i), &t.name)
                             .on_hover_text(&t.description);
                     }
                 });
@@ -654,10 +655,10 @@ impl SpaceDraft {
                                 } else {
                                     self.profile.clone()
                                 })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.profile, String::new(), "(none)");
+                                .show_glass(ui, |ui| {
+                                    ui.pick_value(&mut self.profile, String::new(), "(none)");
                                     for name in cfg.profiles.keys() {
-                                        ui.selectable_value(&mut self.profile, name.clone(), name);
+                                        ui.pick_value(&mut self.profile, name.clone(), name);
                                     }
                                 });
                         },
@@ -778,18 +779,14 @@ impl SpaceDraft {
                         |ui| {
                             egui::ComboBox::from_id_salt("on-open")
                                 .selected_text(format!("{:?}", st.on_open))
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(
-                                        &mut st.on_open,
-                                        OnOpen::Nothing,
-                                        "Nothing",
-                                    );
-                                    ui.selectable_value(
+                                .show_glass(ui, |ui| {
+                                    ui.pick_value(&mut st.on_open, OnOpen::Nothing, "Nothing");
+                                    ui.pick_value(
                                         &mut st.on_open,
                                         OnOpen::AutostartPanes,
                                         "AutostartPanes",
                                     );
-                                    ui.selectable_value(&mut st.on_open, OnOpen::All, "All");
+                                    ui.pick_value(&mut st.on_open, OnOpen::All, "All");
                                 });
                         },
                     );
@@ -1411,9 +1408,9 @@ impl PaneDraft {
                 egui::ComboBox::from_id_salt("pane-start-from")
                     .selected_text("Choose a kind…")
                     .width(220.0)
-                    .show_ui(ui, |ui| {
+                    .show_glass(ui, |ui| {
                         for q in start_choices(cfg) {
-                            if ui.selectable_label(false, &q.label).clicked() {
+                            if ui.pick(false, &q.label).clicked() {
                                 pick = Some(q);
                             }
                         }
@@ -1441,10 +1438,10 @@ impl PaneDraft {
                 });
                 row(ui, "Kind", "Affects icon, status and presets", |ui| {
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut self.kind, PaneKind::Server, "server");
-                        ui.selectable_value(&mut self.kind, PaneKind::Agent, "agent");
-                        ui.selectable_value(&mut self.kind, PaneKind::Console, "console");
-                        ui.selectable_value(&mut self.kind, PaneKind::Web, "browser");
+                        ui.pick_value(&mut self.kind, PaneKind::Server, "server");
+                        ui.pick_value(&mut self.kind, PaneKind::Agent, "agent");
+                        ui.pick_value(&mut self.kind, PaneKind::Console, "console");
+                        ui.pick_value(&mut self.kind, PaneKind::Web, "browser");
                     });
                 });
                 if self.kind == PaneKind::Web {
@@ -1460,20 +1457,20 @@ impl PaneDraft {
                     |ui| {
                         ui.horizontal(|ui| {
                             if ui
-                                .selectable_value(&mut self.mode, Mode::Command, "command")
+                                .pick_value(&mut self.mode, Mode::Command, "command")
                                 .clicked()
                                 && self.kind == PaneKind::Agent
                             {
                                 self.kind = PaneKind::Server;
                             }
                             if ui
-                                .selectable_value(&mut self.mode, Mode::Agent, "agent")
+                                .pick_value(&mut self.mode, Mode::Agent, "agent")
                                 .clicked()
                             {
                                 self.kind = PaneKind::Agent;
                             }
                             if ui
-                                .selectable_value(&mut self.mode, Mode::Shell, "shell")
+                                .pick_value(&mut self.mode, Mode::Shell, "shell")
                                 .clicked()
                             {
                                 self.kind = PaneKind::Console;
@@ -1528,19 +1525,19 @@ impl PaneDraft {
                                     }
                                     AgentKind::Custom => "Custom program",
                                 })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(
+                                .show_glass(ui, |ui| {
+                                    ui.pick_value(
                                         &mut self.agent,
                                         AgentKind::Claude,
                                         "Claude Code",
                                     );
-                                    ui.selectable_value(&mut self.agent, AgentKind::Codex, "Codex");
-                                    ui.selectable_value(
+                                    ui.pick_value(&mut self.agent, AgentKind::Codex, "Codex");
+                                    ui.pick_value(
                                         &mut self.agent,
                                         AgentKind::OllamaClaude,
                                         "Claude Code on Ollama (local model)",
                                     );
-                                    ui.selectable_value(
+                                    ui.pick_value(
                                         &mut self.agent,
                                         AgentKind::Custom,
                                         "Custom program",
@@ -1610,13 +1607,13 @@ impl PaneDraft {
                         "This PC, another machine over SSH, a WSL Linux, or a running Docker container",
                         |ui| {
                             ui.horizontal(|ui| {
-                                ui.selectable_value(&mut self.runs_on, RunsOn::Local, "this PC");
-                                ui.selectable_value(&mut self.runs_on, RunsOn::Ssh, "SSH");
+                                ui.pick_value(&mut self.runs_on, RunsOn::Local, "this PC");
+                                ui.pick_value(&mut self.runs_on, RunsOn::Ssh, "SSH");
                                 // WSL is part of Windows
                                 if cfg!(windows) || self.runs_on == RunsOn::Wsl {
-                                    ui.selectable_value(&mut self.runs_on, RunsOn::Wsl, "WSL");
+                                    ui.pick_value(&mut self.runs_on, RunsOn::Wsl, "WSL");
                                 }
-                                ui.selectable_value(&mut self.runs_on, RunsOn::Docker, "Docker");
+                                ui.pick_value(&mut self.runs_on, RunsOn::Docker, "Docker");
                             });
                         },
                     );
@@ -1641,9 +1638,9 @@ impl PaneDraft {
                                             egui::ComboBox::from_id_salt("ssh-hosts")
                                                 .selected_text("")
                                                 .width(18.0)
-                                                .show_ui(ui, |ui| {
+                                                .show_glass(ui, |ui| {
                                                     for h in hosts {
-                                                        if ui.selectable_label(self.ssh_host == h, &h).clicked() {
+                                                        if ui.pick(self.ssh_host == h, &h).clicked() {
                                                             self.ssh_host = h;
                                                         }
                                                     }
@@ -1675,10 +1672,10 @@ impl PaneDraft {
                                     } else {
                                         self.wsl_distro.clone()
                                     })
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(&mut self.wsl_distro, String::new(), "(default)");
+                                    .show_glass(ui, |ui| {
+                                        ui.pick_value(&mut self.wsl_distro, String::new(), "(default)");
                                         for d in wsl_distros() {
-                                            ui.selectable_value(&mut self.wsl_distro, d.clone(), d);
+                                            ui.pick_value(&mut self.wsl_distro, d.clone(), d);
                                         }
                                     });
                             });
@@ -1705,9 +1702,9 @@ impl PaneDraft {
                                             egui::ComboBox::from_id_salt("docker-containers")
                                                 .selected_text("")
                                                 .width(18.0)
-                                                .show_ui(ui, |ui| {
+                                                .show_glass(ui, |ui| {
                                                     for c in running {
-                                                        if ui.selectable_label(self.container == c, &c).clicked() {
+                                                        if ui.pick(self.container == c, &c).clicked() {
                                                             self.container = c;
                                                         }
                                                     }
@@ -1746,10 +1743,10 @@ impl PaneDraft {
                                 } else {
                                     self.profile.clone()
                                 })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.profile, String::new(), "(none)");
+                                .show_glass(ui, |ui| {
+                                    ui.pick_value(&mut self.profile, String::new(), "(none)");
                                     for name in cfg.profiles.keys() {
-                                        ui.selectable_value(&mut self.profile, name.clone(), name);
+                                        ui.pick_value(&mut self.profile, name.clone(), name);
                                     }
                                 });
                         },
@@ -1774,9 +1771,9 @@ impl PaneDraft {
                                         egui::ComboBox::from_id_salt("pane-font")
                                             .selected_text("")
                                             .width(18.0)
-                                            .show_ui(ui, |ui| {
+                                            .show_glass(ui, |ui| {
                                                 for s in crate::theme_editor::MONO_FONTS {
-                                                    ui.selectable_value(f, s.to_string(), *s);
+                                                    ui.pick_value(f, s.to_string(), *s);
                                                 }
                                             });
                                     }
@@ -1859,8 +1856,8 @@ impl PaneDraft {
                     });
                     row(ui, "Wait for", "What the dependencies must reach", |ui| {
                         ui.horizontal(|ui| {
-                            ui.selectable_value(&mut st.wait_for, WaitFor::Ready, "ready");
-                            ui.selectable_value(&mut st.wait_for, WaitFor::Started, "started");
+                            ui.pick_value(&mut st.wait_for, WaitFor::Ready, "ready");
+                            ui.pick_value(&mut st.wait_for, WaitFor::Started, "started");
                         });
                     });
                     row(ui, "Timeout", "Give up waiting for dependencies", |ui| {
@@ -1876,28 +1873,28 @@ impl PaneDraft {
                                     ReadyKind::Output => "output matches",
                                     ReadyKind::Delay => "after a delay",
                                 })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(
+                                .show_glass(ui, |ui| {
+                                    ui.pick_value(
                                         &mut self.ready_kind,
                                         ReadyKind::None,
                                         "as soon as it runs",
                                     );
-                                    ui.selectable_value(
+                                    ui.pick_value(
                                         &mut self.ready_kind,
                                         ReadyKind::Port,
                                         "port accepts connections",
                                     );
-                                    ui.selectable_value(
+                                    ui.pick_value(
                                         &mut self.ready_kind,
                                         ReadyKind::Url,
                                         "URL answers",
                                     );
-                                    ui.selectable_value(
+                                    ui.pick_value(
                                         &mut self.ready_kind,
                                         ReadyKind::Output,
                                         "output matches",
                                     );
-                                    ui.selectable_value(
+                                    ui.pick_value(
                                         &mut self.ready_kind,
                                         ReadyKind::Delay,
                                         "after a delay",
@@ -1945,9 +1942,9 @@ impl PaneDraft {
                 .show(ui, |ui| {
                     row(ui, "Restart", "What to do when the program exits", |ui| {
                         ui.horizontal(|ui| {
-                            ui.selectable_value(&mut st.restart, Restart::Never, "never");
-                            ui.selectable_value(&mut st.restart, Restart::OnFailure, "on failure");
-                            ui.selectable_value(&mut st.restart, Restart::Always, "always");
+                            ui.pick_value(&mut st.restart, Restart::Never, "never");
+                            ui.pick_value(&mut st.restart, Restart::OnFailure, "on failure");
+                            ui.pick_value(&mut st.restart, Restart::Always, "always");
                         });
                     });
                     if st.restart != Restart::Never {
@@ -1970,13 +1967,9 @@ impl PaneDraft {
                     }
                     row(ui, "Stop with", "How AgentDeck asks it to stop", |ui| {
                         ui.horizontal(|ui| {
-                            ui.selectable_value(&mut st.stop_signal, StopSignal::CtrlC, "Ctrl+C");
-                            ui.selectable_value(
-                                &mut st.stop_signal,
-                                StopSignal::CtrlBreak,
-                                "Ctrl+Break",
-                            );
-                            ui.selectable_value(&mut st.stop_signal, StopSignal::Kill, "kill");
+                            ui.pick_value(&mut st.stop_signal, StopSignal::CtrlC, "Ctrl+C");
+                            ui.pick_value(&mut st.stop_signal, StopSignal::CtrlBreak, "Ctrl+Break");
+                            ui.pick_value(&mut st.stop_signal, StopSignal::Kill, "kill");
                         });
                     });
                     row(ui, "Force after", "Kill if still running after", |ui| {
