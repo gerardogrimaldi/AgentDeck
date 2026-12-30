@@ -13,7 +13,7 @@ It describes AgentDeck on Windows. There is also an experimental Linux version: 
 1. **Make a space.** Click **+** next to *Spaces* in the sidebar. Give it a name, the
    project's folder and a color.
 2. **Add panes.** A pane is one program: a shell, an agent (Claude Code, Codex, Claude with
-   an Ollama model) or a server such as `npm run dev`. In the space, click **+** at the end of the tabs: under *New* it makes a pane in a click and starts it (the panes you already have are one line below, *Open a pane*): **Terminal**, **Claude Code**, **Codex**, or **SSH** (type `user@host`, or a name from your ssh config, and press Enter or *Connect*). *New pane…* (the first line) opens the full form, which begins with a **Start from** list (Claude Code, Terminal, SSH, Codex, Dev server and your own entries) that fills it in for you. The menu always has Claude Code, Terminal and the SSH box. **Settings → The + menu** adds your own after them: a name, what it makes (a terminal, Claude Code, Codex, a command, or an SSH machine), an icon, and the command or machine. They are `[[settings.quick_add]]` in the config (see CONFIG.md). An empty space also offers one-click starts on its page.
+   an Ollama model) or a server such as `npm run dev`. In the space, click **+** at the end of the tabs: under *New* it makes a pane in a click and starts it (the panes you already have are one line below, *Open a pane*): **Terminal**, **Claude Code**, **Codex**, or **SSH** (type `user@host`, or a name from your ssh config, and press Enter or *Connect*). **Browser tab** (the first line) opens a web page; *New pane…*, under it, opens the full form, which begins with a **Start from** list (Claude Code, Terminal, SSH, Codex, Dev server and your own entries) that fills it in for you. The menu always has Claude Code, Terminal and the SSH box. **Settings → The + menu** adds your own after them: a name, what it makes (a terminal, Claude Code, Codex, a command, or an SSH machine), an icon, and the command or machine. They are `[[settings.quick_add]]` in the config (see CONFIG.md). An empty space also offers one-click starts on its page.
 3. **Start it.** **Start** at the top of the space starts every pane in order; **▶** on a
    pane's card starts just that one. Each running pane gets a tab with its console.
 4. **Come back to it.** Spaces and panes are saved in `Documents\AgentDeck\agentdeck.toml`,
@@ -197,6 +197,9 @@ space's agents, MCP servers and skills in the sidebar* in Settings → Consoles.
   to give one side more room; double-click it to even them out.
 - **Ctrl+Tab / Ctrl+Shift+Tab** go to the next / previous tab; **Ctrl+Shift+PageUp /
   PageDown** move the tab you are on.
+- **Closed a tab by mistake?** **Ctrl+Shift+T** (or your own keys) opens the last one you closed again: a
+  browser tab at the page it showed, a console started again. Press it again for the one before.
+  Inside a web page the keys go to the page, so click outside it first.
 - **Too many tabs?** The ones that don't fit fade out at the edge with a count (*‹ 3*,
   *5 ›*). Scroll the tabs with the **mouse wheel**, or click the count.
 - **On an agent's tab** a small spinner means it is working; a check means it finished
@@ -591,6 +594,7 @@ serves a small web page, and the phone opens it in its browser.
 | Ctrl+1 … 9 | go to space 1 … 9 |
 | Ctrl+Backtick | back to the previous space |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous tab |
+| Ctrl+Shift+T | reopen the last closed tab |
 | Ctrl+Shift+PageUp / PageDown | move the tab left / right |
 | Ctrl+Shift+F | find in the console |
 | Ctrl+= / Ctrl+− / Ctrl+0 | console text bigger / smaller / normal |

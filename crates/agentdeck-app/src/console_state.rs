@@ -162,6 +162,7 @@ impl App {
 
     /// As the tab's ×: a finished console closes, a running one is stopped first.
     pub(crate) fn close_like_tab(&mut self, t: &str) {
+        self.remember_closed(t);
         let done = self.temp_consoles.contains_key(t)
             || self.sessions.get(t).is_some_and(|s| s.exited())
             || self.crash_seen.contains(t);

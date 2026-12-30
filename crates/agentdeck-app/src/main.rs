@@ -323,6 +323,8 @@ pub struct App {
     /// Temporary consoles (a shell opened in a pane's folder): they live in this window only,
     /// are never saved or restored, and end with their tab or with the program.
     temp_consoles: BTreeMap<String, std::path::PathBuf>,
+    /// The tabs closed by hand, the latest last (to reopen them).
+    closed_tabs: Vec<lifecycle::ClosedTab>,
     /// Ended consoles whose tab stays, to show why: they ended while the window was closed,
     /// or had failed when they were stopped.
     ended_kept: HashSet<String>,
@@ -565,6 +567,7 @@ impl App {
             drop_offer: None,
             keep_consoles: false,
             temp_consoles: BTreeMap::new(),
+            closed_tabs: Vec::new(),
             ended_kept: HashSet::new(),
             temp_seq: 0,
             adopt_at: Instant::now(),
@@ -1821,6 +1824,9 @@ impl eframe::App for App {
         let next = shortcuts::pressed(ui, "next_tab");
         if next || prev {
             self.cycle_tab(if next { 1 } else { -1 });
+        }
+        if shortcuts::pressed(ui, "reopen_tab") {
+            self.reopen_tab();
         }
         // the manual
         if shortcuts::pressed(ui, "manual") {
