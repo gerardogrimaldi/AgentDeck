@@ -527,6 +527,9 @@ impl App {
                     self.exit_seen.remove(&c.target);
                     self.crash_seen.remove(&c.target);
                     self.ended_kept.remove(&c.target);
+                    if c.exit.is_none() {
+                        self.stopped_by_you.remove(&c.target);
+                    }
                     self.attention.remove(&c.target);
                     self.agent_notified.remove(&c.target);
                     self.work.remove(&c.target);
@@ -692,6 +695,11 @@ impl App {
     /// Keep state/last_run.json (consoles open) and state/claude_sessions.json current.
     pub(crate) fn save_open(&mut self) {
         let Some(h) = self.home.clone() else { return };
+        if self.stopped_by_you != self.stopped_saved {
+            let names: std::collections::BTreeSet<&String> = self.stopped_by_you.iter().collect();
+            write_state(&h.dir, "stopped.json", &serde_json::json!(names));
+            self.stopped_saved = self.stopped_by_you.clone();
+        }
         // when each console was first seen ended: one that ended moments ago still counts
         // as open (a PC shutting down ends the consoles before the window)
         let now = Instant::now();

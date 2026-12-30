@@ -390,6 +390,8 @@ pub struct App {
     reopen: Vec<String>,
     /// The open consoles last written to state/last_run.json.
     open_saved: Vec<String>,
+    /// `stopped_by_you` as last written to state/stopped.json.
+    stopped_saved: HashSet<String>,
     /// The Claude session of each pane (state/claude_sessions.json), to resume after a reboot.
     claude_ids: std::collections::BTreeMap<String, String>,
     /// Start these panes resuming this session (once), and the session each one resumed.
@@ -578,6 +580,7 @@ impl App {
             work_since: Default::default(),
             reopen: Vec::new(),
             open_saved: Vec::new(),
+            stopped_saved: HashSet::new(),
             claude_ids: Default::default(),
             resume_next: Default::default(),
             resumed: Default::default(),
@@ -770,6 +773,11 @@ impl App {
             }
             app.claude_ids = serde_json::from_value(read_state(&h.dir, "claude_sessions.json"))
                 .unwrap_or_default();
+            // the ended ones the person had stopped themselves still say so, not "an error"
+            app.stopped_saved =
+                serde_json::from_value(read_state(&h.dir, "stopped.json")).unwrap_or_default();
+            app.stopped_by_you = app.stopped_saved.clone();
+            app.stopped_by_you.retain(|t| app.ended_kept.contains(t));
             write_state(
                 &h.dir,
                 "last_run.json",
