@@ -37,6 +37,7 @@ mod phone_revive;
 mod pick;
 mod repos_ui;
 mod settings;
+mod setup_ui;
 mod shortcuts;
 mod sidebar;
 mod single;
@@ -103,6 +104,8 @@ enum TabMenu {
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
+    // programs installed since this process's parent started (before any thread)
+    agentdeck_core::setup::refresh_path();
     // the background process that keeps consoles running (no window)
     if args.iter().any(|a| a == "--host") {
         if let Ok(home) = Home::locate() {
@@ -393,6 +396,9 @@ pub struct App {
     /// The space switcher (hotkey), how the window was before it, spaces by recent use.
     switcher: switcher::Switcher,
     tools: tools_panel::ToolsPanel,
+    agent_setup: setup_ui::AgentSetup,
+    /// The set-up card has opened by itself once (kept in ui.json).
+    agent_setup_seen: bool,
     switcher_before: Option<notify::Before>,
     recent_spaces: Vec<String>,
     hotkey_applied: Option<String>,
@@ -568,6 +574,8 @@ impl App {
             tray_ready: false,
             switcher: Default::default(),
             tools: Default::default(),
+            agent_setup: Default::default(),
+            agent_setup_seen: false,
             switcher_before: None,
             recent_spaces: Vec::new(),
             hotkey_applied: None,
@@ -772,6 +780,16 @@ impl App {
         {
             app.start_arg = Some((t.clone(), args.iter().any(|a| a == "--autostart-only")));
         }
+        app.agent_setup_seen = ui_saved["agent_setup_seen"].as_bool().unwrap_or(false);
+        // a PC with no agent yet: offer to install one, once
+        let none = agentdeck_core::setup::ALL
+            .iter()
+            .all(|a| a.installed().is_none());
+        if args.iter().any(|a| a == "--agent-setup") || (none && !app.agent_setup_seen) {
+            app.agent_setup_seen = true;
+            app.agent_setup.show_card();
+            app.whats_new.open = false;
+        }
         // `--board`: start on the board
         if args.iter().any(|a| a == "--board") {
             app.board_open = true;
@@ -817,6 +835,7 @@ impl App {
             "theme" => self.open_theme_editor(),
             "discover" => self.open_discover(),
             "doctor" => self.run_doctor(),
+            "setup" => self.agent_setup.show_card(),
             "settings" => {
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
@@ -1999,6 +2018,7 @@ impl eframe::App for App {
         if self.doctor.is_some() {
             self.doctor_ui(ui.ctx());
         }
+        self.agent_setup_ui(ui.ctx());
         self.drop_ui(ui.ctx(), hovering, drop_pos);
         if self.restart_dialog {
             self.restart_dialog_ui(ui.ctx());
@@ -2054,6 +2074,7 @@ enum MenuItem {
     Settings,
     Folder,
     Update,
+    Agents,
     Doctor,
     Logs,
 }

@@ -687,6 +687,7 @@ impl App {
             // the Store version is updated by the Store
             .filter(|(k, _)| !(*k == MenuItem::Update && agentdeck_core::packaged::is_packaged()))
             .chain([
+                (MenuItem::Agents, "Set up agents"),
                 (MenuItem::Doctor, "Diagnostics"),
                 (MenuItem::Logs, "Open logs"),
             ]) {
@@ -720,6 +721,7 @@ impl App {
                 self.update_dismissed = None;
                 self.updater.check(ctx, false);
             }
+            Some(MenuItem::Agents) => self.agent_setup.show_card(),
             Some(MenuItem::Doctor) => self.run_doctor(),
             Some(MenuItem::Logs) => self.open_logs(),
             None => {}

@@ -98,11 +98,17 @@ impl Updater {
 
 /// Start the freshly installed window and close this one.
 pub fn restart(ctx: &egui::Context) {
+    restart_with(ctx, &[]);
+}
+
+/// Restart, giving the new window these arguments too.
+pub fn restart_with(ctx: &egui::Context, args: &[&str]) {
     if let Ok(exe) = std::env::current_exe() {
         // current_exe() still names the original path, which now holds the new version
         // --after-update: the new window waits for this one to finish closing
         if std::process::Command::new(&exe)
             .arg("--after-update")
+            .args(args)
             .spawn()
             .is_ok()
         {

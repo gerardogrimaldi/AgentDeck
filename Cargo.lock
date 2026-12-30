@@ -185,6 +185,7 @@ dependencies = [
  "tungstenite",
  "ureq",
  "vscode-diff",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

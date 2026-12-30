@@ -2,6 +2,8 @@
 //! moving a pane, autostart, the process scan.
 
 use super::*;
+use agentdeck_core::model::AgentKind;
+use agentdeck_core::setup::Setup;
 
 impl App {
     pub(crate) fn start(&mut self, target: &str, autostart_only: bool) {
@@ -62,6 +64,24 @@ impl App {
                     continue;
                 }
             };
+            // its agent is not on this PC: offer to install it
+            let missing = self
+                .cfg
+                .space(s)
+                .and_then(|sp| sp.pane(p))
+                .and_then(|pn| pn.agent.as_ref())
+                .filter(|a| a.program.is_none())
+                .and_then(|a| match a.kind {
+                    AgentKind::Claude => Some(Setup::Claude),
+                    AgentKind::Codex => Some(Setup::Codex),
+                    _ => None,
+                })
+                .is_some_and(|a| a.installed().is_none());
+            if missing {
+                self.agent_setup.show_card();
+                skip.insert(tgt.clone());
+                continue;
+            }
             if spec.open_in != OpenIn::Embedded {
                 continue;
             }

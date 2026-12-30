@@ -47,6 +47,14 @@ What differs from Windows:
 - On Wayland desktops there's no show/hide hotkey, and AgentDeck runs through XWayland.
 - On GNOME, the tray icon needs the AppIndicator extension.
 
+## Setting up your agents
+
+On a PC with neither Claude Code nor Codex CLI, AgentDeck opens **Set up your agents** the first
+time it starts. It is also in the gear menu, in Diagnostics, and opens when you start a pane
+whose agent isn't installed. **Install** runs the maker's own installer (the command is shown) in
+a console inside the card; when it ends, AgentDeck restarts, and your consoles keep running.
+**Sign in** starts the agent so you can sign in yourself, in your browser.
+
 ## Spaces and panes
 
 - **The sidebar** lists your spaces. Click one to open it; drag to reorder; right-click for

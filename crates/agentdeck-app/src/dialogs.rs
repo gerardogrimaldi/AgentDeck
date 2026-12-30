@@ -777,6 +777,11 @@ impl App {
                     if crate::glass::action(ui, egui::Button::new("Run again"), None).clicked() {
                         self.run_doctor();
                     }
+                    if crate::glass::action(ui, egui::Button::new("Set up agents"), None).clicked()
+                    {
+                        close = true;
+                        self.agent_setup.show_card();
+                    }
                     if crate::glass::action(ui, egui::Button::new("Close"), None).clicked() {
                         close = true;
                     }

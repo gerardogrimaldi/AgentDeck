@@ -25,3 +25,6 @@ base64 = "0.22"
 regex = "1.13.2"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Registry"] }

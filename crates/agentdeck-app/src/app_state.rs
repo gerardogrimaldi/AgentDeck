@@ -192,6 +192,7 @@ impl App {
             let mut v = serde_json::json!({
                 "sidebar_slim": self.sidebar_slim,
                 "tools_height": self.tools.limit,
+                "agent_setup_seen": self.agent_setup_seen,
                 "panes_view": match self.panes_view { PanesView::Board => "board", PanesView::Git => "git", PanesView::Cards => "cards" },
                 "git_tab": self.git.tab_name(),
                 "git_lanes": self.git.lanes_name(),

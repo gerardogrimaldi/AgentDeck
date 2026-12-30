@@ -30,6 +30,7 @@ pub mod remote;
 pub mod repos;
 pub mod schema;
 pub mod secrets;
+pub mod setup;
 pub mod share;
 pub mod shortcuts;
 pub mod store;

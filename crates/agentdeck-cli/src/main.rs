@@ -1647,6 +1647,8 @@ fn build_pane(a: PaneAdd) -> Result<Pane> {
 
 /// Runs inside a Windows Terminal tab. Keeps the tab open with the reason if it fails.
 fn exec_pane(home: &Home, target: &Target, resume: Option<String>) -> Result<ExitCode> {
+    // an agent installed after the console host started
+    agentdeck_core::setup::refresh_path();
     let interrupted = Arc::new(AtomicBool::new(false));
     {
         let flag = interrupted.clone();
