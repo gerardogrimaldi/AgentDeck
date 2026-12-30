@@ -5,6 +5,21 @@ use super::*;
 use agentdeck_core::model::AgentKind;
 use agentdeck_core::setup::Setup;
 
+/// A tab the person closed.
+pub(crate) struct ClosedTab {
+    target: String,
+    what: Reopen,
+}
+
+enum Reopen {
+    /// A browser tab, at the address it showed.
+    Web(String),
+    /// A temporary terminal, in its folder.
+    Temp(std::path::PathBuf),
+    /// A pane of the config.
+    Pane,
+}
+
 impl App {
     pub(crate) fn start(&mut self, target: &str, autostart_only: bool) {
         // a temporary console has no pane: its shell runs again in the folder it had
@@ -286,6 +301,67 @@ impl App {
     /// second Ctrl+C after a second (agents and many CLIs want two; a batch file's "Terminate
     /// batch job (Y/N)?" gets its Y), then closed after 3 s, unless the pane sets its own stop
     /// timeout. Many programs stop their work on Ctrl+C but leave their shell running.
+    /// Keep what is needed to open `t` again, called as the person closes its tab.
+    pub(crate) fn remember_closed(&mut self, t: &str) {
+        let what = if let Some(w) = self.web.tabs.get(t) {
+            Reopen::Web(w.url.clone())
+        } else if let Some(dir) = self.temp_consoles.get(t) {
+            Reopen::Temp(dir.clone())
+        } else {
+            Reopen::Pane
+        };
+        self.closed_tabs.retain(|c| c.target != t);
+        self.closed_tabs.push(ClosedTab {
+            target: t.to_string(),
+            what,
+        });
+        if self.closed_tabs.len() > 20 {
+            self.closed_tabs.remove(0);
+        }
+    }
+
+    /// Open the last closed tab again and show it. A console starts again; one whose pane or
+    /// space is gone is passed over.
+    pub(crate) fn reopen_tab(&mut self) {
+        while let Some(c) = self.closed_tabs.pop() {
+            let t = c.target.clone();
+            let sid = t.split('/').next().unwrap_or_default().to_string();
+            if self.cfg.space(&sid).is_none() {
+                continue;
+            }
+            // still being stopped: it can be opened again once it has closed
+            if self.close_when_done.contains(&t) {
+                self.note("That tab is still closing. Try again in a moment.", false);
+                self.closed_tabs.push(c);
+                return;
+            }
+            // already open again
+            if self.sessions.contains_key(&t) || self.web.has(&t) {
+                continue;
+            }
+            match c.what {
+                Reopen::Web(url) => {
+                    self.web.open(&sid, &url, Some(&t));
+                    self.save_ui_state();
+                }
+                Reopen::Temp(dir) => {
+                    if !self.spawn_temp(&t, dir) {
+                        return;
+                    }
+                }
+                Reopen::Pane => {
+                    if self.cfg.pane_at(&t).is_none() {
+                        continue;
+                    }
+                    self.start(&t, false);
+                }
+            }
+            self.select(&sid);
+            self.tabs.insert(sid, Some(t));
+            return;
+        }
+    }
+
     pub(crate) fn hurry_close(&mut self, t: &str) {
         let own_timeout = self.cfg.pane_at(t).is_some_and(|p| {
             let s = p.startup.stop_timeout.trim();
