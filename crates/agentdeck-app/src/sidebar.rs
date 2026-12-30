@@ -683,8 +683,8 @@ impl App {
             crate::theme::roomy_menu(ui);
             for (key, label) in [
                 (MenuItem::Discover, "Discover sessions"),
-                (MenuItem::Theme, "Theme"),
                 (MenuItem::Profiles, "Profiles"),
+                (MenuItem::Theme, "Theme"),
                 (MenuItem::Settings, "Settings"),
                 (MenuItem::Doctor, "Diagnostics"),
                 (MenuItem::Update, "Check for updates"),
