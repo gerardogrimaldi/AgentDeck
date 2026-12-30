@@ -157,7 +157,7 @@ impl App {
                     sid.to_owned(),
                     id.clone(),
                     pane.display_name().to_string(),
-                    chrome::Glyph::of(pane),
+                    chrome::Glyph::mark(pane),
                 ))
             })
             .collect();

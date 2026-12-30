@@ -684,7 +684,7 @@ impl App {
                         None if self.program_runs(&target) => (theme::running(), "running"),
                         None => (theme::stopped(), "stopped"),
                     };
-                    let mark = crate::chrome::Glyph::of(p);
+                    let mark = crate::chrome::Glyph::mark(p);
                     let r = row(ui, color, mark, p.display_name(), state);
                     if r.clicked() && items.iter().any(|i| i.target == target) {
                         show = Some(target);

@@ -42,8 +42,17 @@ fn hex_of(c: Color32) -> String {
     format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
 }
 
+/// A form's label, as wide as the others, so the controls line up from section to section.
+pub fn form_label(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    ui.scope(|ui| {
+        ui.set_min_width(theme::fs(92.0));
+        ui.label(label)
+    })
+    .inner
+}
+
 fn row(ui: &mut egui::Ui, label: &str, help: &str, add: impl FnOnce(&mut egui::Ui)) {
-    ui.label(label).on_hover_text(help);
+    form_label(ui, label).on_hover_text(help);
     add(ui);
     ui.end_row();
 }
@@ -958,6 +967,8 @@ pub struct PaneDraft {
     flags: String,
     cwd: String,
     profile: String,
+    /// The chosen icon's name; empty: what the pane is.
+    icon: String,
     own_color: bool,
     color: Color32,
     open_in: Option<OpenIn>,
@@ -988,6 +999,68 @@ pub struct PaneDraft {
     id_touched: bool,
 }
 
+/// What the icon list calls each icon.
+fn icon_name(name: &str) -> &str {
+    match name {
+        "claude" => "Claude",
+        "codex" => "Codex",
+        "ollama" => "Ollama",
+        "agent" => "Agent",
+        "server" => "Server",
+        "shell" | "terminal" => "Terminal",
+        "ssh" => "SSH",
+        "git" => "Git",
+        "play" => "Run",
+        "check" => "Tests",
+        "web" => "Web",
+        "antigravity" => "Antigravity",
+        "gemini" => "Gemini",
+        "copilot" => "Copilot",
+        "opencode" => "OpenCode",
+        other => other,
+    }
+}
+
+/// "Auto" and every icon a pane can be given, in a list with their pictures and names.
+fn icon_picker(ui: &mut egui::Ui, icon: &mut String) {
+    // room before a name for its picture
+    const ROOM: &str = "       ";
+    let paint = |ui: &egui::Ui, r: egui::Rect, name: &str| {
+        let at = egui::pos2(r.left() + 16.0, r.center().y);
+        let glyph = crate::chrome::Glyph::named(name);
+        crate::chrome::paint_glyph(ui.painter(), at, 16.0, glyph);
+    };
+    let chosen = if icon.is_empty() {
+        "Auto".to_string()
+    } else {
+        format!("{ROOM}{}", icon_name(icon))
+    };
+    let shown = egui::ComboBox::from_id_salt("pane-icon")
+        .selected_text(chosen)
+        .width(190.0)
+        .height(320.0)
+        .show_glass(ui, |ui| {
+            if ui.pick(icon.is_empty(), "Auto").clicked() {
+                icon.clear();
+            }
+            for name in agentdeck_core::model::QUICK_ICONS {
+                // ("terminal" is the same picture as "shell")
+                if *name == "terminal" {
+                    continue;
+                }
+                let label = format!("{ROOM}{}", icon_name(name));
+                let r = ui.pick(icon == name, label);
+                paint(ui, r.rect, name);
+                if r.clicked() {
+                    *icon = name.to_string();
+                }
+            }
+        });
+    if !icon.is_empty() {
+        paint(ui, shown.response.rect, icon);
+    }
+}
+
 /// The usual kinds of pane, one click from an empty space.
 #[derive(Clone, Copy, PartialEq)]
 pub enum PanePreset {
@@ -1015,6 +1088,7 @@ impl PaneDraft {
             flags: String::new(),
             cwd: String::new(),
             profile: String::new(),
+            icon: String::new(),
             own_color: false,
             color: theme::hex(space.color.as_deref()).unwrap_or(theme::accent()),
             open_in: None,
@@ -1164,6 +1238,7 @@ impl PaneDraft {
         }
         d.cwd = p.cwd.clone().unwrap_or_default();
         d.profile = p.profile.clone().unwrap_or_default();
+        d.icon = p.icon.clone().unwrap_or_default();
         d.own_color = p.color.is_some();
         if let Some(c) = theme::hex(p.color.as_deref()) {
             d.color = c;
@@ -1239,6 +1314,7 @@ impl PaneDraft {
         p.command = None;
         p.agent = None;
         p.url = None;
+        p.icon = Some(self.icon.trim().to_string()).filter(|x| !x.is_empty());
         if self.kind == PaneKind::Web {
             // a page: nothing to run, nowhere else to run it
             let url = self.url.trim();
@@ -1450,12 +1526,23 @@ impl PaneDraft {
                 });
                 row(ui, "Kind", "Affects icon, status and presets", |ui| {
                     ui.horizontal(|ui| {
+                        // close together: four of them must fit beside the label
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.spacing_mut().button_padding.x = 10.0;
                         ui.pick_value(&mut self.kind, PaneKind::Server, "server");
                         ui.pick_value(&mut self.kind, PaneKind::Agent, "agent");
                         ui.pick_value(&mut self.kind, PaneKind::Console, "console");
                         ui.pick_value(&mut self.kind, PaneKind::Web, "browser");
                     });
                 });
+                row(
+                    ui,
+                    "Icon",
+                    "On its tab and bar (default: what it runs)",
+                    |ui| {
+                        icon_picker(ui, &mut self.icon);
+                    },
+                );
                 if self.kind == PaneKind::Web {
                     row(ui, "Page", "The address its browser tab opens", |ui| {
                         text(ui, &mut self.url, "http://localhost:3000");

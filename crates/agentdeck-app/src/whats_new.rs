@@ -66,7 +66,9 @@ impl WhatsNew {
         };
         let mut action = None;
         let mut close = false;
-        egui::Modal::new(egui::Id::unique("agentdeck-whats-new"))
+        // the notes give up height first, so the panel keeps a margin in a short window
+        let notes_h = (ctx.content_rect().height() - 440.0).clamp(120.0, 340.0);
+        let modal = egui::Modal::new(egui::Id::unique("agentdeck-whats-new"))
             .frame(theme::modal_frame())
             .show(ctx, |ui| {
                 ui.set_width(560.0);
@@ -168,7 +170,7 @@ impl WhatsNew {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         egui::ScrollArea::vertical()
-                            .max_height(340.0)
+                            .max_height(notes_h)
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
                                 if notes.trim().is_empty() {
@@ -229,7 +231,8 @@ impl WhatsNew {
                     }
                 });
             });
-        if close {
+        // Esc or a click outside closes it, as the other dialogs
+        if close || modal.should_close() {
             self.open = false;
         }
         action

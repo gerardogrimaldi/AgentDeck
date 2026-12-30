@@ -194,7 +194,7 @@ It applies to programs run on this PC: panes over SSH, in WSL or in Docker do no
 | `env` | table | `{}` | extra env vars |
 | `env_from` | table | `{}` | `NAME = "secret:<credential name>"` — read from Windows Credential Manager at launch; store it with `cmdkey /generic:<credential name> /user:agentdeck /pass` |
 | `profile` | string | — | merges a named env set |
-| `color`, `icon` | string | space's | tab color / icon (Claude Code panes: kept in step with the session's `/color`, nearest of its 8 colors) |
+| `color`, `icon` | string | space's | tab color, and its picture instead of the one for what it runs (`server`, `shell`, `check`, `play`, `git`, `web`, `ssh`, an agent's name) (Claude Code panes: kept in step with the session's `/color`, nearest of its 8 colors) |
 | `font_size` | number | space's, then theme's | terminal font size in points (spaces have it too) |
 | `font` | string | theme's console font | console font of this pane (an installed font name) |
 | `open_in` | enum | settings | `embedded`: a terminal tab inside the AgentDeck window — it ends when the window closes. `windows-terminal`: a colored Windows Terminal tab that keeps running on its own |
@@ -265,7 +265,7 @@ icon = "ssh"                      # optional; see below
 ```
 
 `icon` is one of `claude`, `codex`, `ollama`, `agent`, `server`, `shell` (or `terminal`), `ssh`,
-`git`, `play`; left out, the one that fits `kind` is used. The new pane gets an id that is free in the
+`git`, `play`, `check`, `web`, `antigravity`, `gemini`, `copilot`, `opencode`; left out, the one that fits `kind` is used. The new pane gets an id that is free in the
 space (`terminal`, `terminal-2`…) and runs as the space does (its folder, its account).
 
 ## Port forwards

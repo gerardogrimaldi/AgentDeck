@@ -205,7 +205,7 @@ impl App {
             .chain(std::iter::once(self.cfg.spaces.len()))
             .max()
             .unwrap_or(1);
-        let size = egui::vec2(480.0, switcher::height(n));
+        let size = egui::vec2(480.0, self.switcher.height(n));
         let ppp = ctx.pixels_per_point().max(0.1);
         let pos = chrome::work_area_at_mouse().map(|[l, t, r, b]| {
             let (cx, cy) = ((l + r) as f32 / 2.0, (t + b) as f32 / 2.0);
@@ -242,7 +242,7 @@ impl App {
                 for p in &s.panes {
                     let t = format!("{}/{}", s.id, p.id);
                     v.push(switcher::TabRow {
-                        mark: Some(chrome::Glyph::of(p)),
+                        mark: Some(chrome::Glyph::mark(p)),
                         open: self.sessions.contains_key(&t),
                         running: running.contains_key(&t),
                         target: Some(t),
@@ -795,7 +795,12 @@ impl App {
     }
 
     pub(crate) fn close_dialog_ui(&mut self, ctx: &egui::Context) {
-        let n = self.running.len();
+        // this config's panes only: the scan sees every AgentDeck pane on the PC
+        let n = self
+            .running
+            .values()
+            .filter(|l| self.cfg.pane_at(&l.target).is_some())
+            .count();
         let mut choice = 0;
         let resp = egui::Modal::new(egui::Id::unique("agentdeck-close"))
             .frame(crate::theme::modal_frame())

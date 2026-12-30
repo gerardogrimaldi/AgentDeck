@@ -148,6 +148,9 @@ pub struct GitView {
     confirm: Option<Change>,
 }
 
+/// The least height of the lists and the diff; the page scrolls when the window has less.
+const WORK_HEIGHT: f32 = 440.0;
+
 impl GitView {
     /// The tab shown, as saved in the window's state ("changes", "history", "stash").
     pub fn tab_name(&self) -> &'static str {
@@ -501,7 +504,11 @@ impl GitView {
         if self.editor != cfg.settings.editor {
             self.editor = cfg.settings.editor.clone();
         }
-        self.show_inner(ui, space, cfg);
+        // a short window scrolls the page: the lists and the diff keep a height worth using
+        egui::ScrollArea::vertical()
+            .id_salt("git-page")
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.show_inner(ui, space, cfg));
         self.logins_window(ui.ctx(), cfg);
         self.edit.take()
     }
@@ -866,7 +873,8 @@ impl GitView {
         }
 
         // ---------------------------------------------------------------- files | diff
-        let avail = ui.available_size();
+        let mut avail = ui.available_size();
+        avail.y = avail.y.max(WORK_HEIGHT);
         let left_w = (avail.x * 0.34).clamp(260.0, 460.0);
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
@@ -1246,7 +1254,8 @@ impl GitView {
             ui.label(RichText::new("No commits yet.").color(theme::muted()));
             return;
         }
-        let avail = ui.available_size();
+        let mut avail = ui.available_size();
+        avail.y = avail.y.max(WORK_HEIGHT);
         let left_w = (avail.x * 0.5).clamp(360.0, 760.0);
         let lane_w = 14.0;
         let row_h = 26.0;
@@ -1776,7 +1785,8 @@ impl GitView {
                             egui::pos2(rect.left() + 6.0, rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             who,
-                            egui::FontId::proportional(theme::fs(11.5)),
+                            // the code's family: another one sits higher than its line
+                            egui::FontId::monospace(theme::fs(11.0)),
                             theme::muted(),
                         );
                     }
@@ -2461,11 +2471,40 @@ impl GitView {
             ));
         }
         let mut asked = false;
+        // beside the rows when they leave room for it, else under them
+        let mut under = false;
+        let need = theme::fs(280.0);
+        let mut side = |ui: &mut egui::Ui, height: f32| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), height),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    asked = crate::kit::small_button(ui, "Git accounts…")
+                        .on_hover_text("Edit your git accounts and pick which spaces use each")
+                        .clicked();
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(if w.own_identity {
+                            "set by this space"
+                        } else {
+                            "from this PC's git"
+                        })
+                        .small()
+                        .color(theme::muted()),
+                    )
+                    .on_hover_text("Change who it acts as: Git accounts, or Edit space → Accounts");
+                },
+            );
+        };
         ui.horizontal(|ui| {
             let grid = egui::Grid::new("git-who")
                 .num_columns(3)
-                .spacing([28.0, 10.0])
+                .spacing([28.0, 6.0])
+                // plain text: rows as tall as their text, not as a button
+                .min_row_height(18.0)
                 .show(ui, |ui| {
+                    // the rows with an agent's logo no taller than the others
+                    ui.spacing_mut().interact_size.y = ui.text_style_height(&egui::TextStyle::Body);
                     for (label, tip, who, more) in &rows {
                         ui.label(RichText::new(label).color(theme::muted()))
                             .on_hover_text(*tip);
@@ -2489,29 +2528,15 @@ impl GitView {
                         ui.end_row();
                     }
                 });
-            // the button and where the identity comes from: right edge, middle of the rows
-            let height = grid.response.rect.height();
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), height),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    asked = crate::kit::small_button(ui, "Git accounts…")
-                        .on_hover_text("Edit your git accounts and pick which spaces use each")
-                        .clicked();
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(if w.own_identity {
-                            "set by this space"
-                        } else {
-                            "from this PC's git"
-                        })
-                        .small()
-                        .color(theme::muted()),
-                    )
-                    .on_hover_text("Change who it acts as: Git accounts, or Edit space → Accounts");
-                },
-            );
+            if ui.available_width() >= need {
+                side(ui, grid.response.rect.height());
+            } else {
+                under = true;
+            }
         });
+        if under {
+            side(ui, ui.spacing().interact_size.y);
+        }
         if let Some(n) = &w.owner_note {
             ui.label(
                 RichText::new(format!("⚠ {n}"))

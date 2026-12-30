@@ -1268,7 +1268,8 @@ impl SettingsWindow {
                         } else {
                             combo.as_ref().map_or_else(|| "off".to_string(), |c| c.text())
                         };
-                        let b = egui::Button::new(RichText::new(text).monospace())
+                        // the usual font: the code one sits high in a button
+                        let b = egui::Button::new(text)
                             .min_size(egui::vec2(170.0, 24.0))
                             .fill(if waiting { theme::accent().gamma_multiply(0.5) } else { theme::card().gamma_multiply(1.6) });
                         if crate::glass::action(ui,  b, waiting.then(theme::accent)).clicked() {
@@ -1364,9 +1365,7 @@ impl SettingsWindow {
                 );
                 for (codex, label) in [(false, "Claude"), (true, "Codex")] {
                     let on = self.new_account_codex == codex;
-                    let agent = if codex { Setup::Codex } else { Setup::Claude };
-                    crate::logos::show(ui, agent, 16.0);
-                    if crate::glass::action(ui, egui::Button::new(RichText::new(label).color(if on {
+                    let button = crate::glass::action(ui, egui::Button::new(RichText::new(label).color(if on {
                                 theme::text()
                             } else {
                                 theme::muted()
@@ -1376,9 +1375,13 @@ impl SettingsWindow {
                             } else {
                                 egui::Color32::TRANSPARENT
                             })
-                            .corner_radius(6.0),on.then(crate::theme::accent))
-                        .clicked()
-                    {
+                            .min_size(egui::vec2(120.0, 0.0))
+                            .corner_radius(6.0),on.then(crate::theme::accent));
+                    // the logo inside its button, beside the centered name
+                    let glyph = if codex { crate::chrome::Glyph::Codex } else { crate::chrome::Glyph::Claude };
+                    let at = egui::pos2(button.rect.left() + 20.0, button.rect.center().y);
+                    crate::chrome::paint_glyph(ui.painter(), at, 16.0, glyph);
+                    if button.clicked() {
                         self.new_account_codex = codex;
                     }
                 }

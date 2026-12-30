@@ -40,16 +40,13 @@ pub struct Switcher {
     had_focus: bool,
     /// Frames shown (the window needs a moment to come up and take the keyboard).
     frames: u32,
+    /// What the title and the filter took, with the window's margins (0: not drawn yet).
+    head: f32,
 }
 
 /// Rows shown before the list scrolls.
 pub const MAX_ROWS: usize = 8;
 const ROW: f32 = 42.0;
-
-/// Height of the switcher window (the longest list it can show decides it).
-pub fn height(rows: usize) -> f32 {
-    100.0 + ROW * rows.clamp(1, MAX_ROWS) as f32
-}
 
 pub enum Picked {
     Space(String),
@@ -74,6 +71,13 @@ struct Row {
 }
 
 impl Switcher {
+    /// Height of the switcher window (the longest list it can show decides it).
+    pub fn height(&self, rows: usize) -> f32 {
+        // measured, as fonts and density change it; a guess for the first frame
+        let head = if self.head > 0.0 { self.head } else { 140.0 };
+        head + ROW * rows.clamp(1, MAX_ROWS) as f32
+    }
+
     pub fn show_it(&mut self) {
         *self = Switcher {
             open: true,
@@ -266,7 +270,13 @@ impl Switcher {
                         .color(theme::muted()),
                 );
             }
-            ui.label(RichText::new(&title).size(crate::theme::fs(16.0)).strong());
+            ui.scope(|ui| {
+                ui.set_max_width((ui.available_width() - 190.0).max(60.0));
+                ui.add(
+                    egui::Label::new(RichText::new(&title).size(crate::theme::fs(16.0)).strong())
+                        .truncate(),
+                );
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     RichText::new(if in_tabs {
@@ -299,6 +309,10 @@ impl Switcher {
             self.sel = 0;
         }
         ui.add_space(6.0);
+        // the margin around the window's content is the same below as at its sides
+        self.head = (ui.cursor().top() + ui.max_rect().left()).ceil();
+        // rows exactly ROW apart, which the window's height counts on
+        ui.spacing_mut().item_spacing.y = 2.0;
         egui::ScrollArea::vertical()
             .max_height(ROW * MAX_ROWS as f32)
             .show(ui, |ui| {
@@ -316,17 +330,13 @@ impl Switcher {
                                 theme::pal().glass.tint(theme::selected(), 1.),
                             );
                         }
-                        crate::glass::icon(ui, rect, &resp, 8.);
-                    } else if selected || resp.hovered() {
-                        ui.painter().rect_filled(
-                            rect,
-                            theme::radius(),
-                            if selected {
-                                theme::selected()
-                            } else {
-                                theme::hover()
-                            },
-                        );
+                        if selected {
+                            crate::glass::icon(ui, rect, &resp, 8.);
+                        }
+                    } else if selected {
+                        // one lit row: moving the pointer selects, a resting one lights nothing
+                        ui.painter()
+                            .rect_filled(rect, theme::radius(), theme::selected());
                     }
                     if resp.hovered() && ui.input(|i| i.pointer.delta().length() > 0.0) {
                         self.sel = i;
@@ -342,7 +352,7 @@ impl Switcher {
                             theme::muted(),
                         );
                     }
-                    if let Some(m) = r.mark.filter(|m| m.agent().is_some()) {
+                    if let Some(m) = r.mark {
                         let at = egui::pos2(x0 + 38.0, rect.center().y);
                         crate::chrome::paint_glyph(p, at, 16.0, m);
                     } else if r.indent {
@@ -365,20 +375,36 @@ impl Switcher {
                             r.color,
                         );
                     }
-                    p.text(
-                        egui::pos2(x0 + 54.0, rect.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        &r.label,
-                        egui::FontId::proportional(crate::theme::fs(15.0)),
-                        theme::text(),
-                    );
-                    p.text(
+                    // the note first: the name gets what is left, and is shortened to it
+                    let note = p.text(
                         rect.right_center() - Vec2::new(12.0, 0.0),
                         egui::Align2::RIGHT_CENTER,
                         &r.note,
                         egui::FontId::proportional(crate::theme::fs(12.0)),
                         r.note_color,
                     );
+                    let font = egui::FontId::proportional(crate::theme::fs(15.0));
+                    let at = egui::pos2(x0 + 54.0, rect.center().y);
+                    // cut at the end, as the sidebar: the start of a name tells spaces apart
+                    let mut job = egui::text::LayoutJob::simple_singleline(
+                        r.label.clone(),
+                        font,
+                        theme::text(),
+                    );
+                    job.wrap =
+                        egui::text::TextWrapping::truncate_at_width(note.left() - 10.0 - at.x);
+                    let name = p.layout_job(job);
+                    let cut = name.elided;
+                    p.galley(
+                        at - Vec2::new(0.0, name.size().y / 2.0),
+                        name,
+                        theme::text(),
+                    );
+                    let resp = if cut {
+                        resp.on_hover_text(&r.label)
+                    } else {
+                        resp
+                    };
                     if resp.clicked() {
                         picked = Some(clone_pick(&ids[i]));
                     }

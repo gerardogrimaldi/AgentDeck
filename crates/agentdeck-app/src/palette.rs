@@ -213,7 +213,11 @@ impl Palette {
         if up && self.cursor > 0 {
             self.cursor -= 1;
         }
-        let resp = egui::Modal::new(egui::Id::unique("agentdeck-palette"))
+        // pinned by its top: centered, the box jumped down as typing shortened the list
+        let id = egui::Id::unique("agentdeck-palette");
+        let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, [0.0, 44.0]);
+        let resp = egui::Modal::new(id)
+            .area(area)
             .frame(crate::theme::modal_frame())
             .show(ctx, |ui| {
                 ui.set_width(520.0);

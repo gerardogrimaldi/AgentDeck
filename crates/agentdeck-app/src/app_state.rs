@@ -90,7 +90,10 @@ impl App {
             .iter()
             .filter(|(_, l)| l.iter().flatten().all(|t| self.sessions.contains_key(t)))
             .collect();
-        serde_json::json!({ "selected": self.selected, "tabs": tabs, "splits": splits })
+        serde_json::json!({
+            "selected": self.selected, "tabs": tabs, "splits": splits,
+            "split_sizes": self.split_sizes,
+        })
     }
 
     /// Put back the space, tabs and splits of last time as the consoles come back; then keep the
@@ -141,6 +144,11 @@ impl App {
                 } else {
                     waiting = true;
                 }
+            }
+        }
+        if self.view_applied.insert("split_sizes".into()) {
+            if let Ok(sizes) = serde_json::from_value(saved["split_sizes"].clone()) {
+                self.split_sizes = sizes;
             }
         }
         if let Some(splits) = saved["splits"].as_object() {

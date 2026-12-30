@@ -144,7 +144,7 @@ impl ThemeDraft {
 
         // start from another theme
         ui.horizontal(|ui| {
-            ui.label("Start from");
+            crate::editor::form_label(ui, "Start from");
             egui::ComboBox::from_id_salt("theme-base")
                 .selected_text(self.draft.name.clone())
                 .show_glass(ui, |ui| {
@@ -172,7 +172,7 @@ impl ThemeDraft {
         });
         // the whole interface: AgentDeck's own, or an installed layout package
         ui.horizontal(|ui| {
-            ui.label("Layout");
+            crate::editor::form_label(ui, "Layout");
             let now = if self.layout_now.is_empty() {
                 "default".to_string()
             } else {
@@ -194,7 +194,7 @@ impl ThemeDraft {
         .response
         .on_hover_text("The whole interface: AgentDeck's own (default) or a layout package you installed. A layout applies right away.");
         ui.horizontal(|ui| {
-            ui.label("Save as");
+            crate::editor::form_label(ui, "Save as");
             ui.add(egui::TextEdit::singleline(&mut self.save_name).desired_width(200.0));
         });
 
@@ -622,8 +622,8 @@ fn color_token(ui: &mut egui::Ui, label: &str, v: &mut String, alpha: bool) {
         color_button(ui, v, alpha);
         ui.add(
             egui::TextEdit::singleline(v)
-                .desired_width(78.0)
-                .font(egui::TextStyle::Monospace),
+                // wide enough for #RRGGBBAA, in the usual font (the code one sits high)
+                .desired_width(theme::fs(96.0)),
         );
     });
 }

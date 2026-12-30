@@ -176,7 +176,14 @@ space's agents, MCP servers and skills in the sidebar* in Settings → Consoles.
   gets Ctrl+C first, an agent a second one a moment later; until it ends, the tab says
   *closing…* with a spinner and its console is greyed out; after the pane's stop timeout,
   10 seconds unless set, it is closed anyway. A plain terminal tab closes at once). **Drag** a tab to reorder it, or drop it on the console to show two
-  side by side.
+  side by side (*Split view*, below).
+- **A pane's icon** follows what it runs; `⋯` → *Edit pane* → *Icon* picks another (or
+  `agentdeck set web/tests icon=check`).
+- **Split view** shows up to four consoles of a space together: drop a tab on a side of the
+  console in front, or use `⋯` → *Split right with* / *Split down with*. Each has a bar with its
+  logo and name and a button that shows it alone (and brings the split back). **Drag** a
+  console by that bar onto a side of another to move it. **Drag** a divider
+  to give one side more room; double-click it to even them out.
 - **Ctrl+Tab / Ctrl+Shift+Tab** go to the next / previous tab; **Ctrl+Shift+PageUp /
   PageDown** move the tab you are on.
 - **Too many tabs?** The ones that don't fit fade out at the edge with a count (*‹ 3*,
@@ -667,6 +674,7 @@ agentdeck machine test <id> | sessions <id> | open <id> [--attach <tmux session>
 agentdeck agent list | install <agent> | login <agent>
 agentdeck tools list <space> | off <space> <name> | on <space> <name> | copy <space> <skill> <folder>
 agentdeck git-account list | set <name> email=… | rm <name> | use <name> <space>
+agentdeck split <space> claude=60 server,tests [--widths 60,40] | split <space> --off
 agentdeck restart <space>/<pane>      agentdeck popout <space>/<pane>      agentdeck usage
 ```
 

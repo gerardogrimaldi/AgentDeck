@@ -268,6 +268,8 @@ pub struct App {
     drag_pane: Option<String>,
     /// Tab being dragged in the top bar ("space/pane").
     drag_tab: Option<String>,
+    /// The drag started on a split's bar: the console's size, and where it was grabbed.
+    split_grab: Option<(Vec2, Vec2)>,
     /// Claude Code panes: their session file, followed for `/color`; and the sync state.
     claude_watch: std::collections::HashMap<String, claude_color::Watch>,
     /// When each console the host runs really started (a reopened window attaches later).
@@ -281,6 +283,10 @@ pub struct App {
     split_drop: Option<String>,
     /// Split view of each space: consoles shown together (see split.rs).
     splits: std::collections::HashMap<String, split::Layout>,
+    /// The sizes of consoles that were resized in a split.
+    split_sizes: split::Sizes,
+    /// Spaces whose split shows only the console in front, for the moment.
+    split_zoom: HashSet<String>,
     /// Consoles asking for a look ("space/pane" → why), until they are seen.
     attention: std::collections::HashMap<String, String>,
     /// Agent consoles busy printing since this time (finished = quiet again).
@@ -530,6 +536,7 @@ impl App {
             drag_space: None,
             drag_pane: None,
             drag_tab: None,
+            split_grab: None,
             broadcast: Default::default(),
             claude_watch: Default::default(),
             console_started: Default::default(),
@@ -537,6 +544,8 @@ impl App {
             color_sync: Default::default(),
             split_drop: None,
             splits: Default::default(),
+            split_sizes: Default::default(),
+            split_zoom: Default::default(),
             attention: Default::default(),
             agent_busy: Default::default(),
             bell_busy: Default::default(),
@@ -1719,9 +1728,10 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        #[cfg(windows)]
         if self.drag_tab.is_none() {
+            #[cfg(windows)]
             self.drag_ghost.idle(ui.ctx());
+            self.split_grab = None;
         }
         self.web.frame_start(ui.ctx(), frame);
         for id in std::mem::take(&mut self.web.opened) {

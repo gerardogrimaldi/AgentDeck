@@ -197,7 +197,7 @@ impl App {
                     .wrap(),
                 );
                 ui.add_space(8.0);
-                let tall = (ctx.content_rect().height() - 220.0).max(200.0);
+                let tall = (ctx.content_rect().height() - 195.0).max(200.0);
                 egui::ScrollArea::vertical()
                     .max_height(tall)
                     // without it a dialog opens at the height of its first, shorter, content

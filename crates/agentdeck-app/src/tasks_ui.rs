@@ -3,7 +3,6 @@
 
 use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
-use agentdeck_core::setup::Setup;
 use agentdeck_core::task::{self, Changes, Starter};
 use agentdeck_core::{Config, Space};
 use eframe::egui::{self, Color32, RichText, Vec2};
@@ -267,12 +266,18 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
                     let b = egui::Button::new(if on { RichText::new(l).strong() } else { RichText::new(l) })
                         .fill(if on { theme::darken(theme::accent()) } else { theme::card() })
                         .min_size(Vec2::new(150.0, 0.0));
-                    match s {
-                        Starter::Claude => crate::logos::show(ui, Setup::Claude, 16.0),
-                        Starter::Codex => crate::logos::show(ui, Setup::Codex, 16.0),
-                        Starter::Shell => {}
+                    let r = crate::glass::action(ui, b, on.then(theme::accent));
+                    // the agent's logo inside its button, beside the centered name
+                    let logo = match s {
+                        Starter::Claude => Some(crate::chrome::Glyph::Claude),
+                        Starter::Codex => Some(crate::chrome::Glyph::Codex),
+                        Starter::Shell => None,
+                    };
+                    if let Some(g) = logo {
+                        let at = egui::pos2(r.rect.left() + 22.0, r.rect.center().y);
+                        crate::chrome::paint_glyph(ui.painter(), at, 16.0, g);
                     }
-                    if crate::glass::action(ui,b,on.then(theme::accent)).clicked() {
+                    if r.clicked() {
                         d.starter = s;
                     }
                 }

@@ -99,7 +99,7 @@ impl App {
                 SpendRow {
                     glyph: pane
                         .as_ref()
-                        .map(chrome::Glyph::of)
+                        .map(chrome::Glyph::mark)
                         .unwrap_or(chrome::Glyph::Claude),
                     name: format!("{space} › {name}"),
                     model: u.model.clone(),
@@ -218,7 +218,7 @@ impl App {
                                 r.center(),
                                 15.0,
                                 pane.as_ref()
-                                    .map(chrome::Glyph::of)
+                                    .map(chrome::Glyph::mark)
                                     .unwrap_or(chrome::Glyph::Shell),
                             );
                             let name = pane

@@ -5,6 +5,46 @@ use super::*;
 use crate::console_state::{self, Fix};
 
 impl App {
+    /// The command line (or an agent through it) asked for a split.
+    pub(crate) fn split_asked(
+        &mut self,
+        space: &str,
+        columns: split::Layout,
+        widths: &[f32],
+        heights: &[Vec<f32>],
+    ) {
+        if self.cfg.space(space).is_none() {
+            return;
+        }
+        self.split_zoom.remove(space);
+        if columns.is_empty() {
+            self.splits.remove(space);
+            return;
+        }
+        for t in columns.iter().flatten() {
+            if !self.sessions.contains_key(t) && !self.web.has(t) {
+                self.start(t, false);
+            }
+            self.split_sizes.remove(t);
+        }
+        for (c, col) in columns.iter().enumerate() {
+            if let Some(w) = widths.get(c) {
+                split::set_col(&columns, &mut self.split_sizes, c, *w);
+            }
+            for (r, t) in col.iter().enumerate() {
+                if let Some(h) = heights.get(c).and_then(|h| h.get(r)) {
+                    split::set_row(&mut self.split_sizes, t, *h);
+                }
+            }
+        }
+        let Some(first) = columns.first().and_then(|c| c.first()).cloned() else {
+            return;
+        };
+        self.splits.insert(space.to_string(), columns);
+        self.board_open = false;
+        self.show_console(&first);
+    }
+
     pub(crate) fn space_view(&mut self, ui: &mut egui::Ui) {
         let Some(sid) = self.selected.clone() else {
             ui.centered_and_justified(|ui| {
@@ -219,11 +259,13 @@ impl App {
                     if let Some((name, status, col)) = &pane_head {
                         // the name gets what is left after the status; on a narrow header
                         // only the status dot stays
+                        // cut, never drawn over the buttons
+                        ui.set_clip_rect(ui.available_rect_before_wrap().intersect(ui.clip_rect()));
                         let room = ui.available_width();
                         let show_word = room > 220.0;
                         let status_w = if show_word { 90.0 } else { 22.0 };
                         ui.scope(|ui| {
-                            ui.set_max_width((room - status_w).max(40.0));
+                            ui.set_max_width((room - status_w).max(16.0));
                             let r = ui.add(
                                 egui::Label::new(
                                     RichText::new(name).size(crate::theme::fs(15.0)).strong(),
@@ -326,6 +368,7 @@ impl App {
                         _ => vec![vec![cur.clone()]],
                     };
                     if split::insert(&mut l, &cur, &t, side) {
+                        self.split_sizes.remove(&t);
                         self.splits.insert(sid.clone(), l);
                     } else {
                         self.note(format!("A split shows up to {} consoles", split::MAX), true);
@@ -420,28 +463,49 @@ impl App {
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::unique("agentdeck-console-area"), area));
             let gap = theme::pal().layout.board_gap;
-            let cols = layout.len() as f32;
-            let col_w = (area.width() - gap * (cols - 1.0)) / cols;
+            let zoomed = split_on && self.split_zoom.contains(&sid);
+            let col_w = split::col_weights(&layout, &self.split_sizes);
+            let cols = split::spans(area.width(), &col_w, gap);
             let mut cells: Vec<(String, egui::Rect)> = Vec::new();
+            // the dividers: (column, row below it or none for a column one, where to grab)
+            let mut dividers: Vec<(usize, Option<usize>, egui::Rect)> = Vec::new();
+            let grab = gap.max(8.0);
             for (ci, col) in layout.iter().enumerate() {
-                let x = area.left() + ci as f32 * (col_w + gap);
-                let rows = col.len() as f32;
-                let row_h = (area.height() - gap * (rows - 1.0)) / rows;
-                for (ri, t) in col.iter().enumerate() {
-                    let y = area.top() + ri as f32 * (row_h + gap);
+                let (x, w) = (area.left() + cols[ci].0, cols[ci].1);
+                if ci > 0 {
+                    let mid = egui::pos2(x - gap / 2.0, area.center().y);
+                    let size = Vec2::new(grab, area.height());
+                    dividers.push((ci - 1, None, egui::Rect::from_center_size(mid, size)));
+                }
+                let rows = split::row_weights(col, &self.split_sizes);
+                for (ri, (t, (y, h))) in col
+                    .iter()
+                    .zip(split::spans(area.height(), &rows, gap))
+                    .enumerate()
+                {
+                    let y = area.top() + y;
+                    if ri > 0 {
+                        let mid = egui::pos2(x + w / 2.0, y - gap / 2.0);
+                        let size = Vec2::new(w, grab);
+                        dividers.push((ci, Some(ri), egui::Rect::from_center_size(mid, size)));
+                    }
                     cells.push((
                         t.clone(),
-                        egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(col_w, row_h)),
+                        egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, h)),
                     ));
                 }
+            }
+            if zoomed {
+                cells = vec![(t.clone(), area)];
+                dividers.clear();
             }
             let (ptr, pressed) =
                 ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_pressed()));
             let desktop = split_on && self.theme.artwork.desktop;
             for (t, cell) in &cells {
                 let mut body = *cell;
-                if desktop {
-                    body.min.y += 22.;
+                if split_on {
+                    body.min.y += SPLIT_HEAD;
                 }
                 let mut cui = ui.new_child(
                     egui::UiBuilder::new()
@@ -454,51 +518,99 @@ impl App {
                     self.console(&mut cui, &space, t, color);
                 }
                 if split_on {
-                    // the pane's name sits on the top edge of its frame
-                    let name = t
-                        .split_once('/')
-                        .and_then(|(_, p)| space.pane(p))
+                    let pane = t.split_once('/').and_then(|(_, p)| space.pane(p));
+                    let head = egui::Rect::from_min_max(cell.min, body.right_top());
+                    let focused = Some(t) == self.tabs.get(&sid).and_then(|x| x.as_ref());
+                    if desktop {
+                        crate::artwork::draw(ui.painter(), head, 2, &self.theme.artwork);
+                    }
+                    let name = pane
                         .map(|p| p.display_name().to_string())
                         .unwrap_or_else(|| tab_fallback(t));
-                    let focused = Some(t) == self.tabs.get(&sid).and_then(|x| x.as_ref());
-                    let g = ui.painter().layout_no_wrap(
-                        name,
-                        egui::FontId::proportional(crate::theme::fs(12.5)),
-                        if focused {
-                            theme::text()
-                        } else {
-                            theme::muted()
-                        },
-                    );
-                    if desktop {
-                        let title = egui::Rect::from_min_max(cell.min, body.right_top());
-                        crate::artwork::draw(ui.painter(), title, 2, &self.theme.artwork);
-                        let painter = ui.painter_at(title);
-                        painter.circle_filled(
-                            title.left_center() + Vec2::new(10., 0.),
-                            4.,
-                            if focused {
-                                theme::running()
-                            } else {
-                                theme::muted()
-                            },
-                        );
-                        painter.galley(title.center() - g.size() * 0.5, g, theme::text());
-                    } else {
-                        let at = egui::pos2(cell.left() + 16.0, cell.top() - g.size().y / 2.0);
-                        ui.painter().rect_filled(
-                            egui::Rect::from_min_size(
-                                at - Vec2::new(5.0, 0.0),
-                                g.size() + Vec2::new(10.0, 0.0),
-                            ),
-                            3.0,
-                            theme::panel(),
-                        );
-                        ui.painter().galley(at, g, theme::text());
+                    let mark = pane
+                        .map(chrome::Glyph::mark)
+                        .unwrap_or(chrome::Glyph::Shell);
+                    let (max, bar) = split_head(ui, head, t, &name, mark, focused, zoomed);
+                    // dragged by its bar: as its tab would be, onto a side of another
+                    if bar.drag_started() {
+                        if let Some(o) = ui.input(|i| i.pointer.press_origin()) {
+                            let grab = o - cell.min;
+                            self.drag_tab = Some(t.clone());
+                            self.split_grab = Some((cell.size(), grab));
+                            (self.drag_off, self.drag_off_y) = (grab.x, grab.y);
+                        }
+                    }
+                    if max {
+                        if !self.split_zoom.remove(&sid) {
+                            self.split_zoom.insert(sid.clone());
+                        }
+                        self.tabs.insert(sid.clone(), Some(t.clone()));
+                        if let Some(s) = self.sessions.get_mut(t) {
+                            s.want_focus = true;
+                        }
                     }
                     // clicking a console makes it the one the header and keys go to
                     if pressed && ptr.is_some_and(|p| cell.contains(p)) {
                         self.tabs.insert(sid.clone(), Some(t.clone()));
+                    }
+                }
+            }
+            // drag a divider to give one side more room; double-click evens them out
+            // (after the consoles, so the divider gets the pointer)
+            for (c, row, rect) in &dividers {
+                let id = ui.scope_id().with(("split-divider", &sid, c, row));
+                let resp = ui.interact(*rect, id, Sense::click_and_drag());
+                if resp.hovered() || resp.dragged() {
+                    ui.ctx().set_cursor_icon(match row {
+                        None => egui::CursorIcon::ResizeHorizontal,
+                        Some(_) => egui::CursorIcon::ResizeVertical,
+                    });
+                    let line = match row {
+                        None => rect.shrink2(Vec2::new((rect.width() - 2.0) / 2.0, 0.0)),
+                        Some(_) => rect.shrink2(Vec2::new(0.0, (rect.height() - 2.0) / 2.0)),
+                    };
+                    ui.painter().rect_filled(line, 1.0, theme::accent());
+                }
+                let weights = match row {
+                    None => col_w.clone(),
+                    Some(_) => split::row_weights(&layout[*c], &self.split_sizes),
+                };
+                let first = match row {
+                    None => *c,
+                    Some(r) => r - 1,
+                };
+                let (a, b) = (weights[first], weights[first + 1]);
+                let moved = if resp.double_clicked() {
+                    Some(split::shared(a, b, 0.5))
+                } else {
+                    resp.interact_pointer_pos()
+                        .filter(|_| resp.dragged())
+                        .map(|p| {
+                            let total = match row {
+                                None => area.width(),
+                                Some(_) => area.height(),
+                            };
+                            let spans = split::spans(total, &weights, gap);
+                            let (from, to) = (spans[first], spans[first + 1]);
+                            let at = match row {
+                                None => p.x - area.left(),
+                                Some(_) => p.y - area.top(),
+                            };
+                            let share = (at - gap / 2.0 - from.0) / (from.1 + to.1).max(1.0);
+                            split::shared(a, b, share)
+                        })
+                };
+                let Some((a, b)) = moved else { continue };
+                // two decimals: the sizes are written to disk as they change
+                let (a, b) = ((a * 100.0).round() / 100.0, (b * 100.0).round() / 100.0);
+                match row {
+                    None => {
+                        split::set_col(&layout, &mut self.split_sizes, *c, a);
+                        split::set_col(&layout, &mut self.split_sizes, *c + 1, b);
+                    }
+                    Some(r) => {
+                        split::set_row(&mut self.split_sizes, &layout[*c][r - 1], a);
+                        split::set_row(&mut self.split_sizes, &layout[*c][*r], b);
                     }
                 }
             }
@@ -544,6 +656,7 @@ impl App {
                     let mut l = layout.clone();
                     if at != dt {
                         if split::insert(&mut l, &at, &dt, side) {
+                            self.split_sizes.remove(&dt);
                             self.splits.insert(sid.clone(), l);
                             self.tabs.insert(sid.clone(), Some(dt.clone()));
                             if let Some(s) = self.sessions.get_mut(&dt) {
@@ -934,10 +1047,10 @@ impl App {
                         if !crate::artwork::pane_icon(
                             ui.painter(),
                             r.center(),
-                            chrome::Glyph::of(pane),
+                            chrome::Glyph::mark(pane),
                         ) {
-                            let glyph = chrome::Glyph::of(pane);
-                            if glyph.agent().is_some() {
+                            let glyph = chrome::Glyph::mark(pane);
+                            if glyph.agent().is_some() || chrome::Glyph::chosen(pane).is_some() {
                                 chrome::paint_glyph(
                                     ui.painter(),
                                     r.center() + Vec2::new(0.0, big * 0.12),
@@ -1523,10 +1636,84 @@ impl App {
             .flat_map(|s| {
                 s.panes
                     .iter()
-                    .map(move |p| (format!("{}/{}", s.id, p.id), chrome::Glyph::of(p)))
+                    // an agent's logo or a chosen icon; the others keep their state dot
+                    .filter(|p| {
+                        chrome::Glyph::chosen(p).is_some() || chrome::Glyph::of(p).agent().is_some()
+                    })
+                    .map(move |p| (format!("{}/{}", s.id, p.id), chrome::Glyph::mark(p)))
             })
             .collect()
     }
+}
+
+/// Height of the bar over each console of a split.
+const SPLIT_HEAD: f32 = 28.0;
+
+/// The bar over a console of a split: its logo and name, and the button that shows it alone
+/// (or the split again). Returns true when that button is clicked.
+fn split_head(
+    ui: &mut egui::Ui,
+    r: egui::Rect,
+    target: &str,
+    name: &str,
+    mark: chrome::Glyph,
+    focused: bool,
+    zoomed: bool,
+) -> (bool, egui::Response) {
+    let button = egui::Rect::from_center_size(
+        egui::pos2(r.right() - 16.0, r.center().y),
+        Vec2::splat(22.0),
+    );
+    let bar = ui
+        .interact(
+            egui::Rect::from_min_max(r.min, egui::pos2(button.left() - 4.0, r.bottom())),
+            ui.scope_id().with(("split-bar", target)),
+            Sense::click_and_drag(),
+        )
+        .on_hover_cursor(egui::CursorIcon::Grab);
+    let id = ui.scope_id().with(("split-max", target));
+    let resp = ui
+        .interact(button, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(if zoomed {
+            "Show the split again"
+        } else {
+            "Show only this console"
+        });
+    crate::glass::icon(ui, button, &resp, 6.0);
+    let p = ui.painter_at(r);
+    let color = if focused {
+        theme::text()
+    } else {
+        theme::muted()
+    };
+    let y = r.center().y;
+    chrome::paint_glyph(&p, egui::pos2(r.left() + 16.0, y), 16.0, mark);
+    let font = egui::FontId::proportional(crate::theme::fs(12.5));
+    let shown = one_line(&p, name, &font, (button.left() - r.left() - 36.0).max(0.0));
+    p.text(
+        egui::pos2(r.left() + 30.0, y),
+        egui::Align2::LEFT_CENTER,
+        shown,
+        font,
+        color,
+    );
+    // four corners, pointing out to fill the space or in to go back
+    let stroke = egui::Stroke::new(1.4, color);
+    let (far, near) = (6.0, 2.5);
+    for d in [
+        Vec2::new(-1.0, -1.0),
+        Vec2::new(1.0, -1.0),
+        Vec2::new(-1.0, 1.0),
+        Vec2::new(1.0, 1.0),
+    ] {
+        let (corner, arm) = if zoomed { (near, far) } else { (far, near) };
+        let at = button.center() + d * corner;
+        let step = (arm - corner).abs() * if arm > corner { 1.0 } else { -1.0 };
+        p.line_segment([at, at + Vec2::new(d.x * step, 0.0)], stroke);
+        p.line_segment([at, at + Vec2::new(0.0, d.y * step)], stroke);
+    }
+    (resp.clicked(), bar)
 }
 
 /// One card of the board.
@@ -1587,8 +1774,7 @@ fn board_card(
         egui::FontId::proportional(name_f),
         if dim { theme::muted() } else { theme::text() },
     );
-    // an agent's logo before its name
-    let mark = mark.filter(|m| m.agent().is_some());
+    // an agent's logo (or a chosen icon) before its name
     let mark_w = if mark.is_some() { name_f + 7.0 } else { 0.0 };
     job.wrap.max_width = (inner.width() - 4.0 - space_w - mark_w).max(20.0);
     job.wrap.max_rows = 1;

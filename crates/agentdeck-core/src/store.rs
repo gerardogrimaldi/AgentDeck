@@ -358,6 +358,16 @@ pub enum Request {
     /// Write what each agent console has used (tokens, cost, plan limits) to state/usage.json:
     /// only the window reads that.
     Usage,
+    /// Show these consoles of a space together (columns of "space/pane" targets), starting the
+    /// ones that aren't open; no columns: no split. Weights as `split::Sizes` has them.
+    Split {
+        space: String,
+        columns: Vec<Vec<String>>,
+        #[serde(default)]
+        widths: Vec<f32>,
+        #[serde(default)]
+        heights: Vec<Vec<f32>>,
+    },
     /// Put a console in a window of its own.
     PopOut {
         target: String,

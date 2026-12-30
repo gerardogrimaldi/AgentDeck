@@ -421,6 +421,12 @@ impl App {
                 store::Request::Stop { target } => self.stop(&target),
                 store::Request::Restart { target } => self.restart_tab(&target),
                 store::Request::Usage => write_state(&h.dir, "usage.json", &self.usage_report()),
+                store::Request::Split {
+                    space,
+                    columns,
+                    widths,
+                    heights,
+                } => self.split_asked(&space, columns, &widths, &heights),
                 store::Request::PopOut { target } => {
                     if self.sessions.contains_key(&target) {
                         self.popped.insert(target);
