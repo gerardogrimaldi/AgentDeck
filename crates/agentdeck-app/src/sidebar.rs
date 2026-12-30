@@ -691,10 +691,8 @@ impl App {
             .into_iter()
             // the Store version is updated by the Store
             .filter(|(k, _)| !(*k == MenuItem::Update && agentdeck_core::packaged::is_packaged()))
-            .chain([
-                (MenuItem::Doctor, "Diagnostics"),
-                (MenuItem::Logs, "Open logs"),
-            ]) {
+            .chain([(MenuItem::Doctor, "Diagnostics")])
+            {
                 if ui.button(label).clicked() {
                     menu = Some(key);
                     // also when picked by keyboard or a screen reader (no click to close it)
@@ -725,7 +723,6 @@ impl App {
                 self.updater.check(ctx, false);
             }
             Some(MenuItem::Doctor) => self.run_doctor(),
-            Some(MenuItem::Logs) => self.open_logs(),
             None => {}
         }
     }
