@@ -2186,7 +2186,6 @@ enum MenuItem {
     Settings,
     Update,
     Doctor,
-    Logs,
 }
 
 /// What the space view's header and menus asked for.
