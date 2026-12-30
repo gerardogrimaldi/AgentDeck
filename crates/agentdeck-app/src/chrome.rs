@@ -535,22 +535,33 @@ pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {
         ],
         s,
     ));
-    if waiting > 0 {
+    // in the button's top-right corner, inside it: past its edge the bar cut it off. One
+    // console waiting is just a dot; a number only says something from two
+    let ppp = p.ctx().pixels_per_point();
+    let snap = |v: f32| (v * ppp).round() / ppp;
+    let corner = egui::pos2(snap(r.right() - 9.0), snap(r.top() + 8.0));
+    if waiting == 1 {
+        p.circle_filled(corner, 4.0, theme::waiting());
+    } else if waiting > 1 {
         let label = if waiting > 9 {
             "9+".to_string()
         } else {
             waiting.to_string()
         };
-        let font = egui::FontId::proportional(crate::theme::fs(10.0));
+        // every digit of this font sits in the middle of its own space (a "1" of the other
+        // doesn't), and the number is centred by what is drawn, not by its line of text
+        let font = egui::FontId::monospace(crate::theme::fs(10.0));
         let g = p.layout_no_wrap(label, font, Color32::BLACK);
-        let size = Vec2::new((g.size().x + 6.0).max(14.0), 14.0);
-        // in the button's top-right corner, inside it: past its edge the bar cut it off, and on
-        // the tray's corner it covered the icon
-        let badge = Rect::from_min_size(egui::pos2(r.right() - size.x - 1.0, r.top() + 1.0), size);
-        let _ = (rr, t);
+        let w = (g.size().x + 6.0).max(14.0);
+        let badge = Rect::from_center_size(
+            egui::pos2(snap(r.right() - w / 2.0 - 1.0), corner.y),
+            Vec2::new(w, 14.0),
+        );
         p.rect_filled(badge, 7.0, theme::waiting());
-        p.galley(badge.center() - g.size() / 2.0, g, Color32::BLACK);
+        let drawn = g.mesh_bounds.center().to_vec2();
+        p.galley(badge.center() - drawn, g, Color32::BLACK);
     }
+    let _ = (rr, t);
     resp.on_hover_text("Inbox: every console, the ones waiting for you first")
 }
 

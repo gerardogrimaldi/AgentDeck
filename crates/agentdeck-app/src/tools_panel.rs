@@ -156,6 +156,7 @@ fn icon(ui: &egui::Ui, c: egui::Pos2, what: Icon, color: egui::Color32) {
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 /// A fold-out: icon, title, how many, and a chevron at the right that turns as it opens.
 fn section(
     ui: &mut egui::Ui,
