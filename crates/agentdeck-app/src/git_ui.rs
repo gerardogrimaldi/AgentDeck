@@ -165,7 +165,7 @@ const LIST_MIN: f32 = 240.0;
 const DIFF_MIN: f32 = 280.0;
 
 /// The line between a list and its diff: drag it, or double-click for the usual width.
-fn divider(ui: &mut egui::Ui, share: &mut f32, width: f32, height: f32) {
+fn divider(ui: &mut egui::Ui, share: &mut f32, width: f32, height: f32) -> bool {
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(8.0, height), egui::Sense::click_and_drag());
     let held = resp.hovered() || resp.dragged();
@@ -183,6 +183,7 @@ fn divider(ui: &mut egui::Ui, share: &mut f32, width: f32, height: f32) {
         let at = at.clamp(LIST_MIN, (width - DIFF_MIN).max(LIST_MIN));
         *share = at / width.max(1.0);
     }
+    resp.drag_stopped() || resp.double_clicked()
 }
 
 impl GitView {
@@ -247,12 +248,15 @@ impl GitView {
             } else {
                 theme::muted()
             }))
+            .wrap_mode(egui::TextWrapMode::Extend)
             .min_size(Vec2::new(0.0, h))
             .fill(if on && !glass {
                 theme::accent().gamma_multiply(0.4)
             } else {
                 Color32::TRANSPARENT
             });
+            let pad = ui.spacing().button_padding.x;
+            crate::kit::keep_whole(ui, &egui::WidgetText::from(label), pad);
             let r = ui
                 .scope(|ui| {
                     ui.spacing_mut().button_padding.y = 2.0;
@@ -922,7 +926,7 @@ impl GitView {
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| self.files(ui, &ctx, &repo, &st, id.as_ref(), busy),
             );
-            divider(ui, &mut self.shares[0], avail.x, avail.y);
+            self.tab_changed |= divider(ui, &mut self.shares[0], avail.x, avail.y);
             ui.allocate_ui_with_layout(
                 Vec2::new(ui.available_width(), avail.y),
                 egui::Layout::top_down(egui::Align::LEFT),
@@ -1509,7 +1513,7 @@ impl GitView {
                         });
                 },
             );
-            divider(ui, &mut self.shares[1], avail.x, avail.y);
+            self.tab_changed |= divider(ui, &mut self.shares[1], avail.x, avail.y);
             ui.allocate_ui_with_layout(
                 Vec2::new(ui.available_width(), avail.y),
                 egui::Layout::top_down(egui::Align::LEFT),

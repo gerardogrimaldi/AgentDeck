@@ -153,7 +153,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &
 
 /// In a wrapping row, a button that no longer fits goes to the next line whole; inside the
 /// glass's child ui it would else break its own text, a letter a line.
-fn keep_whole(ui: &mut egui::Ui, text: &egui::WidgetText, pad: f32) {
+pub(crate) fn keep_whole(ui: &mut egui::Ui, text: &egui::WidgetText, pad: f32) {
     if !ui.layout().main_wrap() {
         return;
     }
