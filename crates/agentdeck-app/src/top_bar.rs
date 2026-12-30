@@ -1275,6 +1275,8 @@ fn inbox_card(
     ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
     egui::ScrollArea::vertical()
         .max_height(520.0)
+        // without it the list opens a few rows tall
+        .min_scrolled_height(520.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0 * room;
@@ -1507,7 +1509,8 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
                 ui.label(RichText::new(title).small().color(theme::muted()));
                 ui.end_row();
                 for (k, what) in rows {
-                    ui.label(RichText::new(k).monospace().color(theme::accent()));
+                    // the same font as what it does: another one sits higher in the row
+                    ui.label(RichText::new(k).color(theme::accent()));
                     ui.label(what);
                     ui.end_row();
                 }

@@ -2461,6 +2461,31 @@ impl GitView {
             ));
         }
         let mut asked = false;
+        // beside the rows when they leave room for it, else under them
+        let mut under = false;
+        let need = theme::fs(280.0);
+        let mut side = |ui: &mut egui::Ui, height: f32| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), height),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    asked = crate::kit::small_button(ui, "Git accounts…")
+                        .on_hover_text("Edit your git accounts and pick which spaces use each")
+                        .clicked();
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(if w.own_identity {
+                            "set by this space"
+                        } else {
+                            "from this PC's git"
+                        })
+                        .small()
+                        .color(theme::muted()),
+                    )
+                    .on_hover_text("Change who it acts as: Git accounts, or Edit space → Accounts");
+                },
+            );
+        };
         ui.horizontal(|ui| {
             let grid = egui::Grid::new("git-who")
                 .num_columns(3)
@@ -2489,29 +2514,15 @@ impl GitView {
                         ui.end_row();
                     }
                 });
-            // the button and where the identity comes from: right edge, middle of the rows
-            let height = grid.response.rect.height();
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), height),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    asked = crate::kit::small_button(ui, "Git accounts…")
-                        .on_hover_text("Edit your git accounts and pick which spaces use each")
-                        .clicked();
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(if w.own_identity {
-                            "set by this space"
-                        } else {
-                            "from this PC's git"
-                        })
-                        .small()
-                        .color(theme::muted()),
-                    )
-                    .on_hover_text("Change who it acts as: Git accounts, or Edit space → Accounts");
-                },
-            );
+            if ui.available_width() >= need {
+                side(ui, grid.response.rect.height());
+            } else {
+                under = true;
+            }
         });
+        if under {
+            side(ui, ui.spacing().interact_size.y);
+        }
         if let Some(n) = &w.owner_note {
             ui.label(
                 RichText::new(format!("⚠ {n}"))
