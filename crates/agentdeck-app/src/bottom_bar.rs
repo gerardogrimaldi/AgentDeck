@@ -124,6 +124,9 @@ impl App {
         // the meter was clicked: (what it showed, what comes next)
         let mut meter_click: Option<(String, String)> = None;
         let mut chip_click: Option<(String, String)> = None;
+        // the bar is lower than a normal button: its chips are no taller than it
+        let room = (theme::fs(12.5) + 10.0).round();
+        ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.min(room);
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             // the right side first: the left side gets the room that is left, never more
