@@ -833,6 +833,27 @@ impl Session {
         out
     }
 
+    /// `recent_text` as the program wrote it: a line that wrapped on screen is one line.
+    pub fn recent_lines(&self, n: usize) -> String {
+        use alacritty_terminal::term::cell::Flags;
+        let term = self.term.lock();
+        let grid = term.grid();
+        let top = grid.screen_lines() as i32 - 1;
+        let from = (top - n as i32 + 1).max(-(grid.history_size() as i32));
+        let mut out = String::new();
+        for l in from..=top {
+            let row = &grid[Line(l)];
+            for c in 0..grid.columns() {
+                out.push(row[Column(c)].c);
+            }
+            let last = &row[Column(grid.columns() - 1)];
+            if !last.flags.contains(Flags::WRAPLINE) {
+                out.push('\n');
+            }
+        }
+        out
+    }
+
     /// Open the find bar (or put the keyboard back in it).
     pub fn open_find(&mut self) {
         self.find.get_or_insert_with(Find::default).focus = true;

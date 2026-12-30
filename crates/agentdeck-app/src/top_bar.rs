@@ -373,6 +373,29 @@ impl App {
                                 (Some(Work::Done(_)), _) => chrome::Mark::Done(theme::running()),
                                 (None, _) => chrome::Mark::Dot(dot),
                             };
+                            // away for a moment, or stopped: the tab says so from anywhere
+                            let crashed = !sess.exited() && self.crash_seen.contains(t.as_str());
+                            let dot = if sess.lost()
+                                || self.restarting.contains_key(t.as_str())
+                                || self.link_down.contains(t.as_str())
+                            {
+                                chrome::Mark::Wait(theme::waiting())
+                            } else if crashed && !self.stopped_by_you.contains(t.as_str()) {
+                                chrome::Mark::Gone(theme::failed())
+                            } else if sess.exited() {
+                                let ok = self.stopped_by_you.contains(t.as_str())
+                                    || sess.activity.exit_code().is_none_or(|c| c == 0);
+                                chrome::Mark::Gone(if !ok {
+                                    theme::failed()
+                                } else if attention.is_some() {
+                                    // it ended and you haven't looked yet
+                                    theme::attention()
+                                } else {
+                                    theme::stopped()
+                                })
+                            } else {
+                                dot
+                            };
                             // asked to stop, waiting for its program to end
                             let closing = self.close_when_done.contains(t);
                             let (dot, label) = if closing {
@@ -961,14 +984,8 @@ impl App {
                     .unwrap_or_default();
                 self.renaming = Some((t.to_string(), name, true));
             }
-            TabMenu::Restart => {
-                // end it right away and start it again in the same tab
-                if let Some(s) = self.sessions.remove(t) {
-                    s.close();
-                }
-                self.close_when_done.remove(t);
-                self.start(t, false);
-            }
+            // end it right away and start it again in the same tab
+            TabMenu::Restart => self.restart_tab(t),
             TabMenu::CloseOthers => {
                 let others: Vec<String> = self
                     .sessions
@@ -1106,6 +1123,9 @@ impl App {
                 let quiet = act.idle_at(now);
                 let (group, what) = if let Some(w) = self.attention.get(t) {
                     (Inbox::NeedsYou, w.trim_start_matches("· ").to_string())
+                } else if !sess.exited() && self.crash_seen.contains(t) {
+                    // it failed and its console waits for Enter
+                    (Inbox::Ended, "stopped with an error".to_string())
                 } else if sess.exited() {
                     let w = match act.exit_code() {
                         Some(0) | None => "finished".to_string(),

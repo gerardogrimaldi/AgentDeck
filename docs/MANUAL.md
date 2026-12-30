@@ -197,6 +197,11 @@ pictures, the console and the network), also while you look at another tab.
 
 ## Consoles
 
+A console that can't be used just now says so. While AgentDeck reconnects it or starts it again,
+it is grayed with a spinner and a message. Once its program has stopped, a panel under the output
+says what happened and shows the line that tells why, with **Restart** (or **Start** for a server)
+and **Close**. Its tab shows a spinner or a dot, with the icon faded.
+
 - **Copy and paste.** Select with the mouse; **Ctrl+C** copies the selection (with nothing
   selected it stops the program, as usual). **Ctrl+V** pastes; right-click pastes too.
   While a full-screen program uses the mouse, hold **Shift** to select.

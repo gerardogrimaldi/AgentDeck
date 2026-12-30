@@ -2,6 +2,7 @@
 //! the consoles in windows of their own.
 
 use super::*;
+use crate::console_state::{self, Fix, Trouble};
 
 impl App {
     pub(crate) fn space_view(&mut self, ui: &mut egui::Ui) {
@@ -71,6 +72,10 @@ impl App {
                     .unwrap_or_else(|| tab_fallback(&t));
                 let (status, col) = if self.sessions.get(&t).is_some_and(|s| s.exited()) {
                     ("ended", theme::stopped())
+                } else if self.crash_seen.contains(&t) {
+                    ("stopped with an error", theme::failed())
+                } else if self.link_down.contains(&t) {
+                    ("reconnecting", theme::waiting())
                 } else if self.state_of(&t) == Some(State::Running) {
                     ("running", theme::running())
                 } else {
@@ -175,7 +180,9 @@ impl App {
                     .flatten()
                     .filter(|t| self.sessions.contains_key(t));
                 if let Some(t) = &open_tab {
-                    let ended = self.sessions.get(t).is_some_and(|s| s.exited());
+                    // a failed program waiting for Enter has ended too
+                    let ended = self.sessions.get(t).is_some_and(|s| s.exited())
+                        || self.crash_seen.contains(t);
                     if ended {
                         if glass::header_action(ui, "↻ Restart", theme::accent(), true)
                             .on_hover_text("It ended. Run it again")
@@ -226,9 +233,13 @@ impl App {
                             name_y = Some(r.rect.center().y);
                         });
                         let (r, resp) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                        ui.painter().circle_filled(r.center(), 4.0, *col);
+                        ui.painter().circle_filled(
+                            r.center() + Vec2::new(0.0, x_drop()),
+                            4.0,
+                            *col,
+                        );
                         if show_word {
-                            ui.label(RichText::new(*status).color(*col).small());
+                            on_line(ui, status, *col);
                         } else {
                             resp.on_hover_text(*status);
                         }
@@ -266,45 +277,28 @@ impl App {
                         }
                         // its repo: the branch, and the work not committed yet
                         if let Some((branch, c)) = self.tasks.working(&space.id) {
-                            ui.label(RichText::new(branch).small().color(theme::accent()))
+                            on_line(ui, &branch, theme::accent())
                                 .on_hover_text("The branch checked out in this space's folder");
                             if c.files > 0 {
-                                let r = ui.label(
-                                    RichText::new(format!("{} changed", c.files))
-                                        .small()
-                                        .color(theme::muted()),
-                                );
+                                let r =
+                                    on_line(ui, &format!("{} changed", c.files), theme::muted());
                                 if c.added > 0 {
-                                    ui.label(
-                                        RichText::new(format!("+{}", c.added))
-                                            .small()
-                                            .color(theme::running()),
-                                    );
+                                    on_line(ui, &format!("+{}", c.added), theme::running());
                                 }
                                 if c.removed > 0 {
-                                    ui.label(
-                                        RichText::new(format!("−{}", c.removed))
-                                            .small()
-                                            .color(theme::failed()),
-                                    );
+                                    on_line(ui, &format!("−{}", c.removed), theme::failed());
                                 }
                                 r.on_hover_text("Files changed or new, not committed yet");
                             }
                         }
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(space.folder.clone().unwrap_or_else(|| "~".into()))
-                                    .color(theme::muted())
-                                    .small(),
-                            )
-                            .truncate(),
-                        );
+                        let folder = space.folder.clone().unwrap_or_else(|| "~".into());
+                        on_line(ui, &folder, theme::muted());
                     }
                 });
             });
         });
         if let Some(r) = square {
-            let y = name_y.unwrap_or(r.center().y);
+            let y = name_y.unwrap_or(r.center().y) + x_drop();
             ui.painter().rect_filled(
                 egui::Rect::from_center_size(egui::pos2(r.center().x, y), Vec2::splat(10.0)),
                 3.0,
@@ -357,10 +351,7 @@ impl App {
                     if matches!(act, Some(SpaceAct::PaneStop)) {
                         self.stop(&t);
                     } else {
-                        if let Some(s) = self.sessions.remove(&t) {
-                            s.close();
-                        }
-                        self.start(&t, false);
+                        self.restart_tab(&t);
                     }
                 }
             }
@@ -1157,8 +1148,10 @@ impl App {
             }
         }
         let closing = self.close_when_done.contains(t);
+        let trouble = if closing { None } else { self.trouble(t) };
         let area = ui.available_rect_before_wrap();
         let mut close_now = false;
+        let mut fix = None;
         if let Some(sess) = self.sessions.get_mut(t) {
             sess.files_in_editor = self.cfg.settings.open_files_in_vscode;
             if sess.editor != self.cfg.settings.editor {
@@ -1178,9 +1171,58 @@ impl App {
                 .and_then(|p| p.font.as_deref())
                 .and_then(theme::pane_font_family)
                 .unwrap_or(egui::FontFamily::Monospace);
-            sess.ui(ui, &colors, size, family, pane_color);
+            // a stopped console leaves room for its panel under the output
+            let mut screen = area;
+            if matches!(trouble, Some(Trouble::Stopped { .. })) {
+                screen.max.y -= console_state::PANEL;
+                console_state::inside(ui, screen, |ui| {
+                    sess.ui(ui, &colors, size, family, pane_color)
+                });
+            } else {
+                sess.ui(ui, &colors, size, family, pane_color);
+            }
             if closing && closing_veil(ui, area) {
                 close_now = true;
+            }
+            match &trouble {
+                Some(Trouble::Reconnecting) => {
+                    if console_state::veil(
+                        ui,
+                        area,
+                        "Reconnecting…",
+                        "The connection dropped. The program is still running.",
+                        "Close",
+                    ) {
+                        fix = Some(Fix::Close);
+                    }
+                }
+                Some(Trouble::Restarting) => {
+                    if console_state::veil(
+                        ui,
+                        area,
+                        "Restarting…",
+                        "Starting it again in this tab.",
+                        "Cancel",
+                    ) {
+                        fix = Some(Fix::Close);
+                    }
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(200));
+                }
+                Some(Trouble::Stopped {
+                    title,
+                    problem,
+                    failed,
+                    button,
+                }) => {
+                    console_state::dim(ui, screen);
+                    let under = egui::Rect::from_min_max(
+                        egui::pos2(area.left(), screen.bottom()),
+                        area.max,
+                    );
+                    fix = console_state::panel(ui, under, title, problem, *failed, button);
+                }
+                None => {}
             }
             let opened = sess.opened.take();
             let script = sess.script_click.take();
@@ -1205,6 +1247,11 @@ impl App {
         }
         if close_now {
             self.close_now(t);
+        }
+        match fix {
+            Some(Fix::Restart) => self.restart_tab(t),
+            Some(Fix::Close) => self.close_like_tab(t),
+            None => {}
         }
     }
 
@@ -1962,6 +2009,28 @@ fn paint_folder(p: &egui::Painter, c: egui::Pos2, col: egui::Color32) {
     p.add(egui::Shape::line(tab.to_vec(), stroke));
 }
 
+/// The header's name is drawn at this size; its letters sit low in their line.
+const NAME_SIZE: f32 = 15.0;
+
+/// How far under the middle of the name's line the middle of its small letters is: where the
+/// square and dots beside it go.
+fn x_drop() -> f32 {
+    theme::fs(NAME_SIZE) * 0.2
+}
+
+/// Small text beside the header's name, on the same baseline (centred, it would sit higher).
+fn on_line(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let drop = (theme::fs(NAME_SIZE) - font.size).max(0.0) * 0.5;
+    let room = ui.available_width();
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+    let g = ui.painter().layout_job(job);
+    let (r, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+    ui.painter().galley(r.min + Vec2::new(0.0, drop), g, color);
+    resp
+}
+
 fn closing_veil(ui: &mut egui::Ui, area: egui::Rect) -> bool {
     let _ = ui.interact(
         area,
@@ -1969,7 +2038,7 @@ fn closing_veil(ui: &mut egui::Ui, area: egui::Rect) -> bool {
         egui::Sense::click_and_drag(),
     );
     let p = ui.painter_at(area);
-    p.rect_filled(area, 0.0, theme::chrome().gamma_multiply(0.75));
+    console_state::gray(&p, area, 0.75);
     let c = area.center();
     let text = p.layout_no_wrap(
         "Closing…".to_string(),

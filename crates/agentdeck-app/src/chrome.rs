@@ -905,14 +905,18 @@ pub enum Mark {
     Spin(Color32),
     /// An agent that finished what it was asked: a check (orange until you've seen it).
     Done(Color32),
+    /// Reconnecting or restarting: a spinner, the icon faded.
+    Wait(Color32),
+    /// Stopped: a dot, the icon faded.
+    Gone(Color32),
 }
 
 fn paint_mark(p: &egui::Painter, c: Pos2, m: Mark) {
     match m {
-        Mark::Dot(d) => {
+        Mark::Dot(d) | Mark::Gone(d) => {
             p.circle_filled(c, 3.5, d);
         }
-        Mark::Spin(col) => {
+        Mark::Spin(col) | Mark::Wait(col) => {
             // a step spinner: 8 steps a second, the window redrawn only when it moves (a smooth
             // one redrew the whole window 30 times a second for as long as an agent worked)
             const STEPS_PER_SEC: f64 = 8.0;
@@ -981,8 +985,12 @@ fn paint_tab_face(
         // and what kind of program it is (room for it is in tab_width with the stripe)
         if let Some(g) = glyph {
             let center = Pos2::new(x + 7., my);
-            if !crate::artwork::pane_icon(p, center, g) {
-                paint_glyph(p, center, 15., g);
+            let mut icon = p.clone();
+            if matches!(dot, Some(Mark::Wait(_) | Mark::Gone(_))) {
+                icon.multiply_opacity(0.4);
+            }
+            if !crate::artwork::pane_icon(&icon, center, g) {
+                paint_glyph(&icon, center, 15., g);
             }
         }
         x += 20.0;

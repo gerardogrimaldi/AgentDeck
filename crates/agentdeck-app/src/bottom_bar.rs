@@ -209,6 +209,10 @@ impl App {
                                 ("needs you".to_string(), theme::waiting())
                             } else if self.link_down.contains(t) {
                                 ("reconnecting".to_string(), theme::waiting())
+                            } else if sess.is_some_and(|s| !s.exited())
+                                && self.crash_seen.contains(t)
+                            {
+                                ("stopped with an error".to_string(), theme::failed())
                             } else if sess.is_some_and(|s| s.exited()) {
                                 ("ended".to_string(), theme::muted())
                             } else {

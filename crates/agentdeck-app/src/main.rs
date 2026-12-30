@@ -12,6 +12,7 @@ mod chrome;
 mod claude_color;
 mod codex_usage;
 mod config_ops;
+mod console_state;
 mod console_text;
 mod dialogs;
 mod discover_panel;
@@ -249,6 +250,10 @@ pub struct App {
     ready_marked: HashSet<String>,
     /// Running connection panes whose connection is down (their supervisor reconnects).
     link_down: HashSet<String>,
+    /// Consoles restarted a moment ago (they say so until something shows).
+    restarting: std::collections::HashMap<String, Instant>,
+    /// Consoles you stopped: their end is not an error.
+    stopped_by_you: HashSet<String>,
     last_ready_check: Instant,
     /// `--start <target>` from the command line, run after autostart.
     start_arg: Option<(String, bool)>,
@@ -503,6 +508,8 @@ impl App {
             pending_nudges: Vec::new(),
             ready_marked: HashSet::new(),
             link_down: HashSet::new(),
+            restarting: Default::default(),
+            stopped_by_you: Default::default(),
             last_ready_check: Instant::now(),
             start_arg: None,
             sidebar_slim: false,

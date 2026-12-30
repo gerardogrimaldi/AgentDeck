@@ -155,6 +155,7 @@ impl App {
                     // a fresh run: its end and errors get reported again
                     self.exit_seen.remove(&tgt);
                     self.crash_seen.remove(&tgt);
+                    self.stopped_by_you.remove(&tgt);
                     self.attention.remove(&tgt);
                     self.agent_notified.remove(&tgt);
                     started += 1;
@@ -221,6 +222,7 @@ impl App {
                 killed += 1;
                 continue;
             }
+            self.stopped_by_you.insert(t.clone());
             let pane = self.cfg.pane_at(&t).cloned();
             let gentle = pane
                 .as_ref()
@@ -294,6 +296,7 @@ impl App {
 
     /// Force-kill embedded panes that ignored Ctrl+C; write ready markers; take CLI requests.
     pub(crate) fn tick_sessions(&mut self) {
+        self.tick_restarting();
         let now = Instant::now();
         let due: Vec<String> = self
             .pending_kills
