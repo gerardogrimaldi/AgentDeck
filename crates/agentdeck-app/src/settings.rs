@@ -718,6 +718,8 @@ impl SettingsWindow {
                 "Agents get AgentDeck's tools and know the other consoles of their space",
             )
             .on_hover_text("Claude Code and Codex panes AgentDeck starts get its MCP server (to manage the deck: spaces, panes, consoles…) unless you set it up already, and a note on the other consoles of their space, so they read and restart them instead of running servers in their own shell. Takes effect when a pane starts.");
+            ui.checkbox(&mut d.claude_debug_log, "Claude Code writes a debug log")
+                .on_hover_text("To find out why one stopped: Claude records what it was doing in logs/claude of the config folder, on this PC only; the newest 10 are kept. It can hold parts of your conversations. Takes effect when a pane starts.");
             ui.checkbox(
                 &mut d.open_files_in_vscode,
                 format!(

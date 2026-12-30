@@ -647,6 +647,13 @@ impl Host {
             {
                 push_from_host(&home3, &target3, &format!("stopped with an error ({code})"));
             }
+            // nobody is looking: the report is kept from here (a window keeps its own)
+            if code != 0
+                && !c3.ending.load(Ordering::SeqCst)
+                && !c3.out.lock().map(|o| o.1.is_some()).unwrap_or(true)
+            {
+                agentdeck_core::report::write(&home3, &target3, code, &c3.text(300));
+            }
             if let Ok(mut e) = c3.exit.lock() {
                 *e = Some(code);
             }

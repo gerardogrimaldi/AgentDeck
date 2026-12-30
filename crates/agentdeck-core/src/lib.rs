@@ -27,6 +27,7 @@ pub mod phone;
 pub mod phone_tls;
 pub mod push;
 pub mod remote;
+pub mod report;
 pub mod repos;
 pub mod schema;
 pub mod secrets;

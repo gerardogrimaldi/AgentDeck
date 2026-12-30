@@ -1366,6 +1366,11 @@ impl App {
         match fix {
             Some(Fix::Restart) => self.restart_tab(t),
             Some(Fix::Close) => self.close_like_tab(t),
+            Some(Fix::Report) => {
+                if let Some(f) = self.reports.get(t) {
+                    let _ = agentdeck_core::util::open_path(f);
+                }
+            }
             None => {}
         }
     }
