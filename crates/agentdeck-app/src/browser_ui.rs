@@ -715,6 +715,9 @@ impl Browsers {
                 size: wry::dpi::PhysicalSize::new(1280u32, 900u32).into(),
             })
             .with_devtools(true)
+            // a page made hidden (an agent's, one of the last run) must not take the keyboard
+            // from the console being typed in
+            .with_focused(false)
             .with_initialization_script_for_main_only(cdp::tab_init_js(t), true)
             .with_additional_browser_args(format!(
                 "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
@@ -1050,6 +1053,8 @@ impl Browsers {
                 .collect()
         });
         let pressed = self.pressed;
+        // the window reports no keyboard focus while a page has it, a hidden one too
+        let away = !ctx.input(|i| i.focused);
         for w in self.tabs.values_mut() {
             let Some(v) = &w.view else { continue };
             // in a window of its own: placed by that window (pop_out / place_out)
@@ -1075,7 +1080,7 @@ impl Browsers {
                 w.bounds = Some(b);
             }
             // a click on AgentDeck takes the keyboard back from the page
-            if show.is_some() && pressed {
+            if pressed && (show.is_some() || away) {
                 let _ = v.focus_parent();
             }
         }
