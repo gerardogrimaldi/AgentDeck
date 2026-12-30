@@ -785,6 +785,14 @@ impl Session {
         }
     }
 
+    /// End a console of this window's own, keeping what it showed.
+    pub fn kill(&self) {
+        if let Out::Local(w) = &self.out {
+            let _ = w.send(Msg::Shutdown);
+            self.mark_ended();
+        }
+    }
+
     /// Runs in the console host (survives a restart of the window).
     pub fn is_hosted(&self) -> bool {
         matches!(self.out, Out::Hosted(_))

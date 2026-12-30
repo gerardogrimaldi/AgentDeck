@@ -345,6 +345,7 @@ impl App {
         self.exit_seen.remove(t);
         self.ready_seen.remove(t);
         self.crash_seen.remove(t);
+        self.ended_kept.remove(t);
         self.quiet_until.remove(t);
         self.work.remove(t);
         self.work_since.remove(t);

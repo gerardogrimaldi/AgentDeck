@@ -923,7 +923,7 @@ impl App {
             }
             Some(TabAct::Close(t)) => {
                 // × : a finished tab closes; a running one is stopped first (Ctrl+C, then force)
-                if self.temp_consoles.contains(&t)
+                if self.temp_consoles.contains_key(&t)
                     || self.sessions.get(&t).is_some_and(|s| s.exited())
                 {
                     self.close_tab(&t);

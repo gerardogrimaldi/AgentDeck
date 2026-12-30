@@ -313,7 +313,10 @@ pub struct App {
     keep_consoles: bool,
     /// Temporary consoles (a shell opened in a pane's folder): they live in this window only,
     /// are never saved or restored, and end with their tab or with the program.
-    temp_consoles: HashSet<String>,
+    temp_consoles: BTreeMap<String, std::path::PathBuf>,
+    /// Ended consoles whose tab stays, to show why: they ended while the window was closed,
+    /// or had failed when they were stopped.
+    ended_kept: HashSet<String>,
     temp_seq: u32,
     /// When the host was last asked for consoles started elsewhere (the command line).
     adopt_at: Instant,
@@ -539,7 +542,8 @@ impl App {
             tray: notify::Tray::default(),
             drop_offer: None,
             keep_consoles: false,
-            temp_consoles: HashSet::new(),
+            temp_consoles: BTreeMap::new(),
+            ended_kept: HashSet::new(),
             temp_seq: 0,
             adopt_at: Instant::now(),
             board_open: false,
@@ -739,6 +743,7 @@ impl App {
                         if c.exit.is_some() {
                             app.exit_seen.insert(c.target.clone());
                             app.crash_seen.insert(c.target.clone());
+                            app.ended_kept.insert(c.target.clone());
                         }
                         app.quiet_until
                             .insert(c.target.clone(), Instant::now() + QUIET_AFTER_PICKUP);
@@ -941,17 +946,27 @@ impl App {
         let Some(dir) = self.pane_folder(space, pane) else {
             return;
         };
-        let mut argv = launch::shell_argv(&self.cfg.settings.default_shell);
-        let program = std::path::PathBuf::from(argv.remove(0));
         self.temp_seq += 1;
         let tgt = format!("{space}/tmp-{}", self.temp_seq);
-        match terminal::Session::spawn(&self.ctx, &tgt, &program, &argv, &dir, Default::default()) {
+        if self.spawn_temp(&tgt, dir) {
+            self.tabs.insert(space.to_string(), Some(tgt));
+        }
+    }
+
+    /// Run the shell of a temporary console (`space/tmp-N`, not in the config) in `dir`.
+    fn spawn_temp(&mut self, tgt: &str, dir: std::path::PathBuf) -> bool {
+        let mut argv = launch::shell_argv(&self.cfg.settings.default_shell);
+        let program = std::path::PathBuf::from(argv.remove(0));
+        match terminal::Session::spawn(&self.ctx, tgt, &program, &argv, &dir, Default::default()) {
             Ok(sess) => {
-                self.sessions.insert(tgt.clone(), sess);
-                self.temp_consoles.insert(tgt.clone());
-                self.tabs.insert(space.to_string(), Some(tgt));
+                self.sessions.insert(tgt.to_string(), sess);
+                self.temp_consoles.insert(tgt.to_string(), dir);
+                true
             }
-            Err(e) => self.note(format!("could not open a terminal: {e:#}"), true),
+            Err(e) => {
+                self.note(format!("could not open a terminal: {e:#}"), true);
+                false
+            }
         }
     }
 
@@ -1013,7 +1028,8 @@ impl App {
 
     fn state_of(&self, target: &str) -> Option<State> {
         self.running.get(target).map(|l| l.state).or_else(|| {
-            (self.temp_consoles.contains(target) || self.web.has(target)).then_some(State::Running)
+            (self.temp_consoles.contains_key(target) || self.web.has(target))
+                .then_some(State::Running)
         })
     }
 
@@ -1439,10 +1455,20 @@ fn tab_fallback(t: &str) -> String {
 }
 
 fn short(s: &str) -> String {
-    if s.len() > 12 {
-        format!("{}…", &s[..8])
+    if s.chars().count() > 12 {
+        format!("{}…", s.chars().take(8).collect::<String>())
     } else {
         s.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests_short {
+    #[test]
+    fn short_names_are_cut_between_characters() {
+        assert_eq!(super::short("abc"), "abc");
+        assert_eq!(super::short("abcdefgñ-session-name"), "abcdefgñ…");
+        assert_eq!(super::short("ññññññññ"), "ññññññññ");
     }
 }
 
@@ -1492,7 +1518,7 @@ impl eframe::App for App {
         // the consoles open now (ones that just ended count, see save_open)
         self.save_open();
         // temporary consoles end with the program (dropping a window console shuts it down)
-        for t in std::mem::take(&mut self.temp_consoles) {
+        for t in std::mem::take(&mut self.temp_consoles).into_keys() {
             self.sessions.remove(&t);
         }
         if let Some(h) = &self.home {
@@ -1838,7 +1864,9 @@ impl eframe::App for App {
         done.extend(
             self.sessions
                 .iter()
-                .filter(|(t, s)| s.exited() && self.crash_seen.contains(*t))
+                .filter(|(t, s)| {
+                    s.exited() && self.crash_seen.contains(*t) && !self.ended_kept.contains(*t)
+                })
                 .map(|(t, _)| t.clone()),
         );
         for t in done {

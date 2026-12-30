@@ -7,6 +7,14 @@ use agentdeck_core::setup::Setup;
 
 impl App {
     pub(crate) fn start(&mut self, target: &str, autostart_only: bool) {
+        // a temporary console has no pane: its shell runs again in the folder it had
+        if let Some(dir) = self.temp_consoles.get(target).cloned() {
+            if self.sessions.get(target).is_none_or(|s| s.exited()) && self.spawn_temp(target, dir)
+            {
+                self.stopped_by_you.remove(target);
+            }
+            return;
+        }
         let Ok(t) = target.parse::<Target>() else {
             return;
         };
@@ -156,6 +164,7 @@ impl App {
                     self.exit_seen.remove(&tgt);
                     self.crash_seen.remove(&tgt);
                     self.stopped_by_you.remove(&tgt);
+                    self.ended_kept.remove(&tgt);
                     self.attention.remove(&tgt);
                     self.agent_notified.remove(&tgt);
                     started += 1;
@@ -222,7 +231,21 @@ impl App {
                 killed += 1;
                 continue;
             }
-            self.stopped_by_you.insert(t.clone());
+            // one that had failed stays as it is, saying why; only a running one was
+            // stopped by the person
+            if self.crash_seen.contains(&t) {
+                self.ended_kept.insert(t.clone());
+            } else if self.sessions.get(&t).is_some_and(|s| !s.exited()) {
+                self.stopped_by_you.insert(t.clone());
+            }
+            // a temporary console runs only in this window: there is no process to look for
+            if self.temp_consoles.contains_key(&t) {
+                if let Some(s) = self.sessions.get(&t).filter(|s| !s.exited()) {
+                    s.kill();
+                    killed += 1;
+                }
+                continue;
+            }
             let pane = self.cfg.pane_at(&t).cloned();
             let gentle = pane
                 .as_ref()
@@ -503,6 +526,7 @@ impl App {
                     self.sessions.insert(c.target.clone(), sess);
                     self.exit_seen.remove(&c.target);
                     self.crash_seen.remove(&c.target);
+                    self.ended_kept.remove(&c.target);
                     self.attention.remove(&c.target);
                     self.agent_notified.remove(&c.target);
                     self.work.remove(&c.target);
@@ -514,6 +538,7 @@ impl App {
                         // its end isn't news, so it doesn't ask for a look
                         self.exit_seen.insert(c.target.clone());
                         self.crash_seen.insert(c.target.clone());
+                        self.ended_kept.insert(c.target.clone());
                         self.note(
                             format!("{}: ended earlier, its tab is back", c.target),
                             false,
@@ -681,7 +706,7 @@ impl App {
         let mut open: Vec<String> = self
             .sessions
             .iter()
-            .filter(|(t, _)| !self.temp_consoles.contains(*t))
+            .filter(|(t, _)| !self.temp_consoles.contains_key(*t))
             .filter(|(t, s)| {
                 !s.exited()
                     || self
