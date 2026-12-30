@@ -42,8 +42,17 @@ fn hex_of(c: Color32) -> String {
     format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
 }
 
+/// A form's label, as wide as the others, so the controls line up from section to section.
+pub fn form_label(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    ui.scope(|ui| {
+        ui.set_min_width(theme::fs(92.0));
+        ui.label(label)
+    })
+    .inner
+}
+
 fn row(ui: &mut egui::Ui, label: &str, help: &str, add: impl FnOnce(&mut egui::Ui)) {
-    ui.label(label).on_hover_text(help);
+    form_label(ui, label).on_hover_text(help);
     add(ui);
     ui.end_row();
 }
@@ -1517,6 +1526,9 @@ impl PaneDraft {
                 });
                 row(ui, "Kind", "Affects icon, status and presets", |ui| {
                     ui.horizontal(|ui| {
+                        // close together: four of them must fit beside the label
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.spacing_mut().button_padding.x = 10.0;
                         ui.pick_value(&mut self.kind, PaneKind::Server, "server");
                         ui.pick_value(&mut self.kind, PaneKind::Agent, "agent");
                         ui.pick_value(&mut self.kind, PaneKind::Console, "console");

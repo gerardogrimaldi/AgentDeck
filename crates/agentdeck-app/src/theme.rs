@@ -357,7 +357,10 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
         v.widgets.hovered.bg_stroke.color = p.accent.gamma_multiply(0.6);
         s.spacing.item_spacing = egui::vec2(sp, sp);
         s.spacing.button_padding = egui::vec2(14.0 * d, 8.0 * d);
-        s.spacing.interact_size.y = (30.0 * d).max(20.0);
+        // a row is as tall as a button really is (its text and padding), so a label and the
+        // control beside it share one middle
+        let text_row = (t.font.ui.size * t.layout.density.text() * 1.33).ceil();
+        s.spacing.interact_size.y = (text_row + 16.0 * d).max(30.0 * d).round();
         // roomy menus and popups, like the window's frame
         s.spacing.menu_margin = egui::Margin::same((12.0 * d) as i8);
         s.spacing.menu_spacing = 6.0 * d;
