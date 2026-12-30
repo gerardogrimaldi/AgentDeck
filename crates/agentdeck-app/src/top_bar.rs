@@ -753,31 +753,23 @@ impl App {
                 let mut add_web = false;
                 egui::Popup::menu(&plus).show(|ui| {
                     crate::theme::roomy_menu(ui);
-                    // the full form, first
+                    // a web page first; a build without browser tabs (release-features.toml)
+                    // doesn't offer them
+                    if browser_ui::AVAILABLE
+                        && menu_item(ui, chrome::Glyph::Web, "Browser tab").clicked()
+                    {
+                        add_web = true;
+                        ui.close();
+                    }
+                    // then the full form
                     if ui.button(RichText::new("New pane…").strong()).clicked() {
                         add_pane = true;
                         ui.close();
                     }
                     ui.separator();
                     ui.label(RichText::new("New").small().color(theme::muted()));
-                    // a web page beside the consoles: after the terminals, before ssh
-                    let mut web_shown = false;
-                    let web_item = |ui: &mut egui::Ui, add_web: &mut bool| {
-                        // a build without browser tabs (release-features.toml) doesn't offer them
-                        if !browser_ui::AVAILABLE {
-                            return;
-                        }
-                        if menu_item(ui, chrome::Glyph::Web, "Browser tab").clicked() {
-                            *add_web = true;
-                            ui.close();
-                        }
-                    };
                     for item in agentdeck_core::model::quick_items(&self.cfg.settings) {
                         let glyph = chrome::Glyph::named(item.icon_name());
-                        if item.kind == QuickKind::AskSsh && !web_shown {
-                            web_item(ui, &mut add_web);
-                            web_shown = true;
-                        }
                         if item.kind == QuickKind::AskSsh {
                             // an icon, a box for user@host, and Connect
                             ui.horizontal(|ui| {
@@ -810,9 +802,6 @@ impl App {
                             quick = Some((item.clone(), String::new()));
                             ui.close();
                         }
-                    }
-                    if !web_shown {
-                        web_item(ui, &mut add_web);
                     }
                     // the panes of this space that are not running: in a submenu, so the menu
                     // stays short however many there are
@@ -952,6 +941,7 @@ impl App {
                 }
             }
             Some(TabAct::Close(t)) if self.web.has(&t) => {
+                self.remember_closed(&t);
                 self.web.close(&t);
                 let sid = t.split('/').next().unwrap_or_default().to_string();
                 if self.tabs.get(&sid).cloned().flatten().as_deref() == Some(t.as_str()) {
@@ -961,6 +951,7 @@ impl App {
             }
             Some(TabAct::Close(t)) => {
                 // × : a finished tab closes; a running one is stopped first (Ctrl+C, then force)
+                self.remember_closed(&t);
                 if self.temp_consoles.contains_key(&t)
                     || self.sessions.get(&t).is_some_and(|s| s.exited())
                 {
@@ -1032,6 +1023,7 @@ impl App {
                     .cloned()
                     .collect();
                 for o in others {
+                    self.remember_closed(&o);
                     // as × does: a finished one closes, a running one is stopped first
                     if self.sessions.get(&o).is_some_and(|s| s.exited()) {
                         self.close_tab(&o);

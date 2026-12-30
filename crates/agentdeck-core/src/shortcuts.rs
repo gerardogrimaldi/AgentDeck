@@ -34,6 +34,11 @@ pub const ACTIONS: &[ActionInfo] = &[
         default: "Ctrl+Shift+Tab",
     },
     ActionInfo {
+        id: "reopen_tab",
+        label: "Reopen the last closed tab",
+        default: "Ctrl+Shift+T",
+    },
+    ActionInfo {
         id: "move_tab_left",
         label: "Move the tab left",
         default: "Ctrl+Shift+PageUp",
