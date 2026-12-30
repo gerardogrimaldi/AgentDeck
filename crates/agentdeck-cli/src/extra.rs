@@ -148,6 +148,78 @@ pub(crate) fn usage(home: &Home, json: bool) -> Result<()> {
     bail!("the AgentDeck window did not answer (an older version may be running)")
 }
 
+#[derive(Subcommand)]
+pub(crate) enum GitAccountCmd {
+    /// The saved Git accounts.
+    List,
+    /// Save or change one: key=value pairs of a `git_identity` (name, email, ssh_key…); an
+    /// empty value takes the field away. No passwords or tokens.
+    Set {
+        account: String,
+        #[arg(required = true)]
+        fields: Vec<String>,
+    },
+    /// Forget one. Spaces keep the copy they were given.
+    Rm { account: String },
+    /// Give a space a copy of one.
+    Use { account: String, space: String },
+}
+
+pub(crate) fn git_account(home: &Home, cmd: GitAccountCmd, json: bool) -> Result<()> {
+    let mut cfg = home.load()?;
+    match cmd {
+        GitAccountCmd::List => out(json, serde_json::to_value(&cfg.git_logins)?, || {
+            cfg.git_logins
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        }),
+        GitAccountCmd::Set { account, fields } => {
+            let mut v = match cfg.git_logins.get(&account) {
+                Some(id) => serde_json::to_value(id)?,
+                None => json!({}),
+            };
+            let map = v.as_object_mut().context("not a Git account")?;
+            for kv in fields {
+                let (k, val) = kv
+                    .split_once('=')
+                    .with_context(|| format!("'{kv}' is not key=value"))?;
+                if val.is_empty() {
+                    map.remove(k);
+                } else {
+                    map.insert(k.to_string(), json!(val));
+                }
+            }
+            // an unknown key is refused here, by name
+            let id = serde_json::from_value(v).context("not a Git account field")?;
+            cfg.git_logins.insert(account.clone(), id);
+            home.save(&cfg)?;
+            ok(json, format!("saved Git account '{account}'"));
+        }
+        GitAccountCmd::Rm { account } => {
+            cfg.git_logins
+                .remove(&account)
+                .with_context(|| format!("no Git account '{account}'"))?;
+            home.save(&cfg)?;
+            ok(json, format!("removed Git account '{account}'"));
+        }
+        GitAccountCmd::Use { account, space } => {
+            let id = cfg
+                .git_logins
+                .get(&account)
+                .cloned()
+                .with_context(|| format!("no Git account '{account}'"))?;
+            cfg.space_mut(&space)
+                .with_context(|| format!("no space '{space}'"))?
+                .git_identity = Some(id);
+            home.save(&cfg)?;
+            ok(json, format!("{space} now uses '{account}'"));
+        }
+    }
+    Ok(())
+}
+
 /// Hand a request to the running window.
 pub(crate) fn to_window(home: &Home, req: store::Request) -> Result<()> {
     if !live::app_running() {

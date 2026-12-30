@@ -666,6 +666,7 @@ agentdeck machine list | hosts | add <id> user@host [--keep true] | set <id> …
 agentdeck machine test <id> | sessions <id> | open <id> [--attach <tmux session>]
 agentdeck agent list | install <agent> | login <agent>
 agentdeck tools list <space> | off <space> <name> | on <space> <name> | copy <space> <skill> <folder>
+agentdeck git-account list | set <name> email=… | rm <name> | use <name> <space>
 agentdeck restart <space>/<pane>      agentdeck popout <space>/<pane>      agentdeck usage
 ```
 

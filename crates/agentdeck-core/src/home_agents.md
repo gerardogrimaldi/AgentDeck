@@ -36,6 +36,7 @@ agentdeck sync status|use <folder>|off   (config shared between PCs through a sy
 agentdeck machine list|hosts|add <id> user@host|set <id> …|rm <id>|test <id>|sessions <id>|open <id> [--attach <session>]
 agentdeck agent list|install <agent>|login <agent>   (install runs a downloaded script: ask first)
 agentdeck tools list <space>|off <space> <name>|on <space> <name>|copy <space> <skill> <login folder>
+agentdeck git-account list|set <name> key=value …|rm <name>|use <name> <space>
 agentdeck restart <space>/<pane> | popout <space>/<pane> | usage
 agentdeck forward add <space> --ssh user@host --local <port> [--remote host:port] | forward list | forward rm <space> <port>
 agentdeck space export <id> -o file.toml | space import file.toml | template list|save|rm   (share a space, no secrets)

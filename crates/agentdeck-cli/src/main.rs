@@ -175,6 +175,9 @@ enum Cmd {
     Tools(extra::ToolsCmd),
     /// End a pane's console in the AgentDeck window and start it again in its tab.
     Restart { target: String },
+    /// Saved Git accounts: list, change, give one to a space.
+    #[command(subcommand, name = "git-account")]
+    GitAccount(extra::GitAccountCmd),
     /// Tokens, estimated cost and plan limits of the agent consoles (from the window).
     Usage,
     /// Put a pane's console in a window of its own.
@@ -1095,6 +1098,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             extra::to_window(&home, store::Request::Restart { target })?;
             ok(json, "asked the AgentDeck window".to_string());
         }
+        Cmd::GitAccount(c) => extra::git_account(&home, c, json)?,
         Cmd::Usage => extra::usage(&home, json)?,
         Cmd::Popout { target } => {
             extra::to_window(&home, store::Request::PopOut { target })?;
