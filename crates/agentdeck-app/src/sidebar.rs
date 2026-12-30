@@ -426,7 +426,7 @@ impl App {
                         egui::Vec2::splat(18.0),
                     );
                     let find = ui
-                        .interact(lens, ui.id().with("tools-find"), egui::Sense::click())
+                        .interact(lens, ui.scope_id().with("tools-find"), egui::Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .on_hover_text("Find a skill or server");
                     let ink = if find.hovered() || self.tools.search_open {
