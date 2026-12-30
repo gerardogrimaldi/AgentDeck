@@ -9,18 +9,20 @@ use std::time::{Duration, Instant};
 /// Height of the panel under a stopped console.
 pub(crate) const PANEL: f32 = 66.0;
 
-pub(crate) enum Trouble {
-    /// Its connection dropped; the program still runs.
-    Reconnecting,
-    /// Restarted a moment ago, and nothing of the new run is on screen yet.
-    Restarting,
-    Stopped {
-        title: String,
-        problem: String,
-        failed: bool,
-        /// A server that was stopped is started, anything else restarted.
-        button: &'static str,
-    },
+/// A console that can't be used: what the middle of it says, and the bar at its bottom.
+pub(crate) struct Trouble {
+    pub head: &'static str,
+    pub note: &'static str,
+    /// AgentDeck is at work on it.
+    pub spin: bool,
+    pub title: String,
+    pub problem: String,
+    pub dot: Color32,
+    /// The bar's button that runs it again, if running it again makes sense now.
+    pub restart: Option<&'static str>,
+    pub close: &'static str,
+    /// Its program has ended: the bar goes under the output, not over it.
+    pub stopped: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -33,10 +35,31 @@ impl App {
     pub(crate) fn trouble(&mut self, t: &str) -> Option<Trouble> {
         let sess = self.sessions.get(t)?;
         if self.restarting.contains_key(t) {
-            return Some(Trouble::Restarting);
+            return Some(Trouble {
+                head: "Restarting…",
+                note: "Starting it again in this tab.",
+                spin: true,
+                title: format!("Restarting {}", self.what_runs(t)),
+                problem: "The last run was ended.".to_string(),
+                dot: theme::waiting(),
+                restart: None,
+                close: "Cancel",
+                stopped: false,
+            });
         }
         if sess.lost() || (!sess.exited() && self.link_down.contains(t)) {
-            return Some(Trouble::Reconnecting);
+            return Some(Trouble {
+                head: "Reconnecting…",
+                note: "AgentDeck is getting the connection back.",
+                spin: true,
+                title: "The connection dropped".to_string(),
+                problem: "The program is still running. Restart ends it and starts again."
+                    .to_string(),
+                dot: theme::waiting(),
+                restart: Some("Restart"),
+                close: "Close",
+                stopped: false,
+            });
         }
         // a supervised program that failed keeps its console open, waiting for Enter
         let waiting = (!sess.exited() && self.crash_seen.contains(t))
@@ -47,13 +70,7 @@ impl App {
         }
         let pane = self.cfg.pane_at(t);
         let server = pane.is_some_and(|p| p.kind == agentdeck_core::PaneKind::Server);
-        let name = pane
-            .map(|p| match chrome::Glyph::of(p).agent() {
-                Some(a) => a.name().to_string(),
-                None if server => "The server".to_string(),
-                None => p.display_name().to_string(),
-            })
-            .unwrap_or_else(|| "The terminal".to_string());
+        let name = self.what_runs(t);
         let code = waiting
             .and_then(|c| c.parse().ok())
             .or_else(|| sess.activity.exit_code());
@@ -72,16 +89,43 @@ impl App {
         } else {
             "It ran to the end.".to_string()
         };
-        Some(Trouble::Stopped {
+        Some(Trouble {
+            head: if failed {
+                "Stopped with an error"
+            } else if by_you {
+                "Stopped"
+            } else {
+                "Finished"
+            },
+            note: "Nothing is running in this tab.",
+            spin: false,
             title,
             problem,
-            failed,
-            button: if server && !failed {
+            dot: if failed {
+                theme::failed()
+            } else {
+                theme::stopped()
+            },
+            restart: Some(if server && !failed {
                 "Start"
             } else {
                 "Restart"
-            },
+            }),
+            close: "Close",
+            stopped: true,
         })
+    }
+
+    /// The name of what a console runs, for a sentence.
+    fn what_runs(&self, t: &str) -> String {
+        match self.cfg.pane_at(t) {
+            Some(p) => match chrome::Glyph::of(p).agent() {
+                Some(a) => a.name().to_string(),
+                None if p.kind == agentdeck_core::PaneKind::Server => "The server".to_string(),
+                None => p.display_name().to_string(),
+            },
+            None => "The terminal".to_string(),
+        }
     }
 
     /// Forget the restarts that are over, looked at or not (their tabs spin until then).
@@ -179,88 +223,88 @@ pub(crate) fn gray(p: &egui::Painter, area: egui::Rect, strength: f32) {
     );
 }
 
-/// The console grayed, a spinner and what is happening in the middle, and one button.
-/// True when the button was clicked.
-pub(crate) fn veil(
-    ui: &mut egui::Ui,
-    area: egui::Rect,
-    title: &str,
-    under: &str,
-    button: &str,
-) -> bool {
-    let _ = ui.interact(
-        area,
-        ui.scope_id().with("trouble"),
-        egui::Sense::click_and_drag(),
-    );
+/// The console grayed, and in its middle what is happening to it.
+pub(crate) fn veil(ui: &mut egui::Ui, area: egui::Rect, what: &Trouble) {
+    // nothing typed or clicked gets to a program that is away; a stopped one's text stays
+    // there to select
+    if !what.stopped {
+        let _ = ui.interact(
+            area,
+            ui.scope_id().with("trouble"),
+            egui::Sense::click_and_drag(),
+        );
+    }
     let p = ui.painter_at(area);
     gray(&p, area, 0.6);
     let c = area.center();
     let head = p.layout_no_wrap(
-        title.to_string(),
+        what.head.to_string(),
         egui::FontId::proportional(16.0),
         theme::text(),
     );
-    let left = c.x - (22.0 + 10.0 + head.size().x) / 2.0;
-    let y = c.y - 24.0;
-    // a card behind, so the old output doesn't run through the words
-    let under_g = p.layout(
-        under.to_string(),
+    let note = p.layout(
+        what.note.to_string(),
         egui::FontId::proportional(13.0),
         theme::muted(),
         (area.width() - 48.0).max(120.0),
     );
-    let w = under_g.size().x.max(32.0 + head.size().x) + 40.0;
-    let card = egui::Rect::from_center_size(egui::pos2(c.x, c.y + 14.0), Vec2::new(w, 130.0));
+    let w = note.size().x.max(32.0 + head.size().x) + 40.0;
+    // a card behind, so the old output doesn't run through the words
+    let card = egui::Rect::from_center_size(c, Vec2::new(w, 84.0));
     p.rect_filled(card, 10.0, theme::panel());
-    ui.put(
-        egui::Rect::from_center_size(egui::pos2(left + 11.0, y), Vec2::splat(22.0)),
-        egui::Spinner::new().size(20.0).color(theme::text()),
-    );
+    let left = c.x - (32.0 + head.size().x) / 2.0;
+    let y = c.y - 14.0;
+    let mark = egui::pos2(left + 11.0, y);
+    if what.spin {
+        ui.put(
+            egui::Rect::from_center_size(mark, Vec2::splat(22.0)),
+            egui::Spinner::new().size(20.0).color(theme::text()),
+        );
+    } else {
+        p.circle_filled(mark, 5.0, what.dot);
+    }
     p.galley(
         egui::pos2(left + 32.0, y - head.size().y / 2.0),
         head,
         theme::text(),
     );
     p.galley(
-        egui::pos2(c.x - under_g.size().x / 2.0, c.y - 2.0),
-        under_g,
+        egui::pos2(c.x - note.size().x / 2.0, c.y + 8.0),
+        note,
         theme::muted(),
     );
-    let b = egui::Rect::from_center_size(egui::pos2(c.x, c.y + 44.0), Vec2::new(100.0, 28.0));
-    crate::kit::glassed(ui, false, |ui| ui.put(b, egui::Button::new(button))).clicked()
 }
 
-/// The panel under a stopped console: what happened, the line that says why, Restart and Close.
-pub(crate) fn panel(
-    ui: &mut egui::Ui,
-    rect: egui::Rect,
-    title: &str,
-    why: &str,
-    failed: bool,
-    button: &str,
-) -> Option<Fix> {
+/// The bar at the bottom of a troubled console: the problem, and what to do about it.
+pub(crate) fn panel(ui: &mut egui::Ui, rect: egui::Rect, what: &Trouble) -> Option<Fix> {
     let mut fix = None;
+    // over the output when the console keeps its size: its clicks are the bar's
+    let _ = ui.interact(
+        rect,
+        ui.scope_id().with("trouble-bar"),
+        egui::Sense::click(),
+    );
     let p = ui.painter_at(rect);
     let card = rect.shrink2(Vec2::new(4.0, 4.0));
     p.rect_filled(card, 10.0, theme::card());
-    let dot: Color32 = if failed {
-        theme::failed()
-    } else {
-        theme::stopped()
-    };
-    p.circle_filled(egui::pos2(card.left() + 18.0, card.center().y), 4.5, dot);
+    p.circle_filled(
+        egui::pos2(card.left() + 18.0, card.center().y),
+        4.5,
+        what.dot,
+    );
     let inner = card.shrink2(Vec2::new(10.0, 0.0));
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(inner)
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
         |ui| {
-            if glass::action(ui, egui::Button::new("Close"), None).clicked() {
+            if glass::action(ui, egui::Button::new(what.close), None).clicked() {
                 fix = Some(Fix::Close);
             }
-            if glass::action(ui, egui::Button::new(button), Some(theme::accent())).clicked() {
-                fix = Some(Fix::Restart);
+            if let Some(again) = what.restart {
+                if glass::action(ui, egui::Button::new(again), Some(theme::accent())).clicked() {
+                    fix = Some(Fix::Restart);
+                }
             }
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -269,12 +313,14 @@ pub(crate) fn panel(
                     ui.add_space(22.0);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
+                        ui.add(egui::Label::new(RichText::new(&what.title).strong()).truncate());
                         ui.add(
-                            egui::Label::new(RichText::new(why).small().color(theme::muted()))
-                                .truncate(),
+                            egui::Label::new(
+                                RichText::new(&what.problem).small().color(theme::muted()),
+                            )
+                            .truncate(),
                         )
-                        .on_hover_text(why);
+                        .on_hover_text(&what.problem);
                     });
                 });
             });
@@ -286,11 +332,6 @@ pub(crate) fn panel(
 /// Draw the terminal in `rect` only.
 pub(crate) fn inside(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut egui::Ui)) {
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), add);
-}
-
-/// Gray the output of a stopped console (still selectable).
-pub(crate) fn dim(ui: &egui::Ui, rect: egui::Rect) {
-    gray(&ui.painter_at(rect), rect, 0.6);
 }
 
 #[cfg(test)]

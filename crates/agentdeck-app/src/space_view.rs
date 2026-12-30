@@ -2,7 +2,7 @@
 //! the consoles in windows of their own.
 
 use super::*;
-use crate::console_state::{self, Fix, Trouble};
+use crate::console_state::{self, Fix};
 
 impl App {
     pub(crate) fn space_view(&mut self, ui: &mut egui::Ui) {
@@ -1171,10 +1171,15 @@ impl App {
                 .and_then(|p| p.font.as_deref())
                 .and_then(theme::pane_font_family)
                 .unwrap_or(egui::FontFamily::Monospace);
-            // a stopped console leaves room for its panel under the output
+            // a stopped console leaves room for the bar under its output; one that is only
+            // away keeps its size (its program would redraw for the new one)
             let mut screen = area;
-            if matches!(trouble, Some(Trouble::Stopped { .. })) {
-                screen.max.y -= console_state::PANEL;
+            let under = egui::Rect::from_min_max(
+                egui::pos2(area.left(), area.bottom() - console_state::PANEL),
+                area.max,
+            );
+            if trouble.as_ref().is_some_and(|w| w.stopped) {
+                screen.max.y = under.top();
                 console_state::inside(ui, screen, |ui| {
                     sess.ui(ui, &colors, size, family, pane_color)
                 });
@@ -1184,45 +1189,13 @@ impl App {
             if closing && closing_veil(ui, area) {
                 close_now = true;
             }
-            match &trouble {
-                Some(Trouble::Reconnecting) => {
-                    if console_state::veil(
-                        ui,
-                        area,
-                        "Reconnecting…",
-                        "The connection dropped. The program is still running.",
-                        "Close",
-                    ) {
-                        fix = Some(Fix::Close);
-                    }
-                }
-                Some(Trouble::Restarting) => {
-                    if console_state::veil(
-                        ui,
-                        area,
-                        "Restarting…",
-                        "Starting it again in this tab.",
-                        "Cancel",
-                    ) {
-                        fix = Some(Fix::Close);
-                    }
+            if let Some(what) = &trouble {
+                console_state::veil(ui, screen, what);
+                fix = console_state::panel(ui, under, what);
+                if what.spin {
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(200));
                 }
-                Some(Trouble::Stopped {
-                    title,
-                    problem,
-                    failed,
-                    button,
-                }) => {
-                    console_state::dim(ui, screen);
-                    let under = egui::Rect::from_min_max(
-                        egui::pos2(area.left(), screen.bottom()),
-                        area.max,
-                    );
-                    fix = console_state::panel(ui, under, title, problem, *failed, button);
-                }
-                None => {}
             }
             let opened = sess.opened.take();
             let script = sess.script_click.take();

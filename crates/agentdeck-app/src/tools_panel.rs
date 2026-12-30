@@ -672,7 +672,9 @@ impl App {
             |ui| {
                 for p in &agents {
                     let target = format!("{}/{}", space.id, p.id);
+                    let away = self.link_down.contains(&target);
                     let (color, state) = match items.iter().find(|i| i.target == target) {
+                        _ if away => (theme::waiting(), "reconnecting"),
                         Some(i) => match i.group {
                             Inbox::NeedsYou => (theme::waiting(), "needs you"),
                             Inbox::Working => (theme::running(), "working"),
