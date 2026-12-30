@@ -205,7 +205,7 @@ impl App {
             .chain(std::iter::once(self.cfg.spaces.len()))
             .max()
             .unwrap_or(1);
-        let size = egui::vec2(480.0, switcher::height(n));
+        let size = egui::vec2(480.0, self.switcher.height(n));
         let ppp = ctx.pixels_per_point().max(0.1);
         let pos = chrome::work_area_at_mouse().map(|[l, t, r, b]| {
             let (cx, cy) = ((l + r) as f32 / 2.0, (t + b) as f32 / 2.0);

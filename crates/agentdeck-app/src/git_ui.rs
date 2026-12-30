@@ -2503,6 +2503,8 @@ impl GitView {
                 // plain text: rows as tall as their text, not as a button
                 .min_row_height(18.0)
                 .show(ui, |ui| {
+                    // the rows with an agent's logo no taller than the others
+                    ui.spacing_mut().interact_size.y = ui.text_style_height(&egui::TextStyle::Body);
                     for (label, tip, who, more) in &rows {
                         ui.label(RichText::new(label).color(theme::muted()))
                             .on_hover_text(*tip);
