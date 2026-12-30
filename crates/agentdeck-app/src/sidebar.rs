@@ -720,7 +720,7 @@ impl App {
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
                 self.settings
-                    .set_accounts(agentdeck_core::accounts::list(&self.cfg));
+                    .set_accounts(agentdeck_core::accounts::all(&self.cfg));
             }
             Some(MenuItem::Folder) => self.open_folder(),
             Some(MenuItem::Update) => {

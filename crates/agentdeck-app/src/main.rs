@@ -720,6 +720,9 @@ impl App {
         if let Some(v) = Some(&ui_saved).and_then(|v| v["git_split"].as_bool()) {
             app.git.set_split(v);
         }
+        if let Ok(v) = serde_json::from_value(ui_saved["git_shares"].clone()) {
+            app.git.set_shares(v);
+        }
         app.tasks_hidden = Some(&ui_saved)
             .and_then(|v| serde_json::from_value(v["tasks_hidden"].clone()).ok())
             .unwrap_or_default();
@@ -884,7 +887,7 @@ impl App {
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
                 self.settings
-                    .set_accounts(agentdeck_core::accounts::list(&self.cfg));
+                    .set_accounts(agentdeck_core::accounts::all(&self.cfg));
             }
             "profiles" => {
                 self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
@@ -1684,7 +1687,7 @@ impl eframe::App for App {
             let st = self.cfg.settings.clone();
             self.settings.open(&st);
             self.settings
-                .set_accounts(agentdeck_core::accounts::list(&self.cfg));
+                .set_accounts(agentdeck_core::accounts::all(&self.cfg));
         }
         if notify::take_paused_changed() {
             self.save_ui_state();
@@ -1704,7 +1707,7 @@ impl eframe::App for App {
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
                 self.settings
-                    .set_accounts(agentdeck_core::accounts::list(&self.cfg));
+                    .set_accounts(agentdeck_core::accounts::all(&self.cfg));
             } else {
                 self.show_console(&t);
             }
@@ -1998,7 +2001,7 @@ impl eframe::App for App {
                         Err(e) => self.note(format!("{e:#}"), true),
                     }
                     self.settings
-                        .set_accounts(agentdeck_core::accounts::list(&self.cfg));
+                        .set_accounts(agentdeck_core::accounts::all(&self.cfg));
                 }
                 settings::Outcome::LoginAccount(name, agent) => {
                     let dir = self
@@ -2024,7 +2027,12 @@ impl eframe::App for App {
                     // somebody may have just logged in: read the logins again
                     self.acct_cache.clear();
                     self.settings
-                        .set_accounts(agentdeck_core::accounts::list(&self.cfg));
+                        .set_accounts(agentdeck_core::accounts::all(&self.cfg));
+                }
+                settings::Outcome::OpenFolder => self.open_folder(),
+                settings::Outcome::GitAccounts => {
+                    self.settings.open = false;
+                    self.git.open_accounts();
                 }
                 settings::Outcome::EditProfiles => {
                     self.settings.open = false;
@@ -2124,6 +2132,7 @@ impl eframe::App for App {
         }
         self.help.show(ui.ctx());
         self.rename_dialog(ui.ctx());
+        self.git_accounts_box(ui.ctx());
         let was_open = self.whats_new.open;
         match self.whats_new.show(ui.ctx(), &self.updater.state()) {
             Some(whats_new::Action::Check) => self.updater.check(ui.ctx(), false),

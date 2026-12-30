@@ -42,6 +42,8 @@ pub struct Account {
     pub codex_dir: Option<String>,
     pub claude_login: Option<String>,
     pub codex_login: Option<String>,
+    /// 0: a profile. Else a login folder that this many panes set themselves.
+    pub panes: usize,
 }
 
 impl Account {
@@ -194,9 +196,52 @@ pub fn list(cfg: &Config) -> Vec<Account> {
                     .and_then(|d| codex_login(Some(&PathBuf::from(expand(d))))),
                 claude_dir,
                 codex_dir,
+                panes: 0,
             }
         })
         .collect()
+}
+
+/// The accounts in use: the profiles, then the login folders that panes set themselves.
+pub fn all(cfg: &Config) -> Vec<Account> {
+    let mut v = list(cfg);
+    for agent in [Agent::Claude, Agent::Codex] {
+        let profiles: Vec<PathBuf> = v
+            .iter()
+            .filter(|a| a.panes == 0)
+            .filter_map(|a| match agent {
+                Agent::Claude => a.claude_dir.as_deref(),
+                Agent::Codex => a.codex_dir.as_deref(),
+            })
+            .map(|d| PathBuf::from(expand(d)))
+            .collect();
+        let mut found: Vec<(PathBuf, String, usize)> = Vec::new();
+        for p in cfg.spaces.iter().flat_map(|s| &s.panes) {
+            let Some(d) = p.env.get(agent.var()).filter(|d| !d.trim().is_empty()) else {
+                continue;
+            };
+            let at = PathBuf::from(expand(d));
+            if profiles.contains(&at) {
+                continue;
+            }
+            match found.iter_mut().find(|f| f.0 == at) {
+                Some(f) => f.2 += 1,
+                None => found.push((at, d.clone(), 1)),
+            }
+        }
+        for (at, dir, panes) in found {
+            let claude = matches!(agent, Agent::Claude);
+            v.push(Account {
+                name: folder_name(&dir),
+                claude_login: claude.then(|| claude_login(Some(&at))).flatten(),
+                codex_login: (!claude).then(|| codex_login(Some(&at))).flatten(),
+                claude_dir: claude.then(|| dir.clone()),
+                codex_dir: (!claude).then_some(dir),
+                panes,
+            });
+        }
+    }
+    v
 }
 
 /// A profile name made of letters, digits, `-` and `_`.
@@ -380,6 +425,30 @@ pub fn owner_mismatch(space: &Space) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_login_folder_set_on_panes_is_listed_once() {
+        let cfg: Config = toml::from_str(
+            r#"
+            [profiles.work]
+            CLAUDE_CONFIG_DIR = "/x/.claude-work"
+            [[spaces]]
+            id = "a"
+            [[spaces.panes]]
+            id = "one"
+            env = { CLAUDE_CONFIG_DIR = "/x/.claude-home" }
+            [[spaces.panes]]
+            id = "two"
+            env = { CLAUDE_CONFIG_DIR = "/x/.claude-home" }
+            [[spaces.panes]]
+            id = "three"
+            env = { CLAUDE_CONFIG_DIR = "/x/.claude-work" }
+            "#,
+        )
+        .unwrap();
+        let got: Vec<(String, usize)> = all(&cfg).into_iter().map(|a| (a.name, a.panes)).collect();
+        assert_eq!(got, [("work".to_string(), 0), ("home".to_string(), 2)]);
+    }
 
     fn tmp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("agentdeck-acc-{tag}-{}", std::process::id()));

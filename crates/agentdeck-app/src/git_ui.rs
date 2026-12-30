@@ -87,6 +87,8 @@ pub struct GitView {
     editor: String,
     /// Diffs side by side (old on the left, new on the right), else in one column.
     split: bool,
+    /// The list's share of the width, dragged by hand: Changes, History (0: as it comes).
+    shares: [f32; 2],
     logins: crate::git_accounts::Accounts,
     edit: Option<GitEdit>,
     tab: Tab,
@@ -151,8 +153,46 @@ pub struct GitView {
 /// The least height of the lists and the diff; the page scrolls when the window has less.
 const WORK_HEIGHT: f32 = 440.0;
 
+/// The list's width: the dragged `share` of `width` (0: `usual`), leaving both sides room.
+fn list_width(share: f32, width: f32, usual: f32) -> f32 {
+    if share > 0.0 {
+        (width * share).clamp(LIST_MIN, (width - DIFF_MIN).max(LIST_MIN))
+    } else {
+        usual
+    }
+}
+const LIST_MIN: f32 = 240.0;
+const DIFF_MIN: f32 = 280.0;
+
+/// The line between a list and its diff: drag it, or double-click for the usual width.
+fn divider(ui: &mut egui::Ui, share: &mut f32, width: f32, height: f32) {
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(8.0, height), egui::Sense::click_and_drag());
+    let held = resp.hovered() || resp.dragged();
+    let stroke = if held {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        egui::Stroke::new(2.0, theme::accent())
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    };
+    ui.painter().vline(rect.center().x, rect.y_range(), stroke);
+    if resp.double_clicked() {
+        *share = 0.0;
+    } else if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
+        let at = p.x - ui.max_rect().left() - ui.spacing().item_spacing.x - 4.0;
+        let at = at.clamp(LIST_MIN, (width - DIFF_MIN).max(LIST_MIN));
+        *share = at / width.max(1.0);
+    }
+}
+
 impl GitView {
     /// The tab shown, as saved in the window's state ("changes", "history", "stash").
+    pub fn shares(&self) -> [f32; 2] {
+        self.shares
+    }
+    pub fn set_shares(&mut self, shares: [f32; 2]) {
+        self.shares = shares;
+    }
     pub fn tab_name(&self) -> &'static str {
         match self.tab {
             Tab::Changes => "changes",
@@ -509,7 +549,6 @@ impl GitView {
             .id_salt("git-page")
             .auto_shrink([false, false])
             .show(ui, |ui| self.show_inner(ui, space, cfg));
-        self.logins_window(ui.ctx(), cfg);
         self.edit.take()
     }
 
@@ -875,14 +914,15 @@ impl GitView {
         // ---------------------------------------------------------------- files | diff
         let mut avail = ui.available_size();
         avail.y = avail.y.max(WORK_HEIGHT);
-        let left_w = (avail.x * 0.34).clamp(260.0, 460.0);
+        let usual = (avail.x * 0.34).clamp(260.0, 460.0);
+        let left_w = list_width(self.shares[0], avail.x, usual);
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
                 Vec2::new(left_w, avail.y),
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| self.files(ui, &ctx, &repo, &st, id.as_ref(), busy),
             );
-            ui.separator();
+            divider(ui, &mut self.shares[0], avail.x, avail.y);
             ui.allocate_ui_with_layout(
                 Vec2::new(ui.available_width(), avail.y),
                 egui::Layout::top_down(egui::Align::LEFT),
@@ -1256,7 +1296,8 @@ impl GitView {
         }
         let mut avail = ui.available_size();
         avail.y = avail.y.max(WORK_HEIGHT);
-        let left_w = (avail.x * 0.5).clamp(360.0, 760.0);
+        let usual = (avail.x * 0.5).clamp(360.0, 760.0);
+        let left_w = list_width(self.shares[1], avail.x, usual);
         let lane_w = 14.0;
         let row_h = 26.0;
         // ten lane colours, far enough apart that neighbours never look alike (the first is
@@ -1468,7 +1509,7 @@ impl GitView {
                         });
                 },
             );
-            ui.separator();
+            divider(ui, &mut self.shares[1], avail.x, avail.y);
             ui.allocate_ui_with_layout(
                 Vec2::new(ui.available_width(), avail.y),
                 egui::Layout::top_down(egui::Align::LEFT),
@@ -2547,12 +2588,16 @@ impl GitView {
         asked
     }
 
-    fn logins_window(&mut self, ctx: &egui::Context, cfg: &Config) {
-        if let Some(e) = self.logins.show(ctx, cfg) {
-            // who the space acts as changed: look again
-            self.who_at = None;
-            self.edit = Some(e);
-        }
+    pub fn open_accounts(&mut self) {
+        self.logins.open();
+    }
+
+    /// The Git accounts box, when open (drawn over any screen); what it asks to change.
+    pub fn accounts_window(&mut self, ctx: &egui::Context, cfg: &Config) -> Option<GitEdit> {
+        let e = self.logins.show(ctx, cfg)?;
+        // who the space acts as changed: look again
+        self.who_at = None;
+        Some(e)
     }
 }
 

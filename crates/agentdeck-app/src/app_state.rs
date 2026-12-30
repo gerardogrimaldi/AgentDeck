@@ -205,6 +205,7 @@ impl App {
                 "git_tab": self.git.tab_name(),
                 "git_lanes": self.git.lanes_name(),
                 "git_split": self.git.split(),
+                "git_shares": self.git.shares(),
                 "seen_version": agentdeck_core::update::CURRENT,
                 "notifications_paused": notify::paused(),
                 "tasks_hidden": self.tasks_hidden,
