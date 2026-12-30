@@ -231,10 +231,7 @@ impl App {
             .as_ref()
             .is_some_and(|r| !r.session.exited())
         {
-            self.note(
-                "finish what is running in the setup card first".into(),
-                true,
-            );
+            self.note("finish what is running in the setup card first", true);
             return;
         }
         match sign_in {
