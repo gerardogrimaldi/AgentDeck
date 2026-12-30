@@ -94,6 +94,11 @@ impl Setup {
         }
     }
 
+    /// The agent run by this program ("claude", "agy"…).
+    pub fn by_program(program: &str) -> Option<Setup> {
+        ALL.into_iter().find(|a| a.program() == program)
+    }
+
     pub fn program(self) -> &'static str {
         match self {
             Setup::Claude => "claude",

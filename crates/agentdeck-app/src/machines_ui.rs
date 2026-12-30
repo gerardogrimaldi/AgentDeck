@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::kit::GlassUi;
-use agentdeck_core::model::{Machine, Pane};
+use agentdeck_core::model::Machine;
 use agentdeck_core::remote::{self, Probe};
 use agentdeck_core::util::slugify;
 use std::collections::BTreeMap;
@@ -139,81 +139,9 @@ impl App {
     /// of the machine's own, so it is easy to find in the sidebar.
     pub(crate) fn machine_console(&mut self, id: &str, session: Option<&remote::Session>) {
         let mut c = self.cfg.clone();
-        let Some(m) = c.machine(id).cloned() else {
+        let Some((sid, pid)) = c.machine_pane(id, session.map(|s| s.name.as_str())) else {
             return;
         };
-        let attach = session.map(|s| s.name.clone());
-        // attached already: show that tab
-        if attach.is_some() {
-            let found = c.spaces.iter().find_map(|s| {
-                let p = s.panes.iter().find(|p| {
-                    p.remote
-                        .as_ref()
-                        .is_some_and(|r| r.machine.as_deref() == Some(id) && r.attach == attach)
-                })?;
-                Some((s.id.clone(), p.id.clone()))
-            });
-            if let Some((sid, pid)) = found {
-                self.start(&format!("{sid}/{pid}"), false);
-                self.select(&sid);
-                return;
-            }
-        }
-        let on_it = |p: &Pane| {
-            p.remote
-                .as_ref()
-                .is_some_and(|r| r.machine.as_deref() == Some(id))
-        };
-        let sid = match c
-            .spaces
-            .iter()
-            .find(|s| !s.panes.is_empty() && s.panes.iter().all(on_it))
-        {
-            Some(s) => s.id.clone(),
-            None => {
-                let mut sid = m.id.clone();
-                let mut n = 1;
-                while c.space(&sid).is_some() {
-                    n += 1;
-                    sid = format!("{}-{n}", m.id);
-                }
-                c.spaces.push(Space {
-                    id: sid.clone(),
-                    name: Some(m.display_name().to_string()),
-                    ..Default::default()
-                });
-                sid
-            }
-        };
-        let Some(space) = c.space_mut(&sid) else {
-            return;
-        };
-        let name = attach.clone().unwrap_or_else(|| "terminal".to_string());
-        let slug = slugify(&name);
-        let base = if slug.is_empty() {
-            "terminal".to_string()
-        } else {
-            slug
-        };
-        let mut pid = base.clone();
-        let mut n = 1;
-        while space.panes.iter().any(|p| p.id == pid) {
-            n += 1;
-            pid = format!("{base}-{n}");
-        }
-        let mut r = m.remote();
-        if let Some(a) = attach {
-            r.attach = Some(a);
-            r.persist = true;
-            r.dir = None;
-        }
-        space.panes.push(Pane {
-            id: pid.clone(),
-            name: Some(if n > 1 { format!("{name} {n}") } else { name }),
-            kind: PaneKind::Console,
-            remote: Some(r),
-            ..Default::default()
-        });
         match self.save_config(c) {
             Ok(()) => {
                 self.start(&format!("{sid}/{pid}"), false);

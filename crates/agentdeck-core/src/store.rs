@@ -351,6 +351,26 @@ pub enum Request {
         #[serde(default)]
         show: bool,
     },
+    /// End a pane's console and start it again in its tab.
+    Restart {
+        target: String,
+    },
+    /// Write what each agent console has used (tokens, cost, plan limits) to state/usage.json:
+    /// only the window reads that.
+    Usage,
+    /// Put a console in a window of its own.
+    PopOut {
+        target: String,
+    },
+    /// Run an agent's installer (`sign_in` None) or one of its ways of signing in, in the
+    /// "Set up your agents" card. Names only: the commands are the window's own.
+    AgentSetup {
+        agent: String,
+        #[serde(default)]
+        method: Option<String>,
+        #[serde(default)]
+        sign_in: Option<usize>,
+    },
     BrowserClose {
         id: String,
     },

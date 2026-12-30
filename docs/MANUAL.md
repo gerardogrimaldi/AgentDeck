@@ -658,6 +658,20 @@ agentdeck phone status | restart            whether the page answers; start it a
 Full reference: [AI-INTERFACE.md](AI-INTERFACE.md), [CONFIG.md](CONFIG.md),
 [STARTUP.md](STARTUP.md), [THEMING.md](THEMING.md).
 
+Everything the window does is also a command, so an agent can do it too (through the MCP
+server's `agentdeck` tool):
+
+```
+agentdeck machine list | hosts | add <id> user@host [--keep true] | set <id> … | rm <id>
+agentdeck machine test <id> | sessions <id> | open <id> [--attach <tmux session>]
+agentdeck agent list | install <agent> | login <agent>
+agentdeck tools list <space> | off <space> <name> | on <space> <name> | copy <space> <skill> <folder>
+agentdeck restart <space>/<pane>      agentdeck popout <space>/<pane>      agentdeck usage
+```
+
+Installing and signing in from an agent happen in the AgentDeck window, where you watch and type
+any password yourself.
+
 ## Agents driving agents
 
 An agent in one console can hand work to another and read the answer, with or without the

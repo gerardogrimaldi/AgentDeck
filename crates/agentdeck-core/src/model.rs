@@ -1210,6 +1210,81 @@ impl Config {
         }
     }
 
+    /// The pane for a new console on a saved machine (`attach`: on a tmux session already
+    /// there), added to a space that holds only that machine's consoles, or to a new one named
+    /// after it. A session that has a pane already gets that one. Returns (space, pane).
+    pub fn machine_pane(&mut self, id: &str, attach: Option<&str>) -> Option<(String, String)> {
+        let m = self.machine(id)?.clone();
+        let on_it = |p: &Pane| {
+            p.remote
+                .as_ref()
+                .is_some_and(|r| r.machine.as_deref() == Some(id))
+        };
+        if attach.is_some() {
+            let found = self.spaces.iter().find_map(|s| {
+                let p = s.panes.iter().find(|p| {
+                    on_it(p)
+                        && p.remote
+                            .as_ref()
+                            .is_some_and(|r| r.attach.as_deref() == attach)
+                })?;
+                Some((s.id.clone(), p.id.clone()))
+            });
+            if found.is_some() {
+                return found;
+            }
+        }
+        let sid = match self
+            .spaces
+            .iter()
+            .find(|s| !s.panes.is_empty() && s.panes.iter().all(on_it))
+        {
+            Some(s) => s.id.clone(),
+            None => {
+                let mut sid = m.id.clone();
+                let mut n = 1;
+                while self.space(&sid).is_some() {
+                    n += 1;
+                    sid = format!("{}-{n}", m.id);
+                }
+                self.spaces.push(Space {
+                    id: sid.clone(),
+                    name: Some(m.display_name().to_string()),
+                    ..Default::default()
+                });
+                sid
+            }
+        };
+        let space = self.space_mut(&sid)?;
+        let name = attach.unwrap_or("terminal").to_string();
+        let slug = crate::util::slugify(&name);
+        let base = if slug.is_empty() {
+            "terminal".to_string()
+        } else {
+            slug
+        };
+        let mut pid = base.clone();
+        let mut n = 1;
+        while space.panes.iter().any(|p| p.id == pid) {
+            n += 1;
+            pid = format!("{base}-{n}");
+        }
+        let mut r = m.remote();
+        if let Some(a) = attach {
+            r.attach = Some(a.to_string());
+            r.persist = true;
+            r.dir = None;
+        }
+        space.panes.push(Pane {
+            id: pid.clone(),
+            name: Some(if n > 1 { format!("{name} {n}") } else { name }),
+            kind: PaneKind::Console,
+            remote: Some(r),
+            ..Default::default()
+        });
+        Some((sid, pid))
+    }
+
     /// Forget a saved machine. Its panes keep their connection.
     pub fn remove_machine(&mut self, id: &str) {
         self.machines.retain(|m| m.id != id);
@@ -1386,6 +1461,24 @@ mod quick_tests {
         };
         assert!(pane(false).stops_with_ctrl_c());
         assert!(!pane(true).stops_with_ctrl_c());
+    }
+
+    #[test]
+    fn a_machine_gets_a_space_and_one_pane_per_session() {
+        let mut c = Config::default();
+        c.machines.push(Machine {
+            id: "box".into(),
+            ssh: "dev@box.example".into(),
+            ..Default::default()
+        });
+        assert_eq!(c.machine_pane("nope", None), None);
+        let pane = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+        assert_eq!(c.machine_pane("box", None), pane("box", "terminal"));
+        assert_eq!(c.machine_pane("box", None), pane("box", "terminal-2"));
+        assert_eq!(c.machine_pane("box", Some("work")), pane("box", "work"));
+        assert_eq!(c.machine_pane("box", Some("work")), pane("box", "work"));
+        assert_eq!(c.spaces.len(), 1);
+        assert_eq!(c.spaces[0].panes.len(), 3);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! `agentdeck` — command line for AgentDeck. Every command that prints data takes `--json`.
 //! See docs/AI-INTERFACE.md.
 
+mod extra;
 mod mcp;
 
 use agentdeck_core::edit::{apply_to_target, parse_op, Op};
@@ -162,6 +163,22 @@ enum Cmd {
         #[arg(long)]
         dir: PathBuf,
     },
+    /// Saved machines: ssh computers added once. Open a terminal on one, or attach to what
+    /// runs in tmux there.
+    #[command(subcommand)]
+    Machine(extra::MachineCmd),
+    /// The coding agents: what is installed and signed in, install one, sign in.
+    #[command(subcommand)]
+    Agent(extra::AgentCmd),
+    /// The MCP servers and skills of a space's agents: list, switch off or on, copy.
+    #[command(subcommand)]
+    Tools(extra::ToolsCmd),
+    /// End a pane's console in the AgentDeck window and start it again in its tab.
+    Restart { target: String },
+    /// Tokens, estimated cost and plan limits of the agent consoles (from the window).
+    Usage,
+    /// Put a pane's console in a window of its own.
+    Popout { target: String },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -1071,6 +1088,18 @@ fn run(cli: Cli) -> Result<ExitCode> {
             ok(json, format!("added pane '{space_id}/{id}'"));
         }
         Cmd::Theme(t) => theme_cmd(&home, t, json)?,
+        Cmd::Machine(c) => extra::machine(&home, c, json)?,
+        Cmd::Agent(c) => extra::agent(&home, c, json)?,
+        Cmd::Tools(c) => extra::tools(&home, c, json)?,
+        Cmd::Restart { target } => {
+            extra::to_window(&home, store::Request::Restart { target })?;
+            ok(json, "asked the AgentDeck window".to_string());
+        }
+        Cmd::Usage => extra::usage(&home, json)?,
+        Cmd::Popout { target } => {
+            extra::to_window(&home, store::Request::PopOut { target })?;
+            ok(json, "asked the AgentDeck window".to_string());
+        }
         Cmd::Account(AccountCmd::List) => {
             let cfg = home.load()?;
             let list = agentdeck_core::accounts::list(&cfg);

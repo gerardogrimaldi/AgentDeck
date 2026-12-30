@@ -137,6 +137,14 @@ agentdeck browser eval <id> "<js>" | cdp <id> <Method> '<json>' | devtools <id> 
   (`chromium.connectOverCDP`), Puppeteer (`browserURL`) or Chrome DevTools MCP (`--browserUrl`).
   Tabs share one browser: a page's `window.__agentdeckTab` says which tab it is.
 
+### What the window does
+
+Saved machines, setting up agents, a space's MCP servers and skills, restart, pop out and usage
+are commands too (`agentdeck machine|agent|tools|restart|popout|usage`), so they work over MCP
+through the `agentdeck` tool. `agent install` needs `confirm: true` there: it runs an installer
+downloaded from the agent's maker. Installing and signing in run in the window, where the person
+watches and types any password; `usage` is read from the window, so it has to be open.
+
 ## 3. MCP server
 
 `agentdeck mcp` speaks the Model Context Protocol over stdio (official Rust SDK, `rmcp`).

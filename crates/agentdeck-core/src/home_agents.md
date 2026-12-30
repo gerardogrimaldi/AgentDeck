@@ -33,6 +33,10 @@ agentdeck space add <id> --name "…" --folder <path> --color "#RRGGBB"   (--tem
 agentdeck sync status|use <folder>|off   (config shared between PCs through a synced folder)
 # saved ssh machines: `[[machines]]` (id, ssh, port, identity, dir, keep) in the config; a pane uses
 # one with `remote.machine = "<id>"`, and `remote.attach` names a tmux session already there
+agentdeck machine list|hosts|add <id> user@host|set <id> …|rm <id>|test <id>|sessions <id>|open <id> [--attach <session>]
+agentdeck agent list|install <agent>|login <agent>   (install runs a downloaded script: ask first)
+agentdeck tools list <space>|off <space> <name>|on <space> <name>|copy <space> <skill> <login folder>
+agentdeck restart <space>/<pane> | popout <space>/<pane> | usage
 agentdeck forward add <space> --ssh user@host --local <port> [--remote host:port] | forward list | forward rm <space> <port>
 agentdeck space export <id> -o file.toml | space import file.toml | template list|save|rm   (share a space, no secrets)
 agentdeck pane add <space> <id> --kind server --command "npm run dev" --autostart --ready-port 5173

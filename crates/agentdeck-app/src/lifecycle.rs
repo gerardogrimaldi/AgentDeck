@@ -410,6 +410,18 @@ impl App {
                     autostart_only,
                 } => self.start(&target, autostart_only),
                 store::Request::Stop { target } => self.stop(&target),
+                store::Request::Restart { target } => self.restart_tab(&target),
+                store::Request::Usage => write_state(&h.dir, "usage.json", &self.usage_report()),
+                store::Request::PopOut { target } => {
+                    if self.sessions.contains_key(&target) {
+                        self.popped.insert(target);
+                    }
+                }
+                store::Request::AgentSetup {
+                    agent,
+                    method,
+                    sign_in,
+                } => self.agent_setup_asked(&agent, method.as_deref(), sign_in),
                 store::Request::Show { target } => self.open_editor_for(&target),
                 store::Request::BrowserOpen {
                     space,

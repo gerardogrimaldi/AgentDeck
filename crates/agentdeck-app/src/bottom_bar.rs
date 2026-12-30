@@ -3,6 +3,34 @@
 use super::*;
 
 impl App {
+    /// What each agent console has used, as the bar's spending list has it.
+    pub(crate) fn usage_report(&self) -> serde_json::Value {
+        let today = usage::today_utc();
+        let claude = self
+            .claude_watch
+            .iter()
+            .filter_map(|(t, w)| w.usage(&today).map(|u| (t, u)));
+        let codex = self
+            .codex_watch
+            .iter()
+            .filter_map(|(t, w)| w.usage().map(|u| (t, u)));
+        let consoles: Vec<serde_json::Value> = claude
+            .chain(codex)
+            .map(|(t, u)| {
+                serde_json::json!({
+                    "pane": t, "model": u.model, "local": u.local,
+                    "tokens": u.tokens, "context": u.context, "context_window": u.window,
+                    "dollars_estimate": u.cost,
+                    "today_tokens": u.today_tokens, "today_dollars_estimate": u.today,
+                    "plan_limits": u.plan.iter().map(|l| serde_json::json!({
+                        "span": l.span, "used_percent": l.used, "resets_at": l.resets,
+                    })).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        serde_json::json!(consoles)
+    }
+
     /// Move `step` tabs along the selected space's tab bar (Overview, then its open consoles
     /// in pane order), wrapping around.
     /// The bar under the consoles. Left: the tab in front (what it is, its model and state;

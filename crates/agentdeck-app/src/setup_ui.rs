@@ -213,6 +213,45 @@ impl App {
         }
     }
 
+    /// The command line (or an agent through it) asked to install an agent or to sign in.
+    pub(crate) fn agent_setup_asked(
+        &mut self,
+        agent: &str,
+        method: Option<&str>,
+        sign_in: Option<usize>,
+    ) {
+        let Some(agent) = Setup::by_program(agent) else {
+            return;
+        };
+        self.agent_setup.show_card();
+        // one console at a time: what runs there is left alone
+        if self
+            .agent_setup
+            .run
+            .as_ref()
+            .is_some_and(|r| !r.session.exited())
+        {
+            return;
+        }
+        match sign_in {
+            Some(i) => {
+                if let Some(how) = agent.sign_ins().get(i).copied() {
+                    self.run_setup(agent, agent.starter(&how), false, how.hint);
+                }
+            }
+            None => {
+                let methods = agent.methods();
+                let found = match method {
+                    Some(name) => methods.iter().find(|m| m.name == name),
+                    None => methods.first(),
+                };
+                if let Some(m) = found {
+                    self.run_setup(agent, Some(Setup::installer(m.command)), true, "");
+                }
+            }
+        }
+    }
+
     pub(crate) fn agent_setup_ui(&mut self, ctx: &egui::Context) {
         // an install that ended, whether or not the card is showing
         let ended = self

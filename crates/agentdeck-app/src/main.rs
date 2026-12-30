@@ -868,6 +868,9 @@ impl App {
             "discover" => self.open_discover(),
             "doctor" => self.run_doctor(),
             "setup" => self.agent_setup.show_card(),
+            "machines" => self.open_machines(),
+            "board" => self.board_open = true,
+            "ask" => self.open_ask(),
             "settings" => {
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
