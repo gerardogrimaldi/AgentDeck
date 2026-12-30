@@ -278,15 +278,24 @@ pub(crate) fn veil(ui: &mut egui::Ui, area: egui::Rect, what: &Trouble) {
 /// The bar at the bottom of a troubled console: the problem, and what to do about it.
 pub(crate) fn panel(ui: &mut egui::Ui, rect: egui::Rect, what: &Trouble) -> Option<Fix> {
     let mut fix = None;
+    // under a stopped console it is as wide as the console's frame; over one that is only
+    // away it sits inside the frame
+    let card = if what.stopped {
+        rect.shrink2(Vec2::new(0.5, 4.0))
+    } else {
+        egui::Rect::from_min_max(
+            rect.min + Vec2::new(10.0, -6.0),
+            rect.max - Vec2::new(10.0, 10.0),
+        )
+    };
     // over the output when the console keeps its size: its clicks are the bar's
     let _ = ui.interact(
-        rect,
+        card,
         ui.scope_id().with("trouble-bar"),
         egui::Sense::click(),
     );
-    let p = ui.painter_at(rect);
-    let card = rect.shrink2(Vec2::new(4.0, 4.0));
-    p.rect_filled(card, 10.0, theme::card());
+    let p = ui.painter_at(card);
+    p.rect_filled(card, theme::radius(), theme::card());
     p.circle_filled(
         egui::pos2(card.left() + 18.0, card.center().y),
         4.5,
