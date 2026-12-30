@@ -40,6 +40,10 @@ enum Act {
     Open(PathBuf),
 }
 
+/// This font's small letters sit under the middle of their line: rows draw their text this much
+/// higher, so it reads as centred in the highlight.
+const LIFT: f32 = 1.2;
+
 /// From a row's left edge: the middle of the icon, and where the text starts.
 const ICON_AT: f32 = 17.0;
 const TEXT_AT: f32 = 34.0;
@@ -53,10 +57,9 @@ fn row(ui: &mut egui::Ui, dot: egui::Color32, name: &str, state: &str) -> egui::
             .rect_filled(rect, 8.0, theme::card().gamma_multiply(0.8));
     }
     let p = ui.painter();
-    // (a touch low: small letters sit under the middle of their line)
-    p.circle_filled(rect.left_center() + Vec2::new(ICON_AT, 1.0), 3.5, dot);
+    p.circle_filled(rect.left_center() + Vec2::new(ICON_AT, 0.0), 3.5, dot);
     let state_at = p.text(
-        rect.right_center() - Vec2::new(10.0, 0.0),
+        rect.right_center() - Vec2::new(10.0, LIFT),
         egui::Align2::RIGHT_CENTER,
         state,
         egui::FontId::proportional(theme::fs(11.5)),
@@ -68,7 +71,7 @@ fn row(ui: &mut egui::Ui, dot: egui::Color32, name: &str, state: &str) -> egui::
         egui::pos2(state_at.left() - 6.0, rect.bottom()),
     );
     p.with_clip_rect(room).text(
-        room.left_center(),
+        room.left_center() - Vec2::new(0.0, LIFT),
         egui::Align2::LEFT_CENTER,
         name,
         egui::FontId::proportional(theme::fs(13.0)),
@@ -201,7 +204,7 @@ fn section(
     );
     let p = ui.painter();
     let name = p.text(
-        rect.left_center() + Vec2::new(TEXT_AT, 0.0),
+        rect.left_center() + Vec2::new(TEXT_AT, -LIFT),
         egui::Align2::LEFT_CENTER,
         title,
         egui::FontId::proportional(theme::fs(14.0)),
@@ -214,7 +217,10 @@ fn section(
         theme::muted(),
     );
     let pill = egui::Rect::from_min_size(
-        egui::pos2(name.right() + 8.0, rect.center().y - n.size().y / 2.0 - 1.0),
+        egui::pos2(
+            name.right() + 8.0,
+            rect.center().y - n.size().y / 2.0 - LIFT,
+        ),
         Vec2::new(n.size().x + 12.0, n.size().y + 2.0),
     );
     p.rect_filled(
@@ -277,7 +283,7 @@ fn item_row(ui: &mut egui::Ui, i: &Item, used: u32, l: &List, act: &mut Option<A
     };
     let p = ui.painter();
     let right = p.text(
-        rect.right_center() - Vec2::new(10.0, 0.0),
+        rect.right_center() - Vec2::new(10.0, LIFT),
         egui::Align2::RIGHT_CENTER,
         note,
         egui::FontId::proportional(theme::fs(11.0)),
@@ -298,7 +304,7 @@ fn item_row(ui: &mut egui::Ui, i: &Item, used: u32, l: &List, act: &mut Option<A
     job.wrap = egui::text::TextWrapping::truncate_at_width(room.width());
     let name = p.layout_job(job);
     p.galley(
-        egui::pos2(room.left(), room.center().y - name.size().y / 2.0),
+        egui::pos2(room.left(), room.center().y - name.size().y / 2.0 - LIFT),
         name,
         theme::text(),
     );
