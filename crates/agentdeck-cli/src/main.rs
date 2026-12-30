@@ -180,6 +180,19 @@ enum Cmd {
     GitAccount(extra::GitAccountCmd),
     /// Tokens, estimated cost and plan limits of the agent consoles (from the window).
     Usage,
+    /// Show consoles of a space together, up to four: each argument is a column, commas stack
+    /// panes in it. `split web claude=60 server,tests` (=N gives a relative size).
+    Split {
+        space: String,
+        #[arg(required_unless_present = "off")]
+        columns: Vec<String>,
+        /// Relative widths of the columns, such as 60,40.
+        #[arg(long, value_delimiter = ',')]
+        widths: Vec<f32>,
+        /// Show one console again.
+        #[arg(long, conflicts_with_all = ["columns", "widths"])]
+        off: bool,
+    },
     /// Put a pane's console in a window of its own.
     Popout { target: String },
 }
@@ -1101,6 +1114,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::GitAccount(c) => extra::git_account(&home, c, json)?,
         Cmd::Usage => extra::usage(&home, json)?,
+        Cmd::Split {
+            space,
+            columns,
+            widths,
+            off: _,
+        } => {
+            let req = extra::split(&home, &space, &columns, widths)?;
+            extra::to_window(&home, req)?;
+            ok(json, "asked the AgentDeck window".to_string());
+        }
         Cmd::Popout { target } => {
             extra::pane_target(&home, &target)?;
             extra::to_window(&home, store::Request::PopOut { target })?;

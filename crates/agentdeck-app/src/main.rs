@@ -281,6 +281,10 @@ pub struct App {
     split_drop: Option<String>,
     /// Split view of each space: consoles shown together (see split.rs).
     splits: std::collections::HashMap<String, split::Layout>,
+    /// The sizes of consoles that were resized in a split.
+    split_sizes: split::Sizes,
+    /// Spaces whose split shows only the console in front, for the moment.
+    split_zoom: HashSet<String>,
     /// Consoles asking for a look ("space/pane" → why), until they are seen.
     attention: std::collections::HashMap<String, String>,
     /// Agent consoles busy printing since this time (finished = quiet again).
@@ -537,6 +541,8 @@ impl App {
             color_sync: Default::default(),
             split_drop: None,
             splits: Default::default(),
+            split_sizes: Default::default(),
+            split_zoom: Default::default(),
             attention: Default::default(),
             agent_busy: Default::default(),
             bell_busy: Default::default(),

@@ -234,6 +234,98 @@ pub(crate) fn pane_target(home: &Home, target: &str) -> Result<()> {
     Ok(())
 }
 
+/// The most consoles a split shows.
+const SPLIT_MAX: usize = 4;
+
+/// The sizes left out share what the given ones leave of 100 (or are their average, when
+/// those already add up to it).
+fn fill(sizes: &[Option<f32>]) -> Vec<f32> {
+    let given: f32 = sizes.iter().flatten().sum();
+    let rest = sizes.iter().filter(|x| x.is_none()).count();
+    let each = if given < 100.0 {
+        (100.0 - given) / rest.max(1) as f32
+    } else {
+        given / (sizes.len() - rest).max(1) as f32
+    };
+    sizes.iter().map(|x| x.unwrap_or(each)).collect()
+}
+
+/// The request for `split`: each of `columns` is "pane" or "pane,pane", each with an optional
+/// "=size" (a column of one: its width; stacked panes: their heights).
+/// No columns: no split.
+pub(crate) fn split(
+    home: &Home,
+    space: &str,
+    columns: &[String],
+    widths: Vec<f32>,
+) -> Result<store::Request> {
+    let cfg = home.load()?;
+    let s = cfg
+        .space(space)
+        .with_context(|| format!("no space '{space}'"))?;
+    let size = |v: &str| -> Result<f32> {
+        v.parse::<f32>()
+            .ok()
+            .filter(|n| n.is_finite() && *n > 0.0)
+            .with_context(|| format!("'{v}' is not a size (a number above 0)"))
+    };
+    let (mut cols, mut heights, mut own_widths) = (Vec::new(), Vec::new(), Vec::new());
+    let mut seen = std::collections::HashSet::new();
+    for column in columns {
+        let (mut col, mut col_heights) = (Vec::new(), Vec::new());
+        for part in column.split(',') {
+            let (pane, n) = match part.split_once('=') {
+                Some((p, n)) => (p.trim(), Some(size(n)?)),
+                None => (part.trim(), None),
+            };
+            if s.pane(pane).is_none() {
+                bail!("no pane '{pane}' in {space}");
+            }
+            if !seen.insert(pane.to_string()) {
+                bail!("'{pane}' is there twice");
+            }
+            col.push(format!("{space}/{pane}"));
+            col_heights.push(n);
+        }
+        // a pane alone in its column: its size is the column's width
+        own_widths.push(if col.len() == 1 { col_heights[0] } else { None });
+        cols.push(col);
+        heights.push(col_heights);
+    }
+    if !cols.is_empty() && !(2..=SPLIT_MAX).contains(&seen.len()) {
+        bail!("a split shows 2 to {SPLIT_MAX} consoles");
+    }
+    let widths = if !widths.is_empty() {
+        if widths.len() != cols.len() || widths.iter().any(|w| !w.is_finite() || *w <= 0.0) {
+            bail!("--widths takes one number above 0 for each column");
+        }
+        widths
+    } else if own_widths.iter().any(Option::is_some) {
+        fill(&own_widths)
+    } else {
+        Vec::new()
+    };
+    // weights around 1, as the window's own are
+    let around_one = |v: Vec<f32>| -> Vec<f32> {
+        let mean = v.iter().sum::<f32>() / v.len().max(1) as f32;
+        v.iter().map(|x| x / mean).collect()
+    };
+    Ok(store::Request::Split {
+        space: space.to_string(),
+        widths: around_one(widths),
+        heights: heights
+            .into_iter()
+            .map(|h: Vec<Option<f32>>| {
+                if h.len() < 2 || h.iter().all(Option::is_none) {
+                    return Vec::new();
+                }
+                around_one(fill(&h))
+            })
+            .collect(),
+        columns: cols,
+    })
+}
+
 /// Hand a request to the running window.
 pub(crate) fn to_window(home: &Home, req: store::Request) -> Result<()> {
     if !live::app_running() {
@@ -548,4 +640,13 @@ pub(crate) fn tools(home: &Home, cmd: ToolsCmd, json: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sizes_left_out_take_the_rest() {
+        assert_eq!(super::fill(&[Some(60.0), None]), [60.0, 40.0]);
+        assert_eq!(super::fill(&[Some(150.0), None]), [150.0, 150.0]);
+    }
 }

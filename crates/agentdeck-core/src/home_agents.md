@@ -37,6 +37,7 @@ agentdeck machine list|hosts|add <id> user@host|set <id> …|rm <id>|test <id>|s
 agentdeck agent list|install <agent>|login <agent>   (install runs a downloaded script: ask first)
 agentdeck tools list <space>|off <space> <name>|on <space> <name>|copy <space> <skill> <login folder>
 agentdeck git-account list|set <name> key=value …|rm <name>|use <name> <space>
+agentdeck split <space> claude=60 server,tests   (each argument a column, up to 4 panes; --off)
 agentdeck restart <space>/<pane> | popout <space>/<pane> | usage
 agentdeck forward add <space> --ssh user@host --local <port> [--remote host:port] | forward list | forward rm <space> <port>
 agentdeck space export <id> -o file.toml | space import file.toml | template list|save|rm   (share a space, no secrets)

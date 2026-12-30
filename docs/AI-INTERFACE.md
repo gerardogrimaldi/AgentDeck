@@ -140,7 +140,7 @@ agentdeck browser eval <id> "<js>" | cdp <id> <Method> '<json>' | devtools <id> 
 ### What the window does
 
 Saved machines, setting up agents, a space's MCP servers and skills, restart, pop out and usage
-are commands too (`agentdeck machine|agent|tools|git-account|restart|popout|usage`), so they work over MCP
+are commands too (`agentdeck machine|agent|tools|git-account|split|restart|popout|usage`), so they work over MCP
 through the `agentdeck` tool. `agent install` needs `confirm: true` there: it runs an installer
 downloaded from the agent's maker. Installing and signing in run in the window, where the person
 watches and types any password; `usage` is read from the window, so it has to be open.
