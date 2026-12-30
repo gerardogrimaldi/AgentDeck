@@ -992,34 +992,37 @@ pub struct PaneDraft {
 
 /// "Auto" and every icon a pane can be given, as buttons.
 fn icon_picker(ui: &mut egui::Ui, icon: &mut String) {
-    ui.horizontal_wrapped(|ui| {
+    // ("terminal" is the same picture as "shell")
+    let names: Vec<&str> = agentdeck_core::model::QUICK_ICONS
+        .iter()
+        .copied()
+        .filter(|n| *n != "terminal")
+        .collect();
+    // fixed rows: a wrapping one doesn't make the form's row taller
+    ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-        let auto = ui.selectable_label(icon.is_empty(), "Auto");
-        if auto.clicked() {
-            icon.clear();
-        }
-        for name in agentdeck_core::model::QUICK_ICONS {
-            // the same picture under two names
-            if *name == "terminal" {
-                continue;
-            }
-            let (r, resp) = ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::click());
-            let resp = resp.on_hover_text(*name);
-            if icon == name {
-                ui.painter()
-                    .rect_filled(r, 6.0, theme::accent().gamma_multiply(0.35));
-            } else if resp.hovered() {
-                ui.painter().rect_filled(r, 6.0, theme::hover());
-            }
-            crate::chrome::paint_glyph(
-                ui.painter(),
-                r.center(),
-                18.0,
-                crate::chrome::Glyph::named(name),
-            );
-            if resp.clicked() {
-                *icon = name.to_string();
-            }
+        for (i, line) in names.chunks(8).enumerate() {
+            ui.horizontal(|ui| {
+                if i == 0 && ui.selectable_label(icon.is_empty(), "Auto").clicked() {
+                    icon.clear();
+                }
+                for name in line {
+                    let (r, resp) =
+                        ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::click());
+                    let resp = resp.on_hover_text(*name);
+                    if icon == name {
+                        ui.painter()
+                            .rect_filled(r, 6.0, theme::accent().gamma_multiply(0.35));
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, 6.0, theme::hover());
+                    }
+                    let glyph = crate::chrome::Glyph::named(name);
+                    crate::chrome::paint_glyph(ui.painter(), r.center(), 18.0, glyph);
+                    if resp.clicked() {
+                        *icon = name.to_string();
+                    }
+                }
+            });
         }
     });
 }
@@ -1495,6 +1498,14 @@ impl PaneDraft {
                         ui.pick_value(&mut self.kind, PaneKind::Web, "browser");
                     });
                 });
+                row(
+                    ui,
+                    "Icon",
+                    "On its tab and bar (default: what it runs)",
+                    |ui| {
+                        icon_picker(ui, &mut self.icon);
+                    },
+                );
                 if self.kind == PaneKind::Web {
                     row(ui, "Page", "The address its browser tab opens", |ui| {
                         text(ui, &mut self.url, "http://localhost:3000");
@@ -1843,9 +1854,6 @@ impl PaneDraft {
                         "Font size of this pane's console. Off = the size in Theme > Console.",
                         |ui| font_size_field(ui, &mut self.font_size, "theme size"),
                     );
-                    row(ui, "Icon", "On its tab and bar (default: what it runs)", |ui| {
-                        icon_picker(ui, &mut self.icon);
-                    });
                     row(ui, "Color", "Tab color (default: the space color)", |ui| {
                         ui.horizontal(|ui| {
                             ui.checkbox(&mut self.own_color, "own color");
