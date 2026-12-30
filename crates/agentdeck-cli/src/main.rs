@@ -1759,6 +1759,18 @@ fn exec_pane(home: &Home, target: &Target, resume: Option<String>) -> Result<Exi
                 a.flags.extend(extra);
             }
         }
+        if let Some(file) = claude_debug(home, &cfg, &target.space, &pane) {
+            if let Some(a) = cfg
+                .spaces
+                .iter_mut()
+                .find(|s| s.id == target.space)
+                .and_then(|s| s.panes.iter_mut().find(|p| p.id == pane))
+                .and_then(|p| p.agent.as_mut())
+            {
+                a.flags
+                    .extend(["--debug-file".into(), file.to_string_lossy().into_owned()]);
+            }
+        }
         let spec = resolve(&cfg, &target.space, &pane)?;
         // the note given to the agent is long: the log shows that one was, not its text
         let shown: Vec<String> = spec
@@ -1803,6 +1815,22 @@ fn exec_pane(home: &Home, target: &Target, resume: Option<String>) -> Result<Exi
     } else {
         ExitCode::from(code.clamp(1, 255) as u8)
     })
+}
+
+/// The debug log a Claude Code pane starting now writes, when the setting asks for one.
+fn claude_debug(home: &Home, cfg: &Config, space: &str, pane: &str) -> Option<PathBuf> {
+    if !cfg.settings.claude_debug_log {
+        return None;
+    }
+    let p = cfg.space(space)?.pane(pane)?;
+    let a = p.agent.as_ref()?;
+    if p.remote.is_some()
+        || !matches!(a.kind, AgentKind::Claude | AgentKind::OllamaClaude)
+        || a.flags.iter().any(|f| f.starts_with("--debug"))
+    {
+        return None;
+    }
+    agentdeck_core::report::claude_debug_file(&home.dir, &format!("{space}/{pane}"))
 }
 
 /// How the note given to an agent starts (the log shows it shortened).

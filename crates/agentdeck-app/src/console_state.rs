@@ -23,12 +23,15 @@ pub(crate) struct Trouble {
     pub close: &'static str,
     /// Its program has ended: the bar goes under the output, not over it.
     pub stopped: bool,
+    /// The report kept of this stop, for the bar's "Open report".
+    pub report: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Fix {
     Restart,
     Close,
+    Report,
 }
 
 impl App {
@@ -45,6 +48,7 @@ impl App {
                 restart: None,
                 close: "Cancel",
                 stopped: false,
+                report: None,
             });
         }
         if sess.lost() || (!sess.exited() && self.link_down.contains(t)) {
@@ -63,6 +67,7 @@ impl App {
                 restart: Some("Restart"),
                 close: "Close",
                 stopped: false,
+                report: None,
             });
         }
         // a supervised program that failed keeps its console open, waiting for Enter
@@ -117,6 +122,7 @@ impl App {
             }),
             close: "Close",
             stopped: true,
+            report: failed.then(|| self.reports.get(t).cloned()).flatten(),
         })
     }
 
@@ -322,6 +328,14 @@ pub(crate) fn panel(ui: &mut egui::Ui, rect: egui::Rect, what: &Trouble) -> Opti
                 if glass::action(ui, egui::Button::new(again), Some(theme::accent())).clicked() {
                     fix = Some(Fix::Restart);
                 }
+            }
+            if what.report.is_some()
+                && !narrow
+                && glass::action(ui, egui::Button::new("Open report"), None)
+                    .on_hover_text("What was kept about this stop")
+                    .clicked()
+            {
+                fix = Some(Fix::Report);
             }
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {

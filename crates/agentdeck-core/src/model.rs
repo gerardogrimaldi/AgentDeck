@@ -169,6 +169,10 @@ pub struct Settings {
     /// restart them instead of running servers in their own shell.
     #[serde(skip_serializing_if = "is_true")]
     pub agents_know_space: bool,
+    /// Start Claude Code panes with its debug log (`--debug-file`), kept in `logs/claude` of the
+    /// config folder (the newest 10). The log can hold parts of your conversations.
+    #[serde(skip_serializing_if = "is_default")]
+    pub claude_debug_log: bool,
     /// The selected space's agents, MCP servers and skills at the bottom of the sidebar.
     #[serde(skip_serializing_if = "is_true")]
     pub sidebar_tools: bool,
@@ -305,6 +309,7 @@ impl Default for Settings {
             picture_click: PictureClick::default(),
             trusted_script_folders: Vec::new(),
             agents_know_space: true,
+            claude_debug_log: false,
             sidebar_tools: true,
             bottom_bar: true,
             hover_delay_ms: 300,

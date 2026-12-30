@@ -1,9 +1,13 @@
 //! What is running right now. Every pane started by AgentDeck runs under an
 //! `agentdeck exec-pane <space>/<pane>` supervisor, so finding those processes tells us
-//! which panes are live; the supervisor's children are the real programs.
+//! which panes are live; the supervisor's children are the real programs. Only the supervisors
+//! of this copy's config folder count: a second copy (a test, another AGENTDECK_HOME) has panes
+//! of its own, and "stop all" in one must not end the other's.
 
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
+use std::path::Path;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -27,12 +31,44 @@ pub struct PaneLive {
 
 pub struct Live {
     sys: System,
+    /// This copy's config folder, as `home_key` writes it.
+    home: String,
+}
+
+/// A folder's path in one spelling, to compare two of them.
+fn home_key(dir: &Path) -> String {
+    let t = dir.to_string_lossy();
+    let t = t.trim_end_matches(['/', '\\']);
+    if cfg!(windows) {
+        t.replace('/', "\\").to_lowercase()
+    } else {
+        t.to_string()
+    }
+}
+
+/// The config folder of a process with these variables: its AGENTDECK_HOME, else `usual`.
+fn home_in(environ: &[OsString], usual: &str) -> String {
+    environ
+        .iter()
+        .filter_map(|v| v.to_str()?.split_once('='))
+        .find(|(k, v)| k.eq_ignore_ascii_case("AGENTDECK_HOME") && !v.trim().is_empty())
+        .map(|(_, v)| home_key(Path::new(&crate::util::expand(v))))
+        .unwrap_or_else(|| usual.to_string())
+}
+
+fn usual_home() -> String {
+    crate::store::default_dir()
+        .map(|d| home_key(&d))
+        .unwrap_or_default()
 }
 
 impl Live {
     pub fn new() -> anyhow::Result<Live> {
         let sys = System::new().map_err(|e| anyhow::anyhow!("reading the process list: {e:?}"))?;
-        Ok(Live { sys })
+        let home = crate::store::Home::locate()
+            .map(|h| home_key(&h.dir))
+            .unwrap_or_default();
+        Ok(Live { sys, home })
     }
 
     fn refresh(&mut self) {
@@ -51,13 +87,30 @@ impl Live {
             (name != "conhost.exe" && name != "openconsole.exe")
                 .then(|| (*pid, p.parent(), p.start_time()))
         }));
+        let supervisors: Vec<(Pid, String)> = self
+            .sys
+            .processes()
+            .iter()
+            .filter_map(|(pid, p)| Some((*pid, exec_pane_target(p.cmd())?)))
+            .collect();
+        // their variables, to tell whose they are (read for these processes only)
+        let pids: Vec<Pid> = supervisors.iter().map(|s| s.0).collect();
+        self.sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&pids),
+            false,
+            ProcessRefreshKind::nothing().with_environ(UpdateKind::OnlyIfNotSet),
+        );
+        let usual = usual_home();
         let mut out = BTreeMap::new();
-        for (pid, p) in self.sys.processes() {
-            let Some(target) = exec_pane_target(p.cmd()) else {
+        for (pid, target) in supervisors {
+            let Some(p) = self.sys.process(pid) else {
                 continue;
             };
+            if home_in(p.environ(), &usual) != self.home {
+                continue;
+            }
             let kids: Vec<u32> = children
-                .get(pid)
+                .get(&pid)
                 .map(|v| v.iter().map(|p| p.as_u32()).collect())
                 .unwrap_or_default();
             out.insert(
@@ -249,6 +302,22 @@ mod tests {
         assert_eq!(kids.get(&p(10)), Some(&vec![p(20)]));
         // the orphan keeps its own children, but none of them hang under the supervisor
         assert_eq!(kids.get(&p(30)), Some(&vec![p(31)]));
+    }
+
+    #[test]
+    fn a_pane_belongs_to_the_config_folder_it_runs_with() {
+        let env = |v: &[&str]| v.iter().map(OsString::from).collect::<Vec<_>>();
+        let usual = home_key(Path::new("/home/me/AgentDeck"));
+        let other = home_key(Path::new("/tmp/copy"));
+        assert_eq!(home_in(&env(&["PATH=/bin"]), &usual), usual);
+        assert_eq!(home_in(&env(&["AGENTDECK_HOME="]), &usual), usual);
+        assert_eq!(home_in(&env(&["AGENTDECK_HOME=/tmp/copy/"]), &usual), other);
+        if cfg!(windows) {
+            assert_eq!(
+                home_in(&env(&["agentdeck_home=\\TMP\\Copy"]), &usual),
+                other
+            );
+        }
     }
 
     #[test]

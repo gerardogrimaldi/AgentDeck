@@ -71,7 +71,7 @@ use agentdeck_core::launch;
 use agentdeck_core::live::{Live, PaneLive, State};
 use agentdeck_core::*;
 use eframe::egui::{self, Color32, RichText, Sense, Vec2};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -304,6 +304,8 @@ pub struct App {
     ready_seen: HashSet<String>,
     /// Supervised consoles whose error ("exited with N. Press Enter…") was reported.
     crash_seen: HashSet<String>,
+    /// The report kept of each console's last stop with an error.
+    reports: HashMap<String, std::path::PathBuf>,
     /// Consoles just picked up again (after a restart, or taken over from the host): until
     /// then, an end found on their screen was there before (its replay), not news.
     quiet_until: BTreeMap<String, Instant>,
@@ -554,6 +556,7 @@ impl App {
             exit_seen: HashSet::new(),
             ready_seen: HashSet::new(),
             crash_seen: HashSet::new(),
+            reports: Default::default(),
             quiet_until: BTreeMap::new(),
             web: browser_ui::Browsers::new(None),
             last_crash_scan: Instant::now(),

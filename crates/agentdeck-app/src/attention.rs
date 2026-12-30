@@ -3,6 +3,17 @@
 
 use super::*;
 
+/// Write what a console that stopped with an error showed, to look for the reason later.
+fn keep_report(
+    home: &Option<store::Home>,
+    target: &str,
+    code: i32,
+    sess: &terminal::Session,
+) -> Option<PathBuf> {
+    let home = home.as_ref()?;
+    agentdeck_core::report::write(&home.dir, target, code, &sess.recent_lines(300))
+}
+
 impl App {
     /// Notice consoles that want the user: an agent that finished working, a bell, a crash
     /// or an end, a server that became ready. Badge the tab and space; when the window is
@@ -50,17 +61,26 @@ impl App {
             }
             if sess.exited() {
                 if self.exit_seen.insert(t.clone()) {
+                    // not already reported while it waited on "Press Enter"
+                    let new = !self.crash_seen.contains(t);
                     // it ended on "Press Enter to close this tab" (even if Enter came before
                     // the next look at its screen): the tab closes, as it said
                     if crash_code(sess).is_some() {
                         self.crash_seen.insert(t.clone());
                     }
                     match act.exit_code() {
-                        Some(c) if c != 0 => raised.push((
-                            t.clone(),
-                            format!("stopped with an error ({c})"),
-                            wants("crash") || is_agent,
-                        )),
+                        Some(c) if c != 0 => {
+                            if new && !self.stopped_by_you.contains(t) {
+                                if let Some(f) = keep_report(&self.home, t, c, sess) {
+                                    self.reports.insert(t.clone(), f);
+                                }
+                            }
+                            raised.push((
+                                t.clone(),
+                                format!("stopped with an error ({c})"),
+                                wants("crash") || is_agent,
+                            ))
+                        }
                         _ => raised.push((t.clone(), "finished".into(), wants("exit") || is_agent)),
                     }
                 }
@@ -73,6 +93,12 @@ impl App {
             {
                 if let Some(code) = crash_code(sess) {
                     self.crash_seen.insert(t.clone());
+                    if !self.stopped_by_you.contains(t) {
+                        let n = code.trim().parse().unwrap_or(1);
+                        if let Some(f) = keep_report(&self.home, t, n, sess) {
+                            self.reports.insert(t.clone(), f);
+                        }
+                    }
                     raised.push((
                         t.clone(),
                         format!("stopped with an error ({})", code.trim()),

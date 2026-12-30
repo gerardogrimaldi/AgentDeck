@@ -42,7 +42,7 @@ pub fn read_sync_pointer(pointer: &Path) -> Option<PathBuf> {
 
 /// AgentDeck's own folder: Documents\AgentDeck on Windows (where people find and back it up),
 /// ~/.config/agentdeck on Linux, ~/Library/Application Support/AgentDeck on macOS.
-fn default_dir() -> Result<PathBuf> {
+pub(crate) fn default_dir() -> Result<PathBuf> {
     if cfg!(windows) {
         let docs = dirs::document_dir()
             .or_else(|| dirs::home_dir().map(|h| h.join("Documents")))

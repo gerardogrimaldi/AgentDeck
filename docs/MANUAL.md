@@ -47,6 +47,17 @@ What differs from Windows:
 - On Wayland desktops there's no show/hide hotkey, and AgentDeck runs through XWayland.
 - On GNOME, the tray icon needs the AppIndicator extension.
 
+## When a console stops with an error
+
+AgentDeck keeps a report of it, so the reason can be looked for after you restart: the exit code,
+the free memory, the last lines of AgentDeck's log, what the console showed last, and whether its
+program ended by itself or was ended from outside. **Open report**, next to *Restart*, shows it.
+The reports are in `logs/stops` of the config folder (the newest 30), on this PC only.
+
+Claude Code may show nothing about why it stopped. **Settings → Claude Code writes a debug log**
+(off by default) makes it record what it was doing, in `logs/claude` (the newest 10). Those logs can
+hold parts of your conversations.
+
 ## Setting up your agents
 
 On a PC with no coding agent, AgentDeck opens **Set up your agents** the first time it starts. It
