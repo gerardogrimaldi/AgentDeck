@@ -622,8 +622,8 @@ fn color_token(ui: &mut egui::Ui, label: &str, v: &mut String, alpha: bool) {
         color_button(ui, v, alpha);
         ui.add(
             egui::TextEdit::singleline(v)
-                .desired_width(78.0)
-                .font(egui::TextStyle::Monospace),
+                // wide enough for #RRGGBBAA, in the usual font (the code one sits high)
+                .desired_width(theme::fs(96.0)),
         );
     });
 }

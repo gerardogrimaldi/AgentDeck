@@ -872,7 +872,7 @@ pub fn paint_glyph(p: &egui::Painter, c: Pos2, size: f32, g: Glyph) {
         }
         Glyph::Web => {
             // a globe: a circle, its middle line and a meridian
-            let col = Color32::from_rgb(0x38, 0xBD, 0xF8);
+            let col = Color32::from_rgb(0x0E, 0x95, 0xD8);
             p.circle_stroke(at(12.0, 12.0), 8.5 * k, line(1.8, col));
             p.line_segment([at(3.5, 12.0), at(20.5, 12.0)], line(1.5, col));
             let r = Rect::from_center_size(at(12.0, 12.0), Vec2::new(8.0 * k, 17.0 * k));
@@ -883,7 +883,8 @@ pub fn paint_glyph(p: &egui::Painter, c: Pos2, size: f32, g: Glyph) {
             ));
         }
         Glyph::Check => {
-            let col = Color32::from_rgb(0x7D, 0xD3, 0xFC);
+            // mid-tones: a pale blue vanished on a light theme
+            let col = Color32::from_rgb(0x0E, 0xA5, 0xE9);
             p.circle_stroke(c, 9.0 * k, line(1.8, col));
             p.add(egui::Shape::line(
                 vec![at(8.0, 12.5), at(11.0, 15.5), at(16.5, 9.5)],
@@ -1415,8 +1416,9 @@ pub fn tab(
         );
         if active {
             // it flows into the panel below: inward curves at its bottom corners, as round
-            // as its top ones (the gap between tabs leaves them room)
-            let f = (r as f32).max(3.0);
+            // it flows into the panel below: inward curves at its bottom corners, each at most
+            // half the gap, so two lit neighbours (a split) meet instead of cutting each other
+            let f = (r as f32).min(tab_spacing() / 2.0).max(3.0);
             for (corner, sign) in [(rect.left_bottom(), -1.0), (rect.right_bottom(), 1.0)] {
                 let sq = Rect::from_two_pos(corner, corner + Vec2::new(sign * f, -f));
                 let fp = p.with_clip_rect(sq.intersect(p.clip_rect()));

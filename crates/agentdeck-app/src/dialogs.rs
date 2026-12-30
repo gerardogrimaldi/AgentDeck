@@ -795,7 +795,12 @@ impl App {
     }
 
     pub(crate) fn close_dialog_ui(&mut self, ctx: &egui::Context) {
-        let n = self.running.len();
+        // this config's panes only: the scan sees every AgentDeck pane on the PC
+        let n = self
+            .running
+            .values()
+            .filter(|l| self.cfg.pane_at(&l.target).is_some())
+            .count();
         let mut choice = 0;
         let resp = egui::Modal::new(egui::Id::unique("agentdeck-close"))
             .frame(crate::theme::modal_frame())

@@ -543,6 +543,8 @@ impl App {
                                 gap_w,
                             );
                         }
+                        // the strip ends a gap past the last tab: room for its curve, else cut off
+                        ui.add_space(0.0);
                     });
                 });
                 if let Some(d) = tab_drag {

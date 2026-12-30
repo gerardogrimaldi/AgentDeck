@@ -151,17 +151,37 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &
     });
 }
 
+/// In a wrapping row, a button that no longer fits goes to the next line whole; inside the
+/// glass's child ui it would else break its own text, a letter a line.
+fn keep_whole(ui: &mut egui::Ui, text: &egui::WidgetText, pad: f32) {
+    if !ui.layout().main_wrap() {
+        return;
+    }
+    let galley = text.clone().into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Button,
+    );
+    if galley.size().x + 2.0 * pad > ui.available_size_before_wrap().x {
+        ui.end_row();
+    }
+}
+
 /// A small button: less padding than a normal one, but as tall as it needs to be to click (egui's own
 /// `small_button` has no padding above and below, which made thin slivers of buttons).
 pub fn small_button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
     let h = (ui.spacing().interact_size.y * 0.8).round();
     let text: egui::WidgetText = text.into();
     let pad = ui.spacing().button_padding;
+    let pad = egui::vec2((pad.x * 0.7).round(), 2.0);
+    keep_whole(ui, &text, pad.x);
     crate::glass::button(ui, None, |ui| {
         ui.scope(|ui| {
             glass_flat(ui);
-            ui.spacing_mut().button_padding = egui::vec2((pad.x * 0.7).round(), 2.0);
-            ui.add(egui::Button::new(text).min_size(egui::vec2(0.0, h)))
+            ui.spacing_mut().button_padding = pad;
+            let b = egui::Button::new(text).wrap_mode(egui::TextWrapMode::Extend);
+            ui.add(b.min_size(egui::vec2(0.0, h)))
         })
         .inner
     })
@@ -171,10 +191,11 @@ pub fn small_button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egu
 /// (as the header's and the cards' action buttons); else a normal one.
 pub fn button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
     let text: egui::WidgetText = text.into();
+    keep_whole(ui, &text, ui.spacing().button_padding.x);
     crate::glass::button(ui, None, |ui| {
         ui.scope(|ui| {
             glass_flat(ui);
-            ui.button(text)
+            ui.add(egui::Button::new(text).wrap_mode(egui::TextWrapMode::Extend))
         })
         .inner
     })

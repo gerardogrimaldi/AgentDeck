@@ -259,11 +259,13 @@ impl App {
                     if let Some((name, status, col)) = &pane_head {
                         // the name gets what is left after the status; on a narrow header
                         // only the status dot stays
+                        // cut, never drawn over the buttons
+                        ui.set_clip_rect(ui.available_rect_before_wrap().intersect(ui.clip_rect()));
                         let room = ui.available_width();
                         let show_word = room > 220.0;
                         let status_w = if show_word { 90.0 } else { 22.0 };
                         ui.scope(|ui| {
-                            ui.set_max_width((room - status_w).max(40.0));
+                            ui.set_max_width((room - status_w).max(16.0));
                             let r = ui.add(
                                 egui::Label::new(
                                     RichText::new(name).size(crate::theme::fs(15.0)).strong(),
