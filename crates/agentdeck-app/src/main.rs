@@ -1517,23 +1517,6 @@ fn short(s: &str) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests_short {
-    #[test]
-    fn a_long_line_is_cut_in_the_middle() {
-        let fits = |s: &str| s.chars().count() <= 10;
-        assert_eq!(super::elide_middle("short", fits), "short");
-        assert_eq!(super::elide_middle("abcdefghijklmnñ", fits), "abc…jklmnñ");
-    }
-
-    #[test]
-    fn short_names_are_cut_between_characters() {
-        assert_eq!(super::short("abc"), "abc");
-        assert_eq!(super::short("abcdefgñ-session-name"), "abcdefgñ…");
-        assert_eq!(super::short("ññññññññ"), "ññññññññ");
-    }
-}
-
 /// Development builds: count frames and their repaint causes, logged once a second.
 #[cfg(debug_assertions)]
 fn dev_repaints(ctx: &egui::Context, home: Option<std::path::PathBuf>) {
@@ -2584,5 +2567,22 @@ impl App {
                 }
                 });
             });
+    }
+}
+
+#[cfg(test)]
+mod tests_short {
+    #[test]
+    fn a_long_line_is_cut_in_the_middle() {
+        let fits = |s: &str| s.chars().count() <= 10;
+        assert_eq!(super::elide_middle("short", fits), "short");
+        assert_eq!(super::elide_middle("abcdefghijklmnñ", fits), "abc…jklmnñ");
+    }
+
+    #[test]
+    fn short_names_are_cut_between_characters() {
+        assert_eq!(super::short("abc"), "abc");
+        assert_eq!(super::short("abcdefgñ-session-name"), "abcdefgñ…");
+        assert_eq!(super::short("ññññññññ"), "ññññññññ");
     }
 }
