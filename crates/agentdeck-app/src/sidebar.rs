@@ -686,12 +686,12 @@ impl App {
                 (MenuItem::Theme, "Theme"),
                 (MenuItem::Profiles, "Profiles"),
                 (MenuItem::Settings, "Settings"),
+                (MenuItem::Doctor, "Diagnostics"),
                 (MenuItem::Update, "Check for updates"),
             ]
             .into_iter()
             // the Store version is updated by the Store
             .filter(|(k, _)| !(*k == MenuItem::Update && agentdeck_core::packaged::is_packaged()))
-            .chain([(MenuItem::Doctor, "Diagnostics")])
             {
                 if ui.button(label).clicked() {
                     menu = Some(key);
