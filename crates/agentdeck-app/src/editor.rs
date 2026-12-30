@@ -990,41 +990,66 @@ pub struct PaneDraft {
     id_touched: bool,
 }
 
-/// "Auto" and every icon a pane can be given, as buttons.
+/// What the icon list calls each icon.
+fn icon_name(name: &str) -> &str {
+    match name {
+        "claude" => "Claude",
+        "codex" => "Codex",
+        "ollama" => "Ollama",
+        "agent" => "Agent",
+        "server" => "Server",
+        "shell" | "terminal" => "Terminal",
+        "ssh" => "SSH",
+        "git" => "Git",
+        "play" => "Run",
+        "check" => "Tests",
+        "web" => "Web",
+        "antigravity" => "Antigravity",
+        "gemini" => "Gemini",
+        "copilot" => "Copilot",
+        "opencode" => "OpenCode",
+        other => other,
+    }
+}
+
+/// "Auto" and every icon a pane can be given, in a list with their pictures and names.
 fn icon_picker(ui: &mut egui::Ui, icon: &mut String) {
-    // ("terminal" is the same picture as "shell")
-    let names: Vec<&str> = agentdeck_core::model::QUICK_ICONS
-        .iter()
-        .copied()
-        .filter(|n| *n != "terminal")
-        .collect();
-    // fixed rows: a wrapping one doesn't make the form's row taller
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-        for (i, line) in names.chunks(8).enumerate() {
-            ui.horizontal(|ui| {
-                if i == 0 && ui.selectable_label(icon.is_empty(), "Auto").clicked() {
-                    icon.clear();
+    // room before a name for its picture
+    const ROOM: &str = "       ";
+    let paint = |ui: &egui::Ui, r: egui::Rect, name: &str| {
+        let at = egui::pos2(r.left() + 16.0, r.center().y);
+        let glyph = crate::chrome::Glyph::named(name);
+        crate::chrome::paint_glyph(ui.painter(), at, 16.0, glyph);
+    };
+    let chosen = if icon.is_empty() {
+        "Auto".to_string()
+    } else {
+        format!("{ROOM}{}", icon_name(icon))
+    };
+    let shown = egui::ComboBox::from_id_salt("pane-icon")
+        .selected_text(chosen)
+        .width(190.0)
+        .height(320.0)
+        .show_glass(ui, |ui| {
+            if ui.pick(icon.is_empty(), "Auto").clicked() {
+                icon.clear();
+            }
+            for name in agentdeck_core::model::QUICK_ICONS {
+                // ("terminal" is the same picture as "shell")
+                if *name == "terminal" {
+                    continue;
                 }
-                for name in line {
-                    let (r, resp) =
-                        ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::click());
-                    let resp = resp.on_hover_text(*name);
-                    if icon == name {
-                        ui.painter()
-                            .rect_filled(r, 6.0, theme::accent().gamma_multiply(0.35));
-                    } else if resp.hovered() {
-                        ui.painter().rect_filled(r, 6.0, theme::hover());
-                    }
-                    let glyph = crate::chrome::Glyph::named(name);
-                    crate::chrome::paint_glyph(ui.painter(), r.center(), 18.0, glyph);
-                    if resp.clicked() {
-                        *icon = name.to_string();
-                    }
+                let label = format!("{ROOM}{}", icon_name(name));
+                let r = ui.pick(icon == name, label);
+                paint(ui, r.rect, name);
+                if r.clicked() {
+                    *icon = name.to_string();
                 }
-            });
-        }
-    });
+            }
+        });
+    if !icon.is_empty() {
+        paint(ui, shown.response.rect, icon);
+    }
 }
 
 /// The usual kinds of pane, one click from an empty space.
