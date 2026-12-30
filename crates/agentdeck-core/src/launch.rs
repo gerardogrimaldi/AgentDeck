@@ -286,9 +286,10 @@ pub fn remote_argv(r: &Remote, inner: &[String]) -> Vec<String> {
             } else {
                 format!(" {}", sh_quote(&run))
             };
-            // a session the person made keeps its own status bar
+            // a session the person made keeps its own status bar, and one that ended is not
+            // replaced by an empty one of the same name (`=`: this name, not one it starts)
             let tmux = match &r.attach {
-                Some(_) => format!("tmux new-session -A -s {}", sh_quote(name)),
+                Some(_) => format!("tmux attach-session -t {}", sh_quote(&format!("={name}"))),
                 None => format!(
                     "tmux new-session -A -s {}{start} \\; set-option status off",
                     sh_quote(name)
@@ -687,7 +688,7 @@ mod tests {
             ..Default::default()
         };
         let a = remote_argv(&r, &[]);
-        assert_eq!(a.last().unwrap(), "tmux new-session -A -s 'my work'");
+        assert_eq!(a.last().unwrap(), "tmux attach-session -t '=my work'");
     }
 
     #[cfg(unix)]

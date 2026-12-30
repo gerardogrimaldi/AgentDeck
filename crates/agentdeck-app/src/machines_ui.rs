@@ -16,14 +16,14 @@ pub(crate) struct Machines {
     open: bool,
     form: Option<Form>,
     /// What each machine answered; None while it is being asked.
-    probes: BTreeMap<String, Option<Probe>>,
+    probes: BTreeMap<String, (Machine, Option<Probe>)>,
     answers: Option<(mpsc::Sender<Answer>, mpsc::Receiver<Answer>)>,
     /// Hosts of ~/.ssh/config, read when the window opens.
     hosts: Vec<String>,
     removing: Option<String>,
 }
 
-type Answer = (String, Probe);
+type Answer = (String, Machine, Probe);
 
 #[derive(Default, Clone)]
 struct Form {
@@ -120,10 +120,10 @@ impl App {
         let (tx, _) = self.machines.answers.get_or_insert_with(mpsc::channel);
         let tx = tx.clone();
         let ctx = ctx.clone();
-        self.machines.probes.insert(key.clone(), None);
+        self.machines.probes.insert(key.clone(), (m.clone(), None));
         std::thread::spawn(move || {
             let answer = remote::probe(&m);
-            let _ = tx.send((key, answer));
+            let _ = tx.send((key, m, answer));
             ctx.request_repaint();
         });
     }
@@ -221,10 +221,12 @@ impl App {
             return;
         }
         if let Some((_, rx)) = &self.machines.answers {
-            while let Ok((key, answer)) = rx.try_recv() {
-                // an answer for a probe that was dropped (the window reopened) is left out
-                if let Some(slot) = self.machines.probes.get_mut(&key) {
-                    *slot = Some(answer);
+            while let Ok((key, asked, answer)) = rx.try_recv() {
+                // an answer for a probe that was dropped or asked again differently is left out
+                if let Some((m, slot)) = self.machines.probes.get_mut(&key) {
+                    if *m == asked {
+                        *slot = Some(answer);
+                    }
                 }
             }
         }
@@ -378,7 +380,8 @@ impl App {
                         }
                     });
                 });
-                if let Some(answer) = self.machines.probes.get(&m.id) {
+                // (an edited machine drops what the old address answered)
+                if let Some((_, answer)) = self.machines.probes.get(&m.id).filter(|p| p.0 == *m) {
                     ui.add_space(6.0);
                     probe_ui(ui, answer.as_ref(), Some(&m.id), act);
                 }
@@ -459,7 +462,14 @@ impl App {
                 }
             }
         });
-        if let Some(answer) = self.machines.probes.get(IN_FORM) {
+        // only while what is typed is still what was tested
+        let typed = f.machine(&self.cfg).ok();
+        if let Some((_, answer)) = self
+            .machines
+            .probes
+            .get(IN_FORM)
+            .filter(|p| Some(&p.0) == typed.as_ref())
+        {
             ui.add_space(6.0);
             probe_ui(ui, answer.as_ref(), None, act);
         }

@@ -111,7 +111,8 @@ pane's command).
   saved; ssh signs in as it does in a terminal. *Test* tries it without asking you anything.
   - **Terminal** opens a console there, in a space named after the machine (also
     *Ctrl+K → Terminal on …*).
-  - **Sessions** lists what already runs in `tmux` there, and **Attach** opens one of them.
+  - **Sessions** lists what already runs in `tmux` there, and **Attach** opens one of them. When
+    that session ends, its console ends: nothing new is started in its place.
   - **Keep consoles running there** puts its consoles in `tmux`, so a dropped connection loses
     the link, not the work (next entry).
   - A new host or a password: open a terminal and answer ssh there; *Test* and *Sessions* never

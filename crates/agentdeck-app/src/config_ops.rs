@@ -110,6 +110,7 @@ impl App {
         let Some(h) = self.home.clone() else { return };
         let mut c = self.cfg.clone();
         f(&mut c);
+        c.apply_machines();
         match h.save(&c) {
             Ok(()) => {
                 self.cfg = c;
@@ -123,7 +124,8 @@ impl App {
     }
 
     /// Save a whole new config from an editor. Returns the problems if core rejects it.
-    pub(crate) fn save_config(&mut self, c: Config) -> Result<(), Vec<String>> {
+    pub(crate) fn save_config(&mut self, mut c: Config) -> Result<(), Vec<String>> {
+        c.apply_machines();
         let Some(h) = self.home.clone() else {
             return Err(vec!["no config folder".into()]);
         };
