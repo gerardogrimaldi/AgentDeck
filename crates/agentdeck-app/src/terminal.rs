@@ -1128,7 +1128,11 @@ impl Session {
 
         let id = resp.id;
         if self.held {
-            resp.surrender_focus();
+            // it had the keyboard: it takes it back once it is reachable again
+            if resp.has_focus() {
+                resp.surrender_focus();
+                self.want_focus = true;
+            }
         } else if resp.clicked() || resp.drag_started() || self.want_focus {
             resp.request_focus();
             self.want_focus = false;
