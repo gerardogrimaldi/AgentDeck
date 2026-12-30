@@ -117,6 +117,15 @@ impl Activity {
             now.saturating_sub(self.last_output_ms.load(Ordering::Relaxed)),
         )
     }
+    /// How long before `at` the program last printed. Measured from one moment for every
+    /// console, the differences between them don't change until one prints again, so lists
+    /// ordered by it hold still.
+    pub fn idle_at(&self, at: std::time::Instant) -> std::time::Duration {
+        let _ = self.now_ms(); // the clock has started
+        let start = self.start.get().copied().unwrap_or(at);
+        let printed = std::time::Duration::from_millis(self.last_output_ms.load(Ordering::Relaxed));
+        at.saturating_duration_since(start + printed)
+    }
     /// Something was typed into it after this moment (ms on its own clock, see `now`).
     pub fn input_after(&self, ms: u64) -> bool {
         self.last_input_ms.load(Ordering::Relaxed) > ms

@@ -1084,6 +1084,7 @@ impl App {
     /// Every open console, for the inbox: the ones waiting for you first, then the ones
     /// printing, then quiet ones (longest quiet last), then the ended ones.
     pub(crate) fn session_items(&self) -> Vec<InboxItem> {
+        let now = std::time::Instant::now();
         self.sessions
             .iter()
             .map(|(t, sess)| {
@@ -1102,7 +1103,7 @@ impl App {
                     .and_then(|c| theme::hex(Some(c)))
                     .unwrap_or_else(theme::muted);
                 let act = &sess.activity;
-                let quiet = act.idle_for();
+                let quiet = act.idle_at(now);
                 let (group, what) = if let Some(w) = self.attention.get(t) {
                     (Inbox::NeedsYou, w.trim_start_matches("· ").to_string())
                 } else if sess.exited() {
@@ -1135,14 +1136,20 @@ impl App {
 
     pub(crate) fn inbox_items(&self) -> Vec<InboxItem> {
         let mut v = self.session_items();
-        v.sort_by(|a, b| {
-            a.group
-                .cmp(&b.group)
-                .then(a.quiet.cmp(&b.quiet))
-                .then(a.target.cmp(&b.target))
-        });
+        v.sort_by(|a, b| order((a.group, a.quiet, &a.target), (b.group, b.quiet, &b.target)));
         v
     }
+}
+
+/// The order of the inbox and the board: by state, then the most recently quiet first. Consoles
+/// that are printing keep a fixed order: each new line would otherwise move them.
+fn order(a: (Inbox, Duration, &str), b: (Inbox, Duration, &str)) -> std::cmp::Ordering {
+    a.0.cmp(&b.0)
+        .then_with(|| match a.0 {
+            Inbox::Working => std::cmp::Ordering::Equal,
+            _ => a.1.cmp(&b.1),
+        })
+        .then_with(|| a.2.cmp(b.2))
 }
 
 /// The inbox card: every console by state. Returns the one clicked.
@@ -1460,4 +1467,31 @@ fn menu_item(ui: &mut egui::Ui, glyph: chrome::Glyph, label: &str) -> egui::Resp
         theme::text(),
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+    use std::cmp::Ordering;
+
+    #[test]
+    fn printing_consoles_hold_their_place() {
+        let s = Duration::from_secs;
+        let working = Inbox::Working;
+        // whichever printed last, the same one stays first
+        assert_eq!(
+            order((working, s(1), "a"), (working, s(0), "b")),
+            Ordering::Less
+        );
+        assert_eq!(
+            order((working, s(0), "a"), (working, s(1), "b")),
+            Ordering::Less
+        );
+        // quiet ones: the one that went quiet last comes first
+        let quiet = Inbox::Quiet;
+        assert_eq!(
+            order((quiet, s(9), "a"), (quiet, s(3), "b")),
+            Ordering::Greater
+        );
+    }
 }
