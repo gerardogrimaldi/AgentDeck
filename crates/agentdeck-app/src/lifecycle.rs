@@ -249,10 +249,7 @@ impl App {
                 continue;
             }
             let pane = self.cfg.pane_at(&t).cloned();
-            let gentle = pane
-                .as_ref()
-                // a plain shell ignores Ctrl+C at its prompt: no point waiting for it
-                .is_some_and(|p| p.startup.stop_signal != StopSignal::Kill && !p.is_plain_shell());
+            let gentle = pane.as_ref().is_some_and(|p| p.stops_with_ctrl_c());
             match self.sessions.get(&t) {
                 Some(sess) if !sess.exited() && gentle => {
                     sess.write(vec![0x03]);
@@ -295,7 +292,10 @@ impl App {
             !s.is_empty() && s != "10s"
         });
         let now = Instant::now();
-        if !self.pending_nudges.iter().any(|(k, _)| k == t) {
+        // the second Ctrl+C is for one that was asked with a first one
+        if self.pending_kills.iter().any(|(k, _)| k == t)
+            && !self.pending_nudges.iter().any(|(k, _)| k == t)
+        {
             self.pending_nudges
                 .push((t.to_string(), now + Duration::from_secs(1)));
         }

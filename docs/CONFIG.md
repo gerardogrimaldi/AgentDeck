@@ -346,7 +346,8 @@ about a minute (keep-alives every 15 s), the program keeps running on the server
 reconnects by itself and attaches to the same session. It keeps trying for as long as it takes, up
 to 30 s apart, and it only does so for a connection that had been up: a wrong host or a refused key
 follows the pane's normal restart policy and its limit. Ending the program (or the shell) on
-the server ends the session, and the pane. The console's scrollback is tmux's (Ctrl+B then `[`).
+the server ends the session, and the pane. Stopping the pane or closing its tab only disconnects
+(no Ctrl+C is sent, whatever `stop_signal` says): the program carries on there. The console's scrollback is tmux's (Ctrl+B then `[`).
 Port forwards (below) reconnect the same way.
 
 SSH uses Windows' own `ssh.exe`, so keys, the SSH agent and `~/.ssh/config` work as they do in

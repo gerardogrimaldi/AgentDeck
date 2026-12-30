@@ -124,7 +124,8 @@ pane's command).
   `tmux` on the server (tmux must be installed there). If the connection drops, a laptop sleeps or
   the Wi-Fi changes, the program keeps running on the server and AgentDeck reconnects by itself and
   attaches to the same session (it keeps trying for as long as it takes; `⋯` on the card or Stop
-  ends it). Ending the program on the server ends the pane. Scrollback is tmux's (Ctrl+B then `[`).
+  ends it). Stop and closing its tab only disconnect: the program carries on there, and no Ctrl+C
+  is sent to it. Ending the program on the server ends the pane. Scrollback is tmux's (Ctrl+B then `[`).
   From the command line: `agentdeck set web/box remote.persist=true`. While it is reconnecting
   (port forwards too) its card and the bottom bar say **reconnecting** in yellow, its tab's dot
   turns yellow and its space in the sidebar gets a yellow ring, until the connection has held for

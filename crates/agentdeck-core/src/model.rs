@@ -742,6 +742,15 @@ impl Pane {
         self.name.as_deref().unwrap_or(&self.id)
     }
 
+    /// Whether stopping or closing it asks with Ctrl+C first. Not a plain shell, which ignores
+    /// it; and not a console kept in tmux on the server, where the key would reach the program
+    /// there: ending the connection is enough, and the program carries on.
+    pub fn stops_with_ctrl_c(&self) -> bool {
+        self.startup.stop_signal != StopSignal::Kill
+            && !self.is_plain_shell()
+            && !self.remote.as_ref().is_some_and(|r| r.persist)
+    }
+
     /// A console that is just an interactive shell on this PC (no command, or a shell with
     /// only options, like `powershell -NoLogo`). Ctrl+C at its prompt doesn't end it, so
     /// closing it shouldn't wait for that: it closes at once, like a Windows Terminal tab.
@@ -1361,6 +1370,22 @@ mod quick_tests {
             c.space_of(String::from("web")).map(|s| s.id.as_str()),
             Some("web")
         );
+    }
+
+    #[test]
+    fn a_console_kept_in_tmux_gets_no_ctrl_c() {
+        let pane = |persist| Pane {
+            id: "box".into(),
+            kind: PaneKind::Console,
+            remote: Some(Remote {
+                ssh: Some("dev@box.example".into()),
+                persist,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(pane(false).stops_with_ctrl_c());
+        assert!(!pane(true).stops_with_ctrl_c());
     }
 
     #[test]
