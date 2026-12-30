@@ -15,7 +15,7 @@ browser = ["dep:wry", "dep:gtk", "dep:winit"]
 [dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png","jpeg"] }
 resvg = { version = "0.51.0", default-features = false }
-agentdeck-core = { version = "0.1.75", path = "../agentdeck-core" }
+agentdeck-core = { version = "0.1.76", path = "../agentdeck-core" }
 alacritty_terminal = "0.26.0"
 anyhow = "1.0.105"
 arboard = "3.7.0"
