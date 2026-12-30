@@ -74,6 +74,7 @@ impl App {
                 .and_then(|a| match a.kind {
                     AgentKind::Claude => Some(Setup::Claude),
                     AgentKind::Codex => Some(Setup::Codex),
+                    AgentKind::OllamaClaude => Some(Setup::Ollama),
                     _ => None,
                 })
                 .is_some_and(|a| a.installed().is_none());

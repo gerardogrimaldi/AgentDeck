@@ -4,20 +4,93 @@
 use crate::launch::which;
 use std::path::{Path, PathBuf};
 
-/// An agent AgentDeck can install for you.
+/// An agent (or the local model runner) AgentDeck can install for you.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setup {
     Claude,
     Codex,
+    Antigravity,
+    Gemini,
+    Copilot,
+    OpenCode,
+    Ollama,
 }
 
-pub const ALL: [Setup; 2] = [Setup::Claude, Setup::Codex];
+pub const ALL: [Setup; 7] = [
+    Setup::Claude,
+    Setup::Codex,
+    Setup::Antigravity,
+    Setup::Copilot,
+    Setup::OpenCode,
+    Setup::Gemini,
+    Setup::Ollama,
+];
+
+/// One way of installing: its name and the command as the maker's instructions give it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Method {
+    pub name: &'static str,
+    /// The program the command needs, when it may be missing from a PC.
+    pub needs: Option<&'static str>,
+    pub command: &'static str,
+}
+
+const fn script(command: &'static str) -> Method {
+    Method {
+        name: "Maker's installer",
+        needs: None,
+        command,
+    }
+}
+
+const fn npm(command: &'static str) -> Method {
+    Method {
+        name: "npm",
+        needs: Some("npm"),
+        command,
+    }
+}
+
+const fn winget(name: &'static str, command: &'static str) -> Method {
+    Method {
+        name,
+        needs: Some("winget"),
+        command,
+    }
+}
+
+const fn brew(command: &'static str) -> Method {
+    Method {
+        name: "Homebrew",
+        needs: Some("brew"),
+        command,
+    }
+}
+
+/// A way of signing in, or of starting it for the first time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignIn {
+    pub name: &'static str,
+    /// Arguments for the agent's program.
+    pub args: &'static [&'static str],
+    /// What to do in the console, when it doesn't say by itself.
+    pub hint: &'static str,
+}
+
+const fn sign_in(name: &'static str, args: &'static [&'static str], hint: &'static str) -> SignIn {
+    SignIn { name, args, hint }
+}
 
 impl Setup {
     pub fn name(self) -> &'static str {
         match self {
             Setup::Claude => "Claude Code",
             Setup::Codex => "Codex CLI",
+            Setup::Antigravity => "Antigravity CLI",
+            Setup::Gemini => "Gemini CLI",
+            Setup::Copilot => "GitHub Copilot CLI",
+            Setup::OpenCode => "OpenCode",
+            Setup::Ollama => "Ollama",
         }
     }
 
@@ -25,42 +98,142 @@ impl Setup {
         match self {
             Setup::Claude => "claude",
             Setup::Codex => "codex",
+            Setup::Antigravity => "agy",
+            Setup::Gemini => "gemini",
+            Setup::Copilot => "copilot",
+            Setup::OpenCode => "opencode",
+            Setup::Ollama => "ollama",
         }
     }
 
-    /// Who makes it, and what signing in needs.
+    /// Who makes it, and what using it needs.
     pub fn about(self) -> &'static str {
         match self {
-            Setup::Claude => "By Anthropic. Needs a paid Claude plan or an API key.",
-            Setup::Codex => "By OpenAI. Sign in with ChatGPT or an API key.",
+            Setup::Claude => "By Anthropic. Needs a paid Claude plan or API billing.",
+            Setup::Codex => "By OpenAI. A ChatGPT plan or an API key.",
+            Setup::Antigravity => "By Google. A Google account; replaces Gemini CLI for people.",
+            Setup::Gemini => {
+                "By Google. Now only for organisations with Code Assist, or an API key."
+            }
+            Setup::Copilot => "By GitHub. Needs a Copilot subscription.",
+            Setup::OpenCode => "Open source. Works with many providers and local models.",
+            Setup::Ollama => "Runs models on this PC, so Claude Code can work without a plan.",
         }
     }
 
-    /// The maker's install script.
-    fn script(self) -> &'static str {
-        match (self, cfg!(windows)) {
-            (Setup::Claude, true) => "https://claude.ai/install.ps1",
-            (Setup::Claude, false) => "https://claude.ai/install.sh",
-            (Setup::Codex, true) => "https://chatgpt.com/codex/install.ps1",
-            (Setup::Codex, false) => "https://chatgpt.com/codex/install.sh",
-        }
-    }
-
-    /// The command as the maker's own instructions give it (shown before it runs).
-    pub fn command(self) -> String {
+    /// Every documented way of installing it on this system.
+    fn all_methods(self) -> Vec<Method> {
         if cfg!(windows) {
-            format!("irm {} | iex", self.script())
+            match self {
+                Setup::Claude => vec![
+                    script("irm https://claude.ai/install.ps1 | iex"),
+                    winget("winget", "winget install Anthropic.ClaudeCode"),
+                    npm("npm install -g @anthropic-ai/claude-code@latest"),
+                ],
+                Setup::Codex => vec![
+                    script("irm https://chatgpt.com/codex/install.ps1 | iex"),
+                    winget("winget (community)", "winget install OpenAI.Codex"),
+                    npm("npm install -g @openai/codex"),
+                ],
+                Setup::Antigravity => vec![script(
+                    "irm https://antigravity.google/cli/install.ps1 | iex",
+                )],
+                Setup::Gemini => vec![npm("npm install -g @google/gemini-cli")],
+                Setup::Copilot => vec![
+                    winget("winget", "winget install GitHub.Copilot"),
+                    npm("npm install -g @github/copilot"),
+                ],
+                Setup::OpenCode => vec![npm("npm install -g @opencode/cli")],
+                Setup::Ollama => vec![script("irm https://ollama.com/install.ps1 | iex")],
+            }
         } else {
-            let shell = match self {
-                Setup::Claude => "bash",
-                Setup::Codex => "sh",
-            };
-            format!("curl -fsSL {} | {shell}", self.script())
+            match self {
+                Setup::Claude => vec![
+                    script("curl -fsSL https://claude.ai/install.sh | bash"),
+                    brew("brew install --cask claude-code"),
+                    npm("npm install -g @anthropic-ai/claude-code@latest"),
+                ],
+                Setup::Codex => vec![
+                    script("curl -fsSL https://chatgpt.com/codex/install.sh | sh"),
+                    brew("brew install --cask codex"),
+                    npm("npm install -g @openai/codex"),
+                ],
+                Setup::Antigravity => vec![script(
+                    "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+                )],
+                Setup::Gemini => vec![
+                    npm("npm install -g @google/gemini-cli"),
+                    brew("brew install gemini-cli"),
+                ],
+                Setup::Copilot => vec![
+                    script("curl -fsSL https://gh.io/copilot-install | bash"),
+                    brew("brew install --cask copilot-cli"),
+                    npm("npm install -g @github/copilot"),
+                ],
+                Setup::OpenCode => vec![
+                    script("curl -fsSL https://opencode.ai/v2/install | bash"),
+                    brew("brew install anomalyco/tap/opencode-v2"),
+                    npm("npm install -g @opencode/cli"),
+                ],
+                Setup::Ollama => vec![script("curl -fsSL https://ollama.com/install.sh | sh")],
+            }
         }
     }
 
-    /// The program and arguments that run `command` in a console.
-    pub fn installer(self) -> (PathBuf, Vec<String>) {
+    /// The ways that can run here: npm, winget and Homebrew only where they are installed.
+    pub fn methods(self) -> Vec<Method> {
+        self.all_methods()
+            .into_iter()
+            .filter(|m| m.needs.is_none_or(|p| which(p, Path::new(".")).is_some()))
+            .collect()
+    }
+
+    /// What to install first when none of the ways can run here.
+    pub fn missing(self) -> Option<&'static str> {
+        self.all_methods().first().and_then(|m| m.needs)
+    }
+
+    pub fn sign_ins(self) -> Vec<SignIn> {
+        match self {
+            Setup::Claude => vec![
+                sign_in("Sign in", &["auth", "login"], ""),
+                sign_in("API billing (Console)", &["auth", "login", "--console"], ""),
+                sign_in("Company SSO", &["auth", "login", "--sso"], ""),
+            ],
+            Setup::Codex => vec![
+                sign_in("Sign in with ChatGPT", &["login"], ""),
+                sign_in("With a device code", &["login", "--device-auth"], ""),
+                sign_in(
+                    "With an API key",
+                    &[],
+                    "Choose the API key option in Codex.",
+                ),
+            ],
+            Setup::Antigravity => vec![
+                sign_in("Sign in with Google", &["login"], ""),
+                sign_in("Paste a code instead", &["login", "--no-browser"], ""),
+            ],
+            Setup::Gemini => vec![sign_in(
+                "Start and sign in",
+                &[],
+                "Gemini asks how to sign in.",
+            )],
+            Setup::Copilot => vec![sign_in("Start and sign in", &[], "Type /login in Copilot.")],
+            Setup::OpenCode => vec![sign_in(
+                "Connect a provider",
+                &[],
+                "Type /connect in OpenCode.",
+            )],
+            Setup::Ollama => vec![sign_in(
+                "Run Claude Code on it",
+                &["launch", "claude"],
+                "Pick a model; the first one is downloaded.",
+            )],
+        }
+    }
+
+    /// The program and arguments that run an install command in a console.
+    pub fn installer(command: &str) -> (PathBuf, Vec<String>) {
         let (shell, args): (&str, &[&str]) = if cfg!(windows) {
             (
                 "powershell",
@@ -71,7 +244,7 @@ impl Setup {
         };
         let program = which(shell, Path::new(".")).unwrap_or_else(|| PathBuf::from(shell));
         let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        args.push(self.command());
+        args.push(command.to_string());
         (program, args)
     }
 
@@ -80,28 +253,36 @@ impl Setup {
         which(self.program(), Path::new("."))
     }
 
-    /// The command that starts it (to sign in).
-    pub fn starter(self) -> Option<(PathBuf, Vec<String>)> {
+    /// The command for one way of signing in.
+    pub fn starter(self, how: &SignIn) -> Option<(PathBuf, Vec<String>)> {
         let path = self.installed()?;
         let script = path
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
-        Some(if cfg!(windows) && script {
+        let (program, mut args) = if cfg!(windows) && script {
             // npm installs a .cmd, which only cmd can run
             let shell = which("cmd", Path::new(".")).unwrap_or_else(|| "cmd".into());
             (shell, vec!["/c".into(), path.display().to_string()])
         } else {
             (path, Vec::new())
-        })
+        };
+        args.extend(how.args.iter().map(|a| a.to_string()));
+        Some((program, args))
     }
 
-    /// The email it is signed in with.
+    /// The email it is signed in with (only Claude Code and Codex say).
     pub fn login(self) -> Option<String> {
         match self {
             Setup::Claude => crate::accounts::claude_login(None),
             Setup::Codex => crate::accounts::codex_login(None),
+            _ => None,
         }
+    }
+
+    /// Whether `login` can tell that nobody is signed in.
+    pub fn knows_login(self) -> bool {
+        matches!(self, Setup::Claude | Setup::Codex)
     }
 }
 
@@ -227,10 +408,16 @@ mod tests {
     }
 
     #[test]
-    fn the_shown_command_is_the_one_run() {
+    fn every_agent_has_a_way_in() {
         for a in ALL {
-            assert_eq!(a.installer().1.last(), Some(&a.command()));
-            assert!(a.command().contains("https://"));
+            let methods = a.all_methods();
+            assert!(!methods.is_empty(), "{a:?}");
+            for m in methods {
+                assert_eq!(Setup::installer(m.command).1.last().unwrap(), m.command);
+                // a script is fetched over https
+                assert!(m.needs.is_some() || m.command.contains("https://"));
+            }
+            assert!(!a.sign_ins().is_empty(), "{a:?}");
         }
     }
 

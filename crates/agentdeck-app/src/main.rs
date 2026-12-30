@@ -784,6 +784,7 @@ impl App {
         // a PC with no agent yet: offer to install one, once
         let none = agentdeck_core::setup::ALL
             .iter()
+            .filter(|a| **a != agentdeck_core::setup::Setup::Ollama)
             .all(|a| a.installed().is_none());
         if args.iter().any(|a| a == "--agent-setup") || (none && !app.agent_setup_seen) {
             app.agent_setup_seen = true;

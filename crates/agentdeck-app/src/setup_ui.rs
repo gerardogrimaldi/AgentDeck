@@ -1,8 +1,9 @@
-//! "Set up your agents": install Claude Code or Codex with their makers' installers and sign
-//! in, in a console inside the card. After an install AgentDeck restarts.
+//! "Set up your agents": install a coding agent the way its maker documents and sign in, in a
+//! console inside the card. After an install AgentDeck restarts.
 
+use crate::kit::{GlassCombo, GlassUi};
 use crate::{chrome, glass, terminal, theme, updater, App};
-use agentdeck_core::setup::{self, Setup};
+use agentdeck_core::setup::{self, Method, Setup, SignIn};
 use eframe::egui::{self, RichText, Vec2};
 use std::time::{Duration, Instant};
 
@@ -16,17 +17,21 @@ pub(crate) struct AgentSetup {
     seen: Vec<Seen>,
     run: Option<Run>,
     restart_at: Option<Instant>,
+    /// The way of installing picked for an agent (else its first).
+    picked: std::collections::HashMap<&'static str, usize>,
 }
 
 struct Seen {
     agent: Setup,
-    installed: Option<std::path::PathBuf>,
+    installed: bool,
     login: Option<String>,
+    methods: Vec<Method>,
 }
 
 struct Run {
     agent: Setup,
     install: bool,
+    hint: &'static str,
     session: terminal::Session,
     /// The console's end has been looked at.
     done: bool,
@@ -44,30 +49,211 @@ impl AgentSetup {
             .into_iter()
             .map(|agent| Seen {
                 agent,
-                installed: agent.installed(),
+                installed: agent.installed().is_some(),
                 login: agent.login(),
+                methods: agent.methods(),
             })
             .collect();
     }
 }
 
 enum Act {
-    Install(Setup),
-    SignIn(Setup),
+    Install(Setup, &'static str),
+    SignIn(Setup, SignIn),
+    Accounts,
     Stop,
     Restart,
     Later,
     Close,
 }
 
+/// The maker's logo. One-color ones take the text color.
+fn logo(ui: &mut egui::Ui, agent: Setup, side: f32) {
+    let (svg, one_color): (&str, bool) = match agent {
+        Setup::Claude => (
+            include_str!("../../../assets/agents/claudecode-color.svg"),
+            false,
+        ),
+        Setup::Codex => (
+            include_str!("../../../assets/agents/codex-color.svg"),
+            false,
+        ),
+        Setup::Antigravity => (
+            include_str!("../../../assets/agents/antigravity-color.svg"),
+            false,
+        ),
+        Setup::Gemini => (
+            include_str!("../../../assets/agents/geminicli-color.svg"),
+            false,
+        ),
+        Setup::Copilot => (
+            include_str!("../../../assets/agents/githubcopilot.svg"),
+            true,
+        ),
+        Setup::OpenCode => (include_str!("../../../assets/agents/opencode.svg"), true),
+        Setup::Ollama => (include_str!("../../../assets/agents/ollama.svg"), true),
+    };
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), egui::Sense::hover());
+    let px = (side * ui.ctx().pixels_per_point()).round().max(1.0) as u32;
+    let id = egui::Id::unique(("agent-logo", agent.program(), px));
+    let made: Option<egui::TextureHandle> = ui.data(|d| d.get_temp(id));
+    let Some(tex) = made.or_else(|| {
+        let image = render(&svg.replace("currentColor", "#fff"), px)?;
+        let t = ui
+            .ctx()
+            .load_texture("agent-logo", image, egui::TextureOptions::LINEAR);
+        ui.data_mut(|d| d.insert_temp(id, t.clone()));
+        Some(t)
+    }) else {
+        return;
+    };
+    let tint = if one_color {
+        theme::text()
+    } else {
+        egui::Color32::WHITE
+    };
+    ui.painter().image(
+        tex.id(),
+        rect,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        tint,
+    );
+}
+
+/// The picture at `px` pixels a side.
+fn render(svg: &str, px: u32) -> Option<egui::ColorImage> {
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &Default::default()).ok()?;
+    let mut pm = tiny_skia::Pixmap::new(px, px)?;
+    let size = tree.size();
+    let scale = px as f32 / size.width().max(size.height());
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pm.as_mut(),
+    );
+    Some(egui::ColorImage::from_rgba_premultiplied(
+        [px as usize, px as usize],
+        pm.data(),
+    ))
+}
+
+/// One agent: logo, name and state, its buttons at the right, and what installing runs.
+fn row(
+    ui: &mut egui::Ui,
+    s: &Seen,
+    picked: &mut std::collections::HashMap<&'static str, usize>,
+    busy: bool,
+    act: &mut Option<Act>,
+) {
+    let agent = s.agent;
+    ui.horizontal(|ui| {
+        logo(ui, agent, 30.0);
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(agent.name()).strong());
+                let (text, color) = match (&s.login, s.installed) {
+                    (_, false) => ("not installed".to_string(), theme::muted()),
+                    (Some(who), _) => (format!("signed in as {who}"), theme::running()),
+                    (None, _) if agent.knows_login() => {
+                        ("installed, not signed in".to_string(), theme::waiting())
+                    }
+                    (None, _) => ("installed".to_string(), theme::running()),
+                };
+                ui.label(RichText::new(text).small().color(color));
+            });
+            ui.label(
+                RichText::new(agent.about())
+                    .small()
+                    .color(theme::text_dim()),
+            );
+            // what Install would run, under its agent
+            if !s.installed {
+                let at = picked.get(agent.program()).copied().unwrap_or(0);
+                if let Some(m) = s.methods.get(at).or(s.methods.first()) {
+                    ui.label(
+                        RichText::new(m.command)
+                            .monospace()
+                            .small()
+                            .color(theme::muted()),
+                    );
+                }
+            }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if s.installed {
+                ui.add_enabled_ui(!busy, |ui| {
+                    egui::ComboBox::from_id_salt(("sign-in", agent.program()))
+                        .selected_text(match agent {
+                            Setup::Ollama => "Use it",
+                            _ if s.login.is_some() => "Account",
+                            _ => "Sign in",
+                        })
+                        .width(150.0)
+                        .show_glass(ui, |ui| {
+                            for how in agent.sign_ins() {
+                                if ui.pick(false, how.name).clicked() {
+                                    *act = Some(Act::SignIn(agent, how));
+                                }
+                            }
+                            // a work and a personal login side by side
+                            if matches!(agent, Setup::Claude | Setup::Codex)
+                                && ui.pick(false, "Add another account…").clicked()
+                            {
+                                *act = Some(Act::Accounts);
+                            }
+                        });
+                });
+                return;
+            }
+            let at = picked.get(agent.program()).copied().unwrap_or(0);
+            let Some(method) = s.methods.get(at).or(s.methods.first()) else {
+                if let Some(need) = agent.missing() {
+                    ui.label(
+                        RichText::new(format!("needs {need} first"))
+                            .small()
+                            .color(theme::waiting()),
+                    );
+                }
+                return;
+            };
+            if glass::enabled_action(
+                ui,
+                !busy,
+                egui::Button::new("Install"),
+                Some(theme::accent()),
+            )
+            .clicked()
+            {
+                *act = Some(Act::Install(agent, method.command));
+            }
+            if s.methods.len() > 1 {
+                egui::ComboBox::from_id_salt(("method", agent.program()))
+                    .selected_text(method.name)
+                    .width(150.0)
+                    .show_glass(ui, |ui| {
+                        for (i, m) in s.methods.iter().enumerate() {
+                            if ui.pick(i == at, m.name).clicked() {
+                                picked.insert(agent.program(), i);
+                            }
+                        }
+                    });
+            }
+        });
+    });
+    ui.add_space(12.0);
+}
+
 impl App {
     /// Start the installer (or the agent, to sign in) in the card's console.
-    fn run_setup(&mut self, agent: Setup, install: bool) {
-        let command = if install {
-            Some(agent.installer())
-        } else {
-            agent.starter()
-        };
+    fn run_setup(
+        &mut self,
+        agent: Setup,
+        command: Option<(std::path::PathBuf, Vec<String>)>,
+        install: bool,
+        hint: &'static str,
+    ) {
         let Some((program, args)) = command else {
             return;
         };
@@ -86,6 +272,7 @@ impl App {
                 self.agent_setup.run = Some(Run {
                     agent,
                     install,
+                    hint,
                     session,
                     done: false,
                 });
@@ -130,7 +317,7 @@ impl App {
         egui::Modal::new(egui::Id::unique("agentdeck-setup"))
             .frame(theme::modal_frame())
             .show(ctx, |ui| {
-                ui.set_width(if state.run.is_some() { 720.0 } else { 560.0 });
+                ui.set_width(720.0);
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("Set up your agents")
@@ -145,57 +332,27 @@ impl App {
                 });
                 ui.label(
                     RichText::new(
-                        "Each is installed with its maker's own installer. You sign in yourself, \
-                         in your browser.",
+                        "Each is installed the way its maker documents. You sign in yourself; \
+                         AgentDeck never sees your password.",
                     )
                     .small()
                     .color(theme::muted()),
                 );
                 ui.add_space(10.0);
                 let busy = state.run.as_ref().is_some_and(|r| !r.session.exited());
-                for s in &state.seen {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(s.agent.name()).strong());
-                        let (text, color) = match (&s.installed, &s.login) {
-                            (None, _) => ("not installed".to_string(), theme::muted()),
-                            (Some(_), None) => {
-                                ("installed, not signed in".to_string(), theme::waiting())
+                // while a console runs, only its agent's row: the console needs the room
+                let only = state.run.as_ref().map(|r| r.agent);
+                let height = (ui.ctx().content_rect().height() - 220.0).max(200.0);
+                egui::ScrollArea::vertical()
+                    .max_height(height)
+                    .min_scrolled_height(height)
+                    .show(ui, |ui| {
+                        for s in &state.seen {
+                            if only.is_none_or(|a| a == s.agent) {
+                                row(ui, s, &mut state.picked, busy, &mut act);
                             }
-                            (Some(_), Some(who)) => {
-                                (format!("signed in as {who}"), theme::running())
-                            }
-                        };
-                        ui.label(RichText::new(text).small().color(color));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let button = match (&s.installed, &s.login) {
-                                (None, _) => Some(("Install", Act::Install(s.agent))),
-                                (Some(_), None) => Some(("Sign in", Act::SignIn(s.agent))),
-                                _ => None,
-                            };
-                            if let Some((label, what)) = button {
-                                if glass::enabled_action(
-                                    ui,
-                                    !busy,
-                                    egui::Button::new(label),
-                                    Some(theme::accent()),
-                                )
-                                .clicked()
-                                {
-                                    act = Some(what);
-                                }
-                            }
-                        });
+                        }
                     });
-                    ui.label(
-                        RichText::new(s.agent.about())
-                            .small()
-                            .color(theme::text_dim()),
-                    );
-                    if s.installed.is_none() {
-                        ui.label(RichText::new(s.agent.command()).monospace().small());
-                    }
-                    ui.add_space(10.0);
-                }
                 let Some(run) = &mut state.run else {
                     return;
                 };
@@ -212,6 +369,9 @@ impl App {
                         theme::accent(),
                     );
                 });
+                if !run.hint.is_empty() {
+                    ui.label(RichText::new(run.hint).color(theme::waiting()));
+                }
                 ui.add_space(8.0);
                 if let Some(at) = state.restart_at {
                     let left = at.saturating_duration_since(Instant::now());
@@ -262,8 +422,18 @@ impl App {
                 }
             });
         match act {
-            Some(Act::Install(a)) => self.run_setup(a, true),
-            Some(Act::SignIn(a)) => self.run_setup(a, false),
+            Some(Act::Install(a, command)) => {
+                self.run_setup(a, Some(Setup::installer(command)), true, "")
+            }
+            Some(Act::SignIn(a, how)) => self.run_setup(a, a.starter(&how), false, how.hint),
+            Some(Act::Accounts) => {
+                self.agent_setup.open = false;
+                self.agent_setup.run = None;
+                let st = self.cfg.settings.clone();
+                self.settings.open(&st);
+                self.settings
+                    .set_accounts(agentdeck_core::accounts::list(&self.cfg));
+            }
             Some(Act::Stop) => {
                 self.agent_setup.run = None;
                 self.agent_setup.refresh();
