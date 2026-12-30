@@ -45,6 +45,31 @@ impl App {
         self.show_console(&first);
     }
 
+    /// What the Git view or the Git accounts box asked to change.
+    fn apply_git_edit(&mut self, e: git_ui::GitEdit) {
+        self.edit(|c| match e {
+            git_ui::GitEdit::SetSpace(sid, id) => {
+                if let Some(s) = c.spaces.iter_mut().find(|s| s.id == sid) {
+                    s.git_identity = id;
+                }
+            }
+            git_ui::GitEdit::Account(change) => {
+                agentdeck_core::logins::apply(c, &change, false);
+            }
+            git_ui::GitEdit::DeleteAccount(change) => {
+                agentdeck_core::logins::apply(c, &change, true);
+            }
+        });
+    }
+
+    /// The Git accounts box, over whichever screen asked for it.
+    pub(crate) fn git_accounts_box(&mut self, ctx: &egui::Context) {
+        let cfg = self.cfg.clone();
+        if let Some(e) = self.git.accounts_window(ctx, &cfg) {
+            self.apply_git_edit(e);
+        }
+    }
+
     pub(crate) fn space_view(&mut self, ui: &mut egui::Ui) {
         let Some(sid) = self.selected.clone() else {
             ui.centered_and_justified(|ui| {
@@ -698,19 +723,7 @@ impl App {
         if self.panes_view == PanesView::Git && !space.panes.is_empty() {
             let cfg = self.cfg.clone();
             if let Some(e) = self.git.show(ui, &space, &cfg) {
-                self.edit(|c| match e {
-                    git_ui::GitEdit::SetSpace(sid, id) => {
-                        if let Some(s) = c.spaces.iter_mut().find(|s| s.id == sid) {
-                            s.git_identity = id;
-                        }
-                    }
-                    git_ui::GitEdit::Account(change) => {
-                        agentdeck_core::logins::apply(c, &change, false);
-                    }
-                    git_ui::GitEdit::DeleteAccount(change) => {
-                        agentdeck_core::logins::apply(c, &change, true);
-                    }
-                });
+                self.apply_git_edit(e);
             }
             if self.git.take_tab_changed() {
                 self.save_ui_state();

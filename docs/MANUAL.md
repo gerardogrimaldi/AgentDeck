@@ -50,7 +50,7 @@ What differs from Windows:
 ## Setting up your agents
 
 On a PC with no coding agent, AgentDeck opens **Set up your agents** the first time it starts. It
-is also in the gear menu, in Diagnostics, and opens when you start a pane whose agent isn't
+is also under **Settings → AI accounts → Set up agents…**, in Diagnostics, and opens when you start a pane whose agent isn't
 installed (a pane that runs over SSH, in WSL or in Docker uses the agent installed there). It offers Claude Code, Codex CLI, Antigravity CLI, GitHub Copilot CLI, OpenCode,
 Gemini CLI and Ollama (local models).
 
@@ -91,8 +91,8 @@ pane's command).
   SSH key and GitHub login folder** make every commit and push from the space come from that
   identity (the key file and the `gh` login stay where they are; nothing secret is saved in the
   config). A task (worktree) of the space uses the same ones. Panes over SSH, WSL or Docker
-  don't get them. **Settings → Accounts** lists your accounts (the profiles that name a Claude or
-  Codex login folder) with who is logged in to each (the email only); **Add account…** makes a new
+  don't get them. **Open config folder**, at the bottom of Settings, shows where the config and logs are. **Settings → AI accounts** lists your accounts (the profiles that name a Claude or
+  Codex login folder) with who is logged in to each (the email only); the login folders your panes set themselves are listed too, with how many panes set each; **Git accounts…** opens the ones that commit and push; **Add account…** makes a new
   login folder and opens a terminal to log in to it (Claude: type `/login` there), **Log in to
   Claude / Codex** does it again. The space header and the bottom bar show the account the space or
   pane runs as ("work · me@example.com"). If the space has a GitHub login folder and its repo
@@ -338,7 +338,7 @@ The bar under the consoles tells you about the tab in front and about this PC:
   - **Changes:** the files staged and not, with + (stage), − (unstage), ↶ (throw the changes away;
     it asks first) and *Stage all*. The first changed file opens by itself; click another for its
     diff: line numbers, the words that changed inside a line brighter, the text selectable,
-    *Unified* or *Side by side* (old on the left, new on the right), *Copy* for the whole diff,
+    drag the line between the list and the diff to give one side more room (double-click: back as it was), *Unified* or *Side by side* (old on the left, new on the right), *Copy* for the whole diff,
     *Open in editor* (at its first change), and *Who changed each line* (blame). Write a message and *Commit*:
     it is made as the space's identity. The branch menu switches branches, makes a new one, or
     merges another branch in; *Fetch*, *Pull* (only when nothing needs merging) and *Push* use the

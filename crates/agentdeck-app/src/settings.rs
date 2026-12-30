@@ -444,6 +444,12 @@ pub enum Outcome {
     RefreshAccounts,
     /// The profiles editor, for the variables of an account.
     EditProfiles,
+    /// The box with the accounts that commit and push.
+    GitAccounts,
+    /// The card that installs coding agents and signs them in.
+    SetUpAgents,
+    /// The folder the config is in, in the file manager.
+    OpenFolder,
 }
 
 /// A pairing code and the links and QR codes for it, from the saved phone settings.
@@ -1310,8 +1316,8 @@ impl SettingsWindow {
             quick_menu_card(ui, d, &mut self.quick_cmd);
             crate::kit::section(
                 ui,
-                "Accounts",
-                "The Claude and Codex logins your spaces can use. A space picks one in Edit space; a new task can pick its own.",
+                "AI accounts",
+                "The Claude and Codex logins your spaces use. A space picks one in Edit space; a new task can pick its own. The accounts that commit and push are in Git accounts.",
             );
             if self.accounts.is_empty() {
                 ui.label(
@@ -1337,6 +1343,15 @@ impl SettingsWindow {
                         theme::muted()
                     }));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if a.panes > 0 {
+                            let n = if a.panes == 1 { "pane" } else { "panes" };
+                            ui.label(
+                                RichText::new(format!("set on {} {n}", a.panes))
+                                    .small()
+                                    .color(theme::muted()),
+                            );
+                            return;
+                        }
                         if a.codex_dir.is_some()
                             && crate::kit::small_button(ui, "Log in to Codex").clicked()
                         {
@@ -1405,6 +1420,12 @@ impl SettingsWindow {
                 }
                 if crate::kit::small_button(ui, "Edit the variables…").clicked() {
                     outcome = Outcome::EditProfiles;
+                }
+                if crate::kit::small_button(ui, "Set up agents…").clicked() {
+                    outcome = Outcome::SetUpAgents;
+                }
+                if crate::kit::small_button(ui, "Git accounts…").clicked() {
+                    outcome = Outcome::GitAccounts;
                 }
             });
             crate::kit::section(ui, "Updates", "");
@@ -1515,6 +1536,13 @@ impl SettingsWindow {
                 if crate::glass::action(ui, egui::Button::new("Cancel"), None).clicked() {
                     close = true;
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::glass::action(ui, egui::Button::new("Open config folder"), None)
+                        .clicked()
+                    {
+                        outcome = Outcome::OpenFolder;
+                    }
+                });
             });
         });
         if close || resp.should_close() {

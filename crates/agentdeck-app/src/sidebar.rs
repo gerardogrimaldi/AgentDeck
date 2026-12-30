@@ -686,14 +686,12 @@ impl App {
                 (MenuItem::Theme, "Theme"),
                 (MenuItem::Profiles, "Profiles"),
                 (MenuItem::Settings, "Settings"),
-                (MenuItem::Folder, "Open config folder"),
                 (MenuItem::Update, "Check for updates"),
             ]
             .into_iter()
             // the Store version is updated by the Store
             .filter(|(k, _)| !(*k == MenuItem::Update && agentdeck_core::packaged::is_packaged()))
             .chain([
-                (MenuItem::Agents, "Set up agents"),
                 (MenuItem::Doctor, "Diagnostics"),
                 (MenuItem::Logs, "Open logs"),
             ]) {
@@ -720,14 +718,12 @@ impl App {
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
                 self.settings
-                    .set_accounts(agentdeck_core::accounts::list(&self.cfg));
+                    .set_accounts(agentdeck_core::accounts::all(&self.cfg));
             }
-            Some(MenuItem::Folder) => self.open_folder(),
             Some(MenuItem::Update) => {
                 self.update_dismissed = None;
                 self.updater.check(ctx, false);
             }
-            Some(MenuItem::Agents) => self.agent_setup.show_card(),
             Some(MenuItem::Doctor) => self.run_doctor(),
             Some(MenuItem::Logs) => self.open_logs(),
             None => {}
