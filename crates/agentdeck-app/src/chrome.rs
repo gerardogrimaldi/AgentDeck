@@ -738,6 +738,8 @@ pub enum Glyph {
     Play,
     /// A web page (browser tab).
     Web,
+    /// Tests, checks: a tick in a circle.
+    Check,
 }
 
 impl Glyph {
@@ -757,8 +759,23 @@ impl Glyph {
             "git" => Glyph::Git,
             "play" => Glyph::Play,
             "web" => Glyph::Web,
+            "check" => Glyph::Check,
             _ => Glyph::Shell,
         }
+    }
+
+    /// The icon chosen for a pane, when it is one that can be drawn.
+    pub fn chosen(p: &agentdeck_core::Pane) -> Option<Glyph> {
+        p.icon
+            .as_deref()
+            .filter(|i| agentdeck_core::model::QUICK_ICONS.contains(i))
+            .map(Glyph::named)
+    }
+
+    /// What to draw for a pane: its chosen icon, else what it is. (`of` stays what it is: a
+    /// chosen picture doesn't turn an agent into something else.)
+    pub fn mark(p: &agentdeck_core::Pane) -> Glyph {
+        Glyph::chosen(p).unwrap_or_else(|| Glyph::of(p))
     }
 
     pub fn of(p: &agentdeck_core::Pane) -> Glyph {
@@ -863,6 +880,14 @@ pub fn paint_glyph(p: &egui::Painter, c: Pos2, size: f32, g: Glyph) {
                 r.center(),
                 r.size() / 2.0,
                 line(1.5, col),
+            ));
+        }
+        Glyph::Check => {
+            let col = Color32::from_rgb(0x7D, 0xD3, 0xFC);
+            p.circle_stroke(c, 9.0 * k, line(1.8, col));
+            p.add(egui::Shape::line(
+                vec![at(8.0, 12.5), at(11.0, 15.5), at(16.5, 9.5)],
+                line(1.9, col),
             ));
         }
         Glyph::Server => {

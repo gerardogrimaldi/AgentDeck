@@ -958,6 +958,8 @@ pub struct PaneDraft {
     flags: String,
     cwd: String,
     profile: String,
+    /// The chosen icon's name; empty: what the pane is.
+    icon: String,
     own_color: bool,
     color: Color32,
     open_in: Option<OpenIn>,
@@ -988,6 +990,40 @@ pub struct PaneDraft {
     id_touched: bool,
 }
 
+/// "Auto" and every icon a pane can be given, as buttons.
+fn icon_picker(ui: &mut egui::Ui, icon: &mut String) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+        let auto = ui.selectable_label(icon.is_empty(), "Auto");
+        if auto.clicked() {
+            icon.clear();
+        }
+        for name in agentdeck_core::model::QUICK_ICONS {
+            // the same picture under two names
+            if *name == "terminal" {
+                continue;
+            }
+            let (r, resp) = ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::click());
+            let resp = resp.on_hover_text(*name);
+            if icon == name {
+                ui.painter()
+                    .rect_filled(r, 6.0, theme::accent().gamma_multiply(0.35));
+            } else if resp.hovered() {
+                ui.painter().rect_filled(r, 6.0, theme::hover());
+            }
+            crate::chrome::paint_glyph(
+                ui.painter(),
+                r.center(),
+                18.0,
+                crate::chrome::Glyph::named(name),
+            );
+            if resp.clicked() {
+                *icon = name.to_string();
+            }
+        }
+    });
+}
+
 /// The usual kinds of pane, one click from an empty space.
 #[derive(Clone, Copy, PartialEq)]
 pub enum PanePreset {
@@ -1015,6 +1051,7 @@ impl PaneDraft {
             flags: String::new(),
             cwd: String::new(),
             profile: String::new(),
+            icon: String::new(),
             own_color: false,
             color: theme::hex(space.color.as_deref()).unwrap_or(theme::accent()),
             open_in: None,
@@ -1164,6 +1201,7 @@ impl PaneDraft {
         }
         d.cwd = p.cwd.clone().unwrap_or_default();
         d.profile = p.profile.clone().unwrap_or_default();
+        d.icon = p.icon.clone().unwrap_or_default();
         d.own_color = p.color.is_some();
         if let Some(c) = theme::hex(p.color.as_deref()) {
             d.color = c;
@@ -1239,6 +1277,7 @@ impl PaneDraft {
         p.command = None;
         p.agent = None;
         p.url = None;
+        p.icon = Some(self.icon.trim().to_string()).filter(|x| !x.is_empty());
         if self.kind == PaneKind::Web {
             // a page: nothing to run, nowhere else to run it
             let url = self.url.trim();
@@ -1804,6 +1843,9 @@ impl PaneDraft {
                         "Font size of this pane's console. Off = the size in Theme > Console.",
                         |ui| font_size_field(ui, &mut self.font_size, "theme size"),
                     );
+                    row(ui, "Icon", "On its tab and bar (default: what it runs)", |ui| {
+                        icon_picker(ui, &mut self.icon);
+                    });
                     row(ui, "Color", "Tab color (default: the space color)", |ui| {
                         ui.horizontal(|ui| {
                             ui.checkbox(&mut self.own_color, "own color");

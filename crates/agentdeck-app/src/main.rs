@@ -268,6 +268,8 @@ pub struct App {
     drag_pane: Option<String>,
     /// Tab being dragged in the top bar ("space/pane").
     drag_tab: Option<String>,
+    /// The drag started on a split's bar: the console's size, and where it was grabbed.
+    split_grab: Option<(Vec2, Vec2)>,
     /// Claude Code panes: their session file, followed for `/color`; and the sync state.
     claude_watch: std::collections::HashMap<String, claude_color::Watch>,
     /// When each console the host runs really started (a reopened window attaches later).
@@ -534,6 +536,7 @@ impl App {
             drag_space: None,
             drag_pane: None,
             drag_tab: None,
+            split_grab: None,
             broadcast: Default::default(),
             claude_watch: Default::default(),
             console_started: Default::default(),
@@ -1725,9 +1728,10 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        #[cfg(windows)]
         if self.drag_tab.is_none() {
+            #[cfg(windows)]
             self.drag_ghost.idle(ui.ctx());
+            self.split_grab = None;
         }
         self.web.frame_start(ui.ctx(), frame);
         for id in std::mem::take(&mut self.web.opened) {

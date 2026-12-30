@@ -1027,7 +1027,22 @@ pub enum QuickKind {
 
 /// The icons an entry can use.
 pub const QUICK_ICONS: &[&str] = &[
-    "claude", "codex", "ollama", "agent", "server", "shell", "terminal", "ssh", "git", "play",
+    "claude",
+    "codex",
+    "ollama",
+    "agent",
+    "server",
+    "shell",
+    "terminal",
+    "ssh",
+    "git",
+    "play",
+    "check",
+    "web",
+    "antigravity",
+    "gemini",
+    "copilot",
+    "opencode",
 ];
 
 /// One entry of the "+" menu of a space (the tab bar's "+"): it makes a pane in one click.

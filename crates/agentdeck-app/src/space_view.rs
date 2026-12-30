@@ -525,8 +525,20 @@ impl App {
                     let name = pane
                         .map(|p| p.display_name().to_string())
                         .unwrap_or_else(|| tab_fallback(t));
-                    let mark = pane.map(chrome::Glyph::of).unwrap_or(chrome::Glyph::Shell);
-                    if split_head(ui, head, t, &name, mark, focused, zoomed) {
+                    let mark = pane
+                        .map(chrome::Glyph::mark)
+                        .unwrap_or(chrome::Glyph::Shell);
+                    let (max, bar) = split_head(ui, head, t, &name, mark, focused, zoomed);
+                    // dragged by its bar: as its tab would be, onto a side of another
+                    if bar.drag_started() {
+                        if let Some(o) = ui.input(|i| i.pointer.press_origin()) {
+                            let grab = o - cell.min;
+                            self.drag_tab = Some(t.clone());
+                            self.split_grab = Some((cell.size(), grab));
+                            (self.drag_off, self.drag_off_y) = (grab.x, grab.y);
+                        }
+                    }
+                    if max {
                         if !self.split_zoom.remove(&sid) {
                             self.split_zoom.insert(sid.clone());
                         }
@@ -1033,10 +1045,10 @@ impl App {
                         if !crate::artwork::pane_icon(
                             ui.painter(),
                             r.center(),
-                            chrome::Glyph::of(pane),
+                            chrome::Glyph::mark(pane),
                         ) {
-                            let glyph = chrome::Glyph::of(pane);
-                            if glyph.agent().is_some() {
+                            let glyph = chrome::Glyph::mark(pane);
+                            if glyph.agent().is_some() || chrome::Glyph::chosen(pane).is_some() {
                                 chrome::paint_glyph(
                                     ui.painter(),
                                     r.center() + Vec2::new(0.0, big * 0.12),
@@ -1622,7 +1634,11 @@ impl App {
             .flat_map(|s| {
                 s.panes
                     .iter()
-                    .map(move |p| (format!("{}/{}", s.id, p.id), chrome::Glyph::of(p)))
+                    // an agent's logo or a chosen icon; the others keep their state dot
+                    .filter(|p| {
+                        chrome::Glyph::chosen(p).is_some() || chrome::Glyph::of(p).agent().is_some()
+                    })
+                    .map(move |p| (format!("{}/{}", s.id, p.id), chrome::Glyph::mark(p)))
             })
             .collect()
     }
@@ -1641,11 +1657,18 @@ fn split_head(
     mark: chrome::Glyph,
     focused: bool,
     zoomed: bool,
-) -> bool {
+) -> (bool, egui::Response) {
     let button = egui::Rect::from_center_size(
         egui::pos2(r.right() - 16.0, r.center().y),
         Vec2::splat(22.0),
     );
+    let bar = ui
+        .interact(
+            egui::Rect::from_min_max(r.min, egui::pos2(button.left() - 4.0, r.bottom())),
+            ui.scope_id().with(("split-bar", target)),
+            Sense::click_and_drag(),
+        )
+        .on_hover_cursor(egui::CursorIcon::Grab);
     let id = ui.scope_id().with(("split-max", target));
     let resp = ui
         .interact(button, id, Sense::click())
@@ -1688,7 +1711,7 @@ fn split_head(
         p.line_segment([at, at + Vec2::new(d.x * step, 0.0)], stroke);
         p.line_segment([at, at + Vec2::new(0.0, d.y * step)], stroke);
     }
-    resp.clicked()
+    (resp.clicked(), bar)
 }
 
 /// One card of the board.
@@ -1749,8 +1772,7 @@ fn board_card(
         egui::FontId::proportional(name_f),
         if dim { theme::muted() } else { theme::text() },
     );
-    // an agent's logo before its name
-    let mark = mark.filter(|m| m.agent().is_some());
+    // an agent's logo (or a chosen icon) before its name
     let mark_w = if mark.is_some() { name_f + 7.0 } else { 0.0 };
     job.wrap.max_width = (inner.width() - 4.0 - space_w - mark_w).max(20.0);
     job.wrap.max_rows = 1;

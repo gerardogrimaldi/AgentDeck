@@ -419,7 +419,10 @@ impl App {
                                 &label,
                                 Some(dot),
                                 Some(pipe),
-                                Some(pane.map(chrome::Glyph::of).unwrap_or(chrome::Glyph::Shell)),
+                                Some(
+                                    pane.map(chrome::Glyph::mark)
+                                        .unwrap_or(chrome::Glyph::Shell),
+                                ),
                                 current.as_deref() == Some(t.as_str()) || shown_split.contains(t),
                                 true,
                             );
@@ -556,7 +559,20 @@ impl App {
                 // above the bar (pulling it up, toward the top edge)
                 let above_strip = ptr.is_some_and(|p| p.y < strip_top_y);
                 // the dragged tab under the pointer: along the bar, or free over the consoles
-                if let (Some(dt), Some(p), Some(_)) = (&float_tab, ptr, strip_y) {
+                // dragged by a split's bar: the pane itself follows, small enough to see where
+                // it would go
+                if let (Some(dt), Some(p), Some((size, grab))) = (&float_tab, ptr, self.split_grab)
+                {
+                    let pane = space.as_ref().and_then(|s| s.pane(&dt[sid.len() + 1..]));
+                    let name = pane
+                        .map(|p| p.display_name().to_string())
+                        .unwrap_or_else(|| pane_fallback(&dt[sid.len() + 1..]));
+                    let glyph = pane
+                        .map(chrome::Glyph::mark)
+                        .unwrap_or(chrome::Glyph::Shell);
+                    pane_float(ui.ctx(), p, size, grab, &name, glyph);
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                } else if let (Some(dt), Some(p), Some(_)) = (&float_tab, ptr, strip_y) {
                     let pid = &dt[sid.len() + 1..];
                     let pane = space.as_ref().and_then(|s| s.pane(pid));
                     // a browser tab says its page (or the name its pane gives it), as on the bar
@@ -574,7 +590,8 @@ impl App {
                     let glyph = if web.is_some() {
                         chrome::Glyph::Web
                     } else {
-                        pane.map(chrome::Glyph::of).unwrap_or(chrome::Glyph::Shell)
+                        pane.map(chrome::Glyph::mark)
+                            .unwrap_or(chrome::Glyph::Shell)
                     };
                     let dot = self
                         .attention
@@ -816,8 +833,12 @@ impl App {
                                     .show(ui, |ui| {
                                         for p in &closed {
                                             let t = format!("{}/{}", space.id, p.id);
-                                            if menu_item(ui, chrome::Glyph::of(p), p.display_name())
-                                                .clicked()
+                                            if menu_item(
+                                                ui,
+                                                chrome::Glyph::mark(p),
+                                                p.display_name(),
+                                            )
+                                            .clicked()
                                             {
                                                 act = Some(TabAct::Start(t));
                                                 ui.close();
@@ -1176,6 +1197,51 @@ impl App {
     }
 }
 
+/// A console of a split being dragged by its bar: its shape, half size, held where it was
+/// grabbed.
+fn pane_float(
+    ctx: &egui::Context,
+    at: egui::Pos2,
+    size: Vec2,
+    grab: Vec2,
+    name: &str,
+    mark: chrome::Glyph,
+) {
+    const SCALE: f32 = 0.5;
+    let p = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("agentdeck-pane-float"),
+    ));
+    let r = egui::Rect::from_min_size(at - grab * SCALE, size * SCALE);
+    let radius = theme::radius();
+    p.rect_filled(r, radius, theme::panel().gamma_multiply(0.85));
+    p.rect_stroke(
+        r,
+        radius,
+        egui::Stroke::new(2.0, theme::accent()),
+        egui::StrokeKind::Inside,
+    );
+    let y = r.top() + 16.0;
+    chrome::paint_glyph(&p, egui::pos2(r.left() + 18.0, y), 16.0, mark);
+    let font = egui::FontId::proportional(theme::fs(12.5));
+    let shown = one_line(&p, name, &font, (r.width() - 42.0).max(0.0));
+    p.text(
+        egui::pos2(r.left() + 32.0, y),
+        egui::Align2::LEFT_CENTER,
+        shown,
+        font,
+        theme::text(),
+    );
+    let under = y + 16.0;
+    p.line_segment(
+        [
+            egui::pos2(r.left() + 1.0, under),
+            egui::pos2(r.right() - 1.0, under),
+        ],
+        egui::Stroke::new(1.0, theme::accent().gamma_multiply(0.5)),
+    );
+}
+
 /// The order of the inbox and the board: by state, then the most recently quiet first. Consoles
 /// that are printing keep a fixed order: each new line would otherwise move them.
 fn order(a: (Inbox, Duration, &str), b: (Inbox, Duration, &str)) -> std::cmp::Ordering {
@@ -1234,7 +1300,7 @@ fn inbox_card(
                 crate::glass::icon(ui, rect, &resp, theme::radius().min(10.0));
                 let inner = rect.shrink2(Vec2::new(pad + 2.0, pad));
                 let at = egui::pos2(inner.left() + 5.0, inner.top() + name_f * 0.6);
-                match marks.get(&it.target).filter(|m| m.agent().is_some()) {
+                match marks.get(&it.target) {
                     Some(m) => chrome::paint_glyph(p, at, name_f + 2.0, *m),
                     None => {
                         p.circle_filled(at, 5.0, it.color);

@@ -242,7 +242,7 @@ impl App {
                 for p in &s.panes {
                     let t = format!("{}/{}", s.id, p.id);
                     v.push(switcher::TabRow {
-                        mark: Some(chrome::Glyph::of(p)),
+                        mark: Some(chrome::Glyph::mark(p)),
                         open: self.sessions.contains_key(&t),
                         running: running.contains_key(&t),
                         target: Some(t),
