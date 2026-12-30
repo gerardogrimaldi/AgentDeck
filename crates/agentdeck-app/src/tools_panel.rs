@@ -24,6 +24,9 @@ pub struct ToolsPanel {
     /// How often each was used, counted after the lists are up (the files are large).
     uses: Arc<Mutex<Option<(String, Uses)>>>,
     search: String,
+    /// The search box is showing (the magnifier opens it), and wants the keyboard.
+    pub search_open: bool,
+    pub search_focus: bool,
     /// What the last action did, shown for a while (true: it failed).
     note: Option<(String, bool, Instant)>,
 }
@@ -446,6 +449,15 @@ fn list(ui: &mut egui::Ui, items: &[Item], l: &List, act: &mut Option<Act>) {
     }
 }
 
+impl ToolsPanel {
+    /// The magnifier: show the box ready to type in, or put it and what was typed away.
+    pub fn toggle_search(&mut self) {
+        self.search_open = !self.search_open;
+        self.search_focus = self.search_open;
+        self.search.clear();
+    }
+}
+
 impl App {
     /// Every Claude login the config uses, by a short name ("personal"), the default included.
     fn claude_logins(&self) -> Vec<(String, PathBuf)> {
@@ -608,12 +620,23 @@ impl App {
         let mut show = None;
         let mut act = None;
         let logins = self.claude_logins();
-        ui.add(
-            egui::TextEdit::singleline(&mut self.tools.search)
-                .hint_text("Find a skill or server")
-                .desired_width(f32::INFINITY),
-        );
-        ui.add_space(2.0);
+        if self.tools.search_open {
+            let box_ = ui.add(
+                egui::TextEdit::singleline(&mut self.tools.search)
+                    .hint_text("Find a skill or server")
+                    .desired_width(f32::INFINITY),
+            );
+            if std::mem::take(&mut self.tools.search_focus) {
+                box_.request_focus();
+            }
+            // Esc, or clicking away with nothing typed, puts it away
+            let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if box_.lost_focus() && (esc || self.tools.search.is_empty()) {
+                self.tools.search_open = false;
+                self.tools.search.clear();
+            }
+            ui.add_space(2.0);
+        }
         let search = self.tools.search.trim().to_lowercase();
         let searching = !search.is_empty();
         section(

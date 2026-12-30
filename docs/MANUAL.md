@@ -126,7 +126,7 @@ agents and how each is doing (working, idle, needs you; click one to go there), 
 servers and skills they are set up with, grouped by where they come from. It reads the files
 Claude Code and Codex read, names only, and shows what an agent *can* use, not what it is using
 at that moment.
-- **Find** one with the box on top. The ones used most in the last 30 days come first, with how
+- **Find** one with the small magnifier at the end of the *In this space* line (Esc closes it). The ones used most in the last 30 days come first, with how
   often; a server waiting for a login says *sign in*.
 - **Click a skill** to type it (`/name`) in the space's Claude console: add your request and press
   Enter yourself. A server that needs a login types `/mcp` the same way.

@@ -420,8 +420,32 @@ impl App {
                     } else {
                         theme::muted().gamma_multiply(0.3)
                     };
+                    // a small magnifier at the line's end opens the search box
+                    let lens = egui::Rect::from_center_size(
+                        egui::pos2(grip.right() - 10.0, grip.center().y),
+                        egui::Vec2::splat(18.0),
+                    );
+                    let find = ui
+                        .interact(lens, ui.id().with("tools-find"), egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("Find a skill or server");
+                    let ink = if find.hovered() || self.tools.search_open {
+                        theme::text()
+                    } else {
+                        theme::muted().gamma_multiply(0.7)
+                    };
+                    let c = lens.center() - egui::vec2(1.0, 1.0);
+                    ui.painter()
+                        .circle_stroke(c, 3.6, egui::Stroke::new(1.2, ink));
+                    ui.painter().line_segment(
+                        [c + egui::vec2(2.6, 2.6), c + egui::vec2(5.6, 5.6)],
+                        egui::Stroke::new(1.2, ink),
+                    );
+                    if find.clicked() {
+                        self.tools.toggle_search();
+                    }
                     ui.painter().hline(
-                        egui::Rangef::new(text.right() + 10.0, grip.right() - 2.0),
+                        egui::Rangef::new(text.right() + 10.0, lens.left() - 4.0),
                         grip.center().y,
                         egui::Stroke::new(1.0, color),
                     );
