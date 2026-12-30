@@ -97,6 +97,13 @@ impl Form {
     }
 }
 
+impl Machines {
+    /// A machine is being typed in (not saved yet).
+    pub(crate) fn editing(&self) -> bool {
+        self.open && self.form.is_some()
+    }
+}
+
 enum Act {
     Terminal(String),
     Attach(String, remote::Session),

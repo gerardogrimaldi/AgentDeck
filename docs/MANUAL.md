@@ -51,13 +51,14 @@ What differs from Windows:
 
 On a PC with no coding agent, AgentDeck opens **Set up your agents** the first time it starts. It
 is also in the gear menu, in Diagnostics, and opens when you start a pane whose agent isn't
-installed. It offers Claude Code, Codex CLI, Antigravity CLI, GitHub Copilot CLI, OpenCode,
+installed (a pane that runs over SSH, in WSL or in Docker uses the agent installed there). It offers Claude Code, Codex CLI, Antigravity CLI, GitHub Copilot CLI, OpenCode,
 Gemini CLI and Ollama (local models).
 
 - **Install** runs a command the maker documents (shown under the name) in a console inside the
   card. Where there is more than one way (the maker's installer, winget, npm, Homebrew), pick it
   from the list; only the ones your PC can run are listed. When it ends, AgentDeck restarts, and
-  your consoles keep running.
+  your consoles keep running. If you are editing something then, it waits for you to press
+  **Restart now**. If the install failed, the card comes back and says so.
 - **Sign in** lists the ways in: your account, API billing, a device code, or another account for
   a work and personal login. You sign in yourself; AgentDeck never sees your password.
 

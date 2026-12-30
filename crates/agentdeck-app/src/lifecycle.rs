@@ -72,11 +72,13 @@ impl App {
                     continue;
                 }
             };
-            // its agent is not on this PC: offer to install it
+            // its agent is not on this PC: offer to install it (one that runs over ssh, in WSL
+            // or in a container uses the agent installed there)
             let missing = self
                 .cfg
                 .space(s)
                 .and_then(|sp| sp.pane(p))
+                .filter(|pn| pn.remote.is_none())
                 .and_then(|pn| pn.agent.as_ref())
                 .filter(|a| a.program.is_none())
                 .and_then(|a| match a.kind {

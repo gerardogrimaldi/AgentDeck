@@ -17,6 +17,8 @@ pub(crate) struct AgentSetup {
     seen: Vec<Seen>,
     run: Option<Run>,
     restart_at: Option<Instant>,
+    /// Installed while something was being edited: the restart waits to be asked for.
+    restart_held: bool,
     /// The way of installing picked for an agent (else its first).
     picked: std::collections::HashMap<&'static str, usize>,
 }
@@ -198,6 +200,7 @@ impl App {
         ) {
             Ok(session) => {
                 self.agent_setup.restart_at = None;
+                self.agent_setup.restart_held = false;
                 self.agent_setup.run = Some(Run {
                     agent,
                     install,
@@ -223,10 +226,17 @@ impl App {
                 r.done = true;
             }
             self.agent_setup.refresh();
-            if install && agent.installed().is_some() {
+            if install {
+                // shown however it ended: a failure must not pass unnoticed
                 self.agent_setup.open = true;
-                self.agent_setup.restart_at =
-                    Some(Instant::now() + Duration::from_secs(RESTART_IN));
+                if agent.installed().is_some() {
+                    // a countdown would throw away what is being edited
+                    let editing =
+                        self.editor.is_some() || self.settings.open || self.machines.editing();
+                    self.agent_setup.restart_held = editing;
+                    self.agent_setup.restart_at =
+                        (!editing).then(|| Instant::now() + Duration::from_secs(RESTART_IN));
+                }
             }
         }
         if !self.agent_setup.open {
@@ -302,13 +312,23 @@ impl App {
                     ui.label(RichText::new(run.hint).color(theme::waiting()));
                 }
                 ui.add_space(8.0);
-                if let Some(at) = state.restart_at {
-                    let left = at.saturating_duration_since(Instant::now());
-                    let mut text = format!(
-                        "{} is installed. AgentDeck restarts in {} s; your consoles keep running.",
-                        run.agent.name(),
-                        left.as_secs_f32().ceil() as u64
-                    );
+                if state.restart_at.is_some() || state.restart_held {
+                    let left = state
+                        .restart_at
+                        .map(|at| at.saturating_duration_since(Instant::now()));
+                    let mut text = match left {
+                        Some(left) => format!(
+                            "{} is installed. AgentDeck restarts in {} s; your consoles keep \
+                             running.",
+                            run.agent.name(),
+                            left.as_secs_f32().ceil() as u64
+                        ),
+                        None => format!(
+                            "{} is installed. Save what you are editing, then restart AgentDeck; \
+                             your consoles keep running.",
+                            run.agent.name()
+                        ),
+                    };
                     if temporary {
                         text.push_str(" Temporary terminals close.");
                     }
@@ -320,7 +340,7 @@ impl App {
                             Some(theme::accent()),
                         )
                         .clicked()
-                            || left.is_zero()
+                            || left.is_some_and(|l| l.is_zero())
                         {
                             act = Some(Act::Restart);
                         }
@@ -328,7 +348,9 @@ impl App {
                             act = Some(Act::Later);
                         }
                     });
-                    ui.ctx().request_repaint_after(Duration::from_millis(200));
+                    if left.is_some() {
+                        ui.ctx().request_repaint_after(Duration::from_millis(200));
+                    }
                 } else if run.session.exited() {
                     if run.install && run.agent.installed().is_none() {
                         ui.label(
@@ -377,11 +399,15 @@ impl App {
                 self.allow_close = true;
                 updater::restart_with(ctx, &["--agent-setup"]);
             }
-            Some(Act::Later) => self.agent_setup.restart_at = None,
+            Some(Act::Later) => {
+                self.agent_setup.restart_at = None;
+                self.agent_setup.restart_held = false;
+            }
             // an install goes on with the card closed; its end opens it again
             Some(Act::Close) => {
                 self.agent_setup.open = false;
                 self.agent_setup.restart_at = None;
+                self.agent_setup.restart_held = false;
                 if self.agent_setup.run.as_ref().is_some_and(|r| !r.install) {
                     self.agent_setup.run = None;
                 }
