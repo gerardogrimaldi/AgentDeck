@@ -169,6 +169,9 @@ impl Home {
 
     /// Validate, back up the current file, write atomically, refresh support files.
     pub fn save(&self, cfg: &Config) -> Result<()> {
+        let mut applied = cfg.clone();
+        applied.apply_machines();
+        let cfg = &applied;
         let problems = validate(cfg);
         if !problems.is_empty() {
             bail!(ProblemsError(problems));
@@ -355,7 +358,8 @@ pub enum Request {
 
 /// Parse TOML text into a validated Config.
 pub fn parse_and_validate(text: &str) -> Result<Config> {
-    let cfg: Config = toml::from_str(text).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut cfg: Config = toml::from_str(text).map_err(|e| anyhow::anyhow!("{e}"))?;
+    cfg.apply_machines();
     let problems = validate(&cfg);
     if !problems.is_empty() {
         bail!(ProblemsError(problems));
@@ -423,6 +427,41 @@ mod tests {
         let d = std::env::temp_dir().join(format!("agentdeck-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         Home::at(d)
+    }
+
+    #[test]
+    fn a_pane_follows_its_saved_machine() {
+        let mut c = parse_and_validate(
+            r#"
+version = 1
+[[machines]]
+id = "box"
+ssh = "me@box"
+port = 2222
+keep = true
+[[spaces]]
+id = "s"
+[[spaces.panes]]
+id = "p"
+kind = "console"
+[spaces.panes.remote]
+machine = "box"
+"#,
+        )
+        .unwrap();
+        let r = |c: &Config| c.spaces[0].panes[0].remote.clone().unwrap();
+        assert_eq!(r(&c).ssh.as_deref(), Some("me@box"));
+        assert!(r(&c).persist && r(&c).port == Some(2222));
+        c.machines[0].ssh = "me@other".into();
+        c.apply_machines();
+        assert_eq!(r(&c).ssh.as_deref(), Some("me@other"));
+        // removed: the pane keeps its connection and no longer names it
+        c.remove_machine("box");
+        assert_eq!(r(&c).ssh.as_deref(), Some("me@other"));
+        assert_eq!(r(&c).machine, None);
+        assert!(validate(&c).is_empty());
+        c.spaces[0].panes[0].remote.as_mut().unwrap().machine = Some("gone".into());
+        assert!(!validate(&c).is_empty());
     }
 
     #[test]

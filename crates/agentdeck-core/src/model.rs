@@ -29,8 +29,53 @@ pub struct Config {
     /// A space keeps its own copy in `git_identity`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub git_logins: BTreeMap<String, GitIdentity>,
+    /// Other machines reached over SSH, saved once. A pane names one with `remote.machine`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machines: Vec<Machine>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spaces: Vec<Space>,
+}
+
+/// A saved machine. No passwords or keys are stored: ssh signs in as it does in a terminal.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Machine {
+    /// Short slug, unique: lowercase letters, digits, '-' and '_'.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// SSH destination: a host from ~/.ssh/config, or user@host.
+    pub ssh: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// Private key file (ssh -i).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+    /// Folder new consoles start in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+    /// Keep its consoles running in tmux on the machine when the connection drops.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep: bool,
+}
+
+impl Machine {
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.id)
+    }
+
+    /// The connection of a console on this machine, in its folder.
+    pub fn remote(&self) -> Remote {
+        Remote {
+            machine: Some(self.id.clone()),
+            ssh: Some(self.ssh.clone()),
+            port: self.port,
+            identity: self.identity.clone(),
+            dir: self.dir.clone(),
+            persist: self.keep,
+            ..Default::default()
+        }
+    }
 }
 
 fn default_version() -> u32 {
@@ -44,6 +89,7 @@ impl Default for Config {
             settings: Settings::default(),
             profiles: BTreeMap::new(),
             git_logins: BTreeMap::new(),
+            machines: Vec::new(),
             spaces: Vec::new(),
         }
     }
@@ -642,6 +688,13 @@ pub struct Pane {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Remote {
+    /// A saved machine (`[[machines]]` id). Its address, port and key are copied here when the
+    /// config is read or saved, so changing the machine changes every pane on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// SSH only: a tmux session that is already on the server, to attach to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attach: Option<String>,
     /// SSH destination: a host from ~/.ssh/config, or user@host. Uses Windows' ssh.exe,
     /// so keys, agents and ~/.ssh/config work as they do in a terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1129,6 +1182,37 @@ impl Space {
 }
 
 impl Config {
+    pub fn machine(&self, id: &str) -> Option<&Machine> {
+        self.machines.iter().find(|m| m.id == id)
+    }
+
+    /// Copy each saved machine's connection into the panes that are on it.
+    pub fn apply_machines(&mut self) {
+        let machines = &self.machines;
+        for p in self.spaces.iter_mut().flat_map(|s| &mut s.panes) {
+            let Some(r) = &mut p.remote else { continue };
+            let Some(m) = machines.iter().find(|m| Some(&m.id) == r.machine.as_ref()) else {
+                continue;
+            };
+            r.ssh = Some(m.ssh.clone());
+            r.port = m.port;
+            r.identity = m.identity.clone();
+            r.persist = m.keep || r.attach.is_some();
+        }
+    }
+
+    /// Forget a saved machine. Its panes keep their connection.
+    pub fn remove_machine(&mut self, id: &str) {
+        self.machines.retain(|m| m.id != id);
+        for p in self.spaces.iter_mut().flat_map(|s| &mut s.panes) {
+            if let Some(r) = &mut p.remote {
+                if r.machine.as_deref() == Some(id) {
+                    r.machine = None;
+                }
+            }
+        }
+    }
+
     pub fn space(&self, id: &str) -> Option<&Space> {
         self.spaces.iter().find(|s| s.id == id)
     }

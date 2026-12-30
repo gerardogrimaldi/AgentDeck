@@ -66,6 +66,35 @@ pub fn validate(cfg: &Config) -> Vec<Problem> {
         v.err("settings.startup.max_parallel_starts", "must be at least 1");
     }
 
+    let mut ids = HashSet::new();
+    for m in &cfg.machines {
+        let at = format!("machines[{}]", m.id);
+        if !is_slug(&m.id) {
+            v.err(format!("{at}.id"), "lowercase letters, digits, '-' and '_'");
+        }
+        if !ids.insert(m.id.as_str()) {
+            v.err(format!("{at}.id"), "two machines with this id");
+        }
+        let ssh = m.ssh.trim();
+        if ssh.is_empty() || ssh.contains(char::is_whitespace) || ssh.starts_with('-') {
+            v.err(
+                format!("{at}.ssh"),
+                "a host like user@host, or a name from your ssh config",
+            );
+        }
+        if m.port == Some(0) {
+            v.err(format!("{at}.port"), "not a port");
+        }
+        for (key, value) in [("identity", &m.identity), ("dir", &m.dir)] {
+            if value
+                .as_deref()
+                .is_some_and(|x| x.chars().any(char::is_control))
+            {
+                v.err(format!("{at}.{key}"), "must be one line of text");
+            }
+        }
+    }
+
     for (path, msg) in crate::shortcuts::problems(&cfg.settings.shortcuts) {
         v.err(path, msg);
     }
@@ -340,6 +369,25 @@ fn validate_pane(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str) {
         }
     }
     if let Some(r) = &p.remote {
+        if let Some(m) = &r.machine {
+            if cfg.machine(m).is_none() {
+                v.err(format!("{pp}.remote.machine"), format!("no machine '{m}'"));
+            }
+        }
+        if let Some(a) = &r.attach {
+            if r.ssh.is_none() || a.is_empty() || a.chars().any(char::is_control) {
+                v.err(
+                    format!("{pp}.remote.attach"),
+                    "the name of a tmux session on an ssh host",
+                );
+            }
+        }
+        if r.ssh.as_deref().is_some_and(|h| h.starts_with('-')) {
+            v.err(
+                format!("{pp}.remote.ssh"),
+                "a host name can't start with '-'",
+            );
+        }
         if r.persist && r.ssh.is_none() {
             v.err(
                 format!("{pp}.remote.persist"),

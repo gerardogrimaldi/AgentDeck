@@ -19,6 +19,8 @@ pub enum Action {
     Board,
     PanesView,
     AskMany,
+    Machines,
+    MachineTerminal(String),
 }
 
 impl Action {
@@ -35,6 +37,8 @@ impl Action {
             Action::Board => app.toggle_board(),
             Action::PanesView => app.toggle_panes_view(),
             Action::AskMany => app.open_ask(),
+            Action::Machines => app.open_machines(),
+            Action::MachineTerminal(id) => app.machine_console(id, None),
         }
     }
 }
@@ -88,6 +92,18 @@ pub fn actions(cfg: &Config, running: &BTreeMap<String, PaneLive>) -> Vec<Item> 
             }
         }
     }
+    for m in &cfg.machines {
+        v.push(Item {
+            label: format!("Terminal on {}", m.display_name()),
+            hint: "machine over ssh".into(),
+            action: Action::MachineTerminal(m.id.clone()),
+        });
+    }
+    v.push(Item {
+        label: "Machines…".into(),
+        hint: "add, manage, running sessions".into(),
+        action: Action::Machines,
+    });
     v.push(Item {
         label: "Ask several agents…".into(),
         hint: "one prompt to many, answers side by side".into(),

@@ -313,7 +313,9 @@ pub(crate) fn panel(ui: &mut egui::Ui, rect: egui::Rect, what: &Trouble) -> Opti
             .max_rect(inner)
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
         |ui| {
-            if glass::action(ui, egui::Button::new(what.close), None).clicked() {
+            // in a narrow console (a split) the message needs the room: the tab's × closes it
+            let narrow = inner.width() < 420.0 && what.restart.is_some();
+            if !narrow && glass::action(ui, egui::Button::new(what.close), None).clicked() {
                 fix = Some(Fix::Close);
             }
             if let Some(again) = what.restart {

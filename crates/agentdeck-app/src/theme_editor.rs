@@ -239,6 +239,7 @@ impl ThemeDraft {
                     let on = self.draft.name == name;
                     // each is a button (it loads that look), so each looks like one
                     let b = egui::Button::selectable(on, name);
+                    crate::kit::wrap_before(ui, name);
                     if crate::kit::glassed(ui, on, |ui| ui.add(b)).clicked() {
                         match th::load(&self.home, name) {
                             Ok(t) => {

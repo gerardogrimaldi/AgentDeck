@@ -318,6 +318,21 @@ impl GlassCombo for egui::ComboBox<'_> {
 
 /// With glass on, `add`'s button as a glass surface (tinted when it is the picked one); else
 /// just the button. For buttons that are placed or sized by hand.
+/// In a wrapping row, start the next line when a button with this text wouldn't fit: the glass
+/// look puts each button in a scope of its own, which takes the rest of the row and never wraps.
+pub fn wrap_before(ui: &mut egui::Ui, text: &str) {
+    let galley = egui::WidgetText::from(text).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Button,
+    );
+    let wide = galley.size().x + 2.0 * ui.spacing().button_padding.x;
+    if ui.layout().main_wrap() && wide > ui.available_size_before_wrap().x {
+        ui.end_row();
+    }
+}
+
 pub fn glassed(
     ui: &mut egui::Ui,
     on: bool,

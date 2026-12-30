@@ -1297,14 +1297,25 @@ impl PaneDraft {
                         }
                     },
                 };
-                Some(Remote {
+                let mut r = Remote {
                     ssh: opt(&self.ssh_host),
                     port,
                     identity: opt(&self.ssh_identity),
                     dir: opt(&self.remote_dir),
                     persist: self.ssh_persist,
                     ..Default::default()
-                })
+                };
+                // it stays on its saved machine only while the connection is the machine's: a
+                // host changed here would be put back the next time the config is read
+                if let Some(was) = base.and_then(|b| b.remote.as_ref()) {
+                    if was.ssh == r.ssh && was.port == r.port && was.identity == r.identity {
+                        r.attach = was.attach.clone();
+                        if was.persist == r.persist {
+                            r.machine = was.machine.clone();
+                        }
+                    }
+                }
+                Some(r)
             }
             RunsOn::Docker => {
                 let c = self.container.trim();

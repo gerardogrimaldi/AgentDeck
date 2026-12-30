@@ -92,7 +92,10 @@ pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec
         Some(r) if r.persist => {
             named = pane.clone();
             if let Some(r) = &mut named.remote {
-                r.session = session_name(space_id, pane_id);
+                r.session = r
+                    .attach
+                    .clone()
+                    .unwrap_or_else(|| session_name(space_id, pane_id));
             }
             &named
         }
@@ -283,10 +286,14 @@ pub fn remote_argv(r: &Remote, inner: &[String]) -> Vec<String> {
             } else {
                 format!(" {}", sh_quote(&run))
             };
-            let tmux = format!(
-                "tmux new-session -A -s {}{start} \\; set-option status off",
-                sh_quote(name)
-            );
+            // a session the person made keeps its own status bar
+            let tmux = match &r.attach {
+                Some(_) => format!("tmux new-session -A -s {}", sh_quote(name)),
+                None => format!(
+                    "tmux new-session -A -s {}{start} \\; set-option status off",
+                    sh_quote(name)
+                ),
+            };
             v.push(match r.dir.as_deref().filter(|d| !d.is_empty()) {
                 Some(d) => format!("cd {} && {tmux}", sh_dir(d)),
                 None => tmux,
@@ -669,6 +676,19 @@ pub fn runnable(f: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attaching_leaves_the_session_as_it_is() {
+        let r = Remote {
+            ssh: Some("me@host".into()),
+            persist: true,
+            attach: Some("my work".into()),
+            session: "my work".into(),
+            ..Default::default()
+        };
+        let a = remote_argv(&r, &[]);
+        assert_eq!(a.last().unwrap(), "tmux new-session -A -s 'my work'");
+    }
 
     #[cfg(unix)]
     #[test]

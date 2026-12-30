@@ -499,6 +499,29 @@ fn plus(ui: &mut egui::Ui, tip: &str, down: f32) -> egui::Response {
     resp.on_hover_text(tip)
 }
 
+/// A small screen on its stand: the saved machines, beside "+".
+pub fn machines_button(ui: &mut egui::Ui) -> egui::Response {
+    let (slot, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+    let r = slot.translate(Vec2::new(0.0, 1.5));
+    crate::glass::icon(ui, r, &resp, 6.0);
+    let c = r.center();
+    let col = if resp.hovered() {
+        theme::text()
+    } else {
+        theme::muted()
+    };
+    let s = Stroke::new(1.3, col);
+    let screen = egui::Rect::from_center_size(c - Vec2::new(0.0, 1.5), Vec2::new(13.0, 9.0));
+    ui.painter()
+        .rect_stroke(screen, 1.5, s, egui::StrokeKind::Middle);
+    let foot = screen.center_bottom();
+    ui.painter()
+        .line_segment([foot, foot + Vec2::new(0.0, 2.5)], s);
+    ui.painter()
+        .line_segment([foot + Vec2::new(-3.5, 2.5), foot + Vec2::new(3.5, 2.5)], s);
+    resp.on_hover_text("Machines: terminals on other computers")
+}
+
 /// A small keyboard icon button (the shortcuts card).
 /// The inbox button of the top bar: a tray, with how many consoles wait for you.
 pub fn inbox_button(ui: &mut egui::Ui, waiting: usize) -> egui::Response {

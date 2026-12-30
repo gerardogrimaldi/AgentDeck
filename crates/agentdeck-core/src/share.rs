@@ -77,6 +77,8 @@ pub fn export_space(cfg: &Config, id: &str, home: &str) -> Result<Shared> {
             }
         }
         if let Some(r) = &mut p.remote {
+            // the saved machine stays on this PC: the address travels with the pane
+            r.machine = None;
             if r.identity.take().is_some() {
                 notes.push(format!("pane {}: left out the SSH key file", p.id));
             }
@@ -102,6 +104,7 @@ pub fn export_space(cfg: &Config, id: &str, home: &str) -> Result<Shared> {
         profiles.insert(name.clone(), BTreeMap::new());
     }
     let one = Config {
+        machines: Vec::new(),
         version: 1,
         settings: Settings::default(),
         profiles,

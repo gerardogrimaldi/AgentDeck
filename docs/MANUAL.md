@@ -105,6 +105,19 @@ pane's command).
   **SSH**, a **WSL** Linux, or a running **Docker** container (its programs run inside it
   with `docker exec`; start the container first). *Discover → SSH / WSL / Docker* lists
   them, ready to add.
+- **Machines.** The small screen beside *Spaces +* (or **Ctrl+K**, *Machines…*) keeps the other
+  computers you connect to: a VPS, a box at home. *Add machine*: pick a host from your ssh config
+  or type `user@host`, and optionally a name, port, key file and start folder. No passwords are
+  saved; ssh signs in as it does in a terminal. *Test* tries it without asking you anything.
+  - **Terminal** opens a console there, in a space named after the machine (also
+    *Ctrl+K → Terminal on …*).
+  - **Sessions** lists what already runs in `tmux` there, and **Attach** opens one of them.
+  - **Keep consoles running there** puts its consoles in `tmux`, so a dropped connection loses
+    the link, not the work (next entry).
+  - A new host or a password: open a terminal and answer ssh there; *Test* and *Sessions* never
+    ask, so they need a key or an ssh agent.
+  - **Edit** changes every pane on the machine. **Remove** only forgets it: its panes keep their
+    connection, and what runs on the server keeps running.
 - **SSH panes that survive a dropped connection.** For an SSH pane, *Survive drops* runs it inside
   `tmux` on the server (tmux must be installed there). If the connection drops, a laptop sleeps or
   the Wi-Fi changes, the program keeps running on the server and AgentDeck reconnects by itself and

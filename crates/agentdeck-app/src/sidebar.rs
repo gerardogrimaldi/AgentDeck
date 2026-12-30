@@ -29,6 +29,9 @@ impl App {
                 if chrome::plus_by_text(ui, "New space").clicked() {
                     new_space = true;
                 }
+                if chrome::machines_button(ui).clicked() {
+                    self.open_machines();
+                }
             });
         });
         ui.add_space(2.0);
@@ -565,6 +568,9 @@ impl App {
             );
             if plus.on_hover_text("New space").clicked() {
                 self.new_space();
+            }
+            if chrome::machines_button(ui).clicked() {
+                self.open_machines();
             }
             ui.add_space(6.0);
             let mut clicked = None;

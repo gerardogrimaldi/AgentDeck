@@ -31,6 +31,7 @@ mod lifecycle;
 #[cfg(all(target_os = "linux", feature = "browser"))]
 mod linux_web;
 mod logos;
+mod machines_ui;
 mod monitor;
 mod notify;
 mod osc_notify;
@@ -408,6 +409,7 @@ pub struct App {
     switcher: switcher::Switcher,
     tools: tools_panel::ToolsPanel,
     agent_setup: setup_ui::AgentSetup,
+    machines: machines_ui::Machines,
     /// The set-up card has opened by itself once (kept in ui.json).
     agent_setup_seen: bool,
     switcher_before: Option<notify::Before>,
@@ -630,6 +632,7 @@ impl App {
             view_saved: serde_json::Value::Null,
             view_started: Instant::now(),
             doctor: None,
+            machines: Default::default(),
             settings: settings::SettingsWindow::default(),
             pending_autostart: None,
             restore_targets: Vec::new(),
@@ -2115,6 +2118,7 @@ impl eframe::App for App {
             self.doctor_ui(ui.ctx());
         }
         self.agent_setup_ui(ui.ctx());
+        self.machines_ui(ui.ctx());
         self.drop_ui(ui.ctx(), hovering, drop_pos);
         if self.restart_dialog {
             self.restart_dialog_ui(ui.ctx());

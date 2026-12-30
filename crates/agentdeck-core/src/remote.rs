@@ -51,6 +51,90 @@ fn hosts_in(path: &Path, depth: u8) -> Vec<String> {
     out
 }
 
+/// A tmux session running on a machine.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub name: String,
+    pub attached: bool,
+    pub windows: u32,
+    /// What runs in it now, and where.
+    pub command: String,
+    pub path: String,
+}
+
+/// What asking a machine found.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Probe {
+    /// Signed in; its tmux sessions (maybe none).
+    Sessions(Vec<Session>),
+    /// Signed in, but tmux is not installed there.
+    NoTmux,
+    /// Couldn't sign in without asking, or couldn't get there: what ssh said.
+    Failed(String),
+}
+
+const NO_TMUX: &str = "__agentdeck_no_tmux__";
+
+/// Sign in (never asking anything: keys or an agent) and list the tmux sessions. Takes up to
+/// about 20 seconds; call it off the window's thread.
+pub fn probe(m: &crate::model::Machine) -> Probe {
+    use std::process::{Command, Stdio};
+    let mut c = Command::new("ssh");
+    c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]);
+    c.args(["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"]);
+    if let Some(p) = m.port {
+        c.args(["-p", &p.to_string()]);
+    }
+    if let Some(i) = &m.identity {
+        c.args(["-i", &crate::util::expand(i)]);
+    }
+    c.arg("--").arg(&m.ssh).arg(format!(
+        "command -v tmux >/dev/null 2>&1 || {{ echo {NO_TMUX}; exit 0; }}; \
+         tmux list-sessions -F '#{{session_attached}}|#{{session_windows}}|\
+         #{{pane_current_command}}|#{{session_name}}|#{{pane_current_path}}' 2>/dev/null; true"
+    ));
+    c.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(crate::util::CREATE_NO_WINDOW);
+    }
+    match c.output() {
+        Err(e) => Probe::Failed(format!("ssh could not be started: {e}")),
+        Ok(o) if !o.status.success() => {
+            let err = String::from_utf8_lossy(&o.stderr);
+            let last = err.lines().rev().find(|l| !l.trim().is_empty());
+            Probe::Failed(last.unwrap_or("ssh failed").trim().to_string())
+        }
+        Ok(o) => parse_sessions(&String::from_utf8_lossy(&o.stdout)),
+    }
+}
+
+fn parse_sessions(out: &str) -> Probe {
+    if out.lines().any(|l| l.trim() == NO_TMUX) {
+        return Probe::NoTmux;
+    }
+    Probe::Sessions(
+        out.lines()
+            .filter_map(|l| {
+                let mut f = l.trim_end().splitn(5, '|');
+                let attached = f.next()?.parse::<u32>().ok()? > 0;
+                let windows = f.next()?.parse().ok()?;
+                let command = f.next()?.to_string();
+                let name = f.next()?.to_string();
+                let path = f.next()?.to_string();
+                Some(Session {
+                    name,
+                    attached,
+                    windows,
+                    command,
+                    path,
+                })
+            })
+            .collect(),
+    )
+}
+
 /// Installed WSL distributions (`wsl -l -q`). Empty when WSL isn't installed.
 pub fn wsl_distros() -> Vec<String> {
     let mut c = std::process::Command::new("wsl.exe");
@@ -129,6 +213,18 @@ mod tests {
         .unwrap();
         assert_eq!(hosts_in(&cfg, 0), ["web", "db.prod", "pi", "extra-box"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_tmux_sessions() {
+        let out = "Welcome!\n1|2|claude|work|/home/a/app\n0|1|bash|agentdeck-x-y|/tmp/a|b\n";
+        let Probe::Sessions(s) = parse_sessions(out) else {
+            panic!("sessions")
+        };
+        assert_eq!(s.len(), 2);
+        assert!(s[0].attached && s[0].name == "work" && s[0].windows == 2);
+        assert_eq!(s[1].path, "/tmp/a|b");
+        assert_eq!(parse_sessions(NO_TMUX), Probe::NoTmux);
     }
 
     #[test]

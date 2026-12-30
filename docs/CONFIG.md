@@ -315,6 +315,30 @@ docker = "my-container"    # a running container (docker exec -it); bash, else s
 dir = "/app"               # optional: folder inside it (docker exec -w)
 ```
 
+**Saved machines.** A machine is written once and panes name it:
+
+```toml
+[[machines]]
+id = "home-box"
+name = "Home box"          # optional
+ssh = "dev@home-box"       # or a Host from ~/.ssh/config
+port = 2222                # optional
+identity = "~/.ssh/id_ed25519"  # optional
+dir = "~/app"              # optional: folder new consoles start in
+keep = true                # optional: keep consoles running in tmux
+
+[[spaces.panes]]
+id = "shell"
+kind = "console"
+[spaces.panes.remote]
+machine = "home-box"
+attach = "work"            # optional: a tmux session already on the server
+```
+
+The machine's `ssh`, `port`, `identity` and `keep` are copied into each pane that names it when
+the config is read or saved, so change them on the machine. `dir` is copied when the console is
+made. No passwords or keys are stored.
+
 **Surviving a dropped connection.** With `persist = true` (ssh only) the program runs inside `tmux` on
 the server (tmux must be installed there), in a session called `agentdeck-<space>-<pane>`; its
 status bar is off. If the link drops (a laptop that sleeps, the Wi-Fi changes), ssh notices within
