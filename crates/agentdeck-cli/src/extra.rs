@@ -220,6 +220,20 @@ pub(crate) fn git_account(home: &Home, cmd: GitAccountCmd, json: bool) -> Result
     Ok(())
 }
 
+/// `target` names a pane (or a temporary terminal) that exists: the window would ignore
+/// anything else without a word, and a space's name would start all of it.
+pub(crate) fn pane_target(home: &Home, target: &str) -> Result<()> {
+    let cfg = home.load()?;
+    let known = target.split_once('/').is_some_and(|(s, p)| {
+        cfg.space(s)
+            .is_some_and(|sp| sp.pane(p).is_some() || p.starts_with("tmp-"))
+    });
+    if !known {
+        bail!("no pane '{target}' (give it as space/pane)");
+    }
+    Ok(())
+}
+
 /// Hand a request to the running window.
 pub(crate) fn to_window(home: &Home, req: store::Request) -> Result<()> {
     if !live::app_running() {
@@ -508,13 +522,14 @@ pub(crate) fn tools(home: &Home, cmd: ToolsCmd, json: bool) -> Result<()> {
                 bail!("{name} is switched in Claude's own /mcp screen, not from here");
             }
             tools::set_off(&t.folders, &item.switch, off)?;
-            ok(
-                json,
-                format!(
-                    "{name} is {} for agents started from now",
-                    if off { "off" } else { "on" }
-                ),
-            );
+            // what was switched can be more than the one named
+            let what = match &item.switch {
+                Switch::Plugin(p) => format!("the whole plugin {p} (with {name})"),
+                Switch::Connectors => "every claude.ai connector".to_string(),
+                _ => name.clone(),
+            };
+            let state = if off { "off" } else { "on" };
+            ok(json, format!("{what}: {state} for agents started from now"));
         }
         ToolsCmd::Copy {
             space,

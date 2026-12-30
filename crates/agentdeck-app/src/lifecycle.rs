@@ -403,7 +403,16 @@ impl App {
         for b in bad {
             self.note(b, true);
         }
-        for req in h.take_requests() {
+        let requests = h.take_requests();
+        // a command may have changed the config just before asking (`machine open` makes the
+        // pane it asks to start): read it before acting, not at the next look at the file
+        if !requests.is_empty() {
+            self.last_file_check = Instant::now()
+                .checked_sub(Duration::from_secs(1))
+                .unwrap_or(self.last_file_check);
+            self.watch_file();
+        }
+        for req in requests {
             match req {
                 store::Request::Start {
                     target,

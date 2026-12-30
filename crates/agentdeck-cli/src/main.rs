@@ -1095,12 +1095,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Agent(c) => extra::agent(&home, c, json)?,
         Cmd::Tools(c) => extra::tools(&home, c, json)?,
         Cmd::Restart { target } => {
+            extra::pane_target(&home, &target)?;
             extra::to_window(&home, store::Request::Restart { target })?;
             ok(json, "asked the AgentDeck window".to_string());
         }
         Cmd::GitAccount(c) => extra::git_account(&home, c, json)?,
         Cmd::Usage => extra::usage(&home, json)?,
         Cmd::Popout { target } => {
+            extra::pane_target(&home, &target)?;
             extra::to_window(&home, store::Request::PopOut { target })?;
             ok(json, "asked the AgentDeck window".to_string());
         }

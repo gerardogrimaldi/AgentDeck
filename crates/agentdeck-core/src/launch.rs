@@ -324,7 +324,9 @@ pub fn remote_argv(r: &Remote, inner: &[String]) -> Vec<String> {
 
 /// Quote one argument for a POSIX shell.
 fn sh_quote(a: &str) -> String {
+    // (a leading `=` is quoted too: zsh reads `=name` as the path of a program)
     if !a.is_empty()
+        && !a.starts_with('=')
         && a.chars()
             .all(|c| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c))
     {
@@ -689,6 +691,7 @@ mod tests {
         };
         let a = remote_argv(&r, &[]);
         assert_eq!(a.last().unwrap(), "tmux attach-session -t '=my work'");
+        assert_eq!(sh_quote("=work"), "'=work'");
     }
 
     #[cfg(unix)]
