@@ -2,6 +2,7 @@
 
 use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
+use agentdeck_core::setup::Setup;
 use agentdeck_core::shortcuts as sc;
 use agentdeck_core::util::parse_duration;
 use agentdeck_core::*;
@@ -1320,6 +1321,13 @@ impl SettingsWindow {
             }
             for a in &self.accounts {
                 ui.horizontal(|ui| {
+                    for (dir, agent) in
+                        [(&a.claude_dir, Setup::Claude), (&a.codex_dir, Setup::Codex)]
+                    {
+                        if dir.is_some() {
+                            crate::logos::show(ui, agent, 16.0);
+                        }
+                    }
                     ui.label(RichText::new(&a.name).strong());
                     let text = a.login_text();
                     ui.label(RichText::new(&text).small().color(if text == "not signed in" {
@@ -1356,6 +1364,8 @@ impl SettingsWindow {
                 );
                 for (codex, label) in [(false, "Claude"), (true, "Codex")] {
                     let on = self.new_account_codex == codex;
+                    let agent = if codex { Setup::Codex } else { Setup::Claude };
+                    crate::logos::show(ui, agent, 16.0);
                     if crate::glass::action(ui, egui::Button::new(RichText::new(label).color(if on {
                                 theme::text()
                             } else {

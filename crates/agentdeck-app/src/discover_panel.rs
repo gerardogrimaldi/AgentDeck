@@ -5,6 +5,7 @@ use crate::editor::Outcome;
 use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
 use agentdeck_core::discover::{self, Found, Source};
+use agentdeck_core::setup::Setup;
 use agentdeck_core::util::slugify;
 use agentdeck_core::*;
 use eframe::egui::{self, RichText};
@@ -236,6 +237,15 @@ impl DiscoverDraft {
                             Source::Codex => ("Codex", theme::running()),
                             Source::Ollama => ("Ollama", theme::waiting()),
                         };
+                        crate::logos::show(
+                            ui,
+                            match f.source {
+                                Source::Claude => Setup::Claude,
+                                Source::Codex => Setup::Codex,
+                                Source::Ollama => Setup::Ollama,
+                            },
+                            16.0,
+                        );
                         ui.label(RichText::new(badge).small().color(col));
                         ui.add(egui::Label::new(RichText::new(&f.title).strong()).truncate());
                     });

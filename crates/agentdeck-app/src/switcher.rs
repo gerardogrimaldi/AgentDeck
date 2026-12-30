@@ -22,6 +22,8 @@ pub struct TabRow {
     /// A console is open for it (else picking it starts the pane).
     pub open: bool,
     pub running: bool,
+    /// The pane's icon.
+    pub mark: Option<crate::chrome::Glyph>,
 }
 
 #[derive(Default)]
@@ -68,6 +70,7 @@ struct Row {
     note: String,
     note_color: Color32,
     indent: bool,
+    mark: Option<crate::chrome::Glyph>,
 }
 
 impl Switcher {
@@ -144,6 +147,7 @@ impl Switcher {
                         let n = running(&s.id);
                         let last = i == 0 && q.is_empty() && !recent.is_empty();
                         Row {
+                            mark: None,
                             label: s.display_name().to_string(),
                             color: theme::hex(s.color.as_deref()).unwrap_or(theme::accent()),
                             note: match (last, n) {
@@ -173,6 +177,7 @@ impl Switcher {
                 let rows = list
                     .iter()
                     .map(|t| Row {
+                        mark: t.mark,
                         label: t.name.clone(),
                         color: t.color,
                         note: match (t.target.is_none(), t.open, t.running) {
@@ -337,7 +342,10 @@ impl Switcher {
                             theme::muted(),
                         );
                     }
-                    if r.indent {
+                    if let Some(m) = r.mark.filter(|m| m.agent().is_some()) {
+                        let at = egui::pos2(x0 + 38.0, rect.center().y);
+                        crate::chrome::paint_glyph(p, at, 16.0, m);
+                    } else if r.indent {
                         // a pane: the thin colored bar, like its tab
                         p.rect_filled(
                             egui::Rect::from_center_size(

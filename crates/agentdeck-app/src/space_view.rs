@@ -936,14 +936,24 @@ impl App {
                             r.center(),
                             chrome::Glyph::of(pane),
                         ) {
-                            ui.painter().rect_filled(
-                                egui::Rect::from_center_size(
+                            let glyph = chrome::Glyph::of(pane);
+                            if glyph.agent().is_some() {
+                                chrome::paint_glyph(
+                                    ui.painter(),
                                     r.center() + Vec2::new(0.0, big * 0.12),
-                                    Vec2::splat(10.0),
-                                ),
-                                3.0,
-                                color,
-                            );
+                                    17.0,
+                                    glyph,
+                                );
+                            } else {
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_center_size(
+                                        r.center() + Vec2::new(0.0, big * 0.12),
+                                        Vec2::splat(10.0),
+                                    ),
+                                    3.0,
+                                    color,
+                                );
+                            }
                         }
                         ui.add(
                             egui::Label::new(
@@ -1422,7 +1432,9 @@ impl App {
             return;
         }
         let repo_lines = self.repo_lines();
-        if let Some(BoardPick::Open(t)) = board_columns(ui, &shown, &[], &repo_lines) {
+        if let Some(BoardPick::Open(t)) =
+            board_columns(ui, &shown, &[], &repo_lines, &self.pane_marks())
+        {
             self.board_open = false;
             self.show_console(&t);
         }
@@ -1456,11 +1468,28 @@ impl App {
             })
             .collect();
         let repo_lines = self.repo_lines();
-        match board_columns(ui, &mine, &stopped, &repo_lines) {
+        match board_columns(ui, &mine, &stopped, &repo_lines, &self.pane_marks()) {
             Some(BoardPick::Open(t)) => self.show_console(&t),
             Some(BoardPick::Start(t)) => self.start(&t, false),
             None => {}
         }
+    }
+}
+
+/// The icon of each pane's console, by its target.
+pub(crate) type Marks = std::collections::HashMap<String, chrome::Glyph>;
+
+impl App {
+    pub(crate) fn pane_marks(&self) -> Marks {
+        self.cfg
+            .spaces
+            .iter()
+            .flat_map(|s| {
+                s.panes
+                    .iter()
+                    .map(move |p| (format!("{}/{}", s.id, p.id), chrome::Glyph::of(p)))
+            })
+            .collect()
     }
 }
 
@@ -1476,6 +1505,7 @@ fn board_card(
     dim: bool,
     hint: &str,
     repo: Option<&(String, agentdeck_core::repos::RepoStatus)>,
+    mark: Option<chrome::Glyph>,
 ) -> egui::Response {
     let room = theme::room();
     let (name_f, what_f) = (theme::fs(14.0), theme::fs(12.0));
@@ -1521,13 +1551,23 @@ fn board_card(
         egui::FontId::proportional(name_f),
         if dim { theme::muted() } else { theme::text() },
     );
-    job.wrap.max_width = (inner.width() - 4.0 - space_w).max(20.0);
+    // an agent's logo before its name
+    let mark = mark.filter(|m| m.agent().is_some());
+    let mark_w = if mark.is_some() { name_f + 7.0 } else { 0.0 };
+    job.wrap.max_width = (inner.width() - 4.0 - space_w - mark_w).max(20.0);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     job.wrap.overflow_character = Some('…');
     let galley = p.layout_job(job);
+    if let Some(m) = mark {
+        let c = egui::pos2(
+            inner.left() + 4.0 + name_f / 2.0,
+            inner.top() + galley.size().y / 2.0,
+        );
+        chrome::paint_glyph(&p, c, name_f + 2.0, m);
+    }
     p.galley(
-        egui::pos2(inner.left() + 4.0, inner.top()),
+        egui::pos2(inner.left() + 4.0 + mark_w, inner.top()),
         galley,
         theme::text(),
     );
@@ -1578,6 +1618,7 @@ fn board_columns(
     items: &[&InboxItem],
     stopped: &[StoppedPane],
     repos: &RepoLines,
+    marks: &Marks,
 ) -> Option<BoardPick> {
     let mut picked = None;
     let mut heads = vec![
@@ -1624,6 +1665,7 @@ fn board_columns(
                                 true,
                                 "Click to start it",
                                 repos.get(&s.target),
+                                marks.get(&s.target).copied(),
                             );
                             if r.clicked() {
                                 picked = Some(BoardPick::Start(s.target.clone()));
@@ -1649,6 +1691,7 @@ fn board_columns(
                             false,
                             "Click to go to it",
                             repos.get(&it.target),
+                            marks.get(&it.target).copied(),
                         );
                         if r.clicked() {
                             picked = Some(BoardPick::Open(it.target.clone()));

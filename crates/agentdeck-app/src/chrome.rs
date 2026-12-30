@@ -2,6 +2,7 @@
 //! double-click to maximize, resize from the edges, and Windows 11 rounded corners.
 
 use crate::theme;
+use agentdeck_core::setup::Setup;
 use eframe::egui::{
     self, Color32, CursorIcon, Pos2, Rect, ResizeDirection, Sense, Stroke, Vec2, ViewportCommand,
 };
@@ -693,12 +694,16 @@ pub fn tab_width(ui: &egui::Ui, label: &str, dot: bool, stripe: bool, closable: 
 }
 
 /// What kind of program a pane runs, as a small icon (tabs, the bottom bar, Spending).
-/// Simple marks of our own in each tool's color, not the companies' logos.
+/// Agents show their maker's logo; the rest are simple marks of our own.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Glyph {
     Claude,
     Codex,
     Ollama,
+    Antigravity,
+    Gemini,
+    Copilot,
+    OpenCode,
     Agent,
     Server,
     Shell,
@@ -719,6 +724,10 @@ impl Glyph {
             "claude" => Glyph::Claude,
             "codex" => Glyph::Codex,
             "ollama" => Glyph::Ollama,
+            "antigravity" => Glyph::Antigravity,
+            "gemini" => Glyph::Gemini,
+            "copilot" => Glyph::Copilot,
+            "opencode" => Glyph::OpenCode,
             "agent" => Glyph::Agent,
             "server" => Glyph::Server,
             "ssh" => Glyph::Ssh,
@@ -731,6 +740,16 @@ impl Glyph {
 
     pub fn of(p: &agentdeck_core::Pane) -> Glyph {
         use agentdeck_core::{AgentKind, PaneKind};
+        // a custom agent or a plain command that runs one of the known agents
+        let program = p
+            .agent
+            .as_ref()
+            .and_then(|a| a.program.as_deref())
+            .or_else(|| p.command.as_ref()?.first().map(String::as_str));
+        let custom = p.agent.as_ref().is_none_or(|a| a.kind == AgentKind::Custom);
+        if let Some(known) = program.filter(|_| custom).and_then(Glyph::of_program) {
+            return known;
+        }
         match (&p.agent, p.kind) {
             (Some(a), _) => match a.kind {
                 AgentKind::Claude => Glyph::Claude,
@@ -746,46 +765,57 @@ impl Glyph {
     }
 }
 
+impl Glyph {
+    /// The agent a program path or name runs.
+    fn of_program(program: &str) -> Option<Glyph> {
+        let file = program.rsplit(['\\', '/']).next()?;
+        let name = file.split('.').next()?.to_ascii_lowercase();
+        Some(match name.as_str() {
+            "claude" => Glyph::Claude,
+            "codex" => Glyph::Codex,
+            "agy" => Glyph::Antigravity,
+            "gemini" => Glyph::Gemini,
+            "copilot" => Glyph::Copilot,
+            "opencode" => Glyph::OpenCode,
+            "ollama" => Glyph::Ollama,
+            _ => return None,
+        })
+    }
+
+    /// The agent whose logo this is.
+    pub fn agent(self) -> Option<Setup> {
+        Some(match self {
+            Glyph::Claude => Setup::Claude,
+            Glyph::Codex => Setup::Codex,
+            Glyph::Ollama => Setup::Ollama,
+            Glyph::Antigravity => Setup::Antigravity,
+            Glyph::Gemini => Setup::Gemini,
+            Glyph::Copilot => Setup::Copilot,
+            Glyph::OpenCode => Setup::OpenCode,
+            _ => return None,
+        })
+    }
+}
+
 /// Draw `g` centered at `c`, `size` px across.
 pub fn paint_glyph(p: &egui::Painter, c: Pos2, size: f32, g: Glyph) {
     let k = size / 24.0;
     let at = |x: f32, y: f32| c + Vec2::new((x - 12.0) * k, (y - 12.0) * k);
     let line = |w: f32, col: Color32| Stroke::new((w * k).max(1.0), col);
+    if let Some(agent) = g.agent() {
+        let side = (size * 0.92).round();
+        crate::logos::paint(p, Rect::from_center_size(c, Vec2::splat(side)), agent);
+        return;
+    }
     match g {
-        Glyph::Claude => {
-            // a spark of eight rays
-            let col = Color32::from_rgb(0xD9, 0x77, 0x57);
-            for i in 0..8 {
-                let a = i as f32 * std::f32::consts::FRAC_PI_4;
-                let (s, e) = (3.5, 9.0);
-                p.line_segment(
-                    [
-                        c + Vec2::new(a.cos(), a.sin()) * s * k,
-                        c + Vec2::new(a.cos(), a.sin()) * e * k,
-                    ],
-                    line(2.6, col),
-                );
-            }
-        }
-        Glyph::Codex => {
-            let r = Rect::from_min_max(at(2.5, 2.5), at(21.5, 21.5));
-            p.rect_filled(r, 5.0 * k, Color32::from_rgb(0xE6, 0xE8, 0xF0));
-            let ink = Color32::from_rgb(0x0F, 0x11, 0x17);
-            p.add(egui::Shape::line(
-                vec![at(7.0, 9.0), at(10.0, 12.0), at(7.0, 15.0)],
-                line(2.2, ink),
-            ));
-            p.line_segment([at(12.5, 15.0), at(17.0, 15.0)], line(2.2, ink));
-        }
-        Glyph::Ollama => {
-            let col = Color32::from_rgb(0xE6, 0xE8, 0xF0);
-            let r = Rect::from_min_max(at(5.0, 9.0), at(19.0, 21.0));
-            p.rect_stroke(r, 6.0 * k, line(1.8, col), egui::StrokeKind::Middle);
-            p.line_segment([at(9.0, 9.0), at(9.0, 4.5)], line(1.8, col));
-            p.line_segment([at(15.0, 9.0), at(15.0, 4.5)], line(1.8, col));
-            p.circle_filled(at(9.5, 14.0), 1.1 * k, col);
-            p.circle_filled(at(14.5, 14.0), 1.1 * k, col);
-        }
+        // drawn above, as their logos
+        Glyph::Claude
+        | Glyph::Codex
+        | Glyph::Ollama
+        | Glyph::Antigravity
+        | Glyph::Gemini
+        | Glyph::Copilot
+        | Glyph::OpenCode => {}
         Glyph::Agent => {
             let col = Color32::from_rgb(0x34, 0xD3, 0x99);
             let pts = [
@@ -1486,5 +1516,21 @@ mod glass_tests {
             .collect();
         assert!(bottom.contains(&40.) && bottom.contains(&340.));
         assert!(bottom.iter().all(|x| (40.0..=340.0).contains(x)));
+    }
+}
+
+#[cfg(test)]
+mod glyph_tests {
+    use super::Glyph;
+
+    #[test]
+    fn known_agents_are_recognised_by_their_program() {
+        assert_eq!(Glyph::of_program("agy"), Some(Glyph::Antigravity));
+        assert_eq!(
+            Glyph::of_program("C:\\tools\\OpenCode.cmd"),
+            Some(Glyph::OpenCode)
+        );
+        assert_eq!(Glyph::of_program("/usr/bin/copilot"), Some(Glyph::Copilot));
+        assert_eq!(Glyph::of_program("npm"), None);
     }
 }

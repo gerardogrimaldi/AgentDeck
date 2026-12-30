@@ -5,6 +5,7 @@
 use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
 use agentdeck_core::edit::{dependents, rename_pane, rename_space};
+use agentdeck_core::setup::Setup;
 use agentdeck_core::util::{is_slug, parse_duration, slugify, split_command};
 use agentdeck_core::*;
 use eframe::egui::{self, Color32, RichText};
@@ -1526,17 +1527,19 @@ impl PaneDraft {
                                     AgentKind::Custom => "Custom program",
                                 })
                                 .show_glass(ui, |ui| {
-                                    ui.pick_value(
-                                        &mut self.agent,
-                                        AgentKind::Claude,
-                                        "Claude Code",
-                                    );
-                                    ui.pick_value(&mut self.agent, AgentKind::Codex, "Codex");
-                                    ui.pick_value(
-                                        &mut self.agent,
-                                        AgentKind::OllamaClaude,
-                                        "Claude Code on Ollama (local model)",
-                                    );
+                                    for (agent, kind, name) in [
+                                        (Setup::Claude, AgentKind::Claude, "Claude Code"),
+                                        (Setup::Codex, AgentKind::Codex, "Codex"),
+                                        (
+                                            Setup::Ollama,
+                                            AgentKind::OllamaClaude,
+                                            "Claude Code on Ollama (local model)",
+                                        ),
+                                    ] {
+                                        crate::logos::beside(ui, agent, |ui| {
+                                            ui.pick_value(&mut self.agent, kind, name)
+                                        });
+                                    }
                                     ui.pick_value(
                                         &mut self.agent,
                                         AgentKind::Custom,

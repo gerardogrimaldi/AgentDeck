@@ -850,7 +850,7 @@ impl App {
                                     )
                                 })
                                 .collect();
-                            if let Some(t) = inbox_card(ui, &items, &recent) {
+                            if let Some(t) = inbox_card(ui, &items, &recent, &self.pane_marks()) {
                                 jump = Some(t);
                                 ui.close();
                             }
@@ -1117,7 +1117,10 @@ impl App {
                     (Inbox::Quiet, format!("quiet {}", short_age(quiet)))
                 };
                 InboxItem {
-                    agent: p.is_some_and(|p| p.agent.is_some()),
+                    // an agent run as a plain command (agy, copilot…) counts too
+                    agent: p.is_some_and(|p| {
+                        p.agent.is_some() || chrome::Glyph::of(p).agent().is_some()
+                    }),
                     target: t.clone(),
                     name,
                     space,
@@ -1147,6 +1150,7 @@ fn inbox_card(
     ui: &mut egui::Ui,
     items: &[InboxItem],
     recent: &[(String, String, String)],
+    marks: &std::collections::HashMap<String, chrome::Glyph>,
 ) -> Option<String> {
     let room = theme::room();
     ui.set_width(380.0 * room.max(0.85));
@@ -1187,11 +1191,13 @@ fn inbox_card(
                 let p = ui.painter();
                 crate::glass::icon(ui, rect, &resp, theme::radius().min(10.0));
                 let inner = rect.shrink2(Vec2::new(pad + 2.0, pad));
-                p.circle_filled(
-                    egui::pos2(inner.left() + 5.0, inner.top() + name_f * 0.6),
-                    5.0,
-                    it.color,
-                );
+                let at = egui::pos2(inner.left() + 5.0, inner.top() + name_f * 0.6);
+                match marks.get(&it.target).filter(|m| m.agent().is_some()) {
+                    Some(m) => chrome::paint_glyph(p, at, name_f + 2.0, *m),
+                    None => {
+                        p.circle_filled(at, 5.0, it.color);
+                    }
+                }
                 let x = inner.left() + 22.0;
                 p.text(
                     egui::pos2(x, inner.top()),

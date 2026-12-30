@@ -3,6 +3,7 @@
 
 use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
+use agentdeck_core::setup::Setup;
 use agentdeck_core::task::{self, Changes, Starter};
 use agentdeck_core::{Config, Space};
 use eframe::egui::{self, Color32, RichText, Vec2};
@@ -266,6 +267,11 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
                     let b = egui::Button::new(if on { RichText::new(l).strong() } else { RichText::new(l) })
                         .fill(if on { theme::darken(theme::accent()) } else { theme::card() })
                         .min_size(Vec2::new(150.0, 0.0));
+                    match s {
+                        Starter::Claude => crate::logos::show(ui, Setup::Claude, 16.0),
+                        Starter::Codex => crate::logos::show(ui, Setup::Codex, 16.0),
+                        Starter::Shell => {}
+                    }
                     if crate::glass::action(ui,b,on.then(theme::accent)).clicked() {
                         d.starter = s;
                     }

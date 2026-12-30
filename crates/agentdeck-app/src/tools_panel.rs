@@ -49,7 +49,13 @@ const ICON_AT: f32 = 17.0;
 const TEXT_AT: f32 = 34.0;
 
 /// A row: a name, and on the right what it is doing.
-fn row(ui: &mut egui::Ui, dot: egui::Color32, name: &str, state: &str) -> egui::Response {
+fn row(
+    ui: &mut egui::Ui,
+    dot: egui::Color32,
+    mark: crate::chrome::Glyph,
+    name: &str,
+    state: &str,
+) -> egui::Response {
     let h = theme::fs(13.0) + 10.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click());
     if resp.hovered() {
@@ -57,7 +63,12 @@ fn row(ui: &mut egui::Ui, dot: egui::Color32, name: &str, state: &str) -> egui::
             .rect_filled(rect, 8.0, theme::card().gamma_multiply(0.8));
     }
     let p = ui.painter();
-    p.circle_filled(rect.left_center() + Vec2::new(ICON_AT, 0.0), 3.5, dot);
+    let at = rect.left_center() + Vec2::new(ICON_AT, 0.0);
+    if mark.agent().is_some() {
+        crate::chrome::paint_glyph(p, at, 16.0, mark);
+    } else {
+        p.circle_filled(at, 3.5, dot);
+    }
     let state_at = p.text(
         rect.right_center() - Vec2::new(10.0, LIFT),
         egui::Align2::RIGHT_CENTER,
@@ -568,7 +579,12 @@ impl App {
             return;
         };
         let space = space.clone();
-        let agents: Vec<_> = space.panes.iter().filter(|p| p.agent.is_some()).collect();
+        // an agent run as a plain command (agy, copilot…) counts too
+        let agents: Vec<_> = space
+            .panes
+            .iter()
+            .filter(|p| p.agent.is_some() || crate::chrome::Glyph::of(p).agent().is_some())
+            .collect();
         if agents.is_empty() {
             return;
         }
@@ -666,7 +682,8 @@ impl App {
                         None if self.program_runs(&target) => (theme::running(), "running"),
                         None => (theme::stopped(), "stopped"),
                     };
-                    let r = row(ui, color, p.display_name(), state);
+                    let mark = crate::chrome::Glyph::of(p);
+                    let r = row(ui, color, mark, p.display_name(), state);
                     if r.clicked() && items.iter().any(|i| i.target == target) {
                         show = Some(target);
                     }

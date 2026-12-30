@@ -29,6 +29,7 @@ mod layout_engine;
 mod lifecycle;
 #[cfg(all(target_os = "linux", feature = "browser"))]
 mod linux_web;
+mod logos;
 mod monitor;
 mod notify;
 mod osc_notify;

@@ -122,7 +122,12 @@ pub fn pane_icon(p: &egui::Painter, c: egui::Pos2, g: chrome::Glyph) -> bool {
         chrome::Glyph::Claude => 5,
         chrome::Glyph::Codex => 6,
         chrome::Glyph::Shell => 7,
-        chrome::Glyph::Agent | chrome::Glyph::Ollama => 4,
+        chrome::Glyph::Agent
+        | chrome::Glyph::Ollama
+        | chrome::Glyph::Antigravity
+        | chrome::Glyph::Gemini
+        | chrome::Glyph::Copilot
+        | chrome::Glyph::OpenCode => 4,
         _ => return false,
     };
     icon(p, c, id) || (id != 4 && icon(p, c, 4))

@@ -8,6 +8,7 @@ use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
 use agentdeck_core::gitview::{self, Blamed, Change, Commit, Line, Part, Pick, Row, State};
 use agentdeck_core::merge3;
+use agentdeck_core::setup::Setup;
 use agentdeck_core::{Config, Space};
 use eframe::egui::{self, Color32, RichText, Sense, Vec2};
 use std::path::{Path, PathBuf};
@@ -2468,7 +2469,22 @@ impl GitView {
                     for (label, tip, who, more) in &rows {
                         ui.label(RichText::new(label).color(theme::muted()))
                             .on_hover_text(*tip);
-                        ui.label(RichText::new(who).strong());
+                        // the AI's row carries its logo
+                        let ai = label.starts_with("AI").then(|| {
+                            if who.starts_with("Codex") {
+                                Setup::Codex
+                            } else {
+                                Setup::Claude
+                            }
+                        });
+                        match ai {
+                            Some(agent) => crate::logos::beside(ui, agent, |ui| {
+                                ui.label(RichText::new(who).strong());
+                            }),
+                            None => {
+                                ui.label(RichText::new(who).strong());
+                            }
+                        }
                         ui.label(RichText::new(more).color(theme::muted()));
                         ui.end_row();
                     }

@@ -67,77 +67,6 @@ enum Act {
     Close,
 }
 
-/// The maker's logo. One-color ones take the text color.
-fn logo(ui: &mut egui::Ui, agent: Setup, side: f32) {
-    let (svg, one_color): (&str, bool) = match agent {
-        Setup::Claude => (
-            include_str!("../../../assets/agents/claudecode-color.svg"),
-            false,
-        ),
-        Setup::Codex => (
-            include_str!("../../../assets/agents/codex-color.svg"),
-            false,
-        ),
-        Setup::Antigravity => (
-            include_str!("../../../assets/agents/antigravity-color.svg"),
-            false,
-        ),
-        Setup::Gemini => (
-            include_str!("../../../assets/agents/geminicli-color.svg"),
-            false,
-        ),
-        Setup::Copilot => (
-            include_str!("../../../assets/agents/githubcopilot.svg"),
-            true,
-        ),
-        Setup::OpenCode => (include_str!("../../../assets/agents/opencode.svg"), true),
-        Setup::Ollama => (include_str!("../../../assets/agents/ollama.svg"), true),
-    };
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), egui::Sense::hover());
-    let px = (side * ui.ctx().pixels_per_point()).round().max(1.0) as u32;
-    let id = egui::Id::unique(("agent-logo", agent.program(), px));
-    let made: Option<egui::TextureHandle> = ui.data(|d| d.get_temp(id));
-    let Some(tex) = made.or_else(|| {
-        let image = render(&svg.replace("currentColor", "#fff"), px)?;
-        let t = ui
-            .ctx()
-            .load_texture("agent-logo", image, egui::TextureOptions::LINEAR);
-        ui.data_mut(|d| d.insert_temp(id, t.clone()));
-        Some(t)
-    }) else {
-        return;
-    };
-    let tint = if one_color {
-        theme::text()
-    } else {
-        egui::Color32::WHITE
-    };
-    ui.painter().image(
-        tex.id(),
-        rect,
-        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-        tint,
-    );
-}
-
-/// The picture at `px` pixels a side.
-fn render(svg: &str, px: u32) -> Option<egui::ColorImage> {
-    use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &Default::default()).ok()?;
-    let mut pm = tiny_skia::Pixmap::new(px, px)?;
-    let size = tree.size();
-    let scale = px as f32 / size.width().max(size.height());
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::from_scale(scale, scale),
-        &mut pm.as_mut(),
-    );
-    Some(egui::ColorImage::from_rgba_premultiplied(
-        [px as usize, px as usize],
-        pm.data(),
-    ))
-}
-
 /// One agent: logo, name and state, its buttons at the right, and what installing runs.
 fn row(
     ui: &mut egui::Ui,
@@ -148,7 +77,7 @@ fn row(
 ) {
     let agent = s.agent;
     ui.horizontal(|ui| {
-        logo(ui, agent, 30.0);
+        crate::logos::show(ui, agent, 30.0);
         ui.add_space(8.0);
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
