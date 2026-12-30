@@ -176,64 +176,68 @@ impl App {
                 let keep = ui.visuals().widgets.clone();
                 chrome::flat_buttons(ui);
                 glass::button(ui, None, |ui| {
-                    ui.menu_button(RichText::new("⋯").size(crate::theme::fs(15.0)), |ui| {
-                        crate::theme::roomy_menu(ui);
-                        // in a console tab the menu starts with that pane, then the space
-                        if let Some((name, _, _)) = &pane_head {
-                            if ui
-                                .button(format!("Edit pane \u{201c}{name}\u{201d}"))
-                                .clicked()
-                            {
-                                act = Some(SpaceAct::EditPane);
-                            }
-                            if !split_with.is_empty() {
-                                for (label, side) in [
-                                    ("Split right with", split::Side::Right),
-                                    ("Split down with", split::Side::Bottom),
-                                ] {
-                                    ui.menu_button(label, |ui| {
-                                        crate::theme::roomy_menu(ui);
-                                        for (t, name) in &split_with {
-                                            if ui.button(name).clicked() {
-                                                split_act = Some((t.clone(), Some(side)));
+                    let side = ui.spacing().interact_size.y;
+                    let dots = egui::Button::new("").min_size(Vec2::splat(side));
+                    let (r, _) =
+                        egui::containers::menu::MenuButton::from_button(dots).ui(ui, |ui| {
+                            crate::theme::roomy_menu(ui);
+                            // in a console tab the menu starts with that pane, then the space
+                            if let Some((name, _, _)) = &pane_head {
+                                if ui
+                                    .button(format!("Edit pane \u{201c}{name}\u{201d}"))
+                                    .clicked()
+                                {
+                                    act = Some(SpaceAct::EditPane);
+                                }
+                                if !split_with.is_empty() {
+                                    for (label, side) in [
+                                        ("Split right with", split::Side::Right),
+                                        ("Split down with", split::Side::Bottom),
+                                    ] {
+                                        ui.menu_button(label, |ui| {
+                                            crate::theme::roomy_menu(ui);
+                                            for (t, name) in &split_with {
+                                                if ui.button(name).clicked() {
+                                                    split_act = Some((t.clone(), Some(side)));
+                                                }
                                             }
-                                        }
-                                    });
+                                        });
+                                    }
                                 }
+                                if in_split && ui.button("Remove from split").clicked() {
+                                    if let Some(c) = &cur_tab {
+                                        split_act = Some((c.clone(), None));
+                                    }
+                                }
+                                ui.separator();
+                                ui.label(
+                                    RichText::new(format!("Space: {}", space.display_name()))
+                                        .small()
+                                        .color(theme::muted()),
+                                );
                             }
-                            if in_split && ui.button("Remove from split").clicked() {
-                                if let Some(c) = &cur_tab {
-                                    split_act = Some((c.clone(), None));
-                                }
+                            if ui.button("Start autostart panes only").clicked() {
+                                act = Some(SpaceAct::StartAuto);
+                            }
+                            if ui.button("+ Add pane").clicked() {
+                                act = Some(SpaceAct::NewPane);
+                            }
+                            if ui.button("New task…").clicked() {
+                                act = Some(SpaceAct::NewTask);
+                            }
+                            if ui.button("Edit space").clicked() {
+                                act = Some(SpaceAct::EditSpace);
                             }
                             ui.separator();
-                            ui.label(
-                                RichText::new(format!("Space: {}", space.display_name()))
-                                    .small()
-                                    .color(theme::muted()),
-                            );
-                        }
-                        if ui.button("Start autostart panes only").clicked() {
-                            act = Some(SpaceAct::StartAuto);
-                        }
-                        if ui.button("+ Add pane").clicked() {
-                            act = Some(SpaceAct::NewPane);
-                        }
-                        if ui.button("New task…").clicked() {
-                            act = Some(SpaceAct::NewTask);
-                        }
-                        if ui.button("Edit space").clicked() {
-                            act = Some(SpaceAct::EditSpace);
-                        }
-                        ui.separator();
-                        if ui
-                            .checkbox(&mut auto, "Start when AgentDeck opens")
-                            .changed()
-                        {
-                            act = Some(SpaceAct::Autostart);
-                        }
-                    })
-                    .response
+                            if ui
+                                .checkbox(&mut auto, "Start when AgentDeck opens")
+                                .changed()
+                            {
+                                act = Some(SpaceAct::Autostart);
+                            }
+                        });
+                    paint_icon(ui, &r, CardIcon::More);
+                    r
                 });
                 ui.visuals_mut().widgets = keep;
                 // a terminal tab is open: the button acts on that pane
@@ -2051,8 +2055,11 @@ fn card_controls(
 ) {
     chrome::flat_buttons(ui);
     ui.spacing_mut().button_padding = Vec2::new(9.0, 5.0);
+    // the card's buttons are all squares of this side, their icons drawn in the middle
+    let side = ui.spacing().interact_size.y;
     glass::button(ui, None, |ui| {
-        ui.menu_button(RichText::new("⋯").size(crate::theme::fs(15.0)), |ui| {
+        let dots = egui::Button::new("").min_size(Vec2::splat(side));
+        let (r, _) = egui::containers::menu::MenuButton::from_button(dots).ui(ui, |ui| {
             crate::theme::roomy_menu(ui);
             if ui.button("Edit pane").clicked() {
                 *act = Some(CardAct::Edit);
@@ -2071,8 +2078,9 @@ fn card_controls(
             {
                 *act = Some(CardAct::Delete);
             }
-        })
-        .response
+        });
+        paint_icon(ui, &r, CardIcon::More);
+        r
     });
     // always there: shows the terminal, or starts the pane first when it has none
     let tip = match (has_tab, web) {
@@ -2081,7 +2089,12 @@ fn card_controls(
         (true, false) => "Show its terminal",
         (false, false) => "Start it and show its terminal",
     };
-    if glass::button(ui, None, |ui| ui.button(if web { "↗" } else { ">_" }))
+    let show = if web {
+        CardIcon::Page
+    } else {
+        CardIcon::Terminal
+    };
+    if icon_button(ui, side, None, show)
         .on_hover_text(tip)
         .clicked()
     {
@@ -2093,43 +2106,29 @@ fn card_controls(
     }
     if local {
         // right to left: the folder ends up first, then the temporary terminal
-        if glass::button(ui, None, |ui| ui.button("+_"))
+        if icon_button(ui, side, None, CardIcon::NewTerminal)
             .on_hover_text("A temporary terminal in its folder (ends with its tab or the program)")
             .clicked()
         {
             *act = Some(CardAct::TempTerminal);
         }
-        // drawn, not the 📁 emoji: Linux and macOS fonts may not have it (an empty box)
-        if glass::button(ui, None, |ui| {
-            let r = ui.button("    ");
-            let col = if r.hovered() {
-                theme::text()
-            } else {
-                ui.visuals().widgets.inactive.fg_stroke.color
-            };
-            paint_folder(ui.painter(), r.rect.center(), col);
-            r
-        })
-        .on_hover_text("Open its folder")
-        .clicked()
+        if icon_button(ui, side, None, CardIcon::Folder)
+            .on_hover_text("Open its folder")
+            .clicked()
         {
             *act = Some(CardAct::Folder);
         }
     }
     if running {
-        if glass::button(ui, Some(theme::failed()), |ui| {
-            ui.button(RichText::new("■").size(crate::theme::fs(12.0)))
-        })
-        .on_hover_text("Stop (and its programs)")
-        .clicked()
+        if icon_button(ui, side, Some(theme::failed()), CardIcon::Stop)
+            .on_hover_text("Stop (and its programs)")
+            .clicked()
         {
             *act = Some(CardAct::Stop);
         }
-    } else if glass::button(ui, Some(theme::running()), |ui| {
-        ui.button(RichText::new("▶").size(crate::theme::fs(12.0)))
-    })
-    .on_hover_text("Start (with what it depends on)")
-    .clicked()
+    } else if icon_button(ui, side, Some(theme::running()), CardIcon::Play)
+        .on_hover_text("Start (with what it depends on)")
+        .clicked()
     {
         *act = Some(CardAct::Start);
     }
@@ -2194,18 +2193,84 @@ pub(crate) fn pane_reflection(p: &egui::Painter, r: egui::Rect, strength: f32) {
 /// and "Closing…" in the middle, and clicks no longer reach it.
 /// Over a console being closed: "Closing…" and a Close now button (true when clicked: close
 /// it without waiting for it to end).
-/// A folder, about 14 × 11, centered on `c`: a body with a tab on its top left.
-fn paint_folder(p: &egui::Painter, c: egui::Pos2, col: egui::Color32) {
+#[derive(Clone, Copy)]
+enum CardIcon {
+    Play,
+    Stop,
+    Folder,
+    NewTerminal,
+    Terminal,
+    Page,
+    More,
+}
+
+/// A square button of `side` with a drawn icon (drawn, not a character: fonts differ in where
+/// they put one, and some have no 📁 at all).
+fn icon_button(
+    ui: &mut egui::Ui,
+    side: f32,
+    tint: Option<egui::Color32>,
+    icon: CardIcon,
+) -> egui::Response {
+    let r = glass::button(ui, tint, |ui| {
+        ui.add(egui::Button::new("").min_size(Vec2::splat(side)))
+    });
+    paint_icon(ui, &r, icon);
+    r
+}
+
+/// `icon`, about 14 points across, in the middle of the button `r`.
+fn paint_icon(ui: &egui::Ui, r: &egui::Response, icon: CardIcon) {
+    let col = if r.hovered() {
+        theme::text()
+    } else {
+        ui.visuals().widgets.inactive.fg_stroke.color
+    };
+    let p = ui.painter();
+    let c = r.rect.center();
+    let at = |x: f32, y: f32| c + egui::vec2(x, y);
     let stroke = egui::Stroke::new(1.4, col);
-    let body = egui::Rect::from_center_size(c + egui::vec2(0.0, 1.0), egui::vec2(14.0, 9.5));
-    p.rect_stroke(body, 1.5, stroke, egui::StrokeKind::Middle);
-    let tab = [
-        body.left_top(),
-        body.left_top() + egui::vec2(0.0, -2.5),
-        body.left_top() + egui::vec2(5.0, -2.5),
-        body.left_top() + egui::vec2(6.5, 0.0),
-    ];
-    p.add(egui::Shape::line(tab.to_vec(), stroke));
+    let line = |v: &[egui::Pos2]| {
+        p.add(egui::Shape::line(v.to_vec(), stroke));
+    };
+    match icon {
+        CardIcon::Play => {
+            let v = vec![at(-4.0, -6.0), at(6.0, 0.0), at(-4.0, 6.0)];
+            p.add(egui::Shape::convex_polygon(v, col, egui::Stroke::NONE));
+        }
+        CardIcon::Stop => {
+            let square = egui::Rect::from_center_size(c, Vec2::splat(10.0));
+            p.rect_filled(square, 1.5, col);
+        }
+        CardIcon::Folder => {
+            let body = egui::Rect::from_min_max(at(-7.0, -3.5), at(7.0, 6.0));
+            p.rect_stroke(body, 1.5, stroke, egui::StrokeKind::Middle);
+            line(&[
+                at(-7.0, -3.5),
+                at(-7.0, -6.0),
+                at(-2.0, -6.0),
+                at(-0.5, -3.5),
+            ]);
+        }
+        CardIcon::NewTerminal => {
+            line(&[at(-7.0, 0.0), at(1.0, 0.0)]);
+            line(&[at(-3.0, -4.0), at(-3.0, 4.0)]);
+            line(&[at(2.0, 5.0), at(7.0, 5.0)]);
+        }
+        CardIcon::Terminal => {
+            line(&[at(-6.0, -5.0), at(-1.0, 0.0), at(-6.0, 5.0)]);
+            line(&[at(1.0, 5.0), at(7.0, 5.0)]);
+        }
+        CardIcon::Page => {
+            line(&[at(-5.0, 5.0), at(5.0, -5.0)]);
+            line(&[at(-2.0, -5.0), at(5.0, -5.0), at(5.0, 2.0)]);
+        }
+        CardIcon::More => {
+            for x in [-6.0, 0.0, 6.0] {
+                p.circle_filled(at(x, 0.0), 1.6, col);
+            }
+        }
+    }
 }
 
 /// The header's name is drawn at this size; its letters sit low in their line.
