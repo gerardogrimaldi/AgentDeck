@@ -113,7 +113,7 @@ pub fn parse_duration(s: &str) -> Result<Duration, String> {
         "h" => n * 3600.0,
         _ => return Err(bad_dur(s)),
     };
-    Ok(Duration::from_secs_f64(secs))
+    Duration::try_from_secs_f64(secs).map_err(|_| bad_dur(s))
 }
 
 fn bad_dur(s: &str) -> String {
@@ -351,5 +351,14 @@ mod explorer_tests {
             explorer_path(Path::new("https://example.com/a/b?x=1,2")),
             "https://example.com/a/b?x=1,2"
         );
+    }
+}
+
+#[cfg(test)]
+mod duration_tests {
+    #[test]
+    fn a_duration_too_long_to_hold_is_an_error() {
+        assert!(super::parse_duration("99999999999999999999h").is_err());
+        assert_eq!(super::parse_duration("2m").unwrap().as_secs(), 120);
     }
 }

@@ -246,9 +246,13 @@ fn follow(s: &Shared, cwd: &Path, resume: Option<&str>, since: SystemTime) {
     let mut file: Option<PathBuf> = None;
     let mut offset = 0u64;
     let mut partial: Vec<u8> = Vec::new();
-    let mut looked = std::time::Instant::now() - Duration::from_secs(60);
+    let mut looked = std::time::Instant::now()
+        .checked_sub(Duration::from_secs(60))
+        .unwrap_or_else(std::time::Instant::now);
     // looking a session up by its name reads several files, so that is not done every time
-    let mut named_looked = std::time::Instant::now() - Duration::from_secs(60);
+    let mut named_looked = std::time::Instant::now()
+        .checked_sub(Duration::from_secs(60))
+        .unwrap_or_else(std::time::Instant::now);
     while !s.stop.load(Ordering::Relaxed) {
         // find the session's file; a newer one (after /clear) takes over
         if looked.elapsed() >= Duration::from_secs(2) {

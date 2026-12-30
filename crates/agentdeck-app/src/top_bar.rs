@@ -294,6 +294,13 @@ impl App {
                                     true,
                                 );
                                 tab_rects.push(resp.rect);
+                                let came = current.as_deref() == Some(w.id.as_str())
+                                    && self.tab_shown.as_ref().is_none_or(|(s, t)| {
+                                        (s.as_str(), t.as_str()) != (sid.as_str(), w.id.as_str())
+                                    });
+                                if came {
+                                    resp.scroll_to_me(Some(egui::Align::Center));
+                                }
                                 if resp.clicked() {
                                     resp.scroll_to_me(None);
                                 }
@@ -417,6 +424,13 @@ impl App {
                                 true,
                             );
                             tab_rects.push(resp.rect);
+                            let came = current.as_deref() == Some(t.as_str())
+                                && self.tab_shown.as_ref().is_none_or(|(s, x)| {
+                                    (s.as_str(), x.as_str()) != (sid.as_str(), t.as_str())
+                                });
+                            if came {
+                                resp.scroll_to_me(Some(egui::Align::Center));
+                            }
                             if resp.drag_started() {
                                 tab_drag = Some(Some(t.clone()));
                                 // where the pointer grabbed it, from its left
@@ -686,6 +700,7 @@ impl App {
                 // scrolls that way)
                 let strip = tabs_out.inner_rect;
                 self.tab_strip = Some(strip);
+                self.tab_shown = current.as_ref().map(|t| (sid.clone(), t.clone()));
                 // the tabs reach down into the panel: the fade covers them top to bottom
                 // (top of the tabs to the bar's bottom edge, where they rest on the panel)
                 let tabs_top = tab_rects

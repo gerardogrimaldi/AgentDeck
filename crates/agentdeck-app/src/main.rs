@@ -438,6 +438,8 @@ pub struct App {
     /// scroll position to jump to (a hidden-tabs count was clicked).
     tab_strip: Option<egui::Rect>,
     tab_scroll_to: Option<f32>,
+    /// The (space, tab) in front last frame: a new one is scrolled into view.
+    tab_shown: Option<(String, String)>,
     /// Font size of a console made bigger or smaller with Ctrl+=/−/wheel (this run only).
     font_zoom: std::collections::HashMap<String, f32>,
     /// What consoles wanted lately, newest first (target, name, what, when), for the inbox.
@@ -493,10 +495,14 @@ impl App {
             cfg: Config::default(),
             load_error: err,
             config_mtime: None,
-            last_file_check: Instant::now() - Duration::from_secs(10),
+            last_file_check: Instant::now()
+                .checked_sub(Duration::from_secs(10))
+                .unwrap_or_else(std::time::Instant::now),
             live: Live::new().ok(),
             running: BTreeMap::new(),
-            last_scan: Instant::now() - Duration::from_secs(10),
+            last_scan: Instant::now()
+                .checked_sub(Duration::from_secs(10))
+                .unwrap_or_else(std::time::Instant::now),
             scanned: Default::default(),
             running_saved: Vec::new(),
             ready_re: Default::default(),
@@ -608,6 +614,7 @@ impl App {
             sidebar_w: 260.0,
             tab_strip: None,
             tab_scroll_to: None,
+            tab_shown: None,
             font_zoom: Default::default(),
             renaming: None,
             history: Default::default(),
@@ -1361,6 +1368,43 @@ fn fit_label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> Option<egu
     (g.size().x <= ui.available_width()).then(|| ui.label(text))
 }
 
+/// `text` cut in the middle ("C:/Users/…/claude.cmd") until `fits` takes it: of a path or a
+/// command line, both ends say something.
+fn elide_middle(text: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(text) {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let cut = |keep: usize| {
+        let head = keep / 3;
+        let mut s: String = chars[..head].iter().collect();
+        s.push('…');
+        s.extend(&chars[chars.len() - (keep - head)..]);
+        s
+    };
+    // the most characters that fit
+    let (mut lo, mut hi) = (0, chars.len().saturating_sub(1));
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if fits(&cut(mid)) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    cut(lo)
+}
+
+/// `text` in `font` on one line of at most `width`, cut in the middle if it has to be.
+fn one_line(p: &egui::Painter, text: &str, font: &egui::FontId, width: f32) -> String {
+    elide_middle(text, |s| {
+        p.layout_no_wrap(s.to_string(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+            <= width
+    })
+}
+
 /// One agent console in the spending list.
 struct SpendRow {
     glyph: chrome::Glyph,
@@ -1472,6 +1516,13 @@ fn short(s: &str) -> String {
 
 #[cfg(test)]
 mod tests_short {
+    #[test]
+    fn a_long_line_is_cut_in_the_middle() {
+        let fits = |s: &str| s.chars().count() <= 10;
+        assert_eq!(super::elide_middle("short", fits), "short");
+        assert_eq!(super::elide_middle("abcdefghijklmnñ", fits), "abc…jklmnñ");
+    }
+
     #[test]
     fn short_names_are_cut_between_characters() {
         assert_eq!(super::short("abc"), "abc");

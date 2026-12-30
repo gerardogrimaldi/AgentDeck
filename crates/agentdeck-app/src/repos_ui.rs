@@ -152,14 +152,17 @@ pub fn paint_two_lines(p: &egui::Painter, pos: egui::Pos2, size: f32, name: &str
     let line = |y: f32, parts: Vec<(String, Color32)>| {
         let mut x = pos.x;
         for (text, color) in parts {
-            let r = p.text(
-                egui::pos2(x, y),
-                egui::Align2::LEFT_BOTTOM,
-                text,
-                font.clone(),
-                color,
-            );
-            x = r.right() + 8.0;
+            // cut with "…" at the card's edge, not mid-letter
+            let room = p.clip_rect().right() - 8.0 - x;
+            if room < size {
+                break;
+            }
+            let mut job = egui::text::LayoutJob::simple_singleline(text, font.clone(), color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+            let g = p.layout_job(job);
+            let w = g.size().x;
+            p.galley(egui::pos2(x, y - g.size().y), g, color);
+            x += w + 8.0;
         }
     };
     let counts = if st.files.is_empty() {

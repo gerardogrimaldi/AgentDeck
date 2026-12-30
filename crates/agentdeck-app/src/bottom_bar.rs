@@ -101,7 +101,10 @@ impl App {
             // the right side first: the left side gets the room that is left, never more
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                if stats.mem_total > 0 && parts.load {
+                // beside a side panel the bar is narrow: the PC's load goes first, then the
+                // branch is cut
+                let wide = ui.available_width() > 640.0;
+                if stats.mem_total > 0 && parts.load && wide {
                     ui.label(small(format!(
                         "CPU {:.0}% · RAM {:.1}/{:.1} GB",
                         stats.cpu,
@@ -147,11 +150,18 @@ impl App {
                         }
                         ui.label(small(format!("{} changed", c.files)));
                     }
-                    ui.label(
-                        RichText::new(branch)
-                            .size(theme::fs(12.5))
-                            .color(theme::accent()),
-                    );
+                    let room = (ui.available_width() - 220.0).max(60.0);
+                    ui.scope(|ui| {
+                        ui.set_max_width(room);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(branch)
+                                    .size(theme::fs(12.5))
+                                    .color(theme::accent()),
+                            )
+                            .truncate(),
+                        );
+                    });
                 }
                 if let Some((l, _)) = &acct {
                     account_chip(ui, l);

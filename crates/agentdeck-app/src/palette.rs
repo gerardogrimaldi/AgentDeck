@@ -213,13 +213,16 @@ impl Palette {
                 ui.add_space(6.0);
                 for (i, item) in hits.iter().enumerate() {
                     let sel = i == self.cursor;
+                    // a long space name: one line each, the hint shortened first
+                    let hint = if item.hint.chars().count() > 32 {
+                        format!("{}…", item.hint.chars().take(31).collect::<String>())
+                    } else {
+                        item.hint.clone()
+                    };
                     let r = ui.add(
                         egui::Button::selectable(sel, RichText::new(&item.label))
-                            .right_text(
-                                RichText::new(&item.hint)
-                                    .small()
-                                    .color(crate::theme::muted()),
-                            )
+                            .truncate()
+                            .right_text(RichText::new(hint).small().color(crate::theme::muted()))
                             .min_size(egui::vec2(ui.available_width(), 26.0)),
                     );
                     if r.clicked() {

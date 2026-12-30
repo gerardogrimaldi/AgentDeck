@@ -325,7 +325,9 @@ fn follow(s: &Shared, root: Option<PathBuf>, cwd: &Path, resume: Option<&str>, s
     let mut partial: Vec<u8> = Vec::new();
     // reading began mid-line (from a file's last part): drop up to the first line end
     let mut skip_line = false;
-    let mut looked = std::time::Instant::now() - Duration::from_secs(60);
+    let mut looked = std::time::Instant::now()
+        .checked_sub(Duration::from_secs(60))
+        .unwrap_or_else(std::time::Instant::now);
     while !s.stop.load(Ordering::Relaxed) {
         if looked.elapsed() >= Duration::from_secs(3) {
             looked = std::time::Instant::now();

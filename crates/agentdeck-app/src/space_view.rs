@@ -279,7 +279,8 @@ impl App {
                         if let Some((branch, c)) = self.tasks.working(&space.id) {
                             on_line(ui, &branch, theme::accent())
                                 .on_hover_text("The branch checked out in this space's folder");
-                            if c.files > 0 {
+                            // the counts whole or not at all ("2…" says nothing)
+                            if c.files > 0 && ui.available_width() > 150.0 {
                                 let r =
                                     on_line(ui, &format!("{} changed", c.files), theme::muted());
                                 if c.added > 0 {
@@ -292,7 +293,15 @@ impl App {
                             }
                         }
                         let folder = space.folder.clone().unwrap_or_else(|| "~".into());
-                        on_line(ui, &folder, theme::muted());
+                        let font = egui::TextStyle::Small.resolve(ui.style());
+                        let width = ui.available_width();
+                        if width > 60.0 {
+                            let shown = one_line(ui.painter(), &folder, &font, width);
+                            let r = on_line(ui, &shown, theme::muted());
+                            if shown != folder {
+                                r.on_hover_text(folder);
+                            }
+                        }
                     }
                 });
             });
@@ -1010,7 +1019,13 @@ impl App {
                 } else {
                     ui.horizontal(title);
                 }
-                ui.label(RichText::new(what).monospace().color(theme::text_dim()));
+                let font = egui::TextStyle::Monospace.resolve(ui.style());
+                let shown = one_line(ui.painter(), &what, &font, ui.available_width());
+                let cut = shown != what;
+                let r = ui.label(RichText::new(shown).monospace().color(theme::text_dim()));
+                if cut {
+                    r.on_hover_text(what);
+                }
                 if let Some((name, st)) = &repo_line {
                     repos_ui::pane_line(ui, name, st);
                 }
@@ -1171,6 +1186,7 @@ impl App {
                 .and_then(|p| p.font.as_deref())
                 .and_then(theme::pane_font_family)
                 .unwrap_or(egui::FontFamily::Monospace);
+            sess.held = trouble.as_ref().is_some_and(|w| !w.stopped);
             // a stopped console leaves room for the bar under its output; one that is only
             // away keeps its size (its program would redraw for the new one)
             let mut screen = area;
@@ -1600,12 +1616,18 @@ fn board_card(
             theme::muted(),
         );
     }
+    let what = one_line(
+        &p,
+        what,
+        &egui::FontId::proportional(what_f),
+        inner.width() - 4.0,
+    );
     match repo {
         Some((rname, st)) => {
             p.text(
                 egui::pos2(inner.left() + 4.0, inner.top() + name_f + 6.0),
                 egui::Align2::LEFT_TOP,
-                what,
+                &what,
                 egui::FontId::proportional(what_f),
                 what_color,
             );
@@ -1621,7 +1643,7 @@ fn board_card(
             p.text(
                 egui::pos2(inner.left() + 4.0, inner.bottom()),
                 egui::Align2::LEFT_BOTTOM,
-                what,
+                &what,
                 egui::FontId::proportional(what_f),
                 what_color,
             );

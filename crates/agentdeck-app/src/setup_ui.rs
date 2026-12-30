@@ -243,7 +243,7 @@ impl App {
         let temporary = !self.temp_consoles.is_empty();
         let mut act = None;
         let state = &mut self.agent_setup;
-        egui::Modal::new(egui::Id::unique("agentdeck-setup"))
+        let modal = egui::Modal::new(egui::Id::unique("agentdeck-setup"))
             .frame(theme::modal_frame())
             .show(ctx, |ui| {
                 ui.set_width(720.0);
@@ -350,6 +350,10 @@ impl App {
                     }
                 }
             });
+        // (with a console in the card, Escape is that console's)
+        if act.is_none() && self.agent_setup.run.is_none() && modal.should_close() {
+            act = Some(Act::Close);
+        }
         match act {
             Some(Act::Install(a, command)) => {
                 self.run_setup(a, Some(Setup::installer(command)), true, "")

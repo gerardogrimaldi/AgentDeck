@@ -202,6 +202,8 @@ pub struct Session {
     drawn: Arc<AtomicU64>,
     /// Take keyboard focus on the next frame (new tab, tab switch).
     pub want_focus: bool,
+    /// Its program can't be reached just now (restarting, reconnecting): it takes no keys.
+    pub held: bool,
     term: Arc<FairMutex<Term<Listener>>>,
     out: Out,
     exited: Arc<AtomicBool>,
@@ -600,6 +602,7 @@ impl Session {
         Ok(Session {
             drawn,
             want_focus: true,
+            held: false,
             term,
             out: Out::Local(sender),
             exited,
@@ -745,6 +748,7 @@ impl Session {
         Ok(Session {
             drawn,
             want_focus: true,
+            held: false,
             term,
             out: Out::Hosted(conn),
             exited,
@@ -1123,7 +1127,9 @@ impl Session {
         self.fit(ui.ctx(), cols, lines, cell);
 
         let id = resp.id;
-        if resp.clicked() || resp.drag_started() || self.want_focus {
+        if self.held {
+            resp.surrender_focus();
+        } else if resp.clicked() || resp.drag_started() || self.want_focus {
             resp.request_focus();
             self.want_focus = false;
         }

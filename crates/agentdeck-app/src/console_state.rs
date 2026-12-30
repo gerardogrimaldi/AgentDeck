@@ -53,8 +53,12 @@ impl App {
                 note: "AgentDeck is getting the connection back.",
                 spin: true,
                 title: "The connection dropped".to_string(),
-                problem: "The program is still running. Restart ends it and starts again."
-                    .to_string(),
+                problem: if sess.lost() {
+                    "The program is still running. Restart ends it and starts again."
+                } else {
+                    "It keeps trying to reconnect. Restart ends it and starts again."
+                }
+                .to_string(),
                 dot: theme::waiting(),
                 restart: Some("Restart"),
                 close: "Close",
@@ -249,8 +253,10 @@ pub(crate) fn veil(ui: &mut egui::Ui, area: egui::Rect, what: &Trouble) {
         (area.width() - 48.0).max(120.0),
     );
     let w = note.size().x.max(32.0 + head.size().x) + 40.0;
-    // a card behind, so the old output doesn't run through the words
-    let card = egui::Rect::from_center_size(c, Vec2::new(w, 84.0));
+    // a card behind, so the old output doesn't run through the words; a note that wraps in a
+    // narrow split makes it taller
+    let h = (66.0 + note.size().y).max(84.0);
+    let card = egui::Rect::from_min_size(egui::pos2(c.x - w / 2.0, c.y - 42.0), Vec2::new(w, h));
     p.rect_filled(card, 10.0, theme::panel());
     let left = c.x - (32.0 + head.size().x) / 2.0;
     let y = c.y - 14.0;
