@@ -807,7 +807,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let mut s = match &template {
                 Some(tn) => {
                     let all = agentdeck_core::share::all_templates(home.shared_dir());
-                    let Some(t) = all.iter().find(|t| t.id.eq_ignore_ascii_case(tn)) else {
+                    let Some(t) = agentdeck_core::share::find_template(&all, tn) else {
                         bail!(
                             "no template '{tn}' (have: {})",
                             all.iter()

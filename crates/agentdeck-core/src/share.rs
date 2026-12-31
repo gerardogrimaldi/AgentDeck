@@ -260,6 +260,14 @@ pub fn all_templates(home_dir: &Path) -> Vec<Template> {
     v
 }
 
+/// The template called `wanted`: by its id, or by the name it was saved under.
+pub fn find_template<'a>(all: &'a [Template], wanted: &str) -> Option<&'a Template> {
+    let by_id = |id: &str| all.iter().find(|t| t.id.eq_ignore_ascii_case(id));
+    by_id(wanted)
+        .or_else(|| all.iter().find(|t| t.name.eq_ignore_ascii_case(wanted)))
+        .or_else(|| by_id(&slugify(wanted)))
+}
+
 /// Save a shareable text as a template of that name. Returns the id it was saved under.
 pub fn save_template(home_dir: &Path, name: &str, text: &str) -> Result<String> {
     let id = slugify(name);
@@ -548,6 +556,15 @@ mod tests {
             t.iter().find(|t| t.id == "node").unwrap().name,
             "Node project"
         );
+    }
+
+    #[test]
+    fn a_template_is_found_by_id_or_name() {
+        let all = builtin_templates();
+        for wanted in ["node", "NODE", "Node project", "node project"] {
+            assert_eq!(find_template(&all, wanted).unwrap().id, "node", "{wanted}");
+        }
+        assert!(find_template(&all, "nothing like it").is_none());
     }
 
     #[test]
