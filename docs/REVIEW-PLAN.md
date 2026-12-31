@@ -32,7 +32,7 @@ broken, and ticks it here.
 - [x] 6. Startup options and where a pane runs (WSL, Docker)
 - [x] 7. Tabs and split view
 - [x] 8. Browser tabs
-- [ ] 9. Consoles
+- [x] 9. Consoles
 - [ ] 10. Bottom bar and spending
 - [ ] 11. Inbox, board, notifications, program status
 - [ ] 12. Git view and Git accounts
@@ -132,3 +132,20 @@ broken, and ticks it here.
   signing in once for all tabs, scrolling by pixels.
 - To decide: a link that opens a new tab from a *saved* browser pane saves one more pane each
   time. Keep, or make those temporary with a "keep" action?
+
+### Round 9 (area 9)
+
+- Fixed: Stop on a failed console sent Ctrl+C, said it "didn't stop" and changed its exit code;
+  a console started behind another tab was resized when first shown and PowerShell typed over
+  its prompt; "No results" hid under the find box's buttons; Ask several agents left out agent
+  panes with their own command.
+- Works: the ended console's veil and bar; select by drag, word and line; Ctrl+C with and
+  without a selection; right-click copy; paste; find with Enter and Escape; text size; Ctrl+click
+  on a picture (open in a tab) and a script (ask, run); closing a tab; Ask several agents.
+- Not tried: pictures to Claude Code, web links, opening code in an editor, dropping a file,
+  Save output, Claude colours, the Shift+drag hint for programs that take the mouse.
+- To decide: (1) a failed console waiting for Enter reads "waiting" in `status` and on its card,
+  the same word as one about to start: give it its own word? (2) `start` on a pane that already
+  runs says so and leaves the window on the tab it shows: bring that pane's tab to the front?
+- For area 10: the bottom bar counted that waiting console as running (3) while the sidebar
+  said 2.
