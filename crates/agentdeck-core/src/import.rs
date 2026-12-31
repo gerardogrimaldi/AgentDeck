@@ -51,20 +51,42 @@ pub fn import_bat(text: &str, stem: &str, dir: &str) -> Result<Imported> {
     let mut title: Option<String> = None;
     let mut cwd: Option<String> = None;
     let mut command: Option<String> = None;
+    let mut others: Vec<String> = Vec::new();
 
-    for raw in text.lines() {
-        let line = raw.trim().trim_start_matches('@').trim();
+    // (`cd x && claude` is two commands)
+    let commands = text
+        .lines()
+        .map(|l| l.trim().trim_start_matches('@').trim())
+        .filter(|l| !l.starts_with(':'))
+        .flat_map(|l| {
+            let word = l.split_whitespace().next().unwrap_or("");
+            // the rest of these lines is their own business
+            if ["rem", "echo", "if", "for"]
+                .iter()
+                .any(|w| word.eq_ignore_ascii_case(w))
+            {
+                vec![l]
+            } else {
+                chain(l)
+            }
+        });
+    for line in commands {
+        let line = line.trim().trim_start_matches('@').trim();
+        let line = match line.get(..5) {
+            Some(w) if w.eq_ignore_ascii_case("call ") => line[5..].trim(),
+            _ => line,
+        };
         let lower = line.to_ascii_lowercase();
-        if line.is_empty() || line.starts_with(':') || line.starts_with("::") {
+        if line.is_empty() {
             continue;
         }
         let first = lower.split_whitespace().next().unwrap_or("");
         match first {
             "rem" | "echo" | "setlocal" | "endlocal" | "pause" | "goto" | "exit" | "if"
-            | "chcp" | "cls" => continue,
+            | "chcp" | "cls" | "for" => continue,
             "title" => title = Some(line[5..].trim().to_string()),
             "cd" | "pushd" | "chdir" => {
-                let rest = strip_chain(line[first.len()..].trim());
+                let rest = line[first.len()..].trim();
                 let rest = rest
                     .strip_prefix("/d")
                     .or_else(|| rest.strip_prefix("/D"))
@@ -84,7 +106,9 @@ pub fn import_bat(text: &str, stem: &str, dir: &str) -> Result<Imported> {
             }
             _ => {
                 if command.is_none() {
-                    command = Some(strip_chain(line).to_string());
+                    command = Some(line.to_string());
+                } else {
+                    others.push(line.to_string());
                 }
             }
         }
@@ -94,6 +118,13 @@ pub fn import_bat(text: &str, stem: &str, dir: &str) -> Result<Imported> {
         out.notes.push(format!("{stem}: no command found"));
         return Ok(out);
     };
+
+    if !others.is_empty() {
+        out.notes.push(format!(
+            "{stem}: only the first command was imported ({cmd_line}); left out: {}",
+            others.join(" ; ")
+        ));
+    }
 
     // `powershell ... -File x.ps1` → import that script instead.
     let argv_raw = split_command(&cmd_line);
@@ -125,7 +156,13 @@ pub fn import_bat(text: &str, stem: &str, dir: &str) -> Result<Imported> {
         .filter(|k| cmd_line.contains(&format!("%{k}%")))
         .cloned()
         .collect();
-    let argv: Vec<String> = split_command(&subst(&cmd_line, &vars, &dp0));
+    let mut argv: Vec<String> = split_command(&subst(&cmd_line, &vars, &dp0));
+    // the console shows the output: `> log.txt` would only reach the program as words
+    if let Some(at) = argv.iter().position(|a| is_redirect(a)) {
+        argv.truncate(at);
+        out.notes
+            .push(format!("{stem}: the output redirection was left out"));
+    }
     let env: BTreeMap<String, String> = vars
         .into_iter()
         .filter(|(k, _)| !used.contains(k))
@@ -147,18 +184,34 @@ pub fn import_bat(text: &str, stem: &str, dir: &str) -> Result<Imported> {
     Ok(out)
 }
 
-/// Drop `|| goto x`, `&& ...`, `& ...` chains (outside quotes).
-fn strip_chain(s: &str) -> &str {
-    let mut in_q = false;
+/// The commands of a line joined by `&` / `&&` (outside quotes). What follows `||` (only on
+/// failure) or `|` (a pipe) is not one of them.
+fn chain(s: &str) -> Vec<&str> {
+    let (mut in_q, mut from, mut out) = (false, 0, Vec::new());
     let b = s.as_bytes();
     for i in 0..b.len() {
         match b[i] {
             b'"' => in_q = !in_q,
-            b'&' | b'|' if !in_q => return s[..i].trim_end(),
+            // (`2>&1` and `^&` are not joints)
+            b'&' if !in_q && !matches!(i.checked_sub(1).map(|j| b[j]), Some(b'>' | b'^')) => {
+                out.push(&s[from..i]);
+                from = i + 1;
+            }
+            b'|' if !in_q => {
+                out.push(&s[from..i]);
+                return out;
+            }
             _ => {}
         }
     }
-    s
+    out.push(&s[from..]);
+    out
+}
+
+/// `>`, `>>log`, `2>&1`…
+fn is_redirect(a: &str) -> bool {
+    a.trim_start_matches(|c: char| c.is_ascii_digit())
+        .starts_with('>')
 }
 
 fn unquote(s: &str) -> String {
@@ -534,6 +587,35 @@ fn take_claude_flags(args: &[String], a: &mut Agent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_launcher_written_on_one_line() {
+        let r = import_bat(
+            "@echo off\r\nset A=1\r\ncd /d \"C:\\code\\shop app\" && claude --model opus || pause\r\n",
+            "one",
+            "",
+        )
+        .unwrap();
+        let s = &r.spaces[0];
+        assert_eq!(s.folder.as_deref(), Some("C:\\code\\shop app"));
+        assert_eq!(
+            s.panes[0].agent.as_ref().unwrap().model.as_deref(),
+            Some("opus")
+        );
+        assert_eq!(s.panes[0].env["A"], "1");
+    }
+
+    #[test]
+    fn call_redirections_and_later_commands() {
+        let r = import_bat("call npm run dev > log.txt 2>&1\r\nnpm test\r\n", "two", "").unwrap();
+        let cmd = r.spaces[0].panes[0].command.clone().unwrap();
+        assert_eq!(cmd, ["npm", "run", "dev"]);
+        assert!(
+            r.notes.iter().any(|n| n.contains("npm test")),
+            "{:?}",
+            r.notes
+        );
+    }
 
     #[test]
     fn bat_with_ollama_and_env() {
