@@ -195,6 +195,10 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
                 .color(theme::muted()),
             );
             ui.add_space(12.0);
+            // the fields scroll in a short window: the title and the buttons stay in it
+            let fields = (ui.ctx().content_rect().height() - 230.0).max(160.0);
+            let scroll = egui::ScrollArea::vertical().max_height(fields);
+            let (slug, entered) = scroll.show(ui, |ui| {
             // with several repositories in the space: which one the task is made in
             if d.repos.len() > 1 {
                 ui.label(RichText::new("Repository").color(theme::muted()));
@@ -311,13 +315,17 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
                 ui.add_space(6.0);
                 ui.label(RichText::new(e).color(theme::failed()));
             }
+            let entered = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            (slug, entered)
+            })
+            .inner;
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 let ok = !slug.is_empty();
                 if crate::glass::enabled_action(ui, ok, egui::Button::new(RichText::new("Create task").strong())
                             .fill(theme::darken(theme::accent())), Some(crate::theme::accent()))
                     .clicked()
-                    || (ok && name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    || (ok && entered)
                 {
                     out = Some(true);
                 }

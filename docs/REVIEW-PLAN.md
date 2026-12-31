@@ -23,7 +23,7 @@ broken, and ticks it here.
 
 ## Areas
 
-- [ ] 1. Tasks: bugs (merge, discard, PR, open in editor, several repos, CLI, MCP)
+- [x] 1. Tasks: bugs (merge, discard, PR, open in editor, several repos, CLI, MCP)
 - [ ] 2. Tasks rework: "in its own copy" in **+ → New agent**; visible Review, Merge and
       Discard on the task; also in Ctrl+K. Picture first.
 - [ ] 3. Getting started, setting up agents, first run
@@ -50,4 +50,12 @@ broken, and ticks it here.
 
 - Fixed: merging a task failed when something held its folder for a moment (git half removed
   it, the retry failed), and the task could then only be discarded.
-- Left in area 1: discard, PR, open in editor, several repos, the window's dialog, MCP tools.
+- Fixed: task merges and pushes now use the space's git identity (they used this PC's).
+- Fixed: discard could say "nothing is lost" for a folder it couldn't read, or one moved off
+  its branch.
+- Fixed: accented names lost letters in the branch; a task with no commits was pushed anyway;
+  the `create_task` MCP tool took any agent name; the New task dialog was cut off in a normal
+  window when accounts were set up.
+- Works: several repos, same name in two repos, merge and discard from the window and the CLI.
+- Needs the maintainer: a real pull request on GitHub; Open in editor (opens your editor).
+- Not tried yet: the first message to an agent (needs a signed-in Claude or Codex).
