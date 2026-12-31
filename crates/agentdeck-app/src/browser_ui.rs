@@ -433,6 +433,13 @@ impl Browsers {
             .unwrap_or_default()
     }
 
+    /// The name for the tab that `opener`'s page opens: what a temporary tab (from "+", or an
+    /// agent's) opens is temporary too. None: a tab like any other.
+    #[cfg_attr(not(feature = "browser"), allow(dead_code))]
+    fn popup_id(&self, space: &str, opener: &str) -> Option<String> {
+        agentdeck_core::cdp::is_viewer(opener).then(|| self.free_temp_id(space))
+    }
+
     /// A free name for a browser that is not saved: "space/tmpweb-N".
     pub fn free_temp_id(&self, space: &str) -> String {
         (1..)
@@ -581,7 +588,7 @@ impl Browsers {
                 self.build(ctx, frame, &t);
             }
         }
-        let mut popups: Vec<(String, String, bool)> = Vec::new();
+        let mut popups: Vec<(String, String, String)> = Vec::new();
         for w in self.tabs.values_mut() {
             let Ok(mut s) = w.seen.lock() else { continue };
             if let Some(u) = s.url.take() {
@@ -607,13 +614,11 @@ impl Browsers {
                 w.loading = l;
             }
             for u in s.new_windows.drain(..) {
-                // what a temporary tab opens is temporary too
-                let temp = w.id.contains("/tmpweb-");
-                popups.push((w.space.clone(), u, temp));
+                popups.push((w.space.clone(), u, w.id.clone()));
             }
         }
-        for (space, u, temp) in popups {
-            let want = temp.then(|| self.free_temp_id(&space));
+        for (space, u, opener) in popups {
+            let want = self.popup_id(&space, &opener);
             let id = self.open(&space, &u, want.as_deref());
             self.opened.push(id);
         }
@@ -1160,6 +1165,15 @@ mod tests {
             origin_of("https://a.b:8443/x?y").as_deref(),
             Some("https://a.b:8443")
         );
+    }
+
+    #[test]
+    fn what_a_temporary_tab_opens_is_temporary() {
+        let b = Browsers::new(None);
+        for opener in ["demo/tmpweb-1", "demo/view-2"] {
+            assert_eq!(b.popup_id("demo", opener).as_deref(), Some("demo/tmpweb-1"));
+        }
+        assert_eq!(b.popup_id("demo", "demo/docs"), None);
     }
 
     #[test]
