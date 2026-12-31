@@ -84,7 +84,21 @@ pub fn branches(dir: &Path) -> Vec<String> {
 
 /// A task name made safe for a branch, a folder and a space id: "Fix login!" → "fix-login".
 pub fn slug(name: &str) -> String {
-    crate::util::slugify(name)
+    // "Añadir botón" is anadir-boton, not a-adir-bot-n
+    let plain: String = name
+        .chars()
+        .map(|c| match c.to_lowercase().next().unwrap_or(c) {
+            'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            _ => c,
+        })
+        .collect();
+    crate::util::slugify(&plain)
 }
 
 /// Where to make a repository for a space that has none: its folder, else the folder of its first
@@ -625,6 +639,10 @@ pub fn discard_loses(cfg: &Config, id: &str) -> Result<(usize, usize)> {
 pub fn push_and_pr(cfg: &Config, id: &str) -> Result<String> {
     let (task, info, dir, _) = task_parts(cfg, id)?;
     let who = task.git_identity.as_ref();
+    let range = format!("{}..{}", info.base, info.branch);
+    if git(&dir, &["rev-list", "--count", &range])? == "0" {
+        bail!("nothing to send: the task has no commits yet (commit its work first)");
+    }
     git_as(&dir, who, &["push", "-u", "origin", &info.branch])?;
     let mut c = Command::new("gh");
     c.current_dir(&dir).args([
@@ -772,6 +790,23 @@ mod tests {
         std::fs::remove_file(dir.join(".git")).unwrap();
         std::fs::write(dir.join("c.txt"), "x").unwrap();
         assert!(discard_loses(&cfg, &id).is_err());
+    }
+
+    #[test]
+    fn accented_names_keep_their_letters() {
+        assert_eq!(slug("Añadir botón / v2"), "anadir-boton-v2");
+        assert_eq!(slug("ÉXITO"), "exito");
+    }
+
+    #[test]
+    fn nothing_committed_is_not_pushed() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let (dir, cfg, id) = repo_with_a_done_task("nopr");
+        git(&dir, &["reset", "-q", "--hard", "main"]).unwrap();
+        let e = push_and_pr(&cfg, &id).unwrap_err().to_string();
+        assert!(e.contains("nothing to send"), "{e}");
     }
 
     #[test]
