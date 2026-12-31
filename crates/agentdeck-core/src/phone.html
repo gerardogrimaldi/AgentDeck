@@ -729,7 +729,7 @@
   function show(c, j) {
     if (current !== c || !outEl || j.text === undefined) return;
     stateEl.textContent = stateWord(j.state, currentAgent);
-    stateEl.className = "tag " + j.state;
+    stateEl.className = "tag " + (j.state === "quiet" && !currentAgent ? "idle" : j.state);
     // colors count too: a menu's highlight can move without the text changing
     var key = j.text + "|" + (j.cursor ? j.cursor.join(",") : "") + "|" + (j.runs ? JSON.stringify(j.runs) : "");
     if (key !== lastText) {
