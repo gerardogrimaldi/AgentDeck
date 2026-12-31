@@ -36,7 +36,7 @@ broken, and ticks it here.
 - [x] 10. Bottom bar and spending
 - [x] 11. Inbox, board, notifications, program status
 - [x] 12. Git view and Git accounts
-- [ ] 13. Keeping consoles running, console attach
+- [x] 13. Keeping consoles running, console attach
 - [ ] 14. Shortcuts, Ctrl+K, settings, themes, Doctor, sync, updates
 - [ ] 15. Command line and MCP (every command and tool in AI-INTERFACE.md)
 - [ ] 16. Layouts and machine monitoring
@@ -200,4 +200,17 @@ question pushing the commit box off; side by side widening a narrow column; ever
 called GitHub.
 
 Not tried: signing in to an account, double-clicking the divider, a space with several repos.
+
+### Round 13: keeping consoles running, console attach
+
+Works: the question on closing, Keep them running (history and what was printed meanwhile come
+back), Stop all and quit, both "When AgentDeck closes" settings, consoles opening again after
+they were killed, `console start`, `send`, `read`, `list`, attach and Ctrl+\, reading an ended
+console, and the messages when a console or AgentDeck isn't there.
+
+Fixed: while a console was attached elsewhere its tab said the connection had dropped and
+offered Restart; after an attach, the next command landed a line below the prompt.
+
+Not tried: Claude Code resuming its conversation, an update restarting the window, a real
+restart of the PC.
 
