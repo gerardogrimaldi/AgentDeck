@@ -949,7 +949,10 @@ impl App {
                 let (sid, pid) = t.split_once('/')?;
                 let space = self.cfg.space(sid)?;
                 let pane = space.pane(pid)?;
-                pane.agent.as_ref()?;
+                // (a pane of kind agent running its own command is one too)
+                if pane.agent.is_none() && pane.kind != agentdeck_core::PaneKind::Agent {
+                    return None;
+                }
                 Some((
                     t.clone(),
                     format!("{} · {}", space.display_name(), pane.display_name()),
