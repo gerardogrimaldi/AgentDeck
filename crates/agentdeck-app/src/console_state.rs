@@ -189,6 +189,16 @@ fn still_starting(elapsed: Duration, screen: &str) -> bool {
             .all(|l| l.is_empty() || l.starts_with("[agentdeck]"))
 }
 
+/// What the program itself wrote: without AgentDeck's own lines, which repeat the pane's
+/// command and so would match a `ready.output` pattern before the program said anything.
+pub(crate) fn program_output(screen: &str) -> String {
+    screen
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("[agentdeck]"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The line of a failed run that says why: the last one that reads like an error, else the last.
 fn problem(screen: &str) -> Option<String> {
     let lines: Vec<&str> = screen
@@ -393,6 +403,10 @@ mod tests {
         let s = Duration::from_secs;
         assert!(still_starting(Duration::from_millis(100), "hello"));
         assert!(still_starting(s(2), "[agentdeck] a/b → claude\n\n"));
+        assert_eq!(
+            program_output("[agentdeck] a/b → node -e listening\nlistening on 80\n[agentdeck] x"),
+            "listening on 80"
+        );
         assert!(!still_starting(s(2), "[agentdeck] a/b → claude\nWelcome"));
         assert!(!still_starting(s(9), ""));
     }

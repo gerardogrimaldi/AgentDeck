@@ -471,7 +471,9 @@ impl App {
             let Some(re) = re else {
                 continue;
             };
-            if re.is_match(&sess.recent_text(300)) {
+            if re.is_match(&crate::console_state::program_output(
+                &sess.recent_lines(300),
+            )) {
                 let _ = std::fs::create_dir_all(h.ready_dir());
                 let _ = std::fs::write(h.ready_marker(t), "ready\n");
                 self.ready_marked.insert(t.clone());

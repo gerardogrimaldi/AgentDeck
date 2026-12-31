@@ -1784,7 +1784,12 @@ fn exec_pane(home: &Home, target: &Target, resume: Option<String>) -> Result<Exi
                 }
             })
             .collect();
-        log(&format!("{} → {}", target, shown.join(" ")));
+        // one line: AgentDeck's own lines are told apart from the program's by their start
+        log(&format!(
+            "{} → {}",
+            target,
+            shown.join(" ").replace(['\r', '\n'], " ")
+        ));
         Supervisor {
             cfg: &cfg,
             space: target.space.clone(),
