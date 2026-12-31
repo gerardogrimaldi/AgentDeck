@@ -29,7 +29,7 @@ broken, and ticks it here.
 - [x] 3. Getting started, setting up agents, first run
 - [x] 4. Spaces and panes: sidebar, cards, edit forms, templates, share, import
 - [x] 5. AI accounts and git identities
-- [ ] 6. Startup options and where a pane runs (WSL, Docker)
+- [x] 6. Startup options and where a pane runs (WSL, Docker)
 - [ ] 7. Tabs and split view
 - [ ] 8. Browser tabs
 - [ ] 9. Consoles
@@ -98,3 +98,14 @@ broken, and ticks it here.
 - For area 9: a console that ended with an error later reads "ended" / "needs you"; `stop` on
   it says it "didn't stop after Ctrl+C".
 - For area 14: Ctrl+K finds nothing for "account".
+
+### Round 6 (area 6)
+
+- Fixed: `ready.output` matched the pane's own command as AgentDeck echoes it, so dependents
+  started at once. A space's startup `delay` was ignored.
+- Works: waiting on a port or an output line, pane delay, pre_start (and its failure), restarts
+  with backoff and giving up, the waiting timeout; autostart, order, days, hours, missing path.
+- Commands checked, not run: SSH, tmux, WSL, Docker, port forwards (nothing here to connect to).
+- To decide: "When opened" in Edit space does nothing (nor `on_close`, `max_parallel_starts`):
+  build it, or take it out of the form? Environment variables of an SSH, WSL or Docker pane do
+  not reach the other side, and nothing says so: pass them, or say it in the form?
