@@ -1541,13 +1541,18 @@ impl GitView {
                                 );
                                 let rx = rect.right() - rg.size().x - 6.0;
                                 let room = (rx - tx - 8.0).max(20.0);
-                                let sg =
-                                    p.layout(c.subject.clone(), font, theme::text(), f32::INFINITY);
-                                let clip = egui::Rect::from_min_max(
-                                    egui::pos2(tx, top),
-                                    egui::pos2(tx + room, bot),
+                                // one line, ending in "…" when the subject doesn't fit
+                                let mut job = egui::text::LayoutJob::simple_singleline(
+                                    c.subject.clone(),
+                                    font,
+                                    theme::text(),
                                 );
-                                p.with_clip_rect(clip).galley(
+                                job.wrap.max_width = room;
+                                job.wrap.max_rows = 1;
+                                job.wrap.break_anywhere = true;
+                                job.wrap.overflow_character = Some('…');
+                                let sg = p.layout_job(job);
+                                p.galley(
                                     egui::pos2(tx, mid - sg.size().y / 2.0),
                                     sg,
                                     theme::text(),
