@@ -752,7 +752,10 @@ impl App {
                 let mut quick: Option<(agentdeck_core::model::QuickItem, String)> = None;
                 let mut agent: Option<(&str, &str, &str)> = None;
                 let (mut add_web, mut add_terminal) = (false, false);
-                egui::Popup::menu(&plus).show(|ui| {
+                // a click in the SSH box must not close the menu it is in
+                let menu = egui::Popup::menu(&plus)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                menu.show(|ui| {
                     crate::theme::roomy_menu(ui);
                     if menu_item(ui, chrome::Glyph::Plus, "New pane…").clicked() {
                         add_pane = true;

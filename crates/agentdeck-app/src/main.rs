@@ -1035,7 +1035,16 @@ impl App {
     fn spawn_temp(&mut self, tgt: &str, dir: std::path::PathBuf) -> bool {
         let mut argv = launch::shell_argv(&self.cfg.settings.default_shell);
         let program = std::path::PathBuf::from(argv.remove(0));
-        match terminal::Session::spawn(&self.ctx, tgt, &program, &argv, &dir, Default::default()) {
+        // the space's account and git identity, as in its panes
+        let space = tgt.split('/').next().unwrap_or_default();
+        let env = match launch::space_env(&self.cfg, space, tgt) {
+            Ok(e) => e.into_iter().collect(),
+            Err(e) => {
+                self.note(format!("could not open a terminal: {e:#}"), true);
+                return false;
+            }
+        };
+        match terminal::Session::spawn(&self.ctx, tgt, &program, &argv, &dir, env) {
             Ok(sess) => {
                 self.sessions.insert(tgt.to_string(), sess);
                 self.temp_consoles.insert(tgt.to_string(), dir);

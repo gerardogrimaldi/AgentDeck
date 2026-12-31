@@ -130,6 +130,23 @@ pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec
     })
 }
 
+/// What a terminal of a space that is none of its panes runs with: the space's account and git
+/// identity. `target` is the name the console goes by.
+pub fn space_env(cfg: &Config, space_id: &str, target: &str) -> Result<BTreeMap<String, String>> {
+    let mut cfg = cfg.clone();
+    let space = cfg
+        .space_mut(space_id)
+        .with_context(|| format!("no space '{space_id}'"))?;
+    // resolved as a plain console pane would be, so the two can't come apart
+    space.panes.push(crate::model::Pane {
+        id: "-temporary".into(),
+        ..Default::default()
+    });
+    let mut env = resolve(&cfg, space_id, "-temporary")?.env;
+    env.insert("AGENTDECK_CONSOLE".into(), target.into());
+    Ok(env)
+}
+
 /// The environment that makes git and the GitHub CLI act as this identity.
 pub fn git_env(i: &GitIdentity) -> BTreeMap<String, String> {
     let mut e = BTreeMap::new();
@@ -732,6 +749,16 @@ mod tests {
         let sh = which("sh", Path::new("/")).expect("sh is on PATH");
         assert!(sh.ends_with("sh"), "{}", sh.display());
         assert!(which("no-such-program-xyz", Path::new("/")).is_none());
+    }
+
+    #[test]
+    fn a_terminal_of_no_pane_gets_the_spaces_account() {
+        let mut c = cfg();
+        c.spaces[0].profile = Some("personal".into());
+        let id = c.spaces[0].id.clone();
+        let env = space_env(&c, &id, "x/tmp-1").unwrap();
+        assert!(env.contains_key("CLAUDE_CONFIG_DIR"), "{env:?}");
+        assert_eq!(env["AGENTDECK_CONSOLE"], "x/tmp-1");
     }
 
     fn cfg() -> Config {
