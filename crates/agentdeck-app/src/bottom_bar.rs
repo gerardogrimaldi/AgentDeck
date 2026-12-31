@@ -442,10 +442,14 @@ impl App {
                             if let Some(s) = sid.as_ref().and_then(|s| self.cfg.space(s)) {
                                 fit_label(ui, strong(s.display_name().to_string()));
                                 let prefix = format!("{}/", s.id);
+                                // as the sidebar counts them: a launcher that only waits
+                                // isn't running anything
                                 let live = self
                                     .running
-                                    .keys()
-                                    .filter(|k| k.starts_with(&prefix))
+                                    .iter()
+                                    .filter(|(k, l)| {
+                                        k.starts_with(&prefix) && l.state == State::Running
+                                    })
                                     .count();
                                 fit_label(
                                     ui,
