@@ -1,0 +1,53 @@
+# Review plan: the app against its docs
+
+A loop: each round takes the next unticked area, tries what the docs promise, fixes what is
+broken, and ticks it here.
+
+## Rules (decided by the maintainer)
+
+- Clear bugs are fixed on the `review` branch, one commit each, and reported after the round.
+  Anything that changes behaviour: ask first. No merge, push or release without a yes.
+- Alignment, cut-off text and wording are fixed directly. New layouts or moved buttons: show a
+  picture first.
+- Everything gets reviewed. Tasks first, then the manual top to bottom.
+- Test on a copy with its own `AGENTDECK_HOME` and throwaway repos. Never touch the installed
+  app.
+
+## Each round
+
+1. Read the area's manual section (and README, CONFIG, AI-INTERFACE where they cover it).
+2. List every promise. Try each one in the test copy (window, CLI, MCP as written).
+3. Mark it: works, broken (fix, with a test where possible), docs wrong (fix the docs), or
+   needs the maintainer (phone, real SSH machine, sign-ins).
+4. Run the four checks, commit, note the results below, report.
+
+## Areas
+
+- [ ] 1. Tasks: bugs (merge, discard, PR, open in editor, several repos, CLI, MCP)
+- [ ] 2. Tasks rework: "in its own copy" in **+ → New agent**; visible Review, Merge and
+      Discard on the task; also in Ctrl+K. Picture first.
+- [ ] 3. Getting started, setting up agents, first run
+- [ ] 4. Spaces and panes: sidebar, cards, edit forms, templates, share, import
+- [ ] 5. AI accounts and git identities
+- [ ] 6. Startup options and where a pane runs (WSL, Docker)
+- [ ] 7. Tabs and split view
+- [ ] 8. Browser tabs
+- [ ] 9. Consoles
+- [ ] 10. Bottom bar and spending
+- [ ] 11. Inbox, board, notifications, program status
+- [ ] 12. Git view and Git accounts
+- [ ] 13. Keeping consoles running, console attach
+- [ ] 14. Shortcuts, Ctrl+K, settings, themes, Doctor, sync, updates
+- [ ] 15. Command line and MCP (every command and tool in AI-INTERFACE.md)
+- [ ] 16. Layouts and machine monitoring
+- [ ] 17. Needs the maintainer: phone, Funnel, SSH machines, port forwards, Linux
+- [ ] 18. Old design docs (CONFIGURABLE-WORKSPACE, HERDR-*, GEAR-ICON, NEXT, IDEAS): ask which
+      to delete or update
+
+## Results
+
+### Round 1 (area 1, started)
+
+- Fixed: merging a task failed when something held its folder for a moment (git half removed
+  it, the retry failed), and the task could then only be discarded.
+- Left in area 1: discard, PR, open in editor, several repos, the window's dialog, MCP tools.
