@@ -1215,7 +1215,9 @@ impl App {
                 InboxItem {
                     // an agent run as a plain command (agy, copilot…) counts too
                     agent: p.is_some_and(|p| {
-                        p.agent.is_some() || chrome::Glyph::of(p).agent().is_some()
+                        p.agent.is_some()
+                            || p.kind == agentdeck_core::model::PaneKind::Agent
+                            || chrome::Glyph::of(p).agent().is_some()
                     }),
                     target: t.clone(),
                     name,
