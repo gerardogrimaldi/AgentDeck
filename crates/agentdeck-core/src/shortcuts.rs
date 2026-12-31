@@ -61,7 +61,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     // the keys 1 to 9 go with whatever modifiers this has
     ActionInfo {
         id: "jump_space",
-        label: "Go to space 1…9 (these keys with 1…9)",
+        label: "Go to space 1…9",
         default: "Ctrl+1",
     },
     ActionInfo {
