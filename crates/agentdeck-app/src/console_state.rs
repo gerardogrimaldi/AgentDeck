@@ -133,10 +133,17 @@ impl App {
             spin: false,
             title,
             problem,
+            // red says it failed; a plain stop or finish wears the space's color (the pane's
+            // own, when it has one)
             dot: if failed {
                 theme::failed()
             } else {
-                theme::stopped()
+                pane.and_then(|p| theme::hex(p.color.as_deref()))
+                    .or_else(|| {
+                        let space = self.cfg.space(t.split_once('/')?.0)?;
+                        theme::hex(space.color.as_deref())
+                    })
+                    .unwrap_or(theme::accent())
             },
             restart: Some(if server && !failed {
                 "Start"
