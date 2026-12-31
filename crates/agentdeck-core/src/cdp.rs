@@ -733,11 +733,13 @@ pub fn free_tab_id(home: &Path, space: &str) -> String {
     free_tab_id_as(home, space, "page")
 }
 
-/// A tab that only shows something (`space/view-N`, from show_image): never a pane of the
-/// config, not reopened at the next start, gone when closed.
+/// A temporary tab: one that shows a file (`space/view-N`, from show_image) or a browser opened
+/// from "+" (`space/tmpweb-N`). Never a pane of the config, not reopened at the next start, gone
+/// when closed.
 pub fn is_viewer(id: &str) -> bool {
     id.split_once('/').is_some_and(|(_, p)| {
         p.strip_prefix("view-")
+            .or_else(|| p.strip_prefix("tmpweb-"))
             .is_some_and(|n| n.parse::<u32>().is_ok())
     })
 }
@@ -1007,7 +1009,7 @@ mod tests {
 
     #[test]
     fn viewer_tabs_are_named_apart_and_ids_are_claimed() {
-        assert!(is_viewer("api/view-3"));
+        assert!(is_viewer("api/view-3") && is_viewer("api/tmpweb-1"));
         assert!(!is_viewer("api/page-3") && !is_viewer("api/view-notes") && !is_viewer("view-1"));
         let home = std::env::temp_dir().join(format!("agentdeck-claims-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);

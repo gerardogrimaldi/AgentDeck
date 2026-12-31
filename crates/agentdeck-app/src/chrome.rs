@@ -740,6 +740,8 @@ pub enum Glyph {
     Web,
     /// Tests, checks: a tick in a circle.
     Check,
+    /// Make a new one.
+    Plus,
 }
 
 impl Glyph {
@@ -881,6 +883,11 @@ pub fn paint_glyph(p: &egui::Painter, c: Pos2, size: f32, g: Glyph) {
                 r.size() / 2.0,
                 line(1.5, col),
             ));
+        }
+        Glyph::Plus => {
+            let col = Color32::from_rgb(0x0E, 0xA5, 0xE9);
+            p.line_segment([at(12.0, 5.0), at(12.0, 19.0)], line(2.0, col));
+            p.line_segment([at(5.0, 12.0), at(19.0, 12.0)], line(2.0, col));
         }
         Glyph::Check => {
             // mid-tones: a pale blue vanished on a light theme

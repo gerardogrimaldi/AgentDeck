@@ -220,9 +220,8 @@ startup = { autostart = true, depends_on = ["api"] }
 ```
 
 It has no `command`, `agent`, `remote` or `forward`. Starting it opens its tab; stopping or
-closing the tab closes it (the pane stays). **+ → Browser tab** adds one (`web`, `web-2`…);
-`agentdeck pane add <space> <id> --url <address>` too. Every browser tab of the window is such a
-pane: one an agent opens, or a link opens as a new window, is added as `page-N`. Agents drive its page like any browser
+closing the tab closes it (the pane stays). `agentdeck pane add <space> <id> --url <address>` adds one. A browser tab of the window is such a
+pane (except the ones from **+ → Temporary browser**, which are not saved): one an agent opens, or a link opens as a new window, is added as `page-N`. Agents drive its page like any browser
 tab (`browser_*` MCP tools, `agentdeck browser … <space>/<pane>`).
 
 ## Agent presets
@@ -240,7 +239,7 @@ tab (`browser_*` MCP tools, `agentdeck browser … <space>/<pane>`).
 ## The "+" menu
 
 The **+** at the end of the tabs lists the panes you can open and, under *New*, makes a pane in
-one click and starts it. It always offers Claude Code, Terminal and an SSH box; `[[settings.quick_add]]`
+one click and starts it. It always offers *New pane…*, a temporary terminal and browser, your installed agents and an SSH box; `[[settings.quick_add]]`
 adds your own after them (at most 12 entries; also in Settings → The + menu):
 
 ```toml

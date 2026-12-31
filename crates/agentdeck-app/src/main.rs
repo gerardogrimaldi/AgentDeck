@@ -324,6 +324,8 @@ pub struct App {
     /// Temporary consoles (a shell opened in a pane's folder): they live in this window only,
     /// are never saved or restored, and end with their tab or with the program.
     temp_consoles: BTreeMap<String, std::path::PathBuf>,
+    /// The agents "+" offers, and when they were looked for.
+    agents_here: Option<(Instant, Vec<agentdeck_core::setup::NewAgent>)>,
     ai_accounts: accounts_ui::AccountsBox,
     /// Running agents whose account was just changed, waiting for how to restart them.
     account_switch: Vec<accounts_ui::Switch>,
@@ -574,6 +576,7 @@ impl App {
             drop_offer: None,
             keep_consoles: false,
             temp_consoles: BTreeMap::new(),
+            agents_here: None,
             ai_accounts: Default::default(),
             account_switch: Vec::new(),
             started_env: Default::default(),
@@ -1003,6 +1006,24 @@ impl App {
         let Some(dir) = self.pane_folder(space, pane) else {
             return;
         };
+        self.temp_seq += 1;
+        let tgt = format!("{space}/tmp-{}", self.temp_seq);
+        if self.spawn_temp(&tgt, dir) {
+            self.tabs.insert(space.to_string(), Some(tgt));
+        }
+    }
+
+    /// + > Temporary terminal: one in the space's folder (the user's own when it has none).
+    fn open_space_terminal(&mut self, space: &str) {
+        let Some(s) = self.cfg.space(space) else {
+            return;
+        };
+        let dir = agentdeck_core::repos::pane_dir(s, &Pane::default())
+            .unwrap_or_else(|| agentdeck_core::util::expand("~").into());
+        if !dir.is_dir() {
+            self.note(format!("folder {} does not exist", dir.display()), true);
+            return;
+        }
         self.temp_seq += 1;
         let tgt = format!("{space}/tmp-{}", self.temp_seq);
         if self.spawn_temp(&tgt, dir) {
@@ -2194,8 +2215,6 @@ enum TabAct {
     Show(String),
     /// Close it (a running program is stopped first).
     Close(String),
-    /// Start this pane and show it.
-    Start(String),
     /// Show the space's Overview.
     Overview(String),
 }

@@ -49,11 +49,6 @@ pub struct WebTab {
 }
 
 impl WebTab {
-    /// Put the keyboard in the address bar (a new, empty tab).
-    pub fn focus_address(&mut self) {
-        self.focus_address = true;
-    }
-
     /// What its tab says: the page's title, else its host.
     pub fn label(&self) -> String {
         let t = self.title.trim();
@@ -438,6 +433,14 @@ impl Browsers {
             .unwrap_or_default()
     }
 
+    /// A free name for a browser that is not saved: "space/tmpweb-N".
+    pub fn free_temp_id(&self, space: &str) -> String {
+        (1..)
+            .map(|n| format!("{space}/tmpweb-{n}"))
+            .find(|id| !self.tabs.contains_key(id) && !self.panes.contains(id))
+            .unwrap_or_default()
+    }
+
     /// The config's panes ("space/pane"): a new tab's name must not be one of them (a browser
     /// pane whose tab is closed would be taken over).
     pub fn set_panes(&mut self, panes: std::collections::HashSet<String>) {
@@ -578,7 +581,7 @@ impl Browsers {
                 self.build(ctx, frame, &t);
             }
         }
-        let mut popups: Vec<(String, String)> = Vec::new();
+        let mut popups: Vec<(String, String, bool)> = Vec::new();
         for w in self.tabs.values_mut() {
             let Ok(mut s) = w.seen.lock() else { continue };
             if let Some(u) = s.url.take() {
@@ -604,11 +607,14 @@ impl Browsers {
                 w.loading = l;
             }
             for u in s.new_windows.drain(..) {
-                popups.push((w.space.clone(), u));
+                // what a temporary tab opens is temporary too
+                let temp = w.id.contains("/tmpweb-");
+                popups.push((w.space.clone(), u, temp));
             }
         }
-        for (space, u) in popups {
-            let id = self.open(&space, &u, None);
+        for (space, u, temp) in popups {
+            let want = temp.then(|| self.free_temp_id(&space));
+            let id = self.open(&space, &u, want.as_deref());
             self.opened.push(id);
         }
     }

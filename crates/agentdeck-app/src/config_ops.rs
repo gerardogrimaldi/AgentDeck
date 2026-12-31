@@ -252,6 +252,27 @@ impl App {
         }
     }
 
+    /// + > an agent other than Claude Code and Codex: a pane that runs its program, started.
+    pub(crate) fn agent_pane(&mut self, space_id: &str, name: &str, program: &str, icon: &str) {
+        let mut c = self.cfg.clone();
+        let Some(space) = c.space_mut(space_id) else {
+            return;
+        };
+        let id = space.add_agent_pane(name, program, icon);
+        if self.save_config(c).is_ok() {
+            self.start(&format!("{space_id}/{id}"), false);
+            self.select(space_id);
+        }
+    }
+
+    /// + > Temporary browser: a tab of the space that is not saved.
+    pub(crate) fn new_temp_web(&mut self, sid: &str) {
+        let id = self.web.free_temp_id(sid);
+        let id = self.web.open(sid, "", Some(&id));
+        self.tabs.insert(sid.to_string(), Some(id));
+        self.save_ui_state();
+    }
+
     /// Every browser tab is a pane of its space: a tab opened another way (an agent, a link to a
     /// new window, an older AgentDeck) gets a browser pane named like the tab, at its page.
     pub(crate) fn ensure_web_pane(&mut self, target: &str) {
@@ -282,22 +303,6 @@ impl App {
                 });
             }
         });
-    }
-
-    /// + > Browser tab: a browser pane in the space's config, its tab open in front.
-    pub(crate) fn new_web_pane(&mut self, sid: &str) {
-        let mut c = self.cfg.clone();
-        let Some(space) = c.space_mut(sid) else {
-            return;
-        };
-        let id = space.add_web_pane("");
-        if self.save_config(c).is_ok() {
-            let target = format!("{sid}/{id}");
-            self.start(&target, false);
-            if let Some(w) = self.web.tabs.get_mut(&target) {
-                w.focus_address();
-            }
-        }
     }
 
     /// The account a space (or one of its panes) runs as, when it has one of its own, and a note

@@ -1297,7 +1297,7 @@ impl SettingsWindow {
             crate::kit::section(
                 ui,
                 "The + menu",
-                "Claude Code, Terminal and an SSH box are always there; add your own after them.",
+                "A temporary terminal and browser, your agents and an SSH box are always there; add your own after them.",
             );
             quick_menu_card(ui, d, &mut self.quick_cmd);
             crate::kit::section(

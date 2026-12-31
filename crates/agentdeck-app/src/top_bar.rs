@@ -747,28 +747,56 @@ impl App {
                 {
                     self.tab_scroll_to = Some((off + step).min(max_off));
                 }
-                // "+": open a pane of this space, or make a new one in a click
+                // "+": something temporary, an agent, a machine, or a pane made with the form
                 let plus = chrome::plus_button(ui, "New pane");
                 let mut quick: Option<(agentdeck_core::model::QuickItem, String)> = None;
-                let mut add_web = false;
+                let mut agent: Option<(&str, &str, &str)> = None;
+                let (mut add_web, mut add_terminal) = (false, false);
                 egui::Popup::menu(&plus).show(|ui| {
                     crate::theme::roomy_menu(ui);
-                    // a web page first; a build without browser tabs (release-features.toml)
-                    // doesn't offer them
-                    if browser_ui::AVAILABLE
-                        && menu_item(ui, chrome::Glyph::Web, "Browser tab").clicked()
-                    {
-                        add_web = true;
-                        ui.close();
-                    }
-                    // then the full form
-                    if ui.button(RichText::new("New pane…").strong()).clicked() {
+                    if menu_item(ui, chrome::Glyph::Plus, "New pane…").clicked() {
                         add_pane = true;
                         ui.close();
                     }
                     ui.separator();
-                    ui.label(RichText::new("New").small().color(theme::muted()));
-                    for item in agentdeck_core::model::quick_items(&self.cfg.settings) {
+                    if menu_item(ui, chrome::Glyph::Shell, "Temporary terminal").clicked() {
+                        add_terminal = true;
+                        ui.close();
+                    }
+                    // a build without browser tabs (release-features.toml) doesn't offer them
+                    if browser_ui::AVAILABLE
+                        && menu_item(ui, chrome::Glyph::Web, "Temporary browser").clicked()
+                    {
+                        add_web = true;
+                        ui.close();
+                    }
+                    ui.separator();
+                    ui.label(RichText::new("New agent").small().color(theme::muted()));
+                    // looked for when the menu opens, not on every frame of it
+                    if self
+                        .agents_here
+                        .as_ref()
+                        .is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(30))
+                    {
+                        let found = agentdeck_core::setup::installed_agents();
+                        self.agents_here = Some((Instant::now(), found));
+                    }
+                    for (name, program, icon) in
+                        self.agents_here.iter().flat_map(|(_, v)| v.iter().copied())
+                    {
+                        if menu_item(ui, chrome::Glyph::named(icon), name).clicked() {
+                            agent = Some((name, program, icon));
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    // the SSH box, then the entries of Settings → The + menu
+                    let mine = self.cfg.settings.quick_add.clone();
+                    for item in agentdeck_core::model::default_quick_items()
+                        .into_iter()
+                        .filter(|i| i.kind == QuickKind::AskSsh)
+                        .chain(mine)
+                    {
                         let glyph = chrome::Glyph::named(item.icon_name());
                         if item.kind == QuickKind::AskSsh {
                             // an icon, a box for user@host, and Connect
@@ -803,48 +831,32 @@ impl App {
                             ui.close();
                         }
                     }
-                    // the panes of this space that are not running: in a submenu, so the menu
-                    // stays short however many there are
-                    if let Some(space) = &space {
-                        let closed: Vec<&Pane> = space
-                            .panes
-                            .iter()
-                            .filter(|p| {
-                                let t = format!("{}/{}", space.id, p.id);
-                                !self.sessions.get(&t).is_some_and(|s| !s.exited())
-                                    && !self.web.has(&t)
-                            })
-                            .collect();
-                        if !closed.is_empty() {
-                            ui.separator();
-                            ui.menu_button(format!("Open a pane ({})", closed.len()), |ui| {
-                                crate::theme::roomy_menu(ui);
-                                egui::ScrollArea::vertical()
-                                    .max_height(320.0)
-                                    .show(ui, |ui| {
-                                        for p in &closed {
-                                            let t = format!("{}/{}", space.id, p.id);
-                                            if menu_item(
-                                                ui,
-                                                chrome::Glyph::mark(p),
-                                                p.display_name(),
-                                            )
-                                            .clicked()
-                                            {
-                                                act = Some(TabAct::Start(t));
-                                                ui.close();
-                                            }
-                                        }
-                                    });
-                            });
-                        }
-                    }
                 });
                 if let (Some((item, host)), Some(space)) = (quick, &space) {
                     self.quick_pane(&space.id, &item, &host);
                 }
+                match agent {
+                    // Claude Code and Codex have their own handling (resume, accounts, usage)
+                    Some((_, program, _)) if matches!(program, "claude" | "codex") => {
+                        let kind = if program == "claude" {
+                            QuickKind::Claude
+                        } else {
+                            QuickKind::Codex
+                        };
+                        let item = agentdeck_core::model::QuickItem {
+                            kind,
+                            ..Default::default()
+                        };
+                        self.quick_pane(&sid, &item, "");
+                    }
+                    Some((name, program, icon)) => self.agent_pane(&sid, name, program, icon),
+                    None => {}
+                }
+                if add_terminal {
+                    self.open_space_terminal(&sid);
+                }
                 if add_web {
-                    self.new_web_pane(&sid);
+                    self.new_temp_web(&sid);
                 }
             }
             // the rest: drag area + window buttons
@@ -962,7 +974,6 @@ impl App {
                     self.close_when_done.insert(t);
                 }
             }
-            Some(TabAct::Start(t)) => self.start(&t, false),
             None => {}
         }
     }

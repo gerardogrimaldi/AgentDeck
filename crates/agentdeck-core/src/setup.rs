@@ -46,6 +46,32 @@ pub const ALSO: [(&str, &str); 16] = [
     ("llm", "llm"),
 ];
 
+/// An agent "+" can start: its name, its program and its icon.
+pub type NewAgent = (&'static str, &'static str, &'static str);
+
+/// The coding agents "+" starts, those installed here: (name, program, icon). Claude Code is
+/// always one of them.
+pub fn installed_agents() -> Vec<NewAgent> {
+    let known = [
+        ("Claude Code", "claude", "claude"),
+        ("Codex", "codex", "codex"),
+        ("Antigravity", "agy", "antigravity"),
+        ("Gemini", "gemini", "gemini"),
+        ("Copilot", "copilot", "copilot"),
+        ("OpenCode", "opencode", "opencode"),
+    ];
+    // (of the others, these run models: they are not agents to work with)
+    let others = ALSO
+        .iter()
+        .filter(|(_, p)| !["lms", "llama-server", "llm"].contains(p))
+        .map(|(n, p)| (*n, *p, "agent"));
+    known
+        .into_iter()
+        .chain(others)
+        .filter(|(_, p, _)| *p == "claude" || which(p, Path::new(".")).is_some())
+        .collect()
+}
+
 /// Which of `ALSO` are installed here.
 pub fn also_installed() -> Vec<(&'static str, bool)> {
     ALSO.iter()

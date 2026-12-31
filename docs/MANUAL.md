@@ -13,7 +13,7 @@ It describes AgentDeck on Windows. There is also an experimental Linux version: 
 1. **Make a space.** Click **+** next to *Spaces* in the sidebar. Give it a name, the
    project's folder and a color.
 2. **Add panes.** A pane is one program: a shell, an agent (Claude Code, Codex, Claude with
-   an Ollama model) or a server such as `npm run dev`. In the space, click **+** at the end of the tabs: under *New* it makes a pane in a click and starts it (the panes you already have are one line below, *Open a pane*): **Terminal**, **Claude Code**, **Codex**, or **SSH** (type `user@host`, or a name from your ssh config, and press Enter or *Connect*). **Browser tab** (the first line) opens a web page; *New pane…*, under it, opens the full form, which begins with a **Start from** list (Claude Code, Terminal, SSH, Codex, Dev server and your own entries) that fills it in for you. The menu always has Claude Code, Terminal and the SSH box. **Settings → The + menu** adds your own after them: a name, what it makes (a terminal, Claude Code, Codex, a command, or an SSH machine), an icon, and the command or machine. They are `[[settings.quick_add]]` in the config (see CONFIG.md). An empty space also offers one-click starts on its page.
+   an Ollama model) or a server such as `npm run dev`. In the space, click **+** at the end of the tabs. **New pane…** (first) opens the full form, which begins with a **Start from** list (Claude Code, Terminal, SSH, Codex, Dev server and your own entries) that fills it in for you. **Temporary terminal** opens a shell in the space's folder and **Temporary browser** a web page: neither is saved, and both are gone once closed. Under *New agent* are the agents installed on this PC (Claude Code, Codex, Gemini CLI, Aider and others): a click makes a pane and starts it. Then the **SSH** box (type `user@host`, or a name from your ssh config, and press Enter or *Connect*). **Settings → The + menu** adds your own after them: a name, what it makes (a terminal, Claude Code, Codex, a command, or an SSH machine), an icon, and the command or machine. They are `[[settings.quick_add]]` in the config (see CONFIG.md). An empty space also offers one-click starts on its page.
 3. **Start it.** **Start** at the top of the space starts every pane in order; **▶** on a
    pane's card starts just that one. Each running pane gets a tab with its console.
 4. **Come back to it.** Spaces and panes are saved in `Documents\AgentDeck\agentdeck.toml`,
@@ -235,13 +235,14 @@ space's agents, MCP servers and skills in the sidebar* in Settings → Consoles.
 
 ## Browser tabs
 
-A space can show web pages beside its consoles: **+ → Browser tab** adds a browser pane to the
-space (it is saved in the config like any pane: it shows on the Overview, starts with the space if
-set to, and the address you type is kept as its page; close its tab and *Open a pane* brings it
-back). Edit it like a pane (kind *browser*, its *Page*). Type an address (or words
+A space can show web pages beside its consoles. **+ → Temporary browser** opens a tab that is
+not saved: it is gone once you close it or AgentDeck. To keep one, use **+ → New pane…** and
+pick the kind *browser*: it is saved in the config like any pane (it shows on the Overview,
+starts with the space if set to, and the address you type is kept as its page).
+Edit it like a pane (kind *browser*, its *Page*). Type an address (or words
 to search) in its bar; **←**, **→** and **⟳** go back, forward and reload; **DevTools** opens the
 page's DevTools; **Open in browser** opens it in your own browser. The button at the start of the address (a padlock on a secure page, a warning sign on one that isn't) shows the site: whether the connection is secure, its address to copy, and *Clear this site's cookies and data*. A link that opens a new window opens a new
-tab. Browser tabs come back after a restart.
+tab. Browser panes come back after a restart.
 
 The page is Microsoft Edge's engine (WebView2, part of Windows) with its own profile: sign in to
 a site once and every browser tab is signed in; your own Edge and its logins are never used.

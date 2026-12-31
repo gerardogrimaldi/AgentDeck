@@ -1144,6 +1144,26 @@ impl Space {
         id
     }
 
+    /// An agent AgentDeck has no special handling for, run by its program.
+    pub fn add_agent_pane(&mut self, name: &str, program: &str, icon: &str) -> String {
+        let item = QuickItem {
+            label: name.into(),
+            kind: QuickKind::Command,
+            command: vec![program.into()],
+            ..Default::default()
+        };
+        let id = self.add_quick_pane(&item, "");
+        if let Some(p) = self.panes.iter_mut().find(|p| p.id == id) {
+            p.kind = PaneKind::Agent;
+            p.agent = Some(Agent {
+                kind: AgentKind::Custom,
+                ..Default::default()
+            });
+            p.icon = Some(icon.into());
+        }
+        id
+    }
+
     pub fn add_quick_pane(&mut self, item: &QuickItem, host: &str) -> String {
         let host = match item.kind {
             QuickKind::Ssh => item.ssh.clone().unwrap_or_default(),
