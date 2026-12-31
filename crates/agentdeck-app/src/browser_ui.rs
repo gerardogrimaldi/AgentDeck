@@ -1152,6 +1152,7 @@ mod tests {
         assert_eq!(address_of("192.168.1.5:7878/"), "http://192.168.1.5:7878/");
         assert_eq!(address_of("10.0.0.2"), "http://10.0.0.2");
         assert_eq!(address_of("http://a.b/c"), "http://a.b/c");
+        assert_eq!(address_of("data:text/html,<p>x"), "data:text/html,<p>x");
         assert_eq!(
             address_of("rust egui"),
             "https://duckduckgo.com/?q=rust+egui"

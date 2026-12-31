@@ -91,7 +91,9 @@ pub fn address_of(typed: &str) -> String {
     if t.is_empty() {
         return "about:blank".into();
     }
-    if t.contains("://") || t.starts_with("about:") || t.starts_with("file:") {
+    // a `data:` address carries its own page (the comma tells it from a search for "data: …")
+    let data = t.starts_with("data:") && t.contains(',');
+    if t.contains("://") || t.starts_with("about:") || t.starts_with("file:") || data {
         return t.to_string();
     }
     // a file on this PC (C:\\…, \\\\server\\…, /c/…): its file:/// address
