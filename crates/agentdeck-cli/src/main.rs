@@ -2187,7 +2187,16 @@ fn theme_cmd(home: &Home, cmd: ThemeCmd, json: bool) -> Result<()> {
             let mut cfg = home.load()?;
             cfg.settings.theme = name.clone();
             home.save(&cfg)?;
-            ok(json, format!("theme '{name}' in use"));
+            ok(
+                json,
+                if cfg.settings.theme_auto {
+                    format!(
+                        "theme '{name}' saved, but the window is following Windows light or dark: it shows once you `agentdeck set settings theme_auto=false`"
+                    )
+                } else {
+                    format!("theme '{name}' in use")
+                },
+            );
         }
         ThemeCmd::New { name, from } => {
             if th::file_path(&home.dir, &name).exists() {
