@@ -70,8 +70,11 @@ impl App {
                 report: None,
             });
         }
-        // a supervised program that failed keeps its console open, waiting for Enter
-        let waiting = (!sess.exited() && self.crash_seen.contains(t))
+        // a supervised program that failed keeps its console open, waiting for Enter; its code
+        // stays the one to show when that console is then stopped
+        let waiting = self
+            .crash_seen
+            .contains(t)
             .then(|| crash_code(sess))
             .flatten();
         if !sess.exited() && waiting.is_none() {

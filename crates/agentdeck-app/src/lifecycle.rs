@@ -267,7 +267,8 @@ impl App {
             let pane = self.cfg.pane_at(&t).cloned();
             let gentle = pane.as_ref().is_some_and(|p| p.stops_with_ctrl_c());
             match self.sessions.get(&t) {
-                Some(sess) if !sess.exited() && gentle => {
+                // (one that already failed only waits for Enter: nothing to ask politely)
+                Some(sess) if !sess.exited() && gentle && crate::crash_code(sess).is_none() => {
                     sess.write(vec![0x03]);
                     let agent = pane.as_ref().is_some_and(|p| p.agent.is_some());
                     let wait = pane
