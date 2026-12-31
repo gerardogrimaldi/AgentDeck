@@ -1686,11 +1686,11 @@ impl App {
     /// The panes of one space as a board: open consoles by state, the ones not running in the last column.
     pub(crate) fn space_board(&mut self, ui: &mut egui::Ui, space: &Space, space_color: Color32) {
         let prefix = format!("{}/", space.id);
-        let items = self.inbox_items();
-        let mine: Vec<&InboxItem> = items
-            .iter()
-            .filter(|i| i.target.starts_with(&prefix))
-            .collect();
+        let mut items = self.inbox_items();
+        items.retain(|i| i.target.starts_with(&prefix));
+        // every card here is of this space: its name on each would only repeat
+        items.iter_mut().for_each(|i| i.space.clear());
+        let mine: Vec<&InboxItem> = items.iter().collect();
         let stopped: Vec<StoppedPane> = space
             .panes
             .iter()
