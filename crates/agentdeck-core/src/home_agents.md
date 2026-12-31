@@ -112,7 +112,9 @@ Use `get_theme_tokens` to read the active saved theme and `set_theme_tokens` to 
 
 AI agents can also use the MCP server: `claude mcp add agentdeck -- agentdeck mcp`.
 Tools: get_config, list_spaces, upsert_space, upsert_pane, set, set_startup, set_profile,
-delete (confirm: true), start, stop, status, read_pane_output, show_editor, themes, validate,
+delete (confirm: true), move_item, get_schema, start, stop, status, read_pane_output,
+show_editor, open_in_editor, themes, validate, list_repos, git_status, git_diff, git_stage,
+git_unstage, git_discard, git_commit, git_sync, git_branch, git_merge, git_stash, git_resolve,
 discover_sessions, add_discovered, get_manual, list_consoles, start_in_background, send_to_pane,
 wait_for_pane, create_task, list_tasks, and the browser: browser_open, browser_list,
 browser_go, browser_read, browser_click, browser_type, browser_press, browser_scroll,

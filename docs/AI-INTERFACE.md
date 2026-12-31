@@ -29,14 +29,15 @@ All commands accept `--json` (machine output) and exit non-zero on error.
 ```
 agentdeck get [--json]                        whole config
 agentdeck validate [file]                     check without saving
-agentdeck space list | add | set | rm | move
-agentdeck pane  list <space> | add | set | rm | move
+agentdeck space list | add | export | import
+agentdeck pane  list <space> | add | move <space>/<pane> <other space>
+agentdeck set <space>[/<pane>] key.path=value…  change any field
+agentdeck rm <space>[/<pane>]                 remove a space or a pane
 agentdeck profile list | set | rm
 agentdeck theme list | use <name> | set <token>=<value>… | new <name> --from <name>
 agentdeck start|stop|restart <space>[/<pane>]
 agentdeck autostart <space>[/<pane>] on|off  see STARTUP.md for every startup option
 agentdeck status [--json]
-agentdeck output <space>/<pane> [--lines N]  last output of a running pane
 agentdeck discover [--json]                  sessions found on this PC
 agentdeck import <file>… [--write]
 agentdeck task new <space> <name> [--from B] [--agent claude|codex|shell] [--shell] [--prompt "…"] [--account <profile>] [--repo <name|folder>]
@@ -70,7 +71,7 @@ agentdeck pane add my-api dev --kind server --command "npm start" --autostart --
 agentdeck pane add my-api claude --agent claude --profile claude-work
 agentdeck pane move my-api/dev other-space      # a pane to another space
 agentdeck set my-api profile=claude-work git_identity.name="Ada" git_identity.email=ada@work.example
-agentdeck theme set accent=#FF7A1A radius.window=12 font.ui.size=14
+agentdeck theme set colors.accent=#FF7A1A shape.radius_panel=12 font.ui.size=14   # not on a built-in: theme new first
 ```
 
 ### Tasks (worktrees)
