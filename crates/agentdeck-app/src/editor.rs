@@ -206,7 +206,7 @@ fn account_combo(
 const SPACE_COMBO: f32 = 280.0;
 
 /// The pane form's "Icon" and "Account": one width for both.
-const PANE_COMBO: f32 = 250.0;
+const PANE_COMBO: f32 = 260.0;
 
 /// In a pane's draft: this PC's own login, under a space that has another account.
 const PC_LOGIN: &str = "!pc";
@@ -241,39 +241,65 @@ fn account_hover(r: egui::Response, c: &agentdeck_core::accounts::Choice) {
     }
 }
 
+/// Rows of name and value. With a `title` (and what it says on hover), "+ add" sits at the right
+/// of the title's line; without one, under the rows.
 fn kv_table(
     ui: &mut egui::Ui,
     id: &str,
+    title: Option<(&str, &str)>,
     rows: &mut Vec<(String, String)>,
     key_hint: &str,
     val_hint: &str,
 ) {
     let mut remove = None;
-    egui::Grid::new(id)
-        .num_columns(3)
-        .spacing([6.0, 4.0])
-        .show(ui, |ui| {
-            for (i, (k, v)) in rows.iter_mut().enumerate() {
-                ui.add(
-                    egui::TextEdit::singleline(k)
-                        .hint_text(key_hint)
-                        .desired_width(120.0),
-                );
-                ui.add(
-                    egui::TextEdit::singleline(v)
-                        .hint_text(val_hint)
-                        .desired_width(170.0),
-                );
-                if crate::kit::small_button(ui, "✕").clicked() {
-                    remove = Some(i);
-                }
-                ui.end_row();
+    let mut add = false;
+    if let Some((title, hint)) = title {
+        ui.horizontal(|ui| {
+            let label = ui.label(title);
+            if !hint.is_empty() {
+                label.on_hover_text(hint);
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                add = crate::kit::small_button(ui, "+ add").clicked();
+                // a faint line from the title to its button, so the two read as one
+                let gap = ui.available_rect_before_wrap();
+                let line = ui.visuals().widgets.noninteractive.bg_stroke;
+                ui.painter()
+                    .hline(gap.x_range().shrink(6.0), gap.center().y, line);
+            });
         });
+    }
+    // (an empty grid would still take a line)
+    if !rows.is_empty() {
+        egui::Grid::new(id)
+            .num_columns(3)
+            .spacing([6.0, 4.0])
+            .show(ui, |ui| {
+                for (i, (k, v)) in rows.iter_mut().enumerate() {
+                    ui.add(
+                        egui::TextEdit::singleline(k)
+                            .hint_text(key_hint)
+                            .desired_width(120.0),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(v)
+                            .hint_text(val_hint)
+                            .desired_width(170.0),
+                    );
+                    if crate::kit::small_button(ui, "✕").clicked() {
+                        remove = Some(i);
+                    }
+                    ui.end_row();
+                }
+            });
+    }
     if let Some(i) = remove {
         rows.remove(i);
     }
-    if crate::kit::small_button(ui, "+ add").clicked() {
+    if title.is_none() {
+        add = crate::kit::small_button(ui, "+ add").clicked();
+    }
+    if add {
         rows.push((String::new(), String::new()));
     }
 }
@@ -2244,15 +2270,22 @@ impl PaneDraft {
                         });
                     });
                 });
-                ui.label("Environment variables");
-                kv_table(ui, "env", &mut self.env, "NAME", "value");
-                ui.label("Secrets").on_hover_text(format!(
+                kv_table(
+                    ui,
+                    "env",
+                    Some(("Environment variables", "")),
+                    &mut self.env,
+                    "NAME",
+                    "value",
+                );
+                let secrets = format!(
                     "Read from the system's secret store when the pane starts (Windows Credential Manager, the Linux keyring, the macOS Keychain); never stored here.\nAdd one with: {}",
                     agentdeck_core::secrets::store_hint("<credential>")
-                ));
+                );
                 kv_table(
                     ui,
                     "secrets",
+                    Some(("Secrets", &secrets)),
                     &mut self.secrets,
                     "ENV_NAME",
                     "credential name",
@@ -2570,7 +2603,7 @@ impl ProfilesDraft {
                             remove = Some(i);
                         }
                     });
-                    kv_table(ui, &format!("profile-{i}"), vars, "NAME", "value");
+                    kv_table(ui, &format!("profile-{i}"), None, vars, "NAME", "value");
                 });
             ui.add_space(6.0);
         }
