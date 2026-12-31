@@ -159,9 +159,13 @@ impl GitView {
         let branches = self.branches.lock().map(|b| b.clone()).unwrap_or_default();
         // a branch picked earlier may have been deleted since
         let exists = |b: &Option<String>| b.clone().filter(|b| branches.contains(b));
-        let head = exists(&self.compare.head).unwrap_or_else(|| st.branch.clone());
+        // on a detached HEAD there is no branch checked out: start from the first one
+        let now = Some(st.branch.clone()).filter(|b| branches.contains(b));
+        let head = exists(&self.compare.head)
+            .or(now)
+            .or_else(|| branches.first().cloned())?;
         let base = exists(&self.compare.base).or_else(|| usual_base(&branches, &head))?;
-        branches.contains(&head).then_some((branches, base, head))
+        Some((branches, base, head))
     }
 
     /// The newest answer for these two branches (the file picked in it may be on its way).
