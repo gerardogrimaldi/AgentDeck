@@ -114,11 +114,16 @@ pub(super) fn file_row(
 impl GitView {
     /// Ask git off the UI thread: when something else is picked, and every 10 s.
     fn load_compare(&mut self, ctx: &egui::Context, ask: Ask) {
-        let fresh = self
+        // one still on its way is waited for: asking again would drop its answer, and a slow
+        // repo would never show one
+        let answered = self
             .compare
-            .asked
-            .as_ref()
-            .is_some_and(|(a, at)| *a == ask && at.elapsed() < Duration::from_secs(10));
+            .answer
+            .lock()
+            .is_ok_and(|a| a.as_ref().is_some_and(|a| a.ask == ask));
+        let fresh = self.compare.asked.as_ref().is_some_and(|(a, at)| {
+            *a == ask && (!answered || at.elapsed() < Duration::from_secs(10))
+        });
         ctx.request_repaint_after(Duration::from_secs(10));
         if fresh {
             return;
