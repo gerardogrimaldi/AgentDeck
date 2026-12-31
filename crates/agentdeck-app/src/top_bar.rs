@@ -917,7 +917,12 @@ impl App {
                             ui.close();
                         }
                         ui.separator();
-                        shortcuts_card(ui, &self.cfg.settings.hotkey);
+                        // never past the bottom of the window: a small one scrolls the list
+                        let room = ui.ctx().content_rect().height() - 110.0;
+                        egui::ScrollArea::vertical()
+                            .max_height(room)
+                            .min_scrolled_height(room)
+                            .show(ui, |ui| shortcuts_card(ui, &self.cfg.settings.hotkey));
                     });
                 if open_manual {
                     self.help.open_at("");
@@ -1482,6 +1487,7 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
             vec![
                 (shortcuts::text("next_tab"), "next tab"),
                 (shortcuts::text("prev_tab"), "previous tab"),
+                (shortcuts::text("reopen_tab"), "reopen the last closed tab"),
                 (
                     format!(
                         "{} / {}",
@@ -1543,6 +1549,8 @@ fn shortcuts_card(ui: &mut egui::Ui, hotkey: &str) {
         ),
     ];
     // one table, so the descriptions line up across the sections
+    // rows of text, not of buttons: the whole list fits an ordinary window
+    ui.spacing_mut().interact_size.y = 18.0;
     egui::Grid::new("shortcuts")
         .num_columns(2)
         .spacing([14.0, 4.0])
