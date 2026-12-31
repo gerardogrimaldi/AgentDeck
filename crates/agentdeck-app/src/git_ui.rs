@@ -1798,6 +1798,10 @@ impl GitView {
             }
             Some(Ok(f)) => f,
         };
+        if files.is_empty() {
+            ui.label(RichText::new("This commit changes no file.").color(theme::muted()));
+            return;
+        }
         // stacked and wide: the files beside the diff, so the diff keeps the height
         if self.stacked && ui.available_width() >= STACK_FILES {
             let height = ui.available_height();
