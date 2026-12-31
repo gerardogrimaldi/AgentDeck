@@ -575,6 +575,38 @@ pub fn create_branch(repo: &Path, branch: &str) -> Result<()> {
     run(repo, None, &["switch", "-c", b]).map(|_| ())
 }
 
+/// How many commits are only on `branch`: what deleting it would lose.
+pub fn only_on(repo: &Path, branch: &str) -> Result<usize> {
+    let b = branch_name(branch)?;
+    let (full, but) = (format!("refs/heads/{b}"), format!("--exclude={b}"));
+    let out = run(
+        repo,
+        None,
+        &[
+            "rev-list",
+            "--count",
+            &full,
+            "--not",
+            &but,
+            "--branches",
+            "--remotes",
+            "--tags",
+        ],
+    )?;
+    out.trim().parse().context("counting the branch's commits")
+}
+
+/// Delete a local branch (the server keeps its copy). With commits that are nowhere else it
+/// needs `lose`. Git itself refuses the branch you are on, or one open in a task's folder.
+pub fn delete_branch(repo: &Path, branch: &str, lose: bool) -> Result<()> {
+    let b = branch_name(branch)?;
+    let n = only_on(repo, b)?;
+    if n > 0 && !lose {
+        bail!("{b} has {n} commit(s) that are nowhere else: deleting it loses them");
+    }
+    run(repo, None, &["branch", "-D", b]).map(|_| ())
+}
+
 /// `fetch`, `pull` (fast-forward only: nothing is merged behind your back) or `push` (setting the
 /// upstream the first time), as the space's identity.
 pub fn sync(
@@ -1550,6 +1582,20 @@ mod tests {
         assert_eq!(branches(&d).unwrap()[0], "feature");
         switch(&d, "main").unwrap();
         assert!(create_branch(&d, "bad name").is_err());
+        // feature has nothing of its own: it goes without asking
+        assert_eq!(only_on(&d, "feature").unwrap(), 0);
+        delete_branch(&d, "feature", false).unwrap();
+        create_branch(&d, "work").unwrap();
+        g(&["commit", "--allow-empty", "-q", "-m", "only here"]);
+        assert!(
+            delete_branch(&d, "work", true).is_err(),
+            "the one checked out"
+        );
+        switch(&d, "main").unwrap();
+        assert_eq!(only_on(&d, "work").unwrap(), 1);
+        assert!(delete_branch(&d, "work", false).is_err());
+        delete_branch(&d, "work", true).unwrap();
+        assert_eq!(branches(&d).unwrap(), ["main"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

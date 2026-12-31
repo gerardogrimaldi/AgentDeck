@@ -293,6 +293,11 @@ pub struct GitBranchArg {
     pub switch_to: Option<String>,
     /// …or make this new branch and switch to it.
     pub create: Option<String>,
+    /// …or delete this local branch.
+    pub delete: Option<String>,
+    /// Needed to delete a branch with commits that are nowhere else (they are lost).
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -1448,7 +1453,7 @@ impl AgentDeckMcp {
     }
 
     #[tool(
-        description = "Switch a space's repo to another branch (switch_to), or make a new branch and switch to it (create)."
+        description = "Switch a space's repo to another branch (switch_to), make a new branch and switch to it (create), or delete a local one (delete; one with commits that are nowhere else needs confirm: ask the person first)."
     )]
     async fn git_branch(&self, Parameters(a): Parameters<GitBranchArg>) -> Out {
         use agentdeck_core::gitview;
@@ -1456,12 +1461,18 @@ impl AgentDeckMcp {
             Ok(r) => r,
             Err(e) => return fail(e),
         };
+        if let Some(b) = &a.delete {
+            return match gitview::delete_branch(&repo, b, a.confirm) {
+                Ok(()) => ok(json!({ "ok": true, "result": format!("deleted {b}") })),
+                Err(e) => fail(format!("{e:#}")),
+            };
+        }
         let r = match (&a.switch_to, &a.create) {
             (_, Some(b)) => {
                 gitview::create_branch(&repo, b).map(|_| format!("on the new branch {b}"))
             }
             (Some(b), None) => gitview::switch(&repo, b).map(|_| format!("on {b}")),
-            (None, None) => return fail("give switch_to or create"),
+            (None, None) => return fail("give switch_to, create or delete"),
         };
         match r {
             Ok(t) => ok(json!({ "ok": true, "result": t })),

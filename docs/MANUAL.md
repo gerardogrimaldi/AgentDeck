@@ -375,8 +375,8 @@ In a narrow window the account goes first, then the cost chip, then the PC's CPU
     diff: line numbers, the words that changed inside a line brighter, the text selectable,
     drag the line between the list and the diff to give one side more room (double-click: back as it was), *Unified* or *Side by side* (old on the left, new on the right), *Copy* for the whole diff,
     *Open in editor* (at its first change), and *Who changed each line* (blame). Write a message and *Commit*:
-    it is made as the space's identity. The branch menu switches branches, makes a new one, or
-    merges another branch in; *Fetch*, *Pull* (only when nothing needs merging) and *Push* use the
+    it is made as the space's identity. The branch menu switches branches, makes a new one, deletes one
+    (it says first if commits would be lost), or merges another branch in; *Fetch*, *Pull* (only when nothing needs merging) and *Push* use the
     space's login.
   - **Conflicts:** a merge that stops shows a banner with *Abort merge*. A file in conflict (!)
     opens as a three-way merge, like VS Code's: each place your branch or the other one changed,

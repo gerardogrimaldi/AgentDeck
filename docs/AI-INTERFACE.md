@@ -195,7 +195,7 @@ args = ["mcp"]
 | `git_stage` / `git_unstage` / `git_discard` | stage, unstage or throw away files (`git_discard` needs `confirm`) |
 | `git_commit` | commit what is staged, as the space's git identity |
 | `git_sync` | fetch, pull (fast-forward only) or push with the space's login (push needs `confirm`) |
-| `git_branch` / `git_merge` | switch or make a branch; merge one in, or abort a stopped merge (`confirm`) |
+| `git_branch` / `git_merge` | switch, make or delete a branch (`confirm` if commits would be lost); merge one in, or abort a stopped merge (`confirm`) |
 | `git_stash` | push, apply, pop or drop (`confirm`) a stash entry |
 | `git_resolve` | settle a file in conflict through the three-way merge: ours, theirs or both where both sides changed |
 | `browser_open` | a browser: a tab in a space of the window (`space`; `show` brings it to the front), temporary unless `keep` saves it as a browser pane of that space (`kind = "web"`, its `url`; only when the person asks), or a headless one; gives its id. An agent AgentDeck started (`AGENTDECK_CONSOLE` = its space/pane) opens and drives its own space's tabs only. `upsert_pane` with `kind = "web"` and `url`, then `start`, does the same with a name of your choice |

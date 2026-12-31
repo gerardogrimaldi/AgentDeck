@@ -148,6 +148,9 @@ pub struct GitView {
     busy: Arc<AtomicBool>,
     /// A file whose changes are about to be thrown away: waits for a yes.
     confirm: Option<Change>,
+    /// The branch asked to be deleted, waiting for a yes: its repo, its name and how many
+    /// commits are only on it.
+    deleting: Option<(PathBuf, String, usize)>,
 }
 
 /// The least height of the lists and the diff; the page scrolls when the window has less.
@@ -425,6 +428,7 @@ impl GitView {
     /// Open another repo (or none): everything picked in the old one is dropped (a pending
     /// "throw away", a commit, blame, a merge), so nothing acts on the wrong repo.
     fn set_repo(&mut self, p: Option<PathBuf>) {
+        self.deleting = None;
         self.repo = p;
         self.sel = None;
         self.confirm = None;
@@ -540,6 +544,58 @@ impl GitView {
             if let Ok(mut n) = self.note.lock() {
                 *n = None;
             }
+        }
+    }
+
+    /// "Delete this branch?", saying what would be lost with it.
+    fn ask_delete(&mut self, ui: &mut egui::Ui) {
+        let Some((repo, branch, lost)) = self.deleting.clone() else {
+            return;
+        };
+        let (mut yes, mut close) = (false, false);
+        let resp = egui::Modal::new(egui::Id::unique("git-delete-branch"))
+            .frame(theme::modal_frame())
+            .show(ui.ctx(), |ui| {
+                ui.set_width(420.0);
+                ui.label(
+                    RichText::new(format!("Delete the branch {branch}?"))
+                        .size(theme::fs(18.0))
+                        .strong(),
+                );
+                ui.add_space(8.0);
+                let (text, color) = match lost {
+                    0 => (
+                        "Its commits are also on another branch or on the server: nothing is lost."
+                            .to_string(),
+                        theme::text_dim(),
+                    ),
+                    n => (
+                        format!("{n} commit(s) are only on this branch. Deleting it loses them."),
+                        theme::attention(),
+                    ),
+                };
+                ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
+                ui.label(
+                    RichText::new("Only the copy on this PC is deleted.")
+                        .small()
+                        .color(theme::muted()),
+                );
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    let label = if lost > 0 { "Delete anyway" } else { "Delete" };
+                    yes = crate::glass::action(ui, egui::Button::new(label), None).clicked();
+                    close |= crate::glass::action(ui, egui::Button::new("Keep"), None).clicked();
+                });
+            });
+        if yes {
+            let ctx = ui.ctx().clone();
+            self.deleting = None;
+            self.act(&ctx, move || {
+                gitview::delete_branch(&repo, &branch, lost > 0)
+                    .map(|_| format!("deleted {branch}"))
+            });
+        } else if close || resp.should_close() {
+            self.deleting = None;
         }
     }
 
@@ -729,9 +785,12 @@ impl GitView {
                     // room for the branches and the rows under them: the default height cut
                     // the last one off
                     .height((ui.ctx().content_rect().height() * 0.6).max(360.0))
+                    // a click on the "new branch" box must not close the list it is in
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show_glass(ui, |ui| {
                         for b in branches {
                             if ui.pick(b == st.branch, &b).clicked() && b != st.branch {
+                                ui.close();
                                 let (r, b2) = (repo.to_path_buf(), b.clone());
                                 self.act(&ctx, move || {
                                     gitview::switch(&r, &b2).map(|_| format!("on {b2} now"))
@@ -745,6 +804,7 @@ impl GitView {
                             .unwrap_or_default();
                         if !others.is_empty() {
                             ui.separator();
+                            let deletable = others.clone();
                             ui.menu_button(format!("Merge into {}", st.branch), |ui| {
                                 crate::theme::roomy_menu(ui);
                                 for b in others {
@@ -756,17 +816,32 @@ impl GitView {
                                     }
                                 }
                             });
+                            ui.menu_button("Delete a branch", |ui| {
+                                crate::theme::roomy_menu(ui);
+                                for b in deletable {
+                                    if crate::kit::button(ui, &b).clicked() {
+                                        match gitview::only_on(repo.as_path(), &b) {
+                                            Ok(n) => self.deleting = Some((repo.clone(), b, n)),
+                                            Err(e) => self.act(&ctx, move || Err(e)),
+                                        }
+                                        ui.close();
+                                    }
+                                }
+                            });
                         }
                         ui.separator();
                         ui.horizontal(|ui| {
-                            ui.add(
+                            let typed = ui.add(
                                 egui::TextEdit::singleline(&mut self.new_branch)
                                     .hint_text("new branch")
                                     .desired_width(140.0),
                             );
-                            if crate::kit::button(ui, "Create").clicked()
+                            let enter = typed.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            if (crate::kit::button(ui, "Create").clicked() || enter)
                                 && !self.new_branch.trim().is_empty()
                             {
+                                ui.close();
                                 let (r, b) =
                                     (repo.to_path_buf(), self.new_branch.trim().to_string());
                                 self.new_branch.clear();
@@ -830,6 +905,7 @@ impl GitView {
             }
         });
         self.show_note(ui);
+        self.ask_delete(ui);
         ui.add_space(4.0);
 
         let st = match state {
