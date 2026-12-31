@@ -2877,7 +2877,8 @@ fn draw_lines(
     let panel_w = ui.available_width();
     if split {
         let rows = extra.rows.clone();
-        egui::ScrollArea::vertical()
+        // sideways too: under its narrowest width it widened the column past the window
+        egui::ScrollArea::both()
             .id_salt((&salt, "split"))
             .auto_shrink([false, false])
             .show_rows(ui, row_h, rows.len(), |ui, range| {
