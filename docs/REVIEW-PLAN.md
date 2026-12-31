@@ -35,7 +35,7 @@ broken, and ticks it here.
 - [x] 9. Consoles
 - [x] 10. Bottom bar and spending
 - [x] 11. Inbox, board, notifications, program status
-- [ ] 12. Git view and Git accounts
+- [x] 12. Git view and Git accounts
 - [ ] 13. Keeping consoles running, console attach
 - [ ] 14. Shortcuts, Ctrl+K, settings, themes, Doctor, sync, updates
 - [ ] 15. Command line and MCP (every command and tool in AI-INTERFACE.md)
@@ -183,4 +183,21 @@ Fixed:
 
 Not tried: clicking a Windows notification, pausing from the tray, the setting that makes the
 inbox button open the board, the phone's notifications.
+
+### Round 12: Git view and Git accounts
+
+Works: the identity card, staging, committing as the repo's identity, Push, Fetch, Pull, the
+history graph and its lane styles, a commit's details, unified and side by side diffs, Copy,
+merging with a conflict and the three-way view, finishing a merge, making and deleting a
+branch, stash and pop, the questions before dropping a stash or throwing a change away, who
+changed each line, dragging the divider, and the Git accounts box.
+
+Fixed: file rows whose buttons didn't line up and long names running under them; commit
+messages cut mid letter; a commit's file list and diff leaving the window; long file names
+widening the diff column; a conflicted merge reported as "Auto-merging" in green; git's own
+long sentence after stashing; uncommitted lines shown as a commit of zeros; the throw-away
+question pushing the commit box off; side by side widening a narrow column; every remote
+called GitHub.
+
+Not tried: signing in to an account, double-clicking the divider, a space with several repos.
 
