@@ -642,8 +642,12 @@ impl App {
                     self.attention.remove(&c.target);
                     self.agent_notified.remove(&c.target);
                     self.work.remove(&c.target);
-                    self.quiet_until
-                        .insert(c.target.clone(), Instant::now() + QUIET_AFTER_PICKUP);
+                    // one just started has nothing old on its screen: if it fails at once,
+                    // that is news
+                    if Duration::from_millis(c.age_ms) > QUIET_AFTER_PICKUP {
+                        self.quiet_until
+                            .insert(c.target.clone(), Instant::now() + QUIET_AFTER_PICKUP);
+                    }
                     if c.exit.is_some() {
                         // it had ended already (while the window was closed, or stopped by
                         // the person before a restart): its tab comes back to show why, but
