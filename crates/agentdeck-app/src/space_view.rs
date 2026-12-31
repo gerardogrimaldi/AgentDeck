@@ -1339,7 +1339,8 @@ impl App {
             .unwrap_or_default();
         if !members.is_empty() {
             let mut stop = false;
-            ui.horizontal(|ui| {
+            // wraps: a narrow console of a split view must not be widened by it
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(format!(
                         "⚠ What you type here also goes to {} other console{}",
