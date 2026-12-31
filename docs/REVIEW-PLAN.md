@@ -38,7 +38,7 @@ broken, and ticks it here.
 - [x] 12. Git view and Git accounts
 - [x] 13. Keeping consoles running, console attach
 - [x] 14. Shortcuts, Ctrl+K, settings, themes, Doctor, sync, updates
-- [ ] 15. Command line and MCP (every command and tool in AI-INTERFACE.md)
+- [x] 15. Command line and MCP (every command and tool in AI-INTERFACE.md)
 - [ ] 16. Layouts and machine monitoring
 - [ ] 17. Needs the maintainer: phone, Funnel, SSH machines, port forwards, Linux
 - [ ] 18. Old design docs (CONFIGURABLE-WORKSPACE, HERDR-*, GEAR-ICON, NEXT, IDEAS): ask which
@@ -233,4 +233,23 @@ from the editor, changing Windows between light and dark.
 Question: should Ctrl+K also open Settings and Theme?
 
 For area 15: the MCP `use_theme` tool has the same follow-Windows case as `theme use`.
+
+### Round 15: command line and MCP
+
+Works: the config commands (spaces, panes, profiles, themes, templates, export and import,
+forwards, set, resolve, schema, doctor, manual), consoles, split, pop out, usage, tasks, saved
+machines, agent / tools / git-account lists, phone status and list, import, discover, every
+browser command, and the MCP tools except the two below.
+
+Fixed: a console ended from a command while a window showed it left its shell or agent running
+in its folder, so `task discard` failed; a `data:` address was searched for on the web; the
+reference listed commands that don't exist, a `theme set` example that fails and the wrong tab
+names; the agents' AGENTS.md missed the git tools and others; `pane list` called a browser pane
+"shell"; MCP `use_theme` while following Windows.
+
+Not tried: `update`, `sync use` / `off`, `account add` / `login`, `agent install` / `login`,
+`phone pair` / `restart`, `tools off` / `on` / `copy`, `task pr` against a real remote; over MCP,
+`open_in_editor` on a real file and `add_discovered` with a real session.
+
+Question: should the command line get `space move` (MCP has `move_item`)?
 
