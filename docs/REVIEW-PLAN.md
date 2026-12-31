@@ -31,7 +31,7 @@ broken, and ticks it here.
 - [x] 5. AI accounts and git identities
 - [x] 6. Startup options and where a pane runs (WSL, Docker)
 - [x] 7. Tabs and split view
-- [ ] 8. Browser tabs
+- [x] 8. Browser tabs
 - [ ] 9. Consoles
 - [ ] 10. Bottom bar and spending
 - [ ] 11. Inbox, board, notifications, program status
@@ -121,3 +121,14 @@ broken, and ticks it here.
 - To decide: the "Split right/down with" list is in alphabetical order of ids, not tab order.
 - For area 9: after the window was resized to very wide, typed text showed in the middle of the
   old PowerShell prompt line.
+
+### Round 8 (area 8)
+
+- Fixed: a link that opened a new tab from an agent's temporary tab saved it as a browser pane;
+  a browser pane deleted while the window was closed came back at the next start.
+- Works: every `browser` command (headless); tabs in a space, links that open a tab, address bar,
+  back, forward, reload, the site button, the page stepping aside under a menu, temporary browser.
+- Not tried: DevTools and "Open in browser" buttons, clearing cookies, a secure (https) page,
+  signing in once for all tabs, scrolling by pixels.
+- To decide: a link that opens a new tab from a *saved* browser pane saves one more pane each
+  time. Keep, or make those temporary with a "keep" action?
