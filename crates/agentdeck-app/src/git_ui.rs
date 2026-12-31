@@ -171,6 +171,15 @@ fn list_width(share: f32, width: f32, usual: f32) -> f32 {
 const LIST_MIN: f32 = 240.0;
 const DIFF_MIN: f32 = 280.0;
 
+/// A file's name over its changes, cut short (whole on hover) to leave `after` points for what
+/// follows: a long one pushed the whole column past the window's edge.
+fn file_name(ui: &mut egui::Ui, name: &str, after: f32) {
+    ui.scope(|ui| {
+        ui.set_max_width((ui.available_width() - after).max(80.0));
+        ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+    });
+}
+
 /// The line between a list and its diff: drag it, or double-click for the usual width.
 fn divider(ui: &mut egui::Ui, share: &mut f32, width: f32, height: f32) -> bool {
     let (rect, resp) =
@@ -1276,7 +1285,7 @@ impl GitView {
         };
         let (added, removed) = gitview::counts(&lines);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&c.path).strong());
+            file_name(ui, &c.path, 190.0);
             ui.label(
                 RichText::new(if staged { "staged" } else { "not staged" })
                     .small()
@@ -2012,7 +2021,7 @@ impl GitView {
         let done = picks.iter().filter(|p| p.is_some()).count();
         let mut back = false;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(path.as_str()).strong());
+            file_name(ui, path.as_str(), 320.0);
             ui.label(
                 RichText::new(format!("{done} of {total} conflict(s) picked"))
                     .small()
@@ -2274,7 +2283,7 @@ impl GitView {
             let path = m3.path.clone();
             let kept = merge.lines(gone.other()).join("\n");
             let mut pick = None;
-            ui.label(RichText::new(path.as_str()).strong());
+            file_name(ui, path.as_str(), 0.0);
             ui.label(
                 RichText::new(format!(
                     "{gone_name} deleted this file; {kept_name} changed it."
@@ -2332,7 +2341,7 @@ impl GitView {
         let mut simple = false;
         let mut open_ed = false;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(m3.path.as_str()).strong());
+            file_name(ui, m3.path.as_str(), 480.0);
             ui.label(
                 RichText::new(if open == 0 {
                     format!("{conflicts} conflict(s), all chosen")
