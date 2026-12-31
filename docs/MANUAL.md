@@ -392,6 +392,8 @@ In a narrow window the account goes first, then the cost chip, then the PC's CPU
     resolved*, and commit. *Open in editor* opens the file as it is, at its first conflict.
     *Simple* picks per conflict from the markers in the file instead.
   - **History:** the commits of every branch with a graph; click one for its files and their diffs.
+    In a narrow window the commit opens under the list (*Close* gives the list its height back),
+    and Changes and Compare stack the same way when narrower still.
     *Lanes: Compact* gives lanes as they free up (narrow); *Per branch* keeps one lane per branch for
     its whole life, main far left and develop next (steadier with git-flow); *VS Code* draws it as
     VS Code does: lanes move left as others end and keep their colour, the checked out branch in

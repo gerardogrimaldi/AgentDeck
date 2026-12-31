@@ -98,6 +98,8 @@ pub struct GitView {
     edit: Option<GitEdit>,
     tab: Tab,
     tab_changed: bool,
+    /// The list is over the detail (a narrow window), not beside it.
+    stacked: bool,
     compare: compare::Compare,
     log: LogSlot,
     log_at: Option<Instant>,
@@ -165,6 +167,16 @@ pub struct GitView {
 
 /// The least height of the lists and the diff; the page scrolls when the window has less.
 const WORK_HEIGHT: f32 = 440.0;
+
+/// Narrower than this, History puts the commit under the list instead of beside it: a list and a
+/// diff side by side each get too little.
+const STACK_HISTORY: f32 = 1150.0;
+/// The same for Changes and Compare, whose lists are narrower.
+const STACK_FILES: f32 = 760.0;
+/// A history list narrower than this gives each commit two lines.
+const TWO_LINES: f32 = 720.0;
+/// A diff narrower than this is shown in one column, also with "Side by side" on.
+const SIDE_BY_SIDE: f32 = 560.0;
 
 /// The list's width: the dragged `share` of `width` (0: `usual`), leaving both sides room.
 fn list_width(share: f32, width: f32, usual: f32) -> f32 {
@@ -961,18 +973,50 @@ impl GitView {
         } else {
             "Stash".to_string()
         };
-        let before = self.tab;
-        crate::kit::segmented_small(
-            ui,
-            &mut self.tab,
-            &[
-                (Tab::Changes, "Changes"),
-                (Tab::History, "History"),
-                (Tab::Stash, stash_label.as_str()),
-                (Tab::Compare, "Compare"),
-            ],
-        );
-        self.tab_changed |= before != self.tab;
+        // the tabs, with the picked one's own controls beside them: a row each wasted height.
+        // Under them only where they don't fit
+        let tabs = |this: &mut Self, ui: &mut egui::Ui| {
+            let before = this.tab;
+            crate::kit::segmented_small(
+                ui,
+                &mut this.tab,
+                &[
+                    (Tab::Changes, "Changes"),
+                    (Tab::History, "History"),
+                    (Tab::Stash, stash_label.as_str()),
+                    (Tab::Compare, "Compare"),
+                ],
+            );
+            this.tab_changed |= before != this.tab;
+        };
+        let controls = |this: &mut Self, ui: &mut egui::Ui| match this.tab {
+            Tab::History => this.lanes_switch(ui),
+            Tab::Compare => this.compare_bar(ui, &repo, &st),
+            Tab::Changes | Tab::Stash => {}
+        };
+        // what the tabs and those controls take side by side
+        let needed = match self.tab {
+            Tab::History => 480.0,
+            Tab::Compare => 860.0,
+            Tab::Changes | Tab::Stash => 0.0,
+        };
+        if ui.available_width() >= needed {
+            ui.horizontal(|ui| {
+                tabs(self, ui);
+                // the history's one choice sits at the far end, under Push
+                if self.tab == Tab::History {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        controls(self, ui)
+                    });
+                } else {
+                    ui.add_space(16.0);
+                    controls(self, ui);
+                }
+            });
+        } else {
+            ui.horizontal(|ui| tabs(self, ui));
+            ui.horizontal_wrapped(|ui| controls(self, ui));
+        }
         ui.add_space(4.0);
         match self.tab {
             Tab::History => {
@@ -991,23 +1035,18 @@ impl GitView {
         }
 
         // ---------------------------------------------------------------- files | diff
-        let mut avail = ui.available_size();
-        avail.y = avail.y.max(WORK_HEIGHT);
-        let usual = (avail.x * 0.34).clamp(260.0, 460.0);
-        let left_w = list_width(self.shares[0], avail.x, usual);
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                Vec2::new(left_w, avail.y),
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| self.files(ui, &ctx, &repo, &st, id.as_ref(), busy),
-            );
-            self.tab_changed |= divider(ui, &mut self.shares[0], avail.x, avail.y);
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), avail.y),
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| self.diff_view(ui, &ctx, &repo),
-            );
-        });
+        let picked = self.sel.is_some();
+        self.panes(
+            ui,
+            0,
+            (0.34, 260.0, 460.0),
+            STACK_FILES,
+            // the list ends in the commit box: more than the others, or no file shows
+            (0.55, 760.0),
+            picked,
+            |this, ui| this.files(ui, &ctx, &repo, &st, id.as_ref(), busy),
+            |this, ui| this.diff_view(ui, &ctx, &repo),
+        );
     }
 
     fn files(
@@ -1180,7 +1219,7 @@ impl GitView {
             .unwrap_or("")
             .trim_end_matches('/');
         let row = ui.horizontal(|ui| {
-            ui.label(RichText::new(letter).monospace().strong().color(col));
+            ui.label(RichText::new(letter).strong().color(col));
             // the buttons first, so they stand in one column; the name and folder are cut
             // to what they leave
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1323,6 +1362,92 @@ impl GitView {
 
 impl GitView {
     // ---------------------------------------------------------------- history
+    /// A list and the detail of what is picked in it: side by side with a divider to drag, or,
+    /// in a window narrower than `under`, the list over the detail. `detail` is false while
+    /// there is nothing picked, so a stacked list has all the height.
+    #[allow(clippy::too_many_arguments)]
+    fn panes(
+        &mut self,
+        ui: &mut egui::Ui,
+        share: usize,
+        usual: (f32, f32, f32),
+        under: f32,
+        // stacked with a detail: the list's part of the height, and the least height in all
+        (list_part, least_height): (f32, f32),
+        detail: bool,
+        list: impl FnOnce(&mut Self, &mut egui::Ui),
+        shown: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        let mut avail = ui.available_size();
+        avail.y = avail.y.max(WORK_HEIGHT - 60.0);
+        self.stacked = avail.x < under;
+        let down = egui::Layout::top_down(egui::Align::LEFT);
+        if self.stacked {
+            if !detail {
+                ui.allocate_ui_with_layout(avail, down, |ui| list(self, ui));
+                return;
+            }
+            // room for both, the page scrolling in a short window
+            let height = avail.y.max(least_height);
+            let list_h = (height * list_part).round();
+            ui.allocate_ui_with_layout(Vec2::new(avail.x, list_h), down, |ui| list(self, ui));
+            ui.separator();
+            // less the separator and the gaps, or the page scrolls by a few points
+            let rest = Vec2::new(avail.x, height - list_h - 34.0);
+            ui.allocate_ui_with_layout(rest, down, |ui| shown(self, ui));
+            return;
+        }
+        let (part, least, most) = usual;
+        let usual = (avail.x * part).clamp(least, most);
+        let left_w = list_width(self.shares[share], avail.x, usual);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(Vec2::new(left_w, avail.y), down, |ui| list(self, ui));
+            self.tab_changed |= divider(ui, &mut self.shares[share], avail.x, avail.y);
+            let rest = Vec2::new(ui.available_width(), avail.y);
+            ui.allocate_ui_with_layout(rest, down, |ui| shown(self, ui));
+        });
+    }
+
+    /// How the history's lanes are given: as they free up (compact), one per branch for its
+    /// life, or VS Code's way. A drop-down: it is picked once and left alone.
+    fn lanes_switch(&mut self, ui: &mut egui::Ui) {
+        const ALL: [(Lanes, &str, &str); 3] = [
+            (
+                Lanes::Compact,
+                "Compact",
+                "Lanes are reused as they free up",
+            ),
+            (
+                Lanes::Branch,
+                "Per branch",
+                "Each branch keeps one lane for its whole life",
+            ),
+            (
+                Lanes::VsCode,
+                "VS Code",
+                "Drawn as VS Code's graph draws it",
+            ),
+        ];
+        let now = ALL.iter().find(|l| l.0 == self.lanes).map_or("", |l| l.1);
+        let before = self.lanes;
+        egui::ComboBox::from_id_salt("git-lanes")
+            .selected_text(format!("Lanes: {now}"))
+            .show_glass(ui, |ui| {
+                for (value, label, hint) in ALL {
+                    if ui
+                        .pick(self.lanes == value, label)
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        self.lanes = value;
+                    }
+                }
+            });
+        if before != self.lanes {
+            self.tab_changed = true;
+        }
+    }
+
     fn history(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, repo: &std::path::Path) {
         // the last 300 commits of every branch, looked at again every 15 s
         // another lanes layout picked: lay the history out again (once: compared with the one
@@ -1381,34 +1506,11 @@ impl GitView {
             Some(Ok(v)) => v,
         };
         let (commits, rows) = (&layouts.0, &layouts.1);
-        // how the lanes are given: as they free up (compact), one per branch for its life, or
-        // VS Code's way
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Lanes").small().color(theme::muted()));
-            let before = self.lanes;
-            crate::kit::segmented_small(
-                ui,
-                &mut self.lanes,
-                &[
-                    (Lanes::Compact, "Compact"),
-                    (Lanes::Branch, "Per branch"),
-                    (Lanes::VsCode, "VS Code"),
-                ],
-            );
-            if before != self.lanes {
-                self.tab_changed = true;
-            }
-        });
         if commits.is_empty() {
             ui.label(RichText::new("No commits yet.").color(theme::muted()));
             return;
         }
-        let mut avail = ui.available_size();
-        avail.y = avail.y.max(WORK_HEIGHT);
-        let usual = (avail.x * 0.5).clamp(360.0, 760.0);
-        let left_w = list_width(self.shares[1], avail.x, usual);
         let lane_w = 14.0;
-        let row_h = 26.0;
         // ten lane colours, far enough apart that neighbours never look alike (the first is
         // the theme's accent: the main line)
         let colors = [
@@ -1423,215 +1525,212 @@ impl GitView {
             Color32::from_rgb(248, 113, 113),
             Color32::from_rgb(45, 212, 191),
         ];
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                Vec2::new(left_w, avail.y),
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| {
-                    // a line under the list: the whole history, or how to see older commits
-                    let shown = commits.len();
-                    let more = shown >= self.log_n.max(300);
-                    // the list counts its rows with this spacing: none, or it shows too few
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    egui::ScrollArea::vertical()
-                        .id_salt("git-history")
-                        .auto_shrink([false, false])
-                        .show_rows(ui, row_h, commits.len(), |ui, range| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            // as wide as the rows on screen need (at most 10 lanes): the subjects
-                            // start in line, with no wide gap where the history is one line
-                            let lanes = rows[range.clone()]
-                                .iter()
-                                .map(|r| r.width)
-                                .max()
-                                .unwrap_or(1)
-                                .clamp(1, 10);
-                            let graph_w = 14.0 + lanes as f32 * lane_w;
-                            let at_end = range.end == commits.len();
-                            for i in range {
-                                let (c, r) = (&commits[i], &rows[i]);
-                                let picked = self.commit.as_ref().is_some_and(|x| x.hash == c.hash);
-                                let (rect, resp) = ui.allocate_exact_size(
-                                    Vec2::new(ui.available_width(), row_h),
-                                    Sense::click(),
-                                );
-                                let p = ui.painter();
-                                if picked {
-                                    p.rect_filled(rect, 4.0, theme::accent().gamma_multiply(0.22));
-                                } else if resp.hovered() {
-                                    p.rect_filled(rect, 4.0, theme::hover());
+        let picked = self.commit.is_some();
+        self.panes(
+            ui,
+            1,
+            (0.5, 360.0, 760.0),
+            STACK_HISTORY,
+            (0.4, 560.0),
+            picked,
+            |this, ui| {
+                let row_h = if ui.available_width() < TWO_LINES {
+                    44.0
+                } else {
+                    26.0
+                };
+                // a line under the list: the whole history, or how to see older commits
+                let shown = commits.len();
+                let more = shown >= this.log_n.max(300);
+                // the list counts its rows with this spacing: none, or it shows too few
+                ui.spacing_mut().item_spacing.y = 0.0;
+                egui::ScrollArea::vertical()
+                    .id_salt("git-history")
+                    .auto_shrink([false, false])
+                    .show_rows(ui, row_h, commits.len(), |ui, range| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        // as wide as the rows on screen need (at most 10 lanes): the subjects
+                        // start in line, with no wide gap where the history is one line
+                        let lanes = rows[range.clone()]
+                            .iter()
+                            .map(|r| r.width)
+                            .max()
+                            .unwrap_or(1)
+                            .clamp(1, 10);
+                        let graph_w = 14.0 + lanes as f32 * lane_w;
+                        let at_end = range.end == commits.len();
+                        for i in range {
+                            let (c, r) = (&commits[i], &rows[i]);
+                            let picked = this.commit.as_ref().is_some_and(|x| x.hash == c.hash);
+                            let (rect, resp) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), row_h),
+                                Sense::click(),
+                            );
+                            let p = ui.painter();
+                            if picked {
+                                p.rect_filled(rect, 4.0, theme::accent().gamma_multiply(0.22));
+                            } else if resp.hovered() {
+                                p.rect_filled(rect, 4.0, theme::hover());
+                            }
+                            // the graph: each line one curve from this commit's row to the next one's
+                            // (also the row above's, for the first row shown), then the dot on top
+                            let x = |col: usize| rect.left() + 10.0 + col as f32 * lane_w;
+                            let (top, mid, bot) = (rect.top(), rect.center().y, rect.bottom());
+                            let lane = |k: usize| colors[k % colors.len()];
+                            let curve = |p: &egui::Painter,
+                                         from: usize,
+                                         to: usize,
+                                         color: usize,
+                                         y0: f32| {
+                                let (a, b) =
+                                    (egui::pos2(x(from), y0), egui::pos2(x(to), y0 + row_h));
+                                let col = lane(color);
+                                if from == to {
+                                    p.line_segment([a, b], egui::Stroke::new(1.8, col));
+                                } else {
+                                    let k = row_h * 0.55;
+                                    p.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                                        [a, egui::pos2(a.x, a.y + k), egui::pos2(b.x, b.y - k), b],
+                                        false,
+                                        Color32::TRANSPARENT,
+                                        egui::Stroke::new(1.8, col),
+                                    ));
                                 }
-                                // the graph: each line one curve from this commit's row to the next one's
-                                // (also the row above's, for the first row shown), then the dot on top
-                                let x = |col: usize| rect.left() + 10.0 + col as f32 * lane_w;
-                                let (top, mid, bot) = (rect.top(), rect.center().y, rect.bottom());
-                                let lane = |k: usize| colors[k % colors.len()];
-                                let curve = |p: &egui::Painter,
-                                             from: usize,
-                                             to: usize,
-                                             color: usize,
-                                             y0: f32| {
-                                    let (a, b) =
-                                        (egui::pos2(x(from), y0), egui::pos2(x(to), y0 + row_h));
-                                    let col = lane(color);
-                                    if from == to {
-                                        p.line_segment([a, b], egui::Stroke::new(1.8, col));
-                                    } else {
-                                        let k = row_h * 0.55;
-                                        p.add(egui::epaint::CubicBezierShape::from_points_stroke(
-                                            [
-                                                a,
-                                                egui::pos2(a.x, a.y + k),
-                                                egui::pos2(b.x, b.y - k),
-                                                b,
-                                            ],
-                                            false,
-                                            Color32::TRANSPARENT,
-                                            egui::Stroke::new(1.8, col),
-                                        ));
-                                    }
-                                };
-                                let clip = egui::Rect::from_min_max(
-                                    egui::pos2(rect.left(), top),
-                                    egui::pos2(rect.left() + graph_w, bot),
-                                );
-                                let gp = p.with_clip_rect(clip);
-                                if i > 0 {
-                                    let up = &rows[i - 1];
-                                    for (k, &(from, to)) in up.edges.iter().enumerate() {
-                                        let color =
-                                            up.colors.get(k).copied().unwrap_or(from.max(to));
-                                        curve(&gp, from, to, color, mid - row_h);
-                                    }
-                                }
-                                for (k, &(from, to)) in r.edges.iter().enumerate() {
-                                    let color = r.colors.get(k).copied().unwrap_or(from.max(to));
-                                    curve(&gp, from, to, color, mid);
-                                }
-                                let dot = lane(r.dot);
-                                let c_pos = egui::pos2(x(r.col), mid);
-                                p.circle_filled(c_pos, 4.5, dot);
-                                if c.parents.len() > 1 {
-                                    p.circle_stroke(c_pos, 7.0, egui::Stroke::new(1.4, dot));
-                                }
-                                if c.refs.contains("HEAD ->") || c.refs == "HEAD" {
-                                    p.circle_filled(c_pos, 2.0, theme::panel());
-                                }
-                                // the commit: its branches, subject, author and age
-                                let mut tx = rect.left() + graph_w + 8.0;
-                                let font = egui::FontId::proportional(theme::fs(13.0));
-                                for name in c.refs.split(", ").filter(|s| !s.is_empty()) {
-                                    let name = name.trim_start_matches("HEAD -> ");
-                                    let g = p.layout_no_wrap(
-                                        name.to_string(),
-                                        egui::FontId::proportional(theme::fs(11.0)),
-                                        theme::text(),
-                                    );
-                                    let pill = egui::Rect::from_min_size(
-                                        egui::pos2(tx, mid - 9.0),
-                                        Vec2::new(g.size().x + 10.0, 18.0),
-                                    );
-                                    p.rect_filled(pill, 9.0, theme::accent().gamma_multiply(0.35));
-                                    p.galley(
-                                        egui::pos2(tx + 5.0, mid - g.size().y / 2.0),
-                                        g,
-                                        theme::text(),
-                                    );
-                                    tx = pill.right() + 4.0;
-                                }
-                                let right = format!("{} · {}", c.author, c.when);
-                                let rg = p.layout_no_wrap(
-                                    right,
-                                    egui::FontId::proportional(theme::fs(11.5)),
-                                    theme::muted(),
-                                );
-                                let rx = rect.right() - rg.size().x - 6.0;
-                                let room = (rx - tx - 8.0).max(20.0);
-                                // one line, ending in "…" when the subject doesn't fit
-                                let mut job = egui::text::LayoutJob::simple_singleline(
-                                    c.subject.clone(),
-                                    font,
-                                    theme::text(),
-                                );
-                                job.wrap.max_width = room;
-                                job.wrap.max_rows = 1;
-                                job.wrap.break_anywhere = true;
-                                job.wrap.overflow_character = Some('…');
-                                let sg = p.layout_job(job);
-                                p.galley(
-                                    egui::pos2(tx, mid - sg.size().y / 2.0),
-                                    sg,
-                                    theme::text(),
-                                );
-                                p.galley(
-                                    egui::pos2(rx, mid - rg.size().y / 2.0),
-                                    rg,
-                                    theme::muted(),
-                                );
-                                if resp
-                                    .on_hover_text(format!(
-                                        "{}\n{} <{}>",
-                                        c.hash, c.author, c.email
-                                    ))
-                                    .clicked()
-                                {
-                                    self.commit = Some(c.clone());
-                                    self.commit_file = None;
-                                    let (r2, h, out, ctx2) = (
-                                        repo.to_path_buf(),
-                                        c.hash.clone(),
-                                        self.commit_files.clone(),
-                                        ctx.clone(),
-                                    );
-                                    std::thread::spawn(move || {
-                                        let v = gitview::commit_files(&r2, &h)
-                                            .map_err(|e| format!("{e:#}"));
-                                        if let Ok(mut o) = out.lock() {
-                                            *o = Some((h, v));
-                                        }
-                                        ctx2.request_repaint();
-                                    });
+                            };
+                            let clip = egui::Rect::from_min_max(
+                                egui::pos2(rect.left(), top),
+                                egui::pos2(rect.left() + graph_w, bot),
+                            );
+                            let gp = p.with_clip_rect(clip);
+                            if i > 0 {
+                                let up = &rows[i - 1];
+                                for (k, &(from, to)) in up.edges.iter().enumerate() {
+                                    let color = up.colors.get(k).copied().unwrap_or(from.max(to));
+                                    curve(&gp, from, to, color, mid - row_h);
                                 }
                             }
-                            // the end of the list, right under the last commit
-                            if at_end {
-                                ui.add_space(10.0);
-                                ui.horizontal(|ui| {
-                                    ui.add_space(graph_w + 8.0);
-                                    if more {
-                                        ui.label(
-                                            RichText::new(format!("The newest {shown} commits"))
-                                                .small()
-                                                .color(theme::muted()),
-                                        );
-                                        if crate::kit::small_button(ui, "Show 300 more").clicked() {
-                                            self.log_n = shown + 300;
-                                            self.log_at = None;
-                                        }
-                                    } else {
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "The beginning: {shown} commit{} in all",
-                                                if shown == 1 { "" } else { "s" }
-                                            ))
-                                            .small()
-                                            .color(theme::muted()),
-                                        );
+                            for (k, &(from, to)) in r.edges.iter().enumerate() {
+                                let color = r.colors.get(k).copied().unwrap_or(from.max(to));
+                                curve(&gp, from, to, color, mid);
+                            }
+                            let dot = lane(r.dot);
+                            let c_pos = egui::pos2(x(r.col), mid);
+                            p.circle_filled(c_pos, 4.5, dot);
+                            if c.parents.len() > 1 {
+                                p.circle_stroke(c_pos, 7.0, egui::Stroke::new(1.4, dot));
+                            }
+                            if c.refs.contains("HEAD ->") || c.refs == "HEAD" {
+                                p.circle_filled(c_pos, 2.0, theme::panel());
+                            }
+                            // the commit: its branches, subject, author and age
+                            let two = row_h > 30.0;
+                            let x0 = rect.left() + graph_w + 8.0;
+                            // one line, or the subject over the branches, author and age
+                            let y1 = if two { rect.top() + 13.0 } else { mid };
+                            let y2 = if two { rect.top() + 31.0 } else { mid };
+                            let mut tx = x0;
+                            let font = egui::FontId::proportional(theme::fs(13.0));
+                            for name in c.refs.split(", ").filter(|s| !s.is_empty()) {
+                                let name = name.trim_start_matches("HEAD -> ");
+                                let g = p.layout_no_wrap(
+                                    name.to_string(),
+                                    egui::FontId::proportional(theme::fs(11.0)),
+                                    theme::text(),
+                                );
+                                let pill = egui::Rect::from_min_size(
+                                    egui::pos2(tx, y2 - 9.0),
+                                    Vec2::new(g.size().x + 10.0, 18.0),
+                                );
+                                p.rect_filled(pill, 9.0, theme::accent().gamma_multiply(0.35));
+                                p.galley(
+                                    egui::pos2(tx + 5.0, y2 - g.size().y / 2.0),
+                                    g,
+                                    theme::text(),
+                                );
+                                tx = pill.right() + 4.0;
+                            }
+                            let right = format!("{} · {}", c.author, c.when);
+                            let rg = p.layout_no_wrap(
+                                right,
+                                egui::FontId::proportional(theme::fs(11.5)),
+                                theme::muted(),
+                            );
+                            let rx = if two {
+                                tx
+                            } else {
+                                rect.right() - rg.size().x - 6.0
+                            };
+                            let (sx, room) = if two {
+                                (x0, (rect.right() - x0 - 6.0).max(20.0))
+                            } else {
+                                (tx, (rx - tx - 8.0).max(20.0))
+                            };
+                            // one line, ending in "…" when the subject doesn't fit
+                            let mut job = egui::text::LayoutJob::simple_singleline(
+                                c.subject.clone(),
+                                font,
+                                theme::text(),
+                            );
+                            job.wrap.max_width = room;
+                            job.wrap.max_rows = 1;
+                            job.wrap.break_anywhere = true;
+                            job.wrap.overflow_character = Some('…');
+                            let sg = p.layout_job(job);
+                            p.galley(egui::pos2(sx, y1 - sg.size().y / 2.0), sg, theme::text());
+                            p.galley(egui::pos2(rx, y2 - rg.size().y / 2.0), rg, theme::muted());
+                            if resp
+                                .on_hover_text(format!("{}\n{} <{}>", c.hash, c.author, c.email))
+                                .clicked()
+                            {
+                                this.commit = Some(c.clone());
+                                this.commit_file = None;
+                                let (r2, h, out, ctx2) = (
+                                    repo.to_path_buf(),
+                                    c.hash.clone(),
+                                    this.commit_files.clone(),
+                                    ctx.clone(),
+                                );
+                                std::thread::spawn(move || {
+                                    let v = gitview::commit_files(&r2, &h)
+                                        .map_err(|e| format!("{e:#}"));
+                                    if let Ok(mut o) = out.lock() {
+                                        *o = Some((h, v));
                                     }
+                                    ctx2.request_repaint();
                                 });
                             }
-                        });
-                },
-            );
-            self.tab_changed |= divider(ui, &mut self.shares[1], avail.x, avail.y);
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), avail.y),
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| {
-                    self.commit_view(ui, ctx, repo);
-                },
-            );
-        });
+                        }
+                        // the end of the list, right under the last commit
+                        if at_end {
+                            ui.add_space(10.0);
+                            ui.horizontal(|ui| {
+                                ui.add_space(graph_w + 8.0);
+                                if more {
+                                    ui.label(
+                                        RichText::new(format!("The newest {shown} commits"))
+                                            .small()
+                                            .color(theme::muted()),
+                                    );
+                                    if crate::kit::small_button(ui, "Show 300 more").clicked() {
+                                        this.log_n = shown + 300;
+                                        this.log_at = None;
+                                    }
+                                } else {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "The beginning: {shown} commit{} in all",
+                                            if shown == 1 { "" } else { "s" }
+                                        ))
+                                        .small()
+                                        .color(theme::muted()),
+                                    );
+                                }
+                            });
+                        }
+                    });
+            },
+            |this, ui| this.commit_view(ui, ctx, repo),
+        );
     }
 
     fn commit_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, repo: &std::path::Path) {
@@ -1639,20 +1738,31 @@ impl GitView {
             ui.label(RichText::new("Pick a commit to see what it changed.").color(theme::muted()));
             return;
         };
-        ui.label(RichText::new(&c.subject).strong());
+        // the buttons end the subject's line: among wrapping text they sat lower than it
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // stacked, the commit takes room from the list: give it back
+                if self.stacked && crate::kit::small_button(ui, "Close").clicked() {
+                    self.commit = None;
+                }
+                if crate::kit::small_button(ui, "Copy hash").clicked() {
+                    ui.ctx().copy_text(c.hash.clone());
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(&c.subject).strong()).truncate())
+                        .on_hover_text(&c.subject);
+                });
+            });
+        });
         ui.horizontal_wrapped(|ui| {
+            // one font and size along the row: a monospace hash sat higher than the rest
             ui.add(
-                egui::Label::new(RichText::new(c.short()).monospace().color(theme::accent()))
-                    .selectable(true),
+                egui::Label::new(RichText::new(c.short()).color(theme::accent())).selectable(true),
             );
             ui.label(
                 RichText::new(format!("{} <{}> · {}", c.author, c.email, c.when))
-                    .small()
                     .color(theme::muted()),
             );
-            if crate::kit::small_button(ui, "Copy hash").clicked() {
-                ui.ctx().copy_text(c.hash.clone());
-            }
         });
         ui.add_space(4.0);
         let files = self
@@ -1673,44 +1783,73 @@ impl GitView {
             }
             Some(Ok(f)) => f,
         };
+        // stacked and wide: the files beside the diff, so the diff keeps the height
+        if self.stacked && ui.available_width() >= STACK_FILES {
+            let height = ui.available_height();
+            let list_w = (ui.available_width() * 0.3).clamp(220.0, 340.0);
+            let down = egui::Layout::top_down(egui::Align::LEFT);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(Vec2::new(list_w, height), down, |ui| {
+                    self.commit_file_list(ui, ctx, repo, &c, &files, height);
+                });
+                ui.separator();
+                let rest = Vec2::new(ui.available_width(), height);
+                ui.allocate_ui_with_layout(rest, down, |ui| {
+                    self.commit_file_diff(ui, repo, &c);
+                });
+            });
+            return;
+        }
         // all the room there is until a file's diff needs most of it
         let list_h = match self.commit_file {
             None => ui.available_height() - 40.0,
             Some(_) => ui.available_height() * 0.3,
         };
+        self.commit_file_list(ui, ctx, repo, &c, &files, list_h.max(140.0));
+        ui.separator();
+        self.commit_file_diff(ui, repo, &c);
+    }
+
+    /// The files of the picked commit; a click asks for that one's diff.
+    fn commit_file_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        repo: &std::path::Path,
+        c: &Commit,
+        files: &[Change],
+        max_height: f32,
+    ) {
         egui::ScrollArea::vertical()
             .id_salt("git-commit-files")
-            .max_height(list_h.max(140.0))
+            .max_height(max_height)
             .show(ui, |ui| {
-                for f in &files {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for f in files {
                     let picked = self.commit_file.as_deref() == Some(f.path.as_str());
-                    ui.horizontal(|ui| {
-                        let (letter, col) = letter_of(f.kind);
-                        ui.label(RichText::new(letter).monospace().strong().color(col));
-                        // a long path is cut: it must not widen the column past the window
-                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                        if ui.pick(picked, &f.path).on_hover_text(&f.path).clicked() {
-                            self.commit_file = Some(f.path.clone());
-                            let (r, h, p, out, ctx2) = (
-                                repo.to_path_buf(),
-                                c.hash.clone(),
-                                f.path.clone(),
-                                self.commit_diff.clone(),
-                                ctx.clone(),
-                            );
-                            std::thread::spawn(move || {
-                                let v =
-                                    gitview::commit_diff(&r, &h, &p).map_err(|e| format!("{e:#}"));
-                                if let Ok(mut o) = out.lock() {
-                                    *o = Some(((h, p), v));
-                                }
-                                ctx2.request_repaint();
-                            });
-                        }
-                    });
+                    let row = compare::file_row(ui, f, None, picked);
+                    if row.on_hover_text(&f.path).clicked() {
+                        self.commit_file = Some(f.path.clone());
+                        let (r, h, p, out, ctx2) = (
+                            repo.to_path_buf(),
+                            c.hash.clone(),
+                            f.path.clone(),
+                            self.commit_diff.clone(),
+                            ctx.clone(),
+                        );
+                        std::thread::spawn(move || {
+                            let v = gitview::commit_diff(&r, &h, &p).map_err(|e| format!("{e:#}"));
+                            if let Ok(mut o) = out.lock() {
+                                *o = Some(((h, p), v));
+                            }
+                            ctx2.request_repaint();
+                        });
+                    }
                 }
             });
-        ui.separator();
+    }
+
+    fn commit_file_diff(&mut self, ui: &mut egui::Ui, repo: &std::path::Path, c: &Commit) {
         let Some(path) = self.commit_file.clone() else {
             ui.label(
                 RichText::new("Pick a file to see its diff in this commit.")
@@ -2856,7 +2995,7 @@ fn draw_lines(
     ui.spacing_mut().item_spacing.y = 0.0;
     // the width the panel gives, fixed for the frame (long lines must not widen later rows)
     let panel_w = ui.available_width();
-    if split {
+    if split && panel_w >= SIDE_BY_SIDE {
         let rows = extra.rows.clone();
         // sideways too: under its narrowest width it widened the column past the window
         egui::ScrollArea::both()

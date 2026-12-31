@@ -54,12 +54,12 @@ fn branch_picker(ui: &mut egui::Ui, salt: &str, now: &str, all: &[String]) -> Op
     picked
 }
 
-/// One changed file: its letter, its path (cut when long) and the lines added and removed,
-/// all on one middle line.
-fn file_row(
+/// One changed file: its letter, its path (cut when long) and, when counted, the lines added
+/// and removed (`Some(None)`: a binary file), all on one middle line.
+pub(super) fn file_row(
     ui: &mut egui::Ui,
     c: &Change,
-    lines: Option<(usize, usize)>,
+    lines: Option<Option<(usize, usize)>>,
     picked: bool,
 ) -> egui::Response {
     let (rect, resp) =
@@ -83,11 +83,12 @@ fn file_row(
     );
     let mut right = rect.right() - 8.0;
     let numbers = match lines {
-        Some((a, r)) => vec![
+        Some(Some((a, r))) => vec![
             (format!("−{r}"), theme::failed()),
             (format!("+{a}"), theme::running()),
         ],
-        None => vec![("binary".to_string(), theme::muted())],
+        Some(None) => vec![("binary".to_string(), theme::muted())],
+        None => Vec::new(),
     };
     for (text, color) in numbers {
         let at = p.text(
@@ -152,6 +153,57 @@ impl GitView {
         });
     }
 
+    /// The two branches compared: the picked ones, else main and the one checked out. None
+    /// when there aren't two.
+    fn compare_ends(&self, st: &State) -> Option<(Vec<String>, String, String)> {
+        let branches = self.branches.lock().map(|b| b.clone()).unwrap_or_default();
+        // a branch picked earlier may have been deleted since
+        let exists = |b: &Option<String>| b.clone().filter(|b| branches.contains(b));
+        let head = exists(&self.compare.head).unwrap_or_else(|| st.branch.clone());
+        let base = exists(&self.compare.base).or_else(|| usual_base(&branches, &head))?;
+        branches.contains(&head).then_some((branches, base, head))
+    }
+
+    /// The newest answer for these two branches (the file picked in it may be on its way).
+    fn compared(&self, repo: &std::path::Path, base: &str, head: &str) -> Option<Arc<Answer>> {
+        self.compare
+            .answer
+            .lock()
+            .ok()
+            .and_then(|a| a.clone())
+            .filter(|a| a.ask.repo == repo && a.ask.base == base && a.ask.head == head)
+    }
+
+    /// The two branches to pick, and how far apart they are.
+    pub(super) fn compare_bar(&mut self, ui: &mut egui::Ui, repo: &std::path::Path, st: &State) {
+        let Some((branches, base, head)) = self.compare_ends(st) else {
+            return;
+        };
+        if let Some(b) = branch_picker(ui, "git-compare-base", &base, &branches) {
+            self.compare.base = Some(b);
+            self.compare.file = None;
+        }
+        ui.label(RichText::new("→").color(theme::muted()));
+        if let Some(b) = branch_picker(ui, "git-compare-head", &head, &branches) {
+            self.compare.head = Some(b);
+            self.compare.file = None;
+        }
+        let answer = self.compared(repo, &base, &head);
+        if let Some(Ok(f)) = answer.as_ref().map(|a| &a.found) {
+            let mut said = format!("{} ahead, {} behind", f.ahead, f.behind);
+            let dirty = head == st.branch && !(st.staged.is_empty() && st.unstaged.is_empty());
+            if dirty {
+                said.push_str(" · commits only");
+            }
+            ui.label(RichText::new(said).color(theme::muted()))
+                .on_hover_text(if dirty {
+                    "Commits on each side. What isn't committed yet is under Changes."
+                } else {
+                    "Commits on each side"
+                });
+        }
+    }
+
     pub(super) fn compare_view(
         &mut self,
         ui: &mut egui::Ui,
@@ -159,12 +211,7 @@ impl GitView {
         repo: &std::path::Path,
         st: &State,
     ) {
-        let branches = self.branches.lock().map(|b| b.clone()).unwrap_or_default();
-        // a branch picked earlier may have been deleted since
-        let exists = |b: &Option<String>| b.clone().filter(|b| branches.contains(b));
-        let head = exists(&self.compare.head).unwrap_or_else(|| st.branch.clone());
-        let base = exists(&self.compare.base).or_else(|| usual_base(&branches, &head));
-        let Some(base) = base.filter(|_| branches.contains(&head)) else {
+        let Some((_, base, head)) = self.compare_ends(st) else {
             ui.label(
                 RichText::new("Comparing needs two branches with commits.").color(theme::muted()),
             );
@@ -176,43 +223,8 @@ impl GitView {
             head: head.clone(),
             file: self.compare.file.clone(),
         };
-        self.load_compare(ctx, ask.clone());
-        // an answer for these two branches (the file picked in it may still be on its way)
-        let answer = self
-            .compare
-            .answer
-            .lock()
-            .ok()
-            .and_then(|a| a.clone())
-            .filter(|a| a.ask.repo == ask.repo && a.ask.base == base && a.ask.head == head);
-        ui.horizontal(|ui| {
-            if let Some(b) = branch_picker(ui, "git-compare-base", &base, &branches) {
-                self.compare.base = Some(b);
-                self.compare.file = None;
-            }
-            ui.label(RichText::new("→").color(theme::muted()));
-            if let Some(b) = branch_picker(ui, "git-compare-head", &head, &branches) {
-                self.compare.head = Some(b);
-                self.compare.file = None;
-            }
-            if let Some(Ok(f)) = answer.as_ref().map(|a| &a.found) {
-                let mut said = format!(
-                    "{} commit{} ahead, {} behind",
-                    f.ahead,
-                    if f.ahead == 1 { "" } else { "s" },
-                    f.behind
-                );
-                // said on this row: a row of its own pushed the view into scrolling
-                let dirty = head == st.branch && !(st.staged.is_empty() && st.unstaged.is_empty());
-                if dirty {
-                    said.push_str(" · commits only");
-                }
-                let r = ui.label(RichText::new(said).color(theme::muted()));
-                if dirty {
-                    r.on_hover_text("What isn't committed yet is under Changes.");
-                }
-            }
-        });
+        self.load_compare(ctx, ask);
+        let answer = self.compared(repo, &base, &head);
         ui.add_space(4.0);
         let found = match answer.as_ref().map(|a| &a.found) {
             None => {
@@ -232,94 +244,90 @@ impl GitView {
             );
             return;
         }
-        let mut avail = ui.available_size();
-        // the pickers' row is extra here: ask for that much less, or the page scrolls
-        avail.y = avail.y.max(WORK_HEIGHT - 60.0);
-        let usual = (avail.x * 0.34).clamp(260.0, 460.0);
-        let left_w = list_width(self.shares[0], avail.x, usual);
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                Vec2::new(left_w, avail.y),
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| {
-                    let (a, r) = found
-                        .files
-                        .iter()
-                        .filter_map(|(_, n)| *n)
-                        .fold((0, 0), |(a, r), n| (a + n.0, r + n.1));
-                    ui.horizontal(|ui| {
-                        let n = found.files.len();
-                        let s = if n == 1 { "" } else { "s" };
-                        ui.label(RichText::new(format!("{n} file{s}")).color(theme::muted()));
-                        ui.label(RichText::new(format!("+{a}")).color(theme::running()));
-                        ui.label(RichText::new(format!("−{r}")).color(theme::failed()));
+        let picked = self.compare.file.is_some();
+        self.panes(
+            ui,
+            0,
+            (0.34, 260.0, 460.0),
+            STACK_FILES,
+            (0.4, 560.0),
+            picked,
+            |this, ui| {
+                let (a, r) = found
+                    .files
+                    .iter()
+                    .filter_map(|(_, n)| *n)
+                    .fold((0, 0), |(a, r), n| (a + n.0, r + n.1));
+                ui.horizontal(|ui| {
+                    let n = found.files.len();
+                    let s = if n == 1 { "" } else { "s" };
+                    ui.label(RichText::new(format!("{n} file{s}")).color(theme::muted()));
+                    ui.label(RichText::new(format!("+{a}")).color(theme::running()));
+                    ui.label(RichText::new(format!("−{r}")).color(theme::failed()));
+                });
+                ui.spacing_mut().item_spacing.y = 0.0;
+                egui::ScrollArea::vertical()
+                    .id_salt("git-compare-files")
+                    .auto_shrink([false, false])
+                    .show_rows(ui, 28.0, found.files.len(), |ui, range| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for (c, n) in &found.files[range] {
+                            let picked = this.compare.file.as_ref() == Some(&c.path);
+                            if file_row(ui, c, Some(*n), picked)
+                                .on_hover_text(&c.path)
+                                .clicked()
+                            {
+                                this.compare.file = Some(c.path.clone());
+                                ui.ctx().request_repaint();
+                            }
+                        }
                     });
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    egui::ScrollArea::vertical()
-                        .id_salt("git-compare-files")
-                        .auto_shrink([false, false])
-                        .show_rows(ui, 28.0, found.files.len(), |ui, range| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            for (c, n) in &found.files[range] {
-                                let picked = self.compare.file.as_ref() == Some(&c.path);
-                                if file_row(ui, c, *n, picked).on_hover_text(&c.path).clicked() {
-                                    self.compare.file = Some(c.path.clone());
-                                    ui.ctx().request_repaint();
-                                }
+            },
+            |this, ui| {
+                let Some(path) = this.compare.file.clone() else {
+                    ui.label(
+                        RichText::new("Pick a file to see what changed in it.")
+                            .color(theme::muted()),
+                    );
+                    return;
+                };
+                let diff = answer
+                    .as_ref()
+                    .filter(|a| a.ask.file.as_ref() == Some(&path))
+                    .and_then(|a| a.diff.clone());
+                match diff {
+                    None => {
+                        ui.spinner();
+                    }
+                    Some(Err(e)) => {
+                        ui.label(RichText::new(e).color(theme::failed()));
+                    }
+                    Some(Ok(lines)) => {
+                        ui.horizontal_wrapped(|ui| {
+                            let (a, r) = gitview::counts(&lines);
+                            ui.label(RichText::new(&path).strong());
+                            ui.label(RichText::new(format!("+{a}")).color(theme::running()));
+                            ui.label(RichText::new(format!("−{r}")).color(theme::failed()));
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            this.split_switch(ui, false);
+                            // the file on disk is the checked out branch's
+                            if head == st.branch && repo.join(&path).is_file() {
+                                this.editor_button(ui, repo, &path, first_line(&lines));
+                            }
+                            if crate::kit::small_button(ui, "Copy").clicked() {
+                                ui.ctx().copy_text(diff_text(&path, &lines));
                             }
                         });
-                },
-            );
-            self.tab_changed |= divider(ui, &mut self.shares[0], avail.x, avail.y);
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), avail.y),
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| {
-                    let Some(path) = self.compare.file.clone() else {
-                        ui.label(
-                            RichText::new("Pick a file to see what changed in it.")
-                                .color(theme::muted()),
+                        draw_lines(
+                            ui,
+                            ("git-compare-diff", &base, &head, &path),
+                            &lines,
+                            this.split,
                         );
-                        return;
-                    };
-                    let diff = answer
-                        .as_ref()
-                        .filter(|a| a.ask.file.as_ref() == Some(&path))
-                        .and_then(|a| a.diff.clone());
-                    match diff {
-                        None => {
-                            ui.spinner();
-                        }
-                        Some(Err(e)) => {
-                            ui.label(RichText::new(e).color(theme::failed()));
-                        }
-                        Some(Ok(lines)) => {
-                            ui.horizontal_wrapped(|ui| {
-                                let (a, r) = gitview::counts(&lines);
-                                ui.label(RichText::new(&path).strong());
-                                ui.label(RichText::new(format!("+{a}")).color(theme::running()));
-                                ui.label(RichText::new(format!("−{r}")).color(theme::failed()));
-                            });
-                            ui.horizontal_wrapped(|ui| {
-                                self.split_switch(ui, false);
-                                // the file on disk is the checked out branch's
-                                if head == st.branch && repo.join(&path).is_file() {
-                                    self.editor_button(ui, repo, &path, first_line(&lines));
-                                }
-                                if crate::kit::small_button(ui, "Copy").clicked() {
-                                    ui.ctx().copy_text(diff_text(&path, &lines));
-                                }
-                            });
-                            draw_lines(
-                                ui,
-                                ("git-compare-diff", &base, &head, &path),
-                                &lines,
-                                self.split,
-                            );
-                        }
                     }
-                },
-            );
-        });
+                }
+            },
+        );
     }
 }
