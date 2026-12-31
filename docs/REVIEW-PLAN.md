@@ -33,7 +33,7 @@ broken, and ticks it here.
 - [x] 7. Tabs and split view
 - [x] 8. Browser tabs
 - [x] 9. Consoles
-- [ ] 10. Bottom bar and spending
+- [x] 10. Bottom bar and spending
 - [ ] 11. Inbox, board, notifications, program status
 - [ ] 12. Git view and Git accounts
 - [ ] 13. Keeping consoles running, console attach
@@ -149,3 +149,22 @@ broken, and ticks it here.
   runs says so and leaves the window on the tab it shows: bring that pane's tab to the front?
 - For area 10: the bottom bar counted that waiting console as running (3) while the sidebar
   said 2.
+
+### Round 10 (area 10: bottom bar)
+
+Works: tab name, state, model, cost chip (click and "Spending" list), meter (click and card with
+"resets in"), CPU/memory and its graph, branch and changes, today's use, the PC's figures, the
+drop order in a narrow window, Settings → Consoles switches.
+
+Fixed:
+- Overview bar counted a failed console waiting for Enter as running.
+- A separator was left at the end of the bar when what followed it didn't fit.
+- Narrowing the window could leave the tab in front out of sight.
+- Spending card: a wide gap between the icon and the name.
+- Repeated data (maintainer): pane cards and the space's board repeated the header's branch and
+  changes; the bar said today's total twice.
+
+Question for the maintainer:
+- On a space's Overview the branch and changes are still both in the header and in the bottom bar.
+  Keep both, or leave them out of the bar there?
+
