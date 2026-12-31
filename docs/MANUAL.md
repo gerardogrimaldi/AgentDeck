@@ -612,6 +612,8 @@ serves a small web page, and the phone opens it in its browser.
 - **Revoke a phone** in Settings → Phone, or `agentdeck phone revoke <id>` (`phone list` shows
   the ids). Ten wrong tries from one address lock it out for ten minutes.
 
+From an open console, the phone's Back button or swipe returns to the list, like the ‹ arrow.
+
 ## Moving around
 
 | Keys | What |
