@@ -502,7 +502,12 @@ impl Browsers {
             .values()
             // viewer tabs (show_image) don't come back at the next start
             .filter(|w| !agentdeck_core::cdp::is_viewer(&w.id))
-            .map(|w| serde_json::json!({ "id": w.id, "space": w.space, "url": w.url }))
+            // "pane": its pane was in the config, so if it is gone by the next start it was
+            // deleted (without this, a tab from before browser panes: it becomes one)
+            .map(|w| {
+                let pane = self.panes.contains(&w.id);
+                serde_json::json!({ "id": w.id, "space": w.space, "url": w.url, "pane": pane })
+            })
             .collect()
     }
 

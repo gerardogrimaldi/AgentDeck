@@ -770,7 +770,12 @@ impl App {
             let (Some(space), Some(url)) = (w["space"].as_str(), w["url"].as_str()) else {
                 continue;
             };
-            if app.cfg.space(space).is_some() {
+            // its pane was deleted while the window was closed: the tab goes with it
+            let deleted = w["pane"] == true
+                && w["id"]
+                    .as_str()
+                    .is_some_and(|t| app.cfg.pane_at(t).is_none());
+            if app.cfg.space(space).is_some() && !deleted {
                 let id = app.web.open(space, url, w["id"].as_str());
                 // tabs from before browser panes: they become panes
                 app.ensure_web_pane(&id);
