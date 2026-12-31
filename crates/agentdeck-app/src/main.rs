@@ -252,6 +252,8 @@ pub struct App {
     ready_marked: HashSet<String>,
     /// Running connection panes whose connection is down (their supervisor reconnects).
     link_down: HashSet<String>,
+    /// Tabs whose console another terminal has taken (`console attach`), and since when.
+    elsewhere: std::collections::HashMap<String, Instant>,
     /// Consoles restarted a moment ago (they say so until something shows).
     restarting: std::collections::HashMap<String, Instant>,
     /// Consoles you stopped: their end is not an error.
@@ -548,6 +550,7 @@ impl App {
             pending_nudges: Vec::new(),
             ready_marked: HashSet::new(),
             link_down: HashSet::new(),
+            elsewhere: Default::default(),
             restarting: Default::default(),
             stopped_by_you: Default::default(),
             last_ready_check: Instant::now(),

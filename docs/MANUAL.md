@@ -464,7 +464,8 @@ edit the same files.
   terminal you run it in (Windows Terminal, PowerShell, cmd): it redraws the screen, shows what the
   console prints and sends what you type, resizing with the terminal. **Ctrl+\** lets go (the
   terminal comes back as it was), and the console keeps running. Only one viewer has a console at a
-  time: the AgentDeck window lets go while you are in and takes it back by itself when you let go (if
+  time: the AgentDeck window lets go while you are in (its tab says *In another terminal*) and takes
+  it back by itself when you let go (if
   the window or another terminal takes it, you are told and dropped). It needs the AgentDeck
   console process to be running, which it is while AgentDeck is open.
 

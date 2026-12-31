@@ -599,10 +599,13 @@ impl App {
             .filter(|(_, s)| s.lost())
             .map(|(t, _)| t.clone())
             .collect();
+        self.elsewhere.retain(|t, _| lost.contains(t));
         for t in lost {
             match listed.iter().find(|c| c.target == t) {
-                // another window watches it now: wait until it lets go
-                Some(c) if c.exit.is_none() && c.shown => {}
+                // another terminal watches it now: wait until it lets go
+                Some(c) if c.exit.is_none() && c.shown => {
+                    self.elsewhere.entry(t).or_insert_with(Instant::now);
+                }
                 Some(c) if c.exit.is_none() => {
                     match terminal::Session::hosted(&self.ctx, &h.dir, &t, None) {
                         Ok(mut sess) => {

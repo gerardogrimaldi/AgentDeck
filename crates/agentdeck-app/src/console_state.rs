@@ -51,6 +51,26 @@ impl App {
                 report: None,
             });
         }
+        // only once it has lasted: just after a real drop the host may still count the old
+        // connection as watching
+        let taken = self
+            .elsewhere
+            .get(t)
+            .is_some_and(|since| since.elapsed() > Duration::from_secs(1));
+        if sess.lost() && taken {
+            return Some(Trouble {
+                head: "In another terminal",
+                note: "It comes back here when you let go there (Ctrl+\\).",
+                spin: false,
+                title: "Still running".to_string(),
+                problem: "Close ends the program.".to_string(),
+                dot: theme::waiting(),
+                restart: None,
+                close: "Close",
+                stopped: false,
+                report: None,
+            });
+        }
         if sess.lost() || (!sess.exited() && self.link_down.contains(t)) {
             return Some(Trouble {
                 head: "Reconnecting…",
