@@ -37,7 +37,7 @@ broken, and ticks it here.
 - [x] 11. Inbox, board, notifications, program status
 - [x] 12. Git view and Git accounts
 - [x] 13. Keeping consoles running, console attach
-- [ ] 14. Shortcuts, Ctrl+K, settings, themes, Doctor, sync, updates
+- [x] 14. Shortcuts, Ctrl+K, settings, themes, Doctor, sync, updates
 - [ ] 15. Command line and MCP (every command and tool in AI-INTERFACE.md)
 - [ ] 16. Layouts and machine monitoring
 - [ ] 17. Needs the maintainer: phone, Funnel, SSH machines, port forwards, Linux
@@ -213,4 +213,24 @@ offered Restart; after an attach, the next command landed a line below the promp
 
 Not tried: Claude Code resuming its conversation, an update restarting the window, a real
 restart of the PC.
+
+### Round 14: shortcuts, Ctrl+K, settings, themes, Diagnostics, updates
+
+Works: every key in the manual's table except Ctrl+Alt+Space, changing a key (and refusing one
+already used), Ctrl+K, Settings from top to bottom, the theme editor, `theme list` and `use`,
+follow Windows light or dark, Diagnostics, Check for updates, `sync status`.
+
+Fixed: typing stopped reaching the console after Ctrl+K, the manual, find, the board, the sidebar
+or a text zoom; the ? list missed Ctrl+Shift+T and ran off the window; Ctrl+K found nothing for
+accounts and put scattered letters above the typed word; the manual said Doctor for Diagnostics;
+the Settings footer didn't line up; a cut-off font name; `theme use` said "in use" while the window
+was following Windows.
+
+Not tried: `sync use` and `off` (they write this PC's real settings; covered by unit tests),
+Ctrl+Alt+Space and its switcher, the tray icon, installing an update, decorations and glass saved
+from the editor, changing Windows between light and dark.
+
+Question: should Ctrl+K also open Settings and Theme?
+
+For area 15: the MCP `use_theme` tool has the same follow-Windows case as `theme use`.
 

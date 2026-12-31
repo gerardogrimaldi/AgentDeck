@@ -315,7 +315,10 @@ mod tests {
             action: super::Action::Doctor,
         };
         let items = [
-            item("Show panes as a board or as cards", "the Overview of a space"),
+            item(
+                "Show panes as a board or as cards",
+                "the Overview of a space",
+            ),
             item("Diagnostics", "check this PC (doctor)"),
         ];
         let hits = super::matches(&items, "doctor");
