@@ -465,6 +465,8 @@ pub struct App {
     tab_scroll_to: Option<f32>,
     /// The (space, tab) in front last frame: a new one is scrolled into view.
     tab_shown: Option<(String, String)>,
+    /// How wide the tab strip could be: when it changes, the tab in front is shown again.
+    tabs_room: f32,
     /// Font size of a console made bigger or smaller with Ctrl+=/−/wheel (this run only).
     font_zoom: std::collections::HashMap<String, f32>,
     /// What consoles wanted lately, newest first (target, name, what, when), for the inbox.
@@ -653,6 +655,7 @@ impl App {
             tab_strip: None,
             tab_scroll_to: None,
             tab_shown: None,
+            tabs_room: 0.0,
             font_zoom: Default::default(),
             renaming: None,
             history: Default::default(),

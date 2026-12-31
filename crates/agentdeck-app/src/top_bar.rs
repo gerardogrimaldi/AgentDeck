@@ -75,6 +75,11 @@ impl App {
                 // tabs scroll sideways instead of running into the window buttons
                 // room for: +, inbox, keyboard, manual and the window buttons
                 let tabs_w = (ui.available_width() - 294.0).max(80.0);
+                // a window made narrower would leave the tab in front out of sight
+                if (tabs_w - self.tabs_room).abs() > 0.5 {
+                    self.tabs_room = tabs_w;
+                    self.tab_shown = None;
+                }
                 let mut tab_list: Vec<(String, String, bool)> = Vec::new();
                 let mut tab_drag: Option<Option<String>> = None;
                 let mut tab_drop = false;
