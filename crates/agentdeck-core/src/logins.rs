@@ -122,6 +122,9 @@ pub struct InFolder {
     pub email: Option<String>,
     /// The account or "SSH": None when git would take whatever login is saved.
     pub push: Option<String>,
+    /// Where it would push to, as said to a person: "GitHub", another server's name, or a
+    /// folder. None: the repo has no remote.
+    pub server: Option<String>,
     /// The folder is in a repository (else these are only git's general settings: a project
     /// inside it may have its own, by a folder rule).
     pub repo: bool,
@@ -155,9 +158,30 @@ pub fn in_folder(dir: &std::path::Path) -> InFolder {
     };
     InFolder {
         repo: git(&["rev-parse", "--git-dir"]).is_some(),
+        server: url.as_deref().map(server_name),
         name: git(&["config", "user.name"]),
         email: git(&["config", "user.email"]),
         push,
+    }
+}
+
+/// The server in a remote's address, without the user or password it may carry.
+fn server_name(url: &str) -> String {
+    let host = match url.split_once("://") {
+        Some(("file", _)) => None,
+        Some((_, rest)) => rest.split('/').next(),
+        // "git@github.com:me/x.git"; a path ("C:/x", "../x") has no user before a colon
+        None => url
+            .split_once(':')
+            .map(|(before, _)| before)
+            .filter(|b| b.contains('@')),
+    };
+    let host = host.map(|h| h.rsplit('@').next().unwrap_or(h));
+    let host = host.map(|h| h.split(':').next().unwrap_or(h));
+    match host {
+        Some("github.com" | "ssh.github.com") => "GitHub".to_string(),
+        Some(h) if !h.is_empty() => h.to_string(),
+        _ => "a folder".to_string(),
     }
 }
 
@@ -270,6 +294,20 @@ pub fn open_gh_login(dir: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_the_server_a_remote_is_on() {
+        assert_eq!(server_name("https://github.com/me/x.git"), "GitHub");
+        assert_eq!(server_name("git@github.com:me/x.git"), "GitHub");
+        assert_eq!(
+            server_name("https://me:secret@gitlab.example.com:8443/x"),
+            "gitlab.example.com"
+        );
+        assert_eq!(server_name("ssh://git@host.example/x.git"), "host.example");
+        assert_eq!(server_name("C:/repos/x.git"), "a folder");
+        assert_eq!(server_name("../x.git"), "a folder");
+        assert_eq!(server_name("file:///srv/x.git"), "a folder");
+    }
     use crate::model::Space;
 
     fn id(name: &str, gh: Option<&str>) -> GitIdentity {

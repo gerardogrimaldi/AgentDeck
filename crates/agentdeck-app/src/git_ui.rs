@@ -29,6 +29,8 @@ struct Who {
     own_identity: bool,
     /// Who git would push as there, when the space doesn't say.
     pc_push: Option<String>,
+    /// Where that goes ("GitHub", a host, "a folder"); None with no remote.
+    pc_server: Option<String>,
     ssh_key: Option<String>,
     /// The GitHub CLI login of the space (its GH_CONFIG_DIR), if it has one.
     gh: Option<String>,
@@ -2634,13 +2636,16 @@ impl GitView {
             },
             None => ("nobody".into(), "git has no name set here".into()),
         };
+        let server = w.pc_server.as_deref().unwrap_or("no remote yet");
         let (account, service): (String, &str) = match (&w.gh, &w.ssh_key) {
             (Some(g), _) => (g.clone(), "GitHub"),
             (None, Some(k)) => (k.clone(), "SSH key"),
             (None, None) => match w.pc_push.as_deref() {
                 Some("SSH") => ("this PC's keys".into(), "SSH"),
-                Some(u) => (u.to_string(), "GitHub"),
-                None => ("whichever login Windows has saved".into(), "GitHub"),
+                Some(u) => (u.to_string(), server),
+                // a folder asks for no login
+                None if server == "a folder" => ("no login needed".into(), server),
+                None => ("whichever login Windows has saved".into(), server),
             },
         };
         let mut rows = vec![
@@ -3198,6 +3203,7 @@ fn who(space: &Space, cfg: &Config, repo: Option<&Path>) -> Who {
         commits_as,
         own_identity,
         pc_push: pc.push,
+        pc_server: pc.server,
         ssh_key: set(&gi.ssh_key),
         gh,
         owner_note: agentdeck_core::accounts::owner_mismatch(space),
