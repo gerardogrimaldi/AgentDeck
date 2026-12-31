@@ -736,13 +736,14 @@ impl App {
                 let row_mid = tab_rects.first().map_or(strip.center().y, |r| r.center().y);
                 let off = tabs_out.state.clamped_offset().x;
                 let max_off = (tabs_out.content_size.x - strip.width()).max(0.0);
+                // a tab cut at all counts: the fade over it makes it hard to read
                 let left_n = tab_rects
                     .iter()
-                    .filter(|r| r.center().x < strip.left())
+                    .filter(|r| r.left() < strip.left() - 1.0)
                     .count();
                 let right_n = tab_rects
                     .iter()
-                    .filter(|r| r.center().x > strip.right())
+                    .filter(|r| r.right() > strip.right() + 1.0)
                     .count();
                 let step = strip.width() * 0.7;
                 if off > 0.5 && chrome::tab_fade(ui, fade_strip, row_mid, true, left_n) {
