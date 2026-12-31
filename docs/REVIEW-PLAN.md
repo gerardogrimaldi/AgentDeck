@@ -270,3 +270,21 @@ Not tried: installing from GitHub or a ZIP, readings from a real SSH, WSL or Doc
 Questions: there is no way to remove an installed layout; add one? Pulse's session cards are
 each as wide as their text; should a column stretch its children?
 
+### Round 17: phone page, Docker and Linux
+
+Works: the phone page on this PC only (`bind = ["127.0.0.1"]`, a phone-sized test browser):
+pairing by code, a wrong code, the console list, typing, the Fn keys, restart, the menu,
+switching off, revoking, the lockout after ten wrong tries, a foreign web origin refused. Docker
+panes (folder, command, missing container) and Docker machine readings, which match Docker's.
+On Linux, built here and run in an Ubuntu container: the command line, the console host, consoles,
+stop and the phone page.
+
+Fixed: switching the phone page off left open live screens streaming; a resting shell read amber
+"Idle"; "home" and "pgup" spilled out of their keys; a lost connection read "Failed to fetch"; the
+manual named the wrong key for the Fn panel; `stop` and `start` with the window closed were left
+for a window that wasn't there; on Linux, Stop and closing a console left the shell running;
+`doctor` gave Windows Defender advice on Linux.
+
+Not tried: a real phone (Wi-Fi and the firewall, Tailscale, HTTPS, notifications, pictures),
+Funnel, SSH panes, port forwards and SSH readings (they need an SSH server), the Linux window.
+

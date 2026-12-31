@@ -67,7 +67,11 @@ impl SysStats {
                     sys.refresh_processes_specifics(
                         ProcessesToUpdate::All,
                         true,
-                        ProcessRefreshKind::nothing().with_cpu().with_memory(),
+                        // without threads: on Linux each reports its process's memory again
+                        ProcessRefreshKind::nothing()
+                            .with_cpu()
+                            .with_memory()
+                            .without_tasks(),
                     );
                     let cores = sys.cpus().len().max(1) as f32;
                     let mut kids: HashMap<Pid, Vec<Pid>> = HashMap::new();

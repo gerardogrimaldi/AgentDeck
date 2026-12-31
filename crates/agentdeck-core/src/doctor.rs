@@ -53,12 +53,14 @@ pub fn run(home: &crate::store::Home, exe_dir: Option<&Path>) -> Vec<Check> {
             if d.join(f).is_file() {
                 v.push(ok(f, "present"));
             } else {
+                let defender = if cfg!(windows) {
+                    "; if it keeps disappearing, Windows Defender is quarantining it (Windows Security → Protection history → Restore / Allow)"
+                } else {
+                    ""
+                };
                 v.push(fail(
                     f,
-                    format!(
-                        "missing in {} — reinstall; if it keeps disappearing, Windows Defender is quarantining it (Windows Security → Protection history → Restore / Allow)",
-                        d.display()
-                    ),
+                    format!("missing in {} — reinstall{defender}", d.display()),
                 ));
             }
         }

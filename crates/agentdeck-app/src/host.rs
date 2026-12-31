@@ -54,6 +54,8 @@ struct Console {
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    #[cfg(unix)]
+    pid: Option<u32>,
     /// Recent output, and the window connected to it (id, stream) — one lock for both, so
     /// a window that connects gets the replay and then every byte after it, in order.
     out: Mutex<Out>,
@@ -80,6 +82,14 @@ impl Console {
     /// and what it started lives on while anyone (an open window) still holds the console.
     fn end(&self) {
         self.ending.store(true, Ordering::SeqCst);
+        // Unix: the output reader still holds the terminal open, so nothing hangs up and a
+        // shell under the launcher would stay: end the whole tree while it is still ours
+        #[cfg(unix)]
+        if self.exit.lock().is_ok_and(|e| e.is_none()) {
+            if let Some(pid) = self.pid {
+                agentdeck_core::live::kill_child_tree(pid);
+            }
+        }
         if let Ok(mut k) = self.killer.lock() {
             let _ = k.kill();
         }
@@ -543,6 +553,8 @@ impl Host {
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let c = Arc::new(Console {
             killer: Mutex::new(child.clone_killer()),
+            #[cfg(unix)]
+            pid: child.process_id(),
             master: Mutex::new(Some(pair.master)),
             writer: Mutex::new(writer),
             out: Mutex::new((Vec::new(), None)),

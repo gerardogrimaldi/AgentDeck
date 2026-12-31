@@ -71,11 +71,15 @@ impl Live {
         Ok(Live { sys, home })
     }
 
+    /// Threads are left out: on Linux each carries its process's command line, so one could be
+    /// taken for a pane's supervisor, and the shell under it missed by Stop.
     fn refresh(&mut self) {
         self.sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet),
+            ProcessRefreshKind::nothing()
+                .without_tasks()
+                .with_cmd(UpdateKind::OnlyIfNotSet),
         );
     }
 
@@ -98,7 +102,9 @@ impl Live {
         self.sys.refresh_processes_specifics(
             ProcessesToUpdate::Some(&pids),
             false,
-            ProcessRefreshKind::nothing().with_environ(UpdateKind::OnlyIfNotSet),
+            ProcessRefreshKind::nothing()
+                .without_tasks()
+                .with_environ(UpdateKind::OnlyIfNotSet),
         );
         let usual = usual_home();
         let mut out = BTreeMap::new();
@@ -208,7 +214,7 @@ pub fn kill_program_tree(pid: u32, name: &str) -> usize {
     live.sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
-        ProcessRefreshKind::nothing(),
+        ProcessRefreshKind::nothing().without_tasks(),
     );
     let root = Pid::from_u32(pid);
     let same = live
@@ -222,18 +228,37 @@ pub fn kill_program_tree(pid: u32, name: &str) -> usize {
     live.kill_tree(root, &children)
 }
 
-/// Is the AgentDeck window open (for this user)?
+/// End a child of this process that hasn't been waited for (so its id can't be anyone else's)
+/// and everything it started. Returns how many ended.
+pub fn kill_child_tree(pid: u32) -> usize {
+    let Ok(mut live) = Live::new() else {
+        return 0;
+    };
+    live.refresh();
+    let children = live.children();
+    live.kill_tree(Pid::from_u32(pid), &children)
+}
+
+/// Is the AgentDeck window open (for this user)? The console host is the same program with
+/// `--host` and outlives the window, so it doesn't count: a request left for it is never read.
 pub fn app_running() -> bool {
     let Ok(mut sys) = System::new() else {
         return false;
     };
-    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing()
+            .with_cmd(UpdateKind::OnlyIfNotSet)
+            .without_tasks(),
+    );
     let me = std::process::id();
     sys.processes().iter().any(|(pid, p)| {
         pid.as_u32() != me
             && p.name()
                 .to_string_lossy()
                 .eq_ignore_ascii_case(crate::util::APP_EXE)
+            && !p.cmd().iter().any(|a| a == "--host")
     })
 }
 

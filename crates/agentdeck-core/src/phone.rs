@@ -2435,6 +2435,7 @@ mod tests {
         // over a real connection: headers with no length, then the console as a JSON line
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap();
+        ctx.phone.lock().unwrap().enabled = true;
         let ctx = Arc::new(ctx);
         let c2 = ctx.clone();
         std::thread::spawn(move || {
@@ -2465,6 +2466,10 @@ mod tests {
         let first: serde_json::Value = serde_json::from_str(body.lines().next().unwrap()).unwrap();
         assert_eq!(first["text"], "hello\nworld\n");
         assert_eq!(first["state"], "quiet");
+        // the page switched off: the open screen is closed, not left running
+        ctx.phone.lock().unwrap().enabled = false;
+        let mut rest = Vec::new();
+        std::io::Read::read_to_end(&mut s, &mut rest).expect("the stream ends");
         let _ = std::fs::remove_dir_all(&home);
     }
 
