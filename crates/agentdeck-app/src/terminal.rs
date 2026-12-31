@@ -534,6 +534,21 @@ fn row_chars(grid: &Grid<Cell>, l: i32) -> Vec<char> {
         .collect()
 }
 
+/// The size the last console was drawn at (columns, lines). New consoles start with it: one
+/// started behind another tab would otherwise be resized when first shown, and PowerShell then
+/// types over its own prompt.
+static LAST_SIZE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(100 << 32 | 30);
+
+pub fn last_size() -> (usize, usize) {
+    let v = LAST_SIZE.load(Ordering::Relaxed);
+    ((v >> 32) as usize, (v & 0xffff_ffff) as usize)
+}
+
+pub fn set_last_size(cols: usize, lines: usize) {
+    let v = (cols.clamp(10, 1000) as u64) << 32 | lines.clamp(3, 1000) as u64;
+    LAST_SIZE.store(v, Ordering::Relaxed);
+}
+
 impl Session {
     /// Start `program args…` in a new ConPTY.
     pub fn spawn(
@@ -544,7 +559,7 @@ impl Session {
         cwd: &Path,
         env: HashMap<String, String>,
     ) -> anyhow::Result<Session> {
-        let (cols, lines) = (100usize, 30usize);
+        let (cols, lines) = last_size();
         let exited = Arc::new(AtomicBool::new(false));
         let title = Arc::new(Mutex::new(None));
         let writer = Arc::new(Mutex::new(None));
@@ -644,7 +659,7 @@ impl Session {
         target: &str,
         program: Option<(&Path, &[String], &Path)>,
     ) -> anyhow::Result<Session> {
-        let (cols, lines) = (100usize, 30usize);
+        let (cols, lines) = last_size();
         let (conn, mut reader) =
             crate::host::Conn::open(home, target, program, cols as u16, lines as u16)?;
         let conn = Arc::new(conn);
@@ -1078,6 +1093,7 @@ impl Session {
         }
         self.cols = cols;
         self.lines = lines;
+        set_last_size(cols, lines);
         self.term.lock().resize(TermSize::new(cols, lines));
         match &self.out {
             Out::Local(w) => {

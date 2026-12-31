@@ -751,6 +751,11 @@ impl App {
         if let Ok(v) = serde_json::from_value(ui_saved["git_shares"].clone()) {
             app.git.set_shares(v);
         }
+        if let Ok((c, l)) =
+            serde_json::from_value::<(usize, usize)>(ui_saved["console_size"].clone())
+        {
+            terminal::set_last_size(c, l);
+        }
         app.tasks_hidden = Some(&ui_saved)
             .and_then(|v| serde_json::from_value(v["tasks_hidden"].clone()).ok())
             .unwrap_or_default();

@@ -210,6 +210,7 @@ impl App {
                 "notifications_paused": notify::paused(),
                 "tasks_hidden": self.tasks_hidden,
                 "web_tabs": self.web.saved(),
+                "console_size": terminal::last_size(),
                 "view": self.view_saved,
                 "window": self.win_rect.map(|r| serde_json::json!({
                     "x": r[0], "y": r[1], "w": r[2], "h": r[3], "maximized": self.win_max
