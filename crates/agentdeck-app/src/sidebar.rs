@@ -345,6 +345,8 @@ impl App {
         }
         if let Some(c) = clicked {
             self.selected = Some(c);
+            // picked: the sidebar lying over the content has done its job
+            self.sidebar_peek = None;
         }
         if new_space {
             self.new_space();

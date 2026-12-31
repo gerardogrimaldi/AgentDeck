@@ -212,6 +212,9 @@ fn main() -> eframe::Result {
     )
 }
 
+/// Narrower than this (in points), the sidebar folds to the strip by itself.
+const NARROW_WINDOW: f32 = 1100.0;
+
 pub struct App {
     engine: layout_engine::Engine,
     home: Option<Home>,
@@ -263,6 +266,11 @@ pub struct App {
     start_arg: Option<(String, bool)>,
     /// Sidebar collapsed to a slim strip (remembered in state/ui.json).
     sidebar_slim: bool,
+    /// The window is too narrow for the sidebar beside the content: it folds to the strip.
+    narrow: bool,
+    /// Folded that way, the sidebar is open over the content; it holds where you were when it
+    /// opened, so going somewhere else closes it.
+    sidebar_peek: Option<String>,
     /// The update card was closed for this update state (see `update_key`).
     update_dismissed: Option<String>,
     /// Space being dragged in the sidebar to reorder it.
@@ -556,6 +564,8 @@ impl App {
             last_ready_check: Instant::now(),
             start_arg: None,
             sidebar_slim: false,
+            narrow: false,
+            sidebar_peek: None,
             update_dismissed: None,
             drag_space: None,
             drag_pane: None,
@@ -1231,8 +1241,96 @@ impl App {
     }
 
     fn toggle_sidebar(&mut self) {
+        // in a narrow window it opens over the content, and what you keep it as is left alone
+        if self.narrow {
+            self.sidebar_peek = match self.sidebar_peek {
+                Some(_) => None,
+                None => Some(self.place()),
+            };
+            return;
+        }
         self.sidebar_slim = !self.sidebar_slim;
         self.save_ui_state();
+    }
+
+    /// The strip is what sits beside the content.
+    fn rail_shown(&self) -> bool {
+        self.sidebar_slim || self.narrow
+    }
+
+    /// The space, the tab and the form being looked at.
+    fn place(&self) -> String {
+        let tab = self.selected.as_ref().and_then(|s| self.tabs.get(s));
+        format!("{:?} {tab:?} {}", self.selected, self.editor.is_some())
+    }
+
+    /// The whole sidebar over the content, beside which there is only the strip. It closes on a
+    /// click elsewhere, on Esc, and once you have gone somewhere with it.
+    fn sidebar_over(
+        &mut self,
+        ui: &mut egui::Ui,
+        strip: egui::Rect,
+        right: bool,
+        bottom: i8,
+        desktop: bool,
+    ) {
+        if self
+            .sidebar_peek
+            .as_ref()
+            .is_some_and(|p| *p != self.place())
+        {
+            self.sidebar_peek = None;
+        }
+        if self.sidebar_peek.is_none() {
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        let window = ctx.content_rect();
+        let width = theme::sidebar_width().clamp(220.0, window.width() * 0.8);
+        let left = if right {
+            window.right() - width
+        } else {
+            window.left()
+        };
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(left, strip.top()),
+            egui::vec2(width, strip.height()),
+        );
+        egui::Area::new(egui::Id::unique("sidebar-over"))
+            // below menus and dialogs, over the content
+            .order(egui::Order::Middle)
+            .fixed_pos(rect.min)
+            .show(&ctx, |ui| {
+                // its clicks are its own, between the rows too
+                ui.allocate_rect(rect, egui::Sense::click());
+                ui.painter().rect_filled(rect, 0.0, theme::chrome());
+                ui.painter().vline(
+                    if right { rect.left() } else { rect.right() },
+                    rect.y_range(),
+                    ui.visuals().window_stroke,
+                );
+                let inner = egui::Rect::from_min_max(
+                    rect.min + egui::vec2(theme::m(18.0) as f32, theme::m(9.0) as f32),
+                    rect.max - egui::vec2(theme::m(12.0) as f32, f32::from(bottom)),
+                );
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+                child.set_clip_rect(rect);
+                if desktop {
+                    self.desktop_sessions(&mut child);
+                }
+                self.sidebar(&mut child);
+            });
+        // a menu opened from it reaches past it: a click in that menu isn't one elsewhere
+        let away = !egui::Popup::is_any_open(&ctx)
+            && ctx.input(|i| {
+                i.pointer.any_pressed()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| p.y >= rect.top() && !rect.contains(p))
+            });
+        if away {
+            self.sidebar_peek = None;
+        }
     }
 
     /// A pane's program is running: its tab is open and its program hasn't ended (an ended one
@@ -1830,6 +1928,10 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.narrow = ui.ctx().content_rect().width() < NARROW_WINDOW;
+        if !self.narrow {
+            self.sidebar_peek = None;
+        }
         if self.drag_tab.is_none() {
             #[cfg(windows)]
             self.drag_ghost.idle(ui.ctx());
@@ -2343,6 +2445,14 @@ impl App {
         if shortcuts::pressed(ui, "sidebar") {
             self.toggle_sidebar();
         }
+        // Esc closes the sidebar lying over a console, and isn't also typed into it
+        if self.sidebar_peek.is_some()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.sidebar_peek = None;
+        }
+        let mut strip = None;
         // the resizable panels' edges: no highlight line (they still resize, the cursor
         // says so). egui draws it with the parent's hovered/active stroke, so those are
         // blank while the panels are laid out, and the panels' own contents get the
@@ -2367,8 +2477,8 @@ impl App {
                 egui::Panel::left(id)
             }
         };
-        if self.sidebar_slim {
-            spaces("spaces-slim")
+        if self.rail_shown() {
+            let shown_strip = spaces("spaces-slim")
                 .resizable(false)
                 .exact_size(52.0)
                 .show_separator_line(false)
@@ -2381,6 +2491,7 @@ impl App {
                     ui.set_style(normal_style.clone());
                     self.sidebar_rail(ui)
                 });
+            strip = Some(shown_strip.response.rect);
         } else {
             spaces("spaces")
                 .resizable(true)
@@ -2653,6 +2764,15 @@ impl App {
                 }
                 });
             });
+        // last, over everything laid out
+        if let Some(strip) = strip.filter(|_| self.narrow) {
+            let bottom = if status == StatusPosition::Bottom {
+                bar_bottom() - 2
+            } else {
+                theme::m(16.0)
+            };
+            self.sidebar_over(ui, strip, right, bottom, art.desktop);
+        }
     }
 }
 

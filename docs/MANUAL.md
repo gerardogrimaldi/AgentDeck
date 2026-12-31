@@ -78,6 +78,8 @@ pane's command).
 
 ## Spaces and panes
 
+- **In a narrow window** the sidebar folds to a strip by itself. The button at the top (or Ctrl+B)
+  opens it over the content; picking something, Esc or a click elsewhere closes it again.
 - **The sidebar** lists your spaces. Click one to open it; drag to reorder; right-click one for
   *New task…* (and to hide or show its tasks). Its **⋯**, at the top of the space, has *Edit
   space*, *+ Add pane*, *New task…* and what starts on its own. A number beside a space is how many of

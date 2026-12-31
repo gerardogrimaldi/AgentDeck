@@ -6,7 +6,7 @@ use super::*;
 impl App {
     /// The top bar (our title bar): search + sidebar toggle | tabs of the space + "+" | drag | window buttons.
     pub(crate) fn top_bar(&mut self, ui: &mut egui::Ui) {
-        let left_w = if self.sidebar_slim {
+        let left_w = if self.rail_shown() {
             52.0
         } else if theme::pal().layout.sidebar_right {
             190.0
@@ -41,7 +41,7 @@ impl App {
                     // the whole width, so the tabs start at the same place after the sidebar
                     // whatever is in this block
                     ui.set_min_width(left_w - theme::m(18.0) as f32);
-                    if self.sidebar_slim {
+                    if self.rail_shown() {
                         // centered over the slim rail's icons, not after the bar's margin
                         let r = egui::Rect::from_center_size(
                             egui::pos2(screen.left() + 26.0, ui.max_rect().center().y),
