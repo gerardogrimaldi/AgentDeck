@@ -1048,7 +1048,13 @@ impl GitView {
         let row = ui.text_style_height(&egui::TextStyle::Body);
         let gap = ui.spacing().item_spacing.y;
         let under = row * 2.0 + ui.spacing().interact_size.y + gap * 4.0 + 36.0;
-        let list_h = (ui.available_height() - under).max(80.0);
+        // and for the question about throwing changes away, as tall as it came out last time
+        let asking = egui::Id::unique("git-asking");
+        let question = match self.confirm {
+            Some(_) => ui.ctx().data(|d| d.get_temp::<f32>(asking)).unwrap_or(0.0),
+            None => 0.0,
+        };
+        let list_h = (ui.available_height() - under - question).max(80.0);
         egui::ScrollArea::vertical()
             .id_salt("git-files")
             .max_height(list_h)
@@ -1094,7 +1100,9 @@ impl GitView {
             });
         // throwing changes away asks first
         if let Some(c) = self.confirm.clone() {
-            crate::kit::card().show(ui, |ui| {
+            let card = crate::kit::card().show(ui, |ui| {
+                // as wide as the message box under it
+                ui.set_width(ui.available_width());
                 ui.label(
                     RichText::new(if c.kind == "untracked" {
                         format!(
@@ -1124,6 +1132,11 @@ impl GitView {
                     }
                 });
             });
+            let tall = card.response.rect.height() + gap;
+            if tall != question {
+                ui.ctx().data_mut(|d| d.insert_temp(asking, tall));
+                ui.ctx().request_repaint();
+            }
         }
         // the commit (the message goes once it went through; a failed one keeps it)
         if self.committed.swap(false, Ordering::Relaxed) {
