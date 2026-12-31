@@ -30,7 +30,7 @@ broken, and ticks it here.
 - [x] 4. Spaces and panes: sidebar, cards, edit forms, templates, share, import
 - [x] 5. AI accounts and git identities
 - [x] 6. Startup options and where a pane runs (WSL, Docker)
-- [ ] 7. Tabs and split view
+- [x] 7. Tabs and split view
 - [ ] 8. Browser tabs
 - [ ] 9. Consoles
 - [ ] 10. Bottom bar and spending
@@ -109,3 +109,15 @@ broken, and ticks it here.
 - To decide: "When opened" in Edit space does nothing (nor `on_close`, `max_parallel_starts`):
   build it, or take it out of the form? Environment variables of an SSH, WSL or Docker pane do
   not reach the other side, and nothing says so: pass them, or say it in the form?
+
+### Round 7 (area 7)
+
+- Fixed: a tab moved with the keys could end up out of sight; in a split view the "typing into
+  several consoles" warning ran over the neighbouring consoles; a click on a menu over a split
+  view also focused the console behind it.
+- Works: overflow counts, Ctrl+Tab, move, middle click, reopen, split by drag and by menu,
+  divider, one console alone and back, broadcast, rename, move to space, own window, close others.
+- Not tried: dragging a tab out of the window; agent spinner and check (no agent run).
+- To decide: the "Split right/down with" list is in alphabetical order of ids, not tab order.
+- For area 9: after the window was resized to very wide, typed text showed in the middle of the
+  old PowerShell prompt line.
