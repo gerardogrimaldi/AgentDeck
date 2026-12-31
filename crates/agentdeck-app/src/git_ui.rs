@@ -1667,16 +1667,23 @@ impl GitView {
             }
             Some(Ok(f)) => f,
         };
+        // all the room there is until a file's diff needs most of it
+        let list_h = match self.commit_file {
+            None => ui.available_height() - 40.0,
+            Some(_) => ui.available_height() * 0.3,
+        };
         egui::ScrollArea::vertical()
             .id_salt("git-commit-files")
-            .max_height(140.0)
+            .max_height(list_h.max(140.0))
             .show(ui, |ui| {
                 for f in &files {
                     let picked = self.commit_file.as_deref() == Some(f.path.as_str());
                     ui.horizontal(|ui| {
                         let (letter, col) = letter_of(f.kind);
                         ui.label(RichText::new(letter).monospace().strong().color(col));
-                        if ui.pick(picked, &f.path).clicked() {
+                        // a long path is cut: it must not widen the column past the window
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        if ui.pick(picked, &f.path).on_hover_text(&f.path).clicked() {
                             self.commit_file = Some(f.path.clone());
                             let (r, h, p, out, ctx2) = (
                                 repo.to_path_buf(),
@@ -1721,20 +1728,21 @@ impl GitView {
                 ui.label(RichText::new(e).color(theme::failed()));
             }
             Some(Ok(lines)) => {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let (a, r) = gitview::counts(&lines);
                     ui.label(RichText::new(&path).strong());
                     ui.label(RichText::new(format!("+{a}")).color(theme::running()));
                     ui.label(RichText::new(format!("−{r}")).color(theme::failed()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::kit::small_button(ui, "Copy").clicked() {
-                            ui.ctx().copy_text(diff_text(&path, &lines));
-                        }
-                        if repo.join(&path).is_file() {
-                            self.editor_button(ui, repo, &path, first_line(&lines));
-                        }
-                        self.split_switch(ui, true);
-                    });
+                });
+                // on their own row: beside the name they would cover the counts
+                ui.horizontal_wrapped(|ui| {
+                    self.split_switch(ui, false);
+                    if repo.join(&path).is_file() {
+                        self.editor_button(ui, repo, &path, first_line(&lines));
+                    }
+                    if crate::kit::small_button(ui, "Copy").clicked() {
+                        ui.ctx().copy_text(diff_text(&path, &lines));
+                    }
                 });
                 draw_lines(ui, ("git-commit-diff", &c.hash, &path), &lines, self.split);
             }
