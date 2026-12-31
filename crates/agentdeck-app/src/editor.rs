@@ -18,6 +18,20 @@ pub enum Editor {
     Discover(Box<crate::discover_panel::DiscoverDraft>),
 }
 
+impl Editor {
+    /// Tells one open form from another (each draft lives in its own box).
+    pub fn identity(&self) -> (std::mem::Discriminant<Editor>, usize) {
+        let at = match self {
+            Editor::Space(d) => &**d as *const SpaceDraft as usize,
+            Editor::Pane(d) => &**d as *const PaneDraft as usize,
+            Editor::Theme(d) => &**d as *const crate::theme_editor::ThemeDraft as usize,
+            Editor::Discover(d) => &**d as *const crate::discover_panel::DiscoverDraft as usize,
+            Editor::Profiles(_) => 0,
+        };
+        (std::mem::discriminant(self), at)
+    }
+}
+
 /// What the editor wants the app to do this frame.
 pub enum Outcome {
     Keep,

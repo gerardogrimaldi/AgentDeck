@@ -358,6 +358,8 @@ pub struct App {
     init_repo_ask: Option<(String, String)>,
     /// The agent "own copy" was clicked on, for the New task dialog about to open.
     task_agent: Option<agentdeck_core::setup::NewAgent>,
+    /// The form last drawn in the side panel: another one starts at its top.
+    editor_shown: Option<(std::mem::Discriminant<editor::Editor>, usize)>,
     /// A pane waiting for the yes of "Delete pane…" (space, pane).
     delete_pane: Option<(String, String)>,
     /// A script Ctrl+clicked in a console, waiting in its box (run / editor / folder), and the
@@ -600,6 +602,7 @@ impl App {
             picture_always: false,
             init_repo_ask: None,
             task_agent: None,
+            editor_shown: None,
             popped: Default::default(),
             popped_at: Default::default(),
             web_titles: Default::default(),
@@ -2392,6 +2395,9 @@ impl App {
                     self.sidebar(ui)
                 });
         }
+        if self.editor.is_none() {
+            self.editor_shown = None;
+        }
         if self.editor.is_some() {
             let mut outcome = editor::Outcome::Keep;
             (if shown.layout.editor_left {
@@ -2459,42 +2465,45 @@ impl App {
                             outcome = editor::Outcome::Close;
                             return;
                         }
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                // leave room for the scrollbar so it never covers buttons or fields
-                                ui.set_max_width(ui.available_width() - 16.0);
-                                let cfg = self.cfg.clone();
-                                let layouts = self.layout_choices();
-                                if let Some(editor::Editor::Theme(d)) = &mut self.editor {
-                                    (d.layouts, d.layout_now) = layouts;
-                                }
-                                if let Some(ed) = &mut self.editor {
-                                    outcome = match ed {
-                                        editor::Editor::Space(d) => d.ui(ui, &cfg),
-                                        editor::Editor::Pane(d) => d.ui(ui, &cfg),
-                                        editor::Editor::Profiles(d) => d.ui(ui, &cfg),
-                                        editor::Editor::Theme(d) => d.ui(ui),
-                                        editor::Editor::Discover(d) => d.ui(ui, &cfg),
-                                    };
-                                }
-                                // a layout picked in the Theme panel
-                                let picked = match &mut self.editor {
-                                    Some(editor::Editor::Theme(d)) => (
-                                        d.layout_pick.take(),
-                                        std::mem::take(&mut d.layout_install),
-                                    ),
-                                    _ => (None, false),
+                        let form = self.editor.as_ref().map(editor::Editor::identity);
+                        let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+                        if form != self.editor_shown {
+                            self.editor_shown = form;
+                            scroll = scroll.vertical_scroll_offset(0.0);
+                        }
+                        scroll.show(ui, |ui| {
+                            // leave room for the scrollbar so it never covers buttons or fields
+                            ui.set_max_width(ui.available_width() - 16.0);
+                            let cfg = self.cfg.clone();
+                            let layouts = self.layout_choices();
+                            if let Some(editor::Editor::Theme(d)) = &mut self.editor {
+                                (d.layouts, d.layout_now) = layouts;
+                            }
+                            if let Some(ed) = &mut self.editor {
+                                outcome = match ed {
+                                    editor::Editor::Space(d) => d.ui(ui, &cfg),
+                                    editor::Editor::Pane(d) => d.ui(ui, &cfg),
+                                    editor::Editor::Profiles(d) => d.ui(ui, &cfg),
+                                    editor::Editor::Theme(d) => d.ui(ui),
+                                    editor::Editor::Discover(d) => d.ui(ui, &cfg),
                                 };
-                                if let Some(name) = picked.0 {
-                                    self.pick_layout(&name);
+                            }
+                            // a layout picked in the Theme panel
+                            let picked = match &mut self.editor {
+                                Some(editor::Editor::Theme(d)) => {
+                                    (d.layout_pick.take(), std::mem::take(&mut d.layout_install))
                                 }
-                                if picked.1 {
-                                    self.open_layout_installer();
-                                }
-                                // breathing room below the buttons at the end of the panel
-                                ui.add_space(24.0);
-                            });
+                                _ => (None, false),
+                            };
+                            if let Some(name) = picked.0 {
+                                self.pick_layout(&name);
+                            }
+                            if picked.1 {
+                                self.open_layout_installer();
+                            }
+                            // breathing room below the buttons at the end of the panel
+                            ui.add_space(24.0);
+                        });
                     });
             });
             match outcome {

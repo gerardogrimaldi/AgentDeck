@@ -26,7 +26,7 @@ broken, and ticks it here.
 - [x] 1. Tasks: bugs (merge, discard, PR, open in editor, several repos, CLI, MCP)
 - [x] 2. Tasks rework: "in its own copy" in **+ → New agent**; visible Review, Merge and
       Discard on the task; also in Ctrl+K. Picture first.
-- [ ] 3. Getting started, setting up agents, first run
+- [x] 3. Getting started, setting up agents, first run
 - [ ] 4. Spaces and panes: sidebar, cards, edit forms, templates, share, import
 - [ ] 5. AI accounts and git identities
 - [ ] 6. Startup options and where a pane runs (WSL, Docker)
@@ -66,3 +66,13 @@ broken, and ticks it here.
   picked); Review, Merge and Discard in a task's header. Built, plus New task in Ctrl+K.
 - Review shows the Git view of the task's folder: there is no single diff of the whole task
   against its base branch yet.
+
+### Round 3 (area 3)
+
+- Fixed: `.bat` import missed `cd folder && program`, kept `call` and redirections, and dropped
+  other commands without saying. A new form opened scrolled to where the last one was left.
+- Fixed in the manual: the empty space's cards open a filled-in form (not "one click").
+- Works: new space, start cards, Start, consoles coming back, setup card. Install commands on
+  npm are the makers' own packages.
+- Not tried: Install and Sign in (they download and need your login).
+- To decide: Save and Cancel of a long form are only reachable by scrolling to the end.
