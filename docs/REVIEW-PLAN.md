@@ -41,7 +41,7 @@ broken, and ticks it here.
 - [x] 15. Command line and MCP (every command and tool in AI-INTERFACE.md)
 - [x] 16. Layouts and machine monitoring
 - [ ] 17. Needs the maintainer: phone, Funnel, SSH machines, port forwards, Linux
-- [ ] 18. Old design docs (CONFIGURABLE-WORKSPACE, HERDR-*, GEAR-ICON, NEXT, IDEAS): ask which
+- [x] 18. Old design docs (CONFIGURABLE-WORKSPACE, HERDR-*, GEAR-ICON, NEXT, IDEAS): ask which
       to delete or update
 
 ## Results
@@ -288,3 +288,9 @@ for a window that wasn't there; on Linux, Stop and closing a console left the sh
 Not tried: a real phone (Wi-Fi and the firewall, Tailscale, HTTPS, notifications, pictures),
 Funnel, SSH panes, port forwards and SSH readings (they need an SSH server), the Linux window.
 
+### Round 18: Android emulator and SSH
+
+- Phone page in Chrome on an Android emulator (reached with `adb reverse`): pairing by link, console list, Android keyboard and backspace, "Show me how".
+- Open question: Android Back leaves the page from a console instead of returning to the list (the page keeps no history).
+- SSH against a throwaway container: shell, folder and command panes with quoting, refused port, tmux kept across stop, port forward (reconnects, closes on stop), machine readings, saved machines. No bugs found.
+- Still untested: a real phone on Wi-Fi or Tailscale, notifications, picture paste, Funnel, the Linux window.
