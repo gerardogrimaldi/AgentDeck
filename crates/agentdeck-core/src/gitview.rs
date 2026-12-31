@@ -1284,7 +1284,12 @@ pub fn stash_push(repo: &Path, id: Option<&GitIdentity>, message: &str) -> Resul
         args.extend(["-m", m]);
     }
     let out = run(repo, id, &args)?;
-    Ok(out.lines().next().unwrap_or("put aside").to_string())
+    // git's own sentence ("Saved working directory and index state …") says less than this
+    Ok(if out.starts_with("Saved ") {
+        "put aside".to_string()
+    } else {
+        out.lines().next().unwrap_or("put aside").to_string()
+    })
 }
 
 /// "apply", "pop" or "drop" the stash with this commit, wherever it is in the list now (a
