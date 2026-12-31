@@ -459,6 +459,12 @@ fn make_pairing(saved: &Phone) -> Result<Pairing, String> {
     })
 }
 
+/// "When AgentDeck opens" and "closes": one width for both.
+const START_COMBO: f32 = 230.0;
+
+/// The room between the list of settings and its scroll bar.
+const LIST_GAP: f32 = 6.0;
+
 impl SettingsWindow {
     pub fn open(&mut self, current: &Settings) {
         self.open = true;
@@ -548,7 +554,7 @@ impl SettingsWindow {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
             // one column: a long row must wrap, not push the scrollbar away from the rest
-            ui.set_max_width(ui.available_width() - 6.0);
+            ui.set_max_width(ui.available_width() - LIST_GAP);
             crate::kit::section(ui, "Startup", "How AgentDeck starts and closes.");
             let st = &mut d.startup;
             if agentdeck_core::packaged::is_packaged() {
@@ -581,6 +587,7 @@ impl SettingsWindow {
                 .show(ui, |ui| {
                     ui.label("When AgentDeck opens");
                     egui::ComboBox::from_id_salt("on-start")
+                        .width(START_COMBO)
                         .selected_text(match st.on_app_start {
                             OnAppStart::Nothing => "start nothing",
                             OnAppStart::Autostart => "start autostart spaces",
@@ -607,6 +614,7 @@ impl SettingsWindow {
 
                     ui.label("When AgentDeck closes");
                     egui::ComboBox::from_id_salt("on-close")
+                        .width(START_COMBO)
                         .selected_text(match st.on_app_close {
                             OnAppClose::KeepRunning => "keep everything running",
                             OnAppClose::StopAll => "stop everything",
@@ -1428,6 +1436,8 @@ impl SettingsWindow {
                     close = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // ends where the settings above do: the list leaves room for its scroll bar
+                    ui.add_space(ui.spacing().scroll.allocated_width() + LIST_GAP);
                     if crate::glass::action(ui, egui::Button::new("Open config folder"), None)
                         .clicked()
                     {

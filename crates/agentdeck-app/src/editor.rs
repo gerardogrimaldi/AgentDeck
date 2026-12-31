@@ -172,7 +172,7 @@ fn account_combo(
         .width(if id == "space-profile" {
             SPACE_COMBO
         } else {
-            220.0
+            PANE_COMBO
         })
         .truncate()
         .show_glass(ui, |ui| {
@@ -204,6 +204,9 @@ fn account_combo(
 /// The two account drop-downs of the space form are as wide as each other: room for "This PC's
 /// git" and an email.
 const SPACE_COMBO: f32 = 280.0;
+
+/// The pane form's "Icon" and "Account": one width for both.
+const PANE_COMBO: f32 = 250.0;
 
 /// In a pane's draft: this PC's own login, under a space that has another account.
 const PC_LOGIN: &str = "!pc";
@@ -1348,7 +1351,7 @@ fn icon_picker(ui: &mut egui::Ui, icon: &mut String) {
     };
     let shown = egui::ComboBox::from_id_salt("pane-icon")
         .selected_text(chosen)
-        .width(190.0)
+        .width(PANE_COMBO)
         .height(320.0)
         .show_glass(ui, |ui| {
             if ui.pick(icon.is_empty(), "Auto").clicked() {
