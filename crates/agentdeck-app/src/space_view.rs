@@ -641,7 +641,11 @@ impl App {
                         }
                     }
                     // clicking a console makes it the one the header and keys go to
-                    if pressed && ptr.is_some_and(|p| cell.contains(p)) {
+                    // (not one on a menu or a dialog that happens to be over it)
+                    let on_it = |p: egui::Pos2| {
+                        cell.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
+                    };
+                    if pressed && ptr.is_some_and(on_it) {
                         self.tabs.insert(sid.clone(), Some(t.clone()));
                     }
                 }
