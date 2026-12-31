@@ -50,7 +50,7 @@ impl App {
         self.edit(|c| match e {
             git_ui::GitEdit::SetSpace(sid, id) => {
                 if let Some(s) = c.spaces.iter_mut().find(|s| s.id == sid) {
-                    s.git_identity = id;
+                    s.git_identity = id.map(|i| i.for_space());
                 }
             }
             git_ui::GitEdit::Account(change) => {

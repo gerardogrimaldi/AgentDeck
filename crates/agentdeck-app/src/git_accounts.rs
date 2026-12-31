@@ -2,11 +2,12 @@
 //! which spaces use it. "This PC" shows what every other space really gets, and lets each one be
 //! given an account there.
 
+use crate::chrome::Glyph;
 use crate::git_ui::GitEdit;
 use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
 use agentdeck_core::logins::{self, Change, InFolder, Login};
-use agentdeck_core::model::GitIdentity;
+use agentdeck_core::model::{GitIdentity, ACCOUNT_ICONS};
 use agentdeck_core::Config;
 use eframe::egui::{self, RichText, Vec2};
 use std::collections::{BTreeSet, HashMap};
@@ -31,6 +32,7 @@ struct Form {
     push: Push,
     ssh_key: String,
     gh_dir: String,
+    icon: String,
     spaces: BTreeSet<String>,
     had: Vec<String>,
 }
@@ -82,6 +84,7 @@ impl Form {
             },
             ssh_key: text(&i.ssh_key),
             gh_dir: text(&i.gh_config),
+            icon: text(&i.icon),
             spaces: used.iter().cloned().collect(),
             had: used,
         }
@@ -89,6 +92,7 @@ impl Form {
 
     fn identity(&self) -> GitIdentity {
         GitIdentity {
+            icon: some(&self.icon),
             name: some(&self.user),
             email: some(&self.email),
             ssh_key: (self.push == Push::Ssh)
@@ -111,15 +115,92 @@ impl Form {
     }
 }
 
+/// The room a picture takes at the start of a line.
+pub(crate) const ICON_ROOM: f32 = 24.0;
+
+/// The picture of an account: the one chosen for it, else a person.
+pub(crate) fn glyph_of(i: &GitIdentity) -> Glyph {
+    i.icon
+        .as_deref()
+        .filter(|n| ACCOUNT_ICONS.contains(n))
+        .map_or(Glyph::Person, Glyph::named)
+}
+
+/// Draw a picture in the room left at the start of `r`, level with its middle.
+pub(crate) fn paint_at_start(ui: &egui::Ui, r: egui::Rect, pad: f32, g: Glyph) {
+    let at = egui::pos2(r.left() + pad + 8.0, r.center().y);
+    crate::chrome::paint_glyph(ui.painter(), at, 16.0, g);
+}
+
+fn icon_label(name: &str) -> &str {
+    match name {
+        "work" => "Work",
+        "home" => "Home",
+        "star" => "Star",
+        "heart" => "Heart",
+        _ => "Person",
+    }
+}
+
+/// The pictures an account can be given, with their names.
+fn icon_combo(ui: &mut egui::Ui, icon: &mut String) {
+    let line = |text: &str| {
+        let mut job = egui::text::LayoutJob::default();
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        job.append(
+            text,
+            ICON_ROOM,
+            egui::TextFormat::simple(font, theme::text()),
+        );
+        job
+    };
+    let shown = if icon.is_empty() {
+        "person"
+    } else {
+        icon.as_str()
+    }
+    .to_string();
+    let pad = ui.spacing().button_padding.x;
+    let out = egui::ComboBox::from_id_salt("git-account-icon")
+        .selected_text(line(icon_label(&shown)))
+        .width(160.0)
+        .show_glass(ui, |ui| {
+            for name in ACCOUNT_ICONS {
+                let mut job = egui::text::LayoutJob::default();
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                job.append(
+                    icon_label(name),
+                    ICON_ROOM,
+                    egui::TextFormat::simple(font, theme::text()),
+                );
+                let r = ui.pick(shown == *name, job);
+                paint_at_start(ui, r.rect, pad, Glyph::named(name));
+                if r.clicked() {
+                    *icon = name.to_string();
+                }
+            }
+        });
+    paint_at_start(ui, out.response.rect, pad, Glyph::named(&shown));
+}
+
 /// A row of the left list.
-fn entry(ui: &mut egui::Ui, on: bool, title: &str, under: &str) -> bool {
+fn entry(ui: &mut egui::Ui, on: bool, title: &str, under: &str, icon: Glyph) -> bool {
     let mut job = egui::text::LayoutJob::default();
     let body = egui::TextStyle::Body.resolve(ui.style());
     let small = egui::TextStyle::Small.resolve(ui.style());
-    job.append(title, 0.0, egui::TextFormat::simple(body, theme::text()));
     job.append(
-        &format!("\n{under}"),
+        title,
+        ICON_ROOM,
+        egui::TextFormat::simple(body, theme::text()),
+    );
+    job.append(
+        "\n",
         0.0,
+        egui::TextFormat::simple(small.clone(), theme::muted()),
+    );
+    job.append(
+        under,
+        ICON_ROOM,
         egui::TextFormat::simple(small, theme::muted()),
     );
     job.wrap.max_width = ui.available_width() - 16.0;
@@ -130,12 +211,18 @@ fn entry(ui: &mut egui::Ui, on: bool, title: &str, under: &str) -> bool {
         egui::Color32::TRANSPARENT
     };
     let size = Vec2::new(ui.available_width(), 46.0);
-    let b = egui::Button::new(job).fill(fill).corner_radius(8.0);
+    // as small as its words and then stretched: in this column they start at the left, so the
+    // picture has one place in every row
+    let b = egui::Button::new(job)
+        .fill(fill)
+        .corner_radius(8.0)
+        .min_size(size);
     let row = if on {
-        crate::kit::glassed(ui, true, |ui| ui.add_sized(size, b))
+        crate::kit::glassed(ui, true, |ui| ui.add(b))
     } else {
-        ui.add_sized(size, b)
+        ui.add(b)
     };
+    paint_at_start(ui, row.rect, ui.spacing().button_padding.x, icon);
     row.clicked()
 }
 
@@ -254,12 +341,14 @@ impl Accounts {
             self.picked == Picked::Pc,
             "This PC",
             "what spaces use by default",
+            Glyph::Git,
         ) {
             self.picked = Picked::Pc;
         }
         for l in self.list.clone() {
             let on = self.picked == Picked::Account && self.form.name == l.name;
-            if entry(ui, on, &l.name, &text(&l.identity.email)) {
+            let icon = glyph_of(&l.identity);
+            if entry(ui, on, &l.name, &text(&l.identity.email), icon) {
                 self.picked = Picked::Account;
                 self.form = Form::of(&l);
                 self.gh_at = None;
@@ -354,6 +443,9 @@ impl Accounts {
             .min_col_width(90.0)
             .show(ui, |ui| {
                 field(ui, "Account", &mut f.name, "personal, work…");
+                ui.label("Icon");
+                icon_combo(ui, &mut f.icon);
+                ui.end_row();
                 field(ui, "Name", &mut f.user, "Your Name (on commits)");
                 field(ui, "Email", &mut f.email, "you@example.com (on commits)");
                 ui.label("Pushes with");

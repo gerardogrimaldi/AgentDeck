@@ -97,7 +97,7 @@ pub fn apply(cfg: &mut Config, c: &Change, delete: bool) {
     for s in &mut cfg.spaces {
         let wanted = !delete && c.spaces.contains(&s.id);
         if wanted {
-            s.git_identity = Some(c.identity.clone());
+            s.git_identity = Some(c.identity.for_space());
         } else if c.had.contains(&s.id) {
             s.git_identity = None;
         }

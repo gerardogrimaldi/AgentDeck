@@ -535,9 +535,24 @@ pub struct GitIdentity {
     /// variable set, and `gh` in this space acts as that account. `~` and `%VAR%` are expanded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gh_config: Option<String>,
+    /// The picture shown beside the account: one of `ACCOUNT_ICONS` (none: a person). It only
+    /// tells accounts apart: git gets nothing from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
+/// The pictures a saved Git account can be given.
+pub const ACCOUNT_ICONS: &[&str] = &["person", "work", "home", "star", "heart"];
+
 impl GitIdentity {
+    /// The copy a space gets: the picture stays with the saved account.
+    pub fn for_space(&self) -> GitIdentity {
+        GitIdentity {
+            icon: None,
+            ..self.clone()
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.name.as_deref().is_none_or(|s| s.trim().is_empty())
             && self.email.as_deref().is_none_or(|s| s.trim().is_empty())

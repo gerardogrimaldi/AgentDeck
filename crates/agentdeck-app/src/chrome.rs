@@ -747,6 +747,12 @@ pub enum Glyph {
     Check,
     /// Make a new one.
     Plus,
+    /// The pictures of a Git account.
+    Person,
+    Work,
+    Home,
+    Star,
+    Heart,
 }
 
 impl Glyph {
@@ -767,6 +773,11 @@ impl Glyph {
             "play" => Glyph::Play,
             "web" => Glyph::Web,
             "check" => Glyph::Check,
+            "person" => Glyph::Person,
+            "work" => Glyph::Work,
+            "home" => Glyph::Home,
+            "star" => Glyph::Star,
+            "heart" => Glyph::Heart,
             _ => Glyph::Shell,
         }
     }
@@ -893,6 +904,71 @@ pub fn paint_glyph(p: &egui::Painter, c: Pos2, size: f32, g: Glyph) {
             let col = Color32::from_rgb(0x0E, 0xA5, 0xE9);
             p.line_segment([at(12.0, 5.0), at(12.0, 19.0)], line(2.0, col));
             p.line_segment([at(5.0, 12.0), at(19.0, 12.0)], line(2.0, col));
+        }
+        Glyph::Person => {
+            let col = Color32::from_rgb(0x8B, 0x7C, 0xF6);
+            p.circle_stroke(at(12.0, 8.0), 3.8 * k, line(1.8, col));
+            let shoulders = [
+                (4.5, 20.0),
+                (6.0, 16.0),
+                (9.0, 14.5),
+                (15.0, 14.5),
+                (18.0, 16.0),
+                (19.5, 20.0),
+            ];
+            p.add(egui::Shape::line(
+                shoulders.iter().map(|(x, y)| at(*x, *y)).collect(),
+                line(1.8, col),
+            ));
+        }
+        Glyph::Work => {
+            // a briefcase
+            let col = Color32::from_rgb(0xD9, 0x8A, 0x2B);
+            let body = Rect::from_min_max(at(3.0, 8.0), at(21.0, 20.0));
+            p.rect_stroke(body, 2.0 * k, line(1.8, col), egui::StrokeKind::Middle);
+            p.add(egui::Shape::line(
+                vec![at(8.5, 8.0), at(8.5, 4.5), at(15.5, 4.5), at(15.5, 8.0)],
+                line(1.8, col),
+            ));
+            p.line_segment([at(3.0, 13.0), at(21.0, 13.0)], line(1.5, col));
+        }
+        Glyph::Home => {
+            let col = Color32::from_rgb(0x14, 0xB8, 0xA6);
+            let house = [(3.5, 11.5), (12.0, 4.0), (20.5, 11.5)];
+            let walls = [(6.0, 10.5), (6.0, 20.0), (18.0, 20.0), (18.0, 10.5)];
+            for shape in [&house[..], &walls[..]] {
+                p.add(egui::Shape::line(
+                    shape.iter().map(|(x, y)| at(*x, *y)).collect(),
+                    line(1.8, col),
+                ));
+            }
+        }
+        Glyph::Star => {
+            let col = Color32::from_rgb(0xE5, 0xB4, 0x1A);
+            let pts: Vec<Pos2> = (0..=10)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (i as f32 / 5.0 - 0.5);
+                    let r = if i % 2 == 0 { 9.5 } else { 4.2 };
+                    at(12.0 + r * a.cos(), 12.5 + r * a.sin())
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, line(1.8, col)));
+        }
+        Glyph::Heart => {
+            let col = Color32::from_rgb(0xEC, 0x48, 0x99);
+            // the usual heart curve, closed
+            let pts: Vec<Pos2> = (0..=32)
+                .map(|i| {
+                    let t = std::f32::consts::TAU * i as f32 / 32.0;
+                    let x = 16.0 * t.sin().powi(3);
+                    let y = 13.0 * t.cos()
+                        - 5.0 * (2.0 * t).cos()
+                        - 2.0 * (3.0 * t).cos()
+                        - (4.0 * t).cos();
+                    at(12.0 + x * 0.56, 11.0 - y * 0.56)
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, line(1.8, col)));
         }
         Glyph::Check => {
             // mid-tones: a pale blue vanished on a light theme

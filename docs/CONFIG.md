@@ -108,6 +108,7 @@ auto_install = false              # install it without asking (used after the ne
 [git_logins.work]                 # saved git logins, to give to spaces (Git view → Manage logins…)
 name = "Your Name"
 email = "you@work.example"
+icon = "work"                     # person (default), work, home, star or heart
 gh_config = '~\.gh-work'          # a GitHub CLI login of its own (or ssh_key = '~\.ssh\id_work')
 
 [profiles.claude-personal]

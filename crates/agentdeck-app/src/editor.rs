@@ -2,6 +2,8 @@
 //! Each editor works on a draft; Save applies it to a copy of the config, which core
 //! validates before writing. Problems are shown in the editor and nothing is saved.
 
+use crate::chrome::Glyph;
+use crate::git_accounts::{glyph_of, paint_at_start, ICON_ROOM};
 use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
 use agentdeck_core::edit::{dependents, rename_pane, rename_space};
@@ -595,6 +597,7 @@ impl SpaceDraft {
     fn git_typed(&self) -> GitIdentity {
         let one = |x: &str| Some(x.trim().to_string()).filter(|x| !x.is_empty());
         GitIdentity {
+            icon: None,
             name: one(&self.git_name),
             email: one(&self.git_email),
             ssh_key: one(&self.git_ssh_key),
@@ -697,6 +700,8 @@ impl SpaceDraft {
         }
         let custom = self.git_custom;
         let two = |title: &str, under: &str, sep: &str| {
+            // room for the picture; a second line starts under the first
+            let second = sep == "\n";
             let mut job = egui::text::LayoutJob::default();
             let f = |color: Color32, size: f32| egui::TextFormat {
                 font_id: egui::FontId::proportional(theme::fs(size)),
@@ -704,8 +709,11 @@ impl SpaceDraft {
                 valign: egui::Align::Center,
                 ..Default::default()
             };
-            job.append(title, 0.0, f(theme::text(), 13.0));
-            if !under.is_empty() {
+            job.append(title, ICON_ROOM, f(theme::text(), 13.0));
+            if second {
+                job.append("\n", 0.0, f(theme::muted(), 11.5));
+                job.append(under, ICON_ROOM, f(theme::muted(), 11.5));
+            } else if !under.is_empty() {
                 job.append(&format!("{sep}{under}"), 0.0, f(theme::muted(), 11.5));
             }
             job
@@ -717,7 +725,13 @@ impl SpaceDraft {
             None => two(pc_name, pc.as_deref().unwrap_or_default(), "   "),
         };
         let mut open = false;
-        egui::ComboBox::from_id_salt("space-git-account")
+        let shown_icon = match found {
+            _ if custom => None,
+            Some(i) => Some(glyph_of(&accounts[i].identity)),
+            None => Some(Glyph::Git),
+        };
+        let pad = ui.spacing().button_padding.x;
+        let out = egui::ComboBox::from_id_salt("space-git-account")
             .selected_text(shown)
             .width(SPACE_COMBO)
             .truncate()
@@ -725,7 +739,9 @@ impl SpaceDraft {
             .show_glass(ui, |ui| {
                 let on = !custom && found.is_none();
                 let under = "Follows your .gitconfig rules for each repo";
-                if ui.pick(on, two(pc_name, under, "\n")).clicked() {
+                let r = ui.pick(on, two(pc_name, under, "\n"));
+                paint_at_start(ui, r.rect, pad, Glyph::Git);
+                if r.clicked() {
                     self.git_fill(&GitIdentity::default());
                     self.git_custom = false;
                 }
@@ -737,10 +753,9 @@ impl SpaceDraft {
                         under.push("SSH key".into());
                     }
                     let on = !custom && found == Some(n);
-                    if ui
-                        .pick(on, two(&l.name, &under.join(" · "), "\n"))
-                        .clicked()
-                    {
+                    let r = ui.pick(on, two(&l.name, &under.join(" · "), "\n"));
+                    paint_at_start(ui, r.rect, pad, glyph_of(&l.identity));
+                    if r.clicked() {
                         self.git_fill(&l.identity);
                         self.git_custom = false;
                     }
@@ -750,10 +765,13 @@ impl SpaceDraft {
                 if ui.pick(custom, two("Custom…", under, "\n")).clicked() {
                     self.git_custom = true;
                 }
-                if ui.pick(false, "Git accounts…").clicked() {
+                if ui.pick(false, two("Git accounts…", "", "")).clicked() {
                     open = true;
                 }
             });
+        if let Some(g) = shown_icon {
+            paint_at_start(ui, out.response.rect, pad, g);
+        }
         open
     }
 
@@ -775,7 +793,7 @@ impl SpaceDraft {
         // untouched: the space's own stays (the Git accounts box may have changed it meanwhile)
         let typed = self.git_typed();
         if self.original.is_none() || !logins::same(&typed, &self.git_loaded) {
-            s.git_identity = Some(typed).filter(|g| !g.is_empty());
+            s.git_identity = Some(typed.for_space()).filter(|g| !g.is_empty());
         }
         s.startup = self.startup.clone();
         s.startup.when = self.use_when.then(|| When {

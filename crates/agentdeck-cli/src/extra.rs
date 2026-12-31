@@ -212,7 +212,7 @@ pub(crate) fn git_account(home: &Home, cmd: GitAccountCmd, json: bool) -> Result
                 .with_context(|| format!("no Git account '{account}'"))?;
             cfg.space_mut(&space)
                 .with_context(|| format!("no space '{space}'"))?
-                .git_identity = Some(id);
+                .git_identity = Some(id.for_space());
             home.save(&cfg)?;
             ok(json, format!("{space} now uses '{account}'"));
         }

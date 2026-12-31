@@ -397,7 +397,8 @@ In a narrow window the account goes first, then the cost chip, then the PC's CPU
     VS Code does: lanes move left as others end and keep their colour, the checked out branch in
     its own.
   - **Stash:** put your changes aside (new files too) and *Pop*, *Apply* or *Drop* them later.
-- **Git accounts.** Your accounts on the left, the picked one's form on the right: its name, the
+- **Git accounts.** Your accounts on the left, the picked one's form on the right: its name, its
+  icon (Person, Work, Home, Star or Heart, also shown in *Edit space*), the
   name and email for commits, how it pushes (this PC's login, *Sign in…* to GitHub in a terminal
   for this account only, or an SSH key file), and a box for each space that uses it. With a
   sign-in or a key, **Push** on the Git view and `git push` in the space's consoles both go out as
