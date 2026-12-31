@@ -1893,9 +1893,9 @@ impl GitView {
             }
         };
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&c.path).strong());
+            file_name(ui, &c.path, 300.0);
             ui.label(
-                RichText::new("who changed each line (as last committed)")
+                RichText::new("who changed each line")
                     .small()
                     .color(theme::muted()),
             );
@@ -1918,6 +1918,14 @@ impl GitView {
             .unwrap_or(0);
         let font = egui::FontId::monospace(theme::fs(12.5));
         let row_h = (ui.fonts_mut(|f| f.row_height(&font)) + 3.0).round();
+        // as wide as the longest line, so there is only something to scroll to when there is
+        let char_w = ui.fonts_mut(|f| f.glyph_width(&font, 'm'));
+        let longest = lines
+            .iter()
+            .map(|b| b.text.replace('\t', "    ").chars().count())
+            .max()
+            .unwrap_or(0);
+        let wide = 360.0 + char_w * longest as f32;
         // the list counts its rows with this spacing: none, or it shows too few
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::both()
@@ -1928,7 +1936,7 @@ impl GitView {
                 let mut last = String::new();
                 for b in &lines[range] {
                     let (rect, resp) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width().max(700.0), row_h),
+                        Vec2::new(ui.available_width().max(wide), row_h),
                         Sense::hover(),
                     );
                     let p = ui.painter();
@@ -1942,13 +1950,19 @@ impl GitView {
                         0.0,
                         Color32::from_rgba_unmultiplied(0, 0, 0, 40),
                     );
+                    // git gives lines not in any commit yet a hash of zeros
+                    let uncommitted = b.hash.bytes().all(|c| c == b'0');
                     if first {
-                        let who = format!(
-                            "{} {} · {}",
-                            &b.hash[..b.hash.len().min(7)],
-                            b.author,
-                            age(now.saturating_sub(b.time))
-                        );
+                        let who = if uncommitted {
+                            "not committed yet".to_string()
+                        } else {
+                            format!(
+                                "{} {} · {}",
+                                &b.hash[..b.hash.len().min(7)],
+                                b.author,
+                                age(now.saturating_sub(b.time))
+                            )
+                        };
                         p.with_clip_rect(egui::Rect::from_min_max(
                             rect.min,
                             egui::pos2(rect.left() + 292.0, rect.bottom()),
@@ -1984,7 +1998,9 @@ impl GitView {
                         .selectable(true)
                         .extend(),
                     );
-                    resp.on_hover_text(format!("{}\n{}", b.hash, b.summary));
+                    if !uncommitted {
+                        resp.on_hover_text(format!("{}\n{}", b.hash, b.summary));
+                    }
                 }
             });
     }
