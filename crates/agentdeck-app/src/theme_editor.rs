@@ -656,7 +656,7 @@ fn font_row(ui: &mut egui::Ui, label: &str, id: &str, f: &mut th::FontSpec) {
         // any installed font by name; the ▾ offers common ones
         ui.add(
             egui::TextEdit::singleline(&mut f.family)
-                .desired_width(130.0)
+                .desired_width(150.0)
                 .hint_text("font name"),
         )
         .on_hover_text(
