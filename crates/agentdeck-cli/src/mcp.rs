@@ -2202,11 +2202,21 @@ impl AgentDeckMcp {
         if let Err(e) = theme::load(self.home.shared_dir(), &a.name) {
             return fail(e);
         }
-        self.set(Parameters(SetArg {
-            target: "settings".into(),
-            changes: vec![format!("theme={}", a.name)],
-        }))
-        .await
+        let out = self
+            .set(Parameters(SetArg {
+                target: "settings".into(),
+                changes: vec![format!("theme={}", a.name)],
+            }))
+            .await;
+        let following = self.load().is_ok_and(|c| c.settings.theme_auto);
+        if following && out.as_ref().is_ok_and(|r| r.is_error != Some(true)) {
+            return ok(json!({
+                "ok": true,
+                "updated": "settings",
+                "note": "saved, but the window is following Windows light or dark: it shows once settings theme_auto is false",
+            }));
+        }
+        out
     }
 
     #[tool(
