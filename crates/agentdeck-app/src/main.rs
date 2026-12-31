@@ -1924,6 +1924,8 @@ impl eframe::App for App {
         let right = shortcuts::pressed(ui, "move_tab_right");
         if left || right {
             self.move_tab(if right { 1 } else { -1 });
+            // bring it back into view: the bar only scrolls when another tab is picked
+            self.tab_shown = None;
         }
         // this console's font bigger, smaller, back (Ctrl+= / Ctrl+- / Ctrl+0; Ctrl+wheel too)
         if let Some(t) = self
