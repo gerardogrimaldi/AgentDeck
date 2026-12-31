@@ -453,11 +453,11 @@ pub fn some_unnamed(cfg: &Config) -> bool {
 
 /// Name the login folder `dir` as an account. Returns the name used. `cfg` still needs saving.
 pub fn adopt(cfg: &mut Config, name: &str, agent: Agent, dir: &str) -> Result<String> {
-    let name = account_name(cfg, name);
+    let name = profile_name(&account_name(cfg, name));
     if name.is_empty() {
         bail!("give the account a name (letters, digits, - and _)");
     }
-    if pc_name(cfg, agent) == Some(name.as_str()) {
+    if is_pc_name(cfg, agent, &name) {
         let email = login_of(agent, Some(Path::new(&expand(dir))));
         if email.is_some() && email == pc_email(agent) {
             return Ok(name);
@@ -550,7 +550,7 @@ fn pc_choice(cfg: &Config) -> Choice {
 /// The name a login without one is offered under: from its folder (".claude-work" is
 /// "work"), with a number when an account has that name already.
 fn offered_name(cfg: &Config, dir: &str) -> String {
-    let base = clean_name(&folder_name(dir));
+    let base = profile_name(&folder_name(dir));
     let base = if base.is_empty() {
         "account".to_string()
     } else {
@@ -717,6 +717,24 @@ fn clean_name(name: &str) -> String {
         .to_string()
 }
 
+/// `name` as the config accepts a profile: lowercase letters, digits, `-` and `_`.
+fn profile_name(name: &str) -> String {
+    clean_name(&crate::util::unaccent(name))
+        .chars()
+        .map(|c| match c.to_ascii_lowercase() {
+            c if c.is_ascii_alphanumeric() || c == '_' => c,
+            _ => '-',
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+/// Whether this PC's own login of `agent` goes by the profile name `name`.
+fn is_pc_name(cfg: &Config, agent: Agent, name: &str) -> bool {
+    pc_name(cfg, agent).is_some_and(|p| profile_name(p) == name)
+}
+
 /// Where a new account's login folder goes: `~\.claude-<name>` or `~\.codex-<name>` (`~` is this
 /// PC's home, so the same config works on every PC).
 pub fn default_dir(agent: Agent, name: &str) -> String {
@@ -730,11 +748,11 @@ pub fn default_dir(agent: Agent, name: &str) -> String {
 /// profile exists already, the agent's variable is added to it. Returns (profile name, folder).
 /// `cfg` still needs saving; the folder is created, to be logged in to.
 pub fn add(cfg: &mut Config, name: &str, agent: Agent) -> Result<(String, PathBuf)> {
-    let name = account_name(cfg, name);
+    let name = profile_name(&account_name(cfg, name));
     if name.is_empty() {
         bail!("give the account a name (letters, digits, - and _)");
     }
-    if pc_name(cfg, agent) == Some(name.as_str()) {
+    if is_pc_name(cfg, agent, &name) {
         bail!("this PC's {} login is already called {name}", agent.name());
     }
     let dir = cfg
@@ -1036,19 +1054,23 @@ mod tests {
         let mut cfg = Config::default();
         // the default folder is under the user's home, so check the profile only and clean up
         let (name, dir) = add(&mut cfg, " Work Acct! ", Agent::Claude).unwrap();
-        assert_eq!(name, "Work-Acct");
+        assert_eq!(name, "work-acct");
         assert!(dir.is_dir());
         assert_eq!(
-            cfg.profiles["Work-Acct"][CLAUDE_VAR],
-            crate::util::in_home(".claude-Work-Acct")
+            cfg.profiles["work-acct"][CLAUDE_VAR],
+            crate::util::in_home(".claude-work-acct")
         );
         // the same account for Codex adds a second variable
-        let (_, dir2) = add(&mut cfg, "Work-Acct", Agent::Codex).unwrap();
-        assert_eq!(cfg.profiles["Work-Acct"].len(), 2);
+        let (_, dir2) = add(&mut cfg, "work-acct", Agent::Codex).unwrap();
+        assert_eq!(cfg.profiles["work-acct"].len(), 2);
         assert!(add(&mut cfg, "  ", Agent::Claude).is_err());
         let list = list(&cfg);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].login_text(), "not signed in");
+        // and the config can be saved with it
+        assert!(crate::validate::validate(&cfg)
+            .iter()
+            .all(|p| !p.message.contains("slugs")));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&dir2);
         let _ = std::fs::remove_dir_all(&home);
@@ -1187,5 +1209,17 @@ mod login_tests {
         carry_conversation(&from, &to, "abc").unwrap();
         assert!(conversation_in(&to, "abc").is_some());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_typed_name_becomes_one_the_config_accepts() {
+        for (typed, want) in [
+            ("Work Claude", "work-claude"),
+            ("  Personal ", "personal"),
+            ("Diseño_2", "diseno_2"),
+            ("!!!", ""),
+        ] {
+            assert_eq!(profile_name(typed), want, "{typed}");
+        }
     }
 }

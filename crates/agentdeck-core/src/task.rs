@@ -84,21 +84,7 @@ pub fn branches(dir: &Path) -> Vec<String> {
 
 /// A task name made safe for a branch, a folder and a space id: "Fix login!" → "fix-login".
 pub fn slug(name: &str) -> String {
-    // "Añadir botón" is anadir-boton, not a-adir-bot-n
-    let plain: String = name
-        .chars()
-        .map(|c| match c.to_lowercase().next().unwrap_or(c) {
-            'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' => 'a',
-            'é' | 'è' | 'ë' | 'ê' => 'e',
-            'í' | 'ì' | 'ï' | 'î' => 'i',
-            'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
-            'ú' | 'ù' | 'ü' | 'û' => 'u',
-            'ñ' => 'n',
-            'ç' => 'c',
-            _ => c,
-        })
-        .collect();
-    crate::util::slugify(&plain)
+    crate::util::slugify(&crate::util::unaccent(name))
 }
 
 /// Where to make a repository for a space that has none: its folder, else the folder of its first
