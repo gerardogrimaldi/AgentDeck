@@ -1910,7 +1910,8 @@ impl Session {
         let Some(f) = self.find.as_mut() else {
             return;
         };
-        let w = 330.0_f32.min(rect.width() - 24.0);
+        // room for "No results" between the field and the buttons
+        let w = 400.0_f32.min(rect.width() - 24.0);
         let r = Rect::from_min_size(
             egui::pos2(rect.right() - 30.0 - w, rect.top() + 8.0),
             Vec2::new(w, 34.0),
@@ -1929,7 +1930,7 @@ impl Session {
                             egui::TextEdit::singleline(&mut f.query)
                                 .id(id.with("find"))
                                 .hint_text("Find")
-                                .desired_width((w - 160.0).max(60.0)),
+                                .desired_width((w - 230.0).max(60.0)),
                         );
                         if f.focus {
                             te.request_focus();
@@ -1981,6 +1982,8 @@ impl Session {
                             {
                                 step = -1;
                             }
+                            // (the count would touch the button otherwise)
+                            ui.add_space(6.0);
                         });
                     });
                 });
