@@ -682,8 +682,9 @@ file it is `[settings.shortcuts]` (only the ones you change), or from the comman
   and templates in a folder that OneDrive, Dropbox or git syncs; the state of the console process and
   the phone page, the logs and the backups stay on each PC. Details in [CONFIG.md](CONFIG.md); write
   folders as `~\code\api` or `%PROJECTS%\api` so they fit every PC.
-- **When something is wrong:** *Doctor* (in Ctrl+K) checks the programs your panes need,
-  their folders and recent errors; *Open logs* shows what ran and how it ended.
+- **When something is wrong:** *Diagnostics* (in Ctrl+K, or `agentdeck doctor`) checks the
+  programs your panes need, their folders and recent errors; its *Open logs* button shows what ran
+  and how it ended.
 
 ## Command line
 

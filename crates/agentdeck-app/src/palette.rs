@@ -22,6 +22,8 @@ pub enum Action {
     Machines,
     MachineTerminal(String),
     NewTask(String),
+    AiAccounts,
+    GitAccounts,
 }
 
 impl Action {
@@ -40,6 +42,8 @@ impl Action {
             Action::AskMany => app.open_ask(),
             Action::Machines => app.open_machines(),
             Action::MachineTerminal(id) => app.machine_console(id, None),
+            Action::AiAccounts => app.ai_accounts.open(),
+            Action::GitAccounts => app.git.open_accounts(),
             Action::NewTask(s) => {
                 app.select(s);
                 app.open_new_task(s);
@@ -133,13 +137,23 @@ pub fn actions(cfg: &Config, running: &BTreeMap<String, PaneLive>) -> Vec<Item> 
     });
     v.push(Item {
         label: "Diagnostics".into(),
-        hint: "check this PC".into(),
+        hint: "check this PC (doctor)".into(),
         action: Action::Doctor,
     });
     v.push(Item {
         label: "Discover sessions and models".into(),
         hint: "Claude, Codex, Ollama".into(),
         action: Action::Discover,
+    });
+    v.push(Item {
+        label: "AI accounts…".into(),
+        hint: "Claude and Codex logins".into(),
+        action: Action::AiAccounts,
+    });
+    v.push(Item {
+        label: "Git accounts…".into(),
+        hint: "who commits and pushes".into(),
+        action: Action::GitAccounts,
     });
     v.push(Item {
         label: "New space".into(),
@@ -171,6 +185,19 @@ pub fn fuzzy(needle: &str, hay: &str) -> bool {
         .all(|c| it.any(|h| h == c))
 }
 
+/// What the box lists for `q` (lowercase): rows that hold the typed text first, then the looser
+/// letter-by-letter matches.
+fn matches<'a>(items: &'a [Item], q: &str) -> Vec<&'a Item> {
+    let text = |i: &Item| format!("{} {}", i.label, i.hint).to_lowercase();
+    let mut hits: Vec<&Item> = items
+        .iter()
+        .filter(|i| q.is_empty() || fuzzy(q, &text(i)))
+        .collect();
+    hits.sort_by_key(|i| !text(i).contains(q));
+    hits.truncate(12);
+    hits
+}
+
 #[derive(Default)]
 pub struct Palette {
     open: bool,
@@ -200,13 +227,7 @@ impl Palette {
     /// Draw; returns the chosen action.
     pub fn show(&mut self, ctx: &egui::Context, items: &[Item]) -> Option<Action> {
         let q = self.query.to_lowercase();
-        let hits: Vec<&Item> = items
-            .iter()
-            .filter(|i| {
-                q.is_empty() || fuzzy(&q, &format!("{} {}", i.label, i.hint).to_lowercase())
-            })
-            .take(12)
-            .collect();
+        let hits = matches(items, &q);
         if self.cursor >= hits.len().max(1) {
             self.cursor = hits.len().saturating_sub(1);
         }
@@ -284,5 +305,21 @@ mod tests {
         assert!(super::fuzzy("nyb", "start nybblestuff"));
         assert!(super::fuzzy("st api", "start web › api"));
         assert!(!super::fuzzy("zz", "start web"));
+    }
+
+    #[test]
+    fn the_typed_word_wins_over_scattered_letters() {
+        let item = |label: &str, hint: &str| super::Item {
+            label: label.into(),
+            hint: hint.into(),
+            action: super::Action::Doctor,
+        };
+        let items = [
+            item("Show panes as a board or as cards", "the Overview of a space"),
+            item("Diagnostics", "check this PC (doctor)"),
+        ];
+        let hits = super::matches(&items, "doctor");
+        assert_eq!(hits[0].label, "Diagnostics");
+        assert_eq!(hits.len(), 2);
     }
 }
