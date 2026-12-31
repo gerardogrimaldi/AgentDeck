@@ -46,6 +46,15 @@ Things that could come next, roughly grouped. Not promises; pick from here.
 - **Watch: herdr's docs (https://herdr.dev/tui/docs/, v0.9.5 when noted)**: a mouse-first terminal workspace for agents. Worth re-reading for ideas we don't have: a scripting API over a local socket, plugins with manifest actions and event hooks (a marketplace is announced), live handoff of a running session, pane history replay on restore, and saved SSH machines shown in one combined agent list.
 - **Attach from another terminal**: done (`agentdeck console attach <space>/<pane>` takes over a console in the terminal you run it in; Ctrl+\ lets go; the window takes it back by itself).
 
+## Layout packages (left over from the herdr compatibility plan)
+
+- **Proof of compatibility**: an inventory of herdr's package calls (`tools/herdr-inventory.cjs`)
+  with a test for each, side-by-side screenshots, and runs of Middle-earth, Nightglass Phone and
+  an unseen package.
+- **Fill the gaps**: stubbed lifecycle calls, layout and input details, cross-module dialogs.
+- **Machine readings**: compare them with the system's own tools on a real SSH host, WSL distro
+  and Docker container, try the failure cases, and a 30-minute mixed run.
+
 ## Remote
 
 - **Auto-reconnect** when an SSH connection drops: done (for panes that survive drops and for port forwards, patiently, up to 30 s apart).

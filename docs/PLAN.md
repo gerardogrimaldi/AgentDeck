@@ -188,4 +188,4 @@ Each one ends usable.
 
 ## Herdr layouts and remote sessions
 
-See the [compatibility and telemetry plan](HERDR-COMPATIBILITY-PLAN.md) for implementation milestones and live verification criteria.
+See [layout packages](LAYOUT-PACKAGES.md) for what a package can use; what is still open is in [ideas](IDEAS.md).

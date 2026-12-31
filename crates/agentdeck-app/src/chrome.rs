@@ -625,6 +625,11 @@ pub fn gear_button(ui: &mut egui::Ui) -> egui::Response {
 
 /// The settings cog, centred on `c`: one drawing for the settings button and the gear on a
 /// space row.
+///
+/// The look to keep: a solid, filled cog (not an outline) with eight short, chunky teeth,
+/// gently rounded at the corners, and one larger central hole. The hole is cut in the shape,
+/// not painted over, so it stays see-through on hover. Check changes in the real app at normal
+/// size.
 fn paint_cog(p: &egui::Painter, c: egui::Pos2, color: egui::Color32) {
     // a solid cog: eight short, chunky teeth with rounded corners around one round hole.
     // The hole is left out of the shape (not painted over), so it stays see-through.
