@@ -118,8 +118,10 @@ pane's command).
   different account for a running agent, AgentDeck asks to restart it: **Keep the conversation**
   (Claude: it is copied to the new account, which then sees all of it; Claude itself then asks,
   and you choose **Copy to … and continue**) or **Start a new one**.
-  **Git name, email, SSH key and GitHub login folder** make every commit and push from the space
-  come from that identity (the key file and the `gh` login stay where they are; nothing secret is
+  **Git account** says who the space commits and pushes as. **This PC's git** (the default, shown
+  with the email it commits with here) follows your own git settings; below it are your saved
+  accounts, **Custom…** (type the name, email, SSH key and GitHub login folder) and **Git
+  accounts…**. With an account or a custom one, every commit and push from the space come from that identity (the key file and the `gh` login stay where they are; nothing secret is
   saved in the config). A task (worktree) of the space uses the same ones. Panes over SSH, WSL or
   Docker don't get them. **Open config folder**, at the bottom of Settings, shows where the config
   and logs are. **Git accounts…** opens the ones that commit and push. The space header and the

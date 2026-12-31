@@ -5,6 +5,7 @@
 use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
 use agentdeck_core::edit::{dependents, rename_pane, rename_space};
+use agentdeck_core::logins;
 use agentdeck_core::setup::Setup;
 use agentdeck_core::util::{is_slug, parse_duration, slugify, split_command};
 use agentdeck_core::*;
@@ -46,6 +47,8 @@ pub enum Outcome {
     ThemeModes(bool, String, String),
     /// Save this config and keep the panel open (adding several items).
     SaveKeepOpen(Config, String),
+    /// Open the Git accounts box over the form, which stays as it is.
+    GitAccounts,
 }
 
 const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -164,7 +167,11 @@ fn account_combo(
     let mut picked = false;
     let out = egui::ComboBox::from_id_salt(id)
         .selected_text(shown)
-        .width(220.0)
+        .width(if id == "space-profile" {
+            SPACE_COMBO
+        } else {
+            220.0
+        })
         .truncate()
         .show_glass(ui, |ui| {
             for c in choices {
@@ -191,6 +198,10 @@ fn account_combo(
     }
     picked
 }
+
+/// The two account drop-downs of the space form are as wide as each other: room for "This PC's
+/// git" and an email.
+const SPACE_COMBO: f32 = 280.0;
 
 /// In a pane's draft: this PC's own login, under a space that has another account.
 const PC_LOGIN: &str = "!pc";
@@ -429,6 +440,13 @@ pub struct SpaceDraft {
     git_email: String,
     git_ssh_key: String,
     git_gh_config: String,
+    /// "Custom" was picked: the four values are typed by hand.
+    git_custom: bool,
+    /// The space's git identity as the form last read it.
+    git_loaded: GitIdentity,
+    /// The email this PC's git commits with here (read in the background), and for which folder.
+    git_pc: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    git_pc_for: Option<String>,
     startup: SpaceStartup,
     use_when: bool,
     days: [bool; 7],
@@ -487,6 +505,10 @@ impl SpaceDraft {
             git_email: String::new(),
             git_ssh_key: String::new(),
             git_gh_config: String::new(),
+            git_custom: false,
+            git_loaded: GitIdentity::default(),
+            git_pc: Default::default(),
+            git_pc_for: None,
             startup: SpaceStartup::default(),
             use_when: false,
             days: [true, true, true, true, true, false, false],
@@ -535,6 +557,10 @@ impl SpaceDraft {
                 .as_ref()
                 .and_then(|g| g.gh_config.clone())
                 .unwrap_or_default(),
+            git_custom: false,
+            git_loaded: s.git_identity.clone().unwrap_or_default(),
+            git_pc: Default::default(),
+            git_pc_for: None,
             startup: s.startup.clone(),
             use_when: when.is_some(),
             days: match &when {
@@ -566,6 +592,171 @@ impl SpaceDraft {
         }
     }
 
+    fn git_typed(&self) -> GitIdentity {
+        let one = |x: &str| Some(x.trim().to_string()).filter(|x| !x.is_empty());
+        GitIdentity {
+            name: one(&self.git_name),
+            email: one(&self.git_email),
+            ssh_key: one(&self.git_ssh_key),
+            gh_config: one(&self.git_gh_config),
+        }
+    }
+
+    fn git_fill(&mut self, i: &GitIdentity) {
+        self.git_name = i.name.clone().unwrap_or_default();
+        self.git_email = i.email.clone().unwrap_or_default();
+        self.git_ssh_key = i.ssh_key.clone().unwrap_or_default();
+        self.git_gh_config = i.gh_config.clone().unwrap_or_default();
+    }
+
+    /// The space's identity changed under the form (the Git accounts box): an untouched form
+    /// shows the new one.
+    fn git_follow(&mut self, cfg: &Config) {
+        let Some(space) = self.original.as_deref().and_then(|id| cfg.space(id)) else {
+            return;
+        };
+        let now = space.git_identity.clone().unwrap_or_default();
+        if logins::same(&now, &self.git_loaded) {
+            return;
+        }
+        if logins::same(&self.git_typed(), &self.git_loaded) {
+            self.git_fill(&now);
+            self.git_custom = false;
+        }
+        self.git_loaded = now;
+    }
+
+    /// Read, off the window's thread, the email this PC's git commits with in the space's repos.
+    fn read_pc_email(&mut self, ui: &egui::Ui, cfg: &Config) {
+        let folder = self.folder.trim().to_string();
+        // not while a path is being typed
+        let typing = ui.memory(|m| m.focused().is_some());
+        if self.git_pc_for.as_ref() == Some(&folder) || (typing && self.git_pc_for.is_some()) {
+            return;
+        }
+        self.git_pc_for = Some(folder.clone());
+        let mut space = self
+            .original
+            .as_deref()
+            .and_then(|id| cfg.space(id))
+            .cloned()
+            .unwrap_or_default();
+        space.folder = Some(folder).filter(|f| !f.is_empty());
+        let (out, ctx) = (self.git_pc.clone(), ui.ctx().clone());
+        std::thread::spawn(move || {
+            let mut dirs: Vec<std::path::PathBuf> = agentdeck_core::repos::find(&space)
+                .into_iter()
+                .map(|r| r.path)
+                .collect();
+            if dirs.is_empty() {
+                dirs.extend(
+                    space
+                        .folder
+                        .as_deref()
+                        .map(|f| agentdeck_core::util::expand(f).into()),
+                );
+            }
+            let mut emails: Vec<String> = dirs
+                .iter()
+                .filter_map(|d| logins::in_folder(d).email)
+                .collect();
+            emails.sort();
+            emails.dedup();
+            let said = match emails.len() {
+                0 => None,
+                1 => emails.pop(),
+                _ => Some("differs by repo".to_string()),
+            };
+            if let Ok(mut o) = out.lock() {
+                *o = said;
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// The "Git account" drop-down. True when "Git accounts…" was picked.
+    fn git_combo(&mut self, ui: &mut egui::Ui, cfg: &Config) -> bool {
+        self.read_pc_email(ui, cfg);
+        let pc = self.git_pc.lock().ok().and_then(|e| e.clone());
+        // the saved accounts, and the ones other spaces use
+        let accounts: Vec<logins::Login> = logins::all(cfg)
+            .into_iter()
+            .filter(|l| {
+                l.saved
+                    || l.spaces
+                        .iter()
+                        .any(|(id, _)| Some(id) != self.original.as_ref())
+            })
+            .collect();
+        let typed = self.git_typed();
+        let found = accounts
+            .iter()
+            .position(|l| logins::same(&l.identity, &typed));
+        if !typed.is_empty() && found.is_none() {
+            self.git_custom = true;
+        }
+        let custom = self.git_custom;
+        let two = |title: &str, under: &str, sep: &str| {
+            let mut job = egui::text::LayoutJob::default();
+            let f = |color: Color32, size: f32| egui::TextFormat {
+                font_id: egui::FontId::proportional(theme::fs(size)),
+                color,
+                valign: egui::Align::Center,
+                ..Default::default()
+            };
+            job.append(title, 0.0, f(theme::text(), 13.0));
+            if !under.is_empty() {
+                job.append(&format!("{sep}{under}"), 0.0, f(theme::muted(), 11.5));
+            }
+            job
+        };
+        let pc_name = "This PC's git";
+        let shown = match found {
+            _ if custom => two("Custom", "", ""),
+            Some(i) => two(&accounts[i].name, "", ""),
+            None => two(pc_name, pc.as_deref().unwrap_or_default(), "   "),
+        };
+        let mut open = false;
+        egui::ComboBox::from_id_salt("space-git-account")
+            .selected_text(shown)
+            .width(SPACE_COMBO)
+            .truncate()
+            .height((ui.ctx().content_rect().height() * 0.6).max(360.0))
+            .show_glass(ui, |ui| {
+                let on = !custom && found.is_none();
+                let under = "Follows your .gitconfig rules for each repo";
+                if ui.pick(on, two(pc_name, under, "\n")).clicked() {
+                    self.git_fill(&GitIdentity::default());
+                    self.git_custom = false;
+                }
+                for (n, l) in accounts.iter().enumerate() {
+                    let mut under: Vec<String> = l.identity.email.iter().cloned().collect();
+                    if let Some(u) = &l.gh_user {
+                        under.push(format!("GitHub: {u}"));
+                    } else if l.identity.ssh_key.is_some() {
+                        under.push("SSH key".into());
+                    }
+                    let on = !custom && found == Some(n);
+                    if ui
+                        .pick(on, two(&l.name, &under.join(" · "), "\n"))
+                        .clicked()
+                    {
+                        self.git_fill(&l.identity);
+                        self.git_custom = false;
+                    }
+                }
+                ui.separator();
+                let under = "Type a name, email, SSH key or GitHub login folder";
+                if ui.pick(custom, two("Custom…", under, "\n")).clicked() {
+                    self.git_custom = true;
+                }
+                if ui.pick(false, "Git accounts…").clicked() {
+                    open = true;
+                }
+            });
+        open
+    }
+
     fn build(&self, base: Option<&Space>) -> Space {
         let mut s = base.cloned().unwrap_or_default();
         s.id = self.id.trim().to_string();
@@ -581,14 +772,11 @@ impl SpaceDraft {
             .collect();
         s.font_size = self.font_size;
         s.profile = Some(self.profile.clone()).filter(|x| !x.is_empty());
-        let one = |x: &str| Some(x.trim().to_string()).filter(|x| !x.is_empty());
-        s.git_identity = Some(GitIdentity {
-            name: one(&self.git_name),
-            email: one(&self.git_email),
-            ssh_key: one(&self.git_ssh_key),
-            gh_config: one(&self.git_gh_config),
-        })
-        .filter(|g| !g.is_empty());
+        // untouched: the space's own stays (the Git accounts box may have changed it meanwhile)
+        let typed = self.git_typed();
+        if self.original.is_none() || !logins::same(&typed, &self.git_loaded) {
+            s.git_identity = Some(typed).filter(|g| !g.is_empty());
+        }
         s.startup = self.startup.clone();
         s.startup.when = self.use_when.then(|| When {
             days: if self.days.iter().all(|d| *d) {
@@ -743,6 +931,8 @@ impl SpaceDraft {
                 && self.git_email.is_empty()
                 && self.git_ssh_key.is_empty()
                 && self.git_gh_config.is_empty());
+        self.git_follow(cfg);
+        let mut open_accounts = false;
         section(ui, "Accounts", has_accounts, |ui| {
             ui.label(
                 RichText::new(
@@ -767,6 +957,15 @@ impl SpaceDraft {
                             account_combo(ui, "space-profile", choices, &mut self.profile, None);
                         },
                     );
+                    row(
+                        ui,
+                        "Git account",
+                        "Who commits and pushes made here come from",
+                        |ui| open_accounts |= self.git_combo(ui, cfg),
+                    );
+                    if !self.git_custom {
+                        return;
+                    }
                     row(ui, "Git name", "Name on commits made here", |ui| {
                         text(ui, &mut self.git_name, "e.g. Ada Lovelace");
                     });
@@ -792,6 +991,9 @@ impl SpaceDraft {
                     .color(theme::muted()),
             );
         });
+        if open_accounts {
+            return Outcome::GitAccounts;
+        }
         ui.add_space(6.0);
         section(ui, "Port forwards", !self.forwards.is_empty(), |ui| {
             ui.label(

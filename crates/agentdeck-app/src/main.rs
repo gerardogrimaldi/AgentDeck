@@ -2524,6 +2524,7 @@ impl App {
             });
             match outcome {
                 editor::Outcome::Keep => {}
+                editor::Outcome::GitAccounts => self.git.open_accounts(),
                 editor::Outcome::Close => {
                     let was_theme = matches!(self.editor, Some(editor::Editor::Theme(_)));
                     self.editor = None;
