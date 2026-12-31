@@ -831,8 +831,13 @@ impl Session {
         self.exited.store(true, Ordering::SeqCst);
     }
 
+    /// The title its program gave the console. Not ours: a console that was never given one
+    /// is titled with the path of the AgentDeck process that runs it, which says nothing.
     pub fn title(&self) -> Option<String> {
-        self.title.lock().ok().and_then(|t| t.clone())
+        let t = self.title.lock().ok().and_then(|t| t.clone())?;
+        let low = t.to_lowercase();
+        let ours = low.ends_with("agentdeck.exe") || low.ends_with("agentdeck");
+        (!ours).then_some(t)
     }
 
     pub fn write(&self, bytes: impl Into<Vec<u8>>) {

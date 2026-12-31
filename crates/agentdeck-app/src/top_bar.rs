@@ -533,11 +533,15 @@ impl App {
                                 );
                             });
                             if self.drag_tab.is_none() {
-                                let title = sess.title().unwrap_or_else(|| t.clone());
-                                resp.on_hover_text(match attention {
-                                    Some(a) => format!("{name} {a}\n{title}"),
-                                    None => title,
-                                });
+                                // the program's own title, and what it wants from you
+                                let tip = match (attention, sess.title()) {
+                                    (Some(a), Some(t)) => Some(format!("{name} {a}\n{t}")),
+                                    (Some(a), None) => Some(format!("{name} {a}")),
+                                    (None, t) => t,
+                                };
+                                if let Some(tip) = tip {
+                                    resp.on_hover_text(tip);
+                                }
                             }
                         }
                         // the empty slot goes last
