@@ -759,7 +759,16 @@ impl App {
                 let mut skipped = Vec::new();
                 for d in autostart::plan(&self.cfg) {
                     if d.start {
-                        self.start(&d.space, true);
+                        let wait = self
+                            .cfg
+                            .space(&d.space)
+                            .and_then(|s| util::parse_duration(&s.startup.delay).ok())
+                            .unwrap_or_default();
+                        if wait.is_zero() {
+                            self.start(&d.space, true);
+                        } else {
+                            self.delayed_spaces.push((Instant::now() + wait, d.space));
+                        }
                     } else {
                         skipped.push(format!("{} ({})", d.space, d.reason));
                     }
@@ -767,6 +776,20 @@ impl App {
                 if !skipped.is_empty() {
                     self.note(format!("not autostarted: {}", skipped.join(", ")), false);
                 }
+            }
+        }
+    }
+
+    /// Start the autostarted spaces whose own delay is over.
+    pub(crate) fn start_delayed_spaces(&mut self) {
+        let now = Instant::now();
+        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delayed_spaces)
+            .into_iter()
+            .partition(|(at, _)| *at <= now);
+        self.delayed_spaces = later;
+        for (_, space) in due {
+            if self.cfg.space(&space).is_some() {
+                self.start(&space, true);
             }
         }
     }

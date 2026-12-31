@@ -496,6 +496,8 @@ pub struct App {
     settings: settings::SettingsWindow,
     /// When to run app-level autostart (after settings.startup.startup_delay).
     pending_autostart: Option<Instant>,
+    /// Autostarted spaces that have a `startup.delay` of their own, with when it is over.
+    delayed_spaces: Vec<(Instant, String)>,
     /// What was running last time (read before the first scan overwrites it).
     restore_targets: Vec<String>,
     close_dialog: bool,
@@ -669,6 +671,7 @@ impl App {
             machines: Default::default(),
             settings: settings::SettingsWindow::default(),
             pending_autostart: None,
+            delayed_spaces: Vec::new(),
             restore_targets: Vec::new(),
             close_dialog: false,
             allow_close: false,
@@ -1999,6 +2002,7 @@ impl eframe::App for App {
             self.pending_autostart = None;
             self.run_autostart();
         }
+        self.start_delayed_spaces();
         self.scan(false);
         ui.ctx().request_repaint_after(Duration::from_millis(1000));
         self.handle_close(ui.ctx());
