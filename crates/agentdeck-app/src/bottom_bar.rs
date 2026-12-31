@@ -635,6 +635,8 @@ fn spending_card(ui: &mut egui::Ui, rows: &[SpendRow], today: &str, dollars: boo
     }
     egui::Grid::new("spending")
         .num_columns(5)
+        // (the icon's column is as narrow as the icon)
+        .min_col_width(0.0)
         .spacing([12.0, 4.0])
         .show(ui, |ui| {
             for r in rows {
