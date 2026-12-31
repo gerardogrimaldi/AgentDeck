@@ -1055,6 +1055,11 @@ impl App {
             let list: Vec<agentdeck_core::repos::Repo> =
                 r.repos.iter().map(|(x, _)| x.clone()).collect();
             let i = agentdeck_core::repos::repo_of_pane(&list, space, pane)?;
+            // the space's own repo is already at the top of the page
+            let own = agentdeck_core::repos::repo_of_pane(&list, space, &Default::default());
+            if own == Some(i) && self.tasks.working(&space.id).is_some() {
+                return None;
+            }
             let (repo, st) = &r.repos[i];
             st.clone().map(|st| (repo.name.clone(), st))
         });
@@ -1705,7 +1710,20 @@ impl App {
                 }
             })
             .collect();
-        let repo_lines = self.repo_lines();
+        let mut repo_lines = self.repo_lines();
+        // as on the cards: not the repo the page's top already shows
+        if self.tasks.working(&space.id).is_some() {
+            if let Some(r) = self.repos.get(&space.id) {
+                let list: Vec<agentdeck_core::repos::Repo> =
+                    r.repos.iter().map(|(x, _)| x.clone()).collect();
+                let of = |p| agentdeck_core::repos::repo_of_pane(&list, space, p);
+                let none = Default::default();
+                let own = of(&none);
+                for pane in space.panes.iter().filter(|p| own.is_some() && of(p) == own) {
+                    repo_lines.remove(&format!("{}/{}", space.id, pane.id));
+                }
+            }
+        }
         match board_columns(ui, &mine, &stopped, &repo_lines, &self.pane_marks()) {
             Some(BoardPick::Open(t)) => self.show_console(&t),
             Some(BoardPick::Start(t)) => self.start(&t, false),

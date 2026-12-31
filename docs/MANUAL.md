@@ -355,6 +355,8 @@ In a narrow window the account goes first, then the cost chip, then the PC's CPU
   hover the line to see the files (modified, new, deleted). AgentDeck finds the repos by itself:
   the space's folder if it is a repo, every repo one level under a projects folder, and the repo of
   each pane's folder. It looks again every few seconds.
+  A card leaves the line out when its repo is the space's own folder: the branch and changes are
+  already at the top of the page.
 - **The board** (Ctrl+Shift+B, or "Board" in Ctrl+K; Settings → Consoles can make the inbox button open it instead of the list) shows
   every open console as a card in the column of what it needs from you: **Needs you**, **Working**
   and **Done** (quiet or ended; an ended one that failed says so in red). It lists agents only by
