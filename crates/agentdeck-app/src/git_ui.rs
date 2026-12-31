@@ -1234,7 +1234,10 @@ impl GitView {
 
     fn diff_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, repo: &std::path::Path) {
         let Some((c, staged)) = self.sel.clone() else {
-            ui.label(RichText::new("Pick a file to see its changes.").color(theme::muted()));
+            // in a row, as "Staged" beside it is, so the two sit at the same height
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Pick a file to see its changes.").color(theme::muted()));
+            });
             return;
         };
         if c.kind == "conflict" {

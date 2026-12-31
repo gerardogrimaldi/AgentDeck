@@ -210,11 +210,14 @@ impl App {
                                     }
                                 }
                                 ui.separator();
-                                ui.label(
-                                    RichText::new(format!("Space: {}", space.display_name()))
-                                        .small()
-                                        .color(theme::muted()),
-                                );
+                                ui.horizontal(|ui| {
+                                    ui.add_space(ui.spacing().button_padding.x);
+                                    ui.label(
+                                        RichText::new(format!("Space: {}", space.display_name()))
+                                            .small()
+                                            .color(theme::muted()),
+                                    );
+                                });
                             }
                             if ui.button("Start autostart panes only").clicked() {
                                 act = Some(SpaceAct::StartAuto);
@@ -229,12 +232,16 @@ impl App {
                                 act = Some(SpaceAct::EditSpace);
                             }
                             ui.separator();
-                            if ui
-                                .checkbox(&mut auto, "Start when AgentDeck opens")
-                                .changed()
-                            {
-                                act = Some(SpaceAct::Autostart);
-                            }
+                            // its box starts where the words above it do
+                            ui.horizontal(|ui| {
+                                ui.add_space(ui.spacing().button_padding.x);
+                                if ui
+                                    .checkbox(&mut auto, "Start when AgentDeck opens")
+                                    .changed()
+                                {
+                                    act = Some(SpaceAct::Autostart);
+                                }
+                            });
                         });
                     paint_icon(ui, &r, CardIcon::More);
                     r
@@ -342,7 +349,7 @@ impl App {
                         });
                         let (r, resp) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                         ui.painter().circle_filled(
-                            r.center() + Vec2::new(0.0, x_drop()),
+                            r.center() + Vec2::new(0.0, SHAPE_DROP),
                             4.0,
                             *col,
                         );
@@ -435,7 +442,7 @@ impl App {
             });
         });
         if let Some(r) = square {
-            let y = name_y.unwrap_or(r.center().y) + x_drop();
+            let y = name_y.unwrap_or(r.center().y) + SHAPE_DROP;
             ui.painter().rect_filled(
                 egui::Rect::from_center_size(egui::pos2(r.center().x, y), Vec2::splat(10.0)),
                 3.0,
@@ -1104,9 +1111,7 @@ impl App {
                 // buttons on the title row; only very narrow cards put them on their own row
                 let wide = ui.available_width() > 380.0;
                 let title = |ui: &mut egui::Ui| {
-                    // one line for all: text of two sizes shares its bottom (near enough its
-                    // baseline), and the square and the dot sit on the letters' middle, which is
-                    // a little under the middle of their line
+                    // one line for all, everything on its middle
                     // a row only as tall as the title, so it sits level with the buttons
                     let big_line = ui
                         .painter()
@@ -1118,8 +1123,8 @@ impl App {
                         .size()
                         .y;
                     let row = Vec2::new(ui.available_width(), big_line);
-                    let bottom = egui::Layout::left_to_right(egui::Align::Max);
-                    ui.allocate_ui_with_layout(row, bottom, |ui| {
+                    let middle = egui::Layout::left_to_right(egui::Align::Center);
+                    ui.allocate_ui_with_layout(row, middle, |ui| {
                         let line_h = |ui: &egui::Ui, f: egui::FontId| {
                             ui.painter()
                                 .layout_no_wrap("Hg".into(), f, theme::text())
@@ -1127,30 +1132,26 @@ impl App {
                                 .y
                         };
                         let big = crate::theme::fs(15.0);
-                        let small = ui
-                            .style()
-                            .text_styles
-                            .get(&egui::TextStyle::Small)
-                            .map_or(11.0, |f| f.size);
+
                         let h = line_h(ui, egui::FontId::proportional(big));
                         let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, h), Sense::hover());
                         if !crate::artwork::pane_icon(
                             ui.painter(),
-                            r.center(),
+                            r.center() + Vec2::new(0.0, SHAPE_DROP),
                             chrome::Glyph::mark(pane),
                         ) {
                             let glyph = chrome::Glyph::mark(pane);
                             if glyph.agent().is_some() || chrome::Glyph::chosen(pane).is_some() {
                                 chrome::paint_glyph(
                                     ui.painter(),
-                                    r.center() + Vec2::new(0.0, big * 0.12),
+                                    r.center() + Vec2::new(0.0, SHAPE_DROP),
                                     17.0,
                                     glyph,
                                 );
                             } else {
                                 ui.painter().rect_filled(
                                     egui::Rect::from_center_size(
-                                        r.center() + Vec2::new(0.0, big * 0.12),
+                                        r.center() + Vec2::new(0.0, SHAPE_DROP),
                                         Vec2::splat(10.0),
                                     ),
                                     3.0,
@@ -1173,15 +1174,15 @@ impl App {
                                 PaneKind::Web => "browser".to_string(),
                                 k => format!("{k:?}").to_lowercase(),
                             })
-                            .small()
+                            .size(crate::theme::fs(15.0))
                             .color(theme::muted()),
                         );
                         if state.is_some() && ui.available_width() > 12.0 {
-                            let sh = line_h(ui, egui::FontId::proportional(small));
+                            let sh = line_h(ui, egui::FontId::proportional(big));
                             let (r, resp) =
                                 ui.allocate_exact_size(Vec2::new(12.0, sh), Sense::hover());
                             ui.painter().circle_filled(
-                                r.center() + Vec2::new(0.0, small * 0.12),
+                                r.center() + Vec2::new(0.0, SHAPE_DROP),
                                 3.5,
                                 dot,
                             );
@@ -1189,7 +1190,7 @@ impl App {
                             fit_label(
                                 ui,
                                 RichText::new(tip.split([' ', ':']).next().unwrap_or(tip))
-                                    .small()
+                                    .size(crate::theme::fs(15.0))
                                     .color(dot),
                             );
                         }
@@ -1883,19 +1884,27 @@ fn board_card(
         egui::FontId::proportional(name_f),
         if dim { theme::muted() } else { theme::text() },
     );
-    // an agent's logo (or a chosen icon) before its name
-    let mark_w = if mark.is_some() { name_f + 7.0 } else { 0.0 };
+    // before every name: an agent's logo or a chosen icon, else the pane's color, so the
+    // names of the cards line up
+    let mark_w = name_f + 7.0;
     job.wrap.max_width = (inner.width() - 4.0 - space_w - mark_w).max(20.0);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     job.wrap.overflow_character = Some('…');
     let galley = p.layout_job(job);
-    if let Some(m) = mark {
-        let c = egui::pos2(
-            inner.left() + 4.0 + name_f / 2.0,
-            inner.top() + galley.size().y / 2.0,
-        );
-        chrome::paint_glyph(&p, c, name_f + 2.0, m);
+    let c = egui::pos2(
+        inner.left() + 4.0 + name_f / 2.0,
+        inner.top() + galley.size().y / 2.0,
+    );
+    match mark {
+        Some(m) => chrome::paint_glyph(&p, c, name_f + 2.0, m),
+        None => {
+            p.rect_filled(
+                egui::Rect::from_center_size(c, Vec2::splat(10.0)),
+                3.0,
+                color,
+            );
+        }
     }
     p.galley(
         egui::pos2(inner.left() + 4.0 + mark_w, inner.top()),
@@ -2360,27 +2369,14 @@ fn paint_icon(ui: &egui::Ui, r: &egui::Response, icon: CardIcon) {
     }
 }
 
-/// The header's name is drawn at this size; its letters sit low in their line.
-const NAME_SIZE: f32 = 15.0;
-
-/// How far under the middle of the name's line the middle of its small letters is: where the
-/// square and dots beside it go.
-fn x_drop() -> f32 {
-    theme::fs(NAME_SIZE) * 0.2
-}
-
-/// Small text beside the header's name, on the same baseline (centred, it would sit higher).
+/// Text beside the header's name: the name's size (two sizes can't share both a middle and a
+/// baseline), told apart by its color.
 fn on_line(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
-    let font = egui::TextStyle::Small.resolve(ui.style());
-    let drop = (theme::fs(NAME_SIZE) - font.size).max(0.0) * 0.5;
-    let room = ui.available_width();
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
-    let g = ui.painter().layout_job(job);
-    let (r, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
-    ui.painter().galley(r.min + Vec2::new(0.0, drop), g, color);
-    resp
+    ui.add(egui::Label::new(RichText::new(text).size(theme::fs(15.0)).color(color)).truncate())
 }
+
+/// The square and the dot go to the middle of the capital letters, a hair under the line's.
+const SHAPE_DROP: f32 = 0.75;
 
 fn closing_veil(ui: &mut egui::Ui, area: egui::Rect) -> bool {
     let _ = ui.interact(

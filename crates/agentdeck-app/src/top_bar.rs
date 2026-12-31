@@ -837,9 +837,12 @@ impl App {
                         if item.kind == QuickKind::AskSsh {
                             // an icon, a box for user@host, and Connect
                             ui.horizontal(|ui| {
+                                // the icon and the box where `menu_item` puts an icon and its words
+                                ui.spacing_mut().item_spacing.x = 4.0;
                                 let (r, _) =
-                                    ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-                                chrome::paint_glyph(ui.painter(), r.center(), 18.0, glyph);
+                                    ui.allocate_exact_size(Vec2::new(28.0, 22.0), Sense::hover());
+                                let at = r.left_center() + egui::vec2(14.0, 0.0);
+                                chrome::paint_glyph(ui.painter(), at, 18.0, glyph);
                                 let box_ = ui.add(
                                     egui::TextEdit::singleline(&mut self.quick_ssh)
                                         .hint_text(item.label.as_str())
@@ -1352,7 +1355,16 @@ fn inbox_card(
                 let p = ui.painter();
                 crate::glass::icon(ui, rect, &resp, theme::radius().min(10.0));
                 let inner = rect.shrink2(Vec2::new(pad + 2.0, pad));
-                let at = egui::pos2(inner.left() + 5.0, inner.top() + name_f * 0.6);
+                // on the middle of the name's line
+                let line = p
+                    .layout_no_wrap(
+                        "Hg".into(),
+                        egui::FontId::proportional(name_f),
+                        theme::text(),
+                    )
+                    .size()
+                    .y;
+                let at = egui::pos2(inner.left() + 5.0, inner.top() + line / 2.0);
                 match marks.get(&it.target) {
                     Some(m) => chrome::paint_glyph(p, at, name_f + 2.0, *m),
                     None => {
