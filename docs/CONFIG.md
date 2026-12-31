@@ -221,7 +221,7 @@ startup = { autostart = true, depends_on = ["api"] }
 
 It has no `command`, `agent`, `remote` or `forward`. Starting it opens its tab; stopping or
 closing the tab closes it (the pane stays). `agentdeck pane add <space> <id> --url <address>` adds one. A browser tab of the window is such a
-pane (except the ones from **+ → Temporary browser**, which are not saved): one an agent opens, or a link opens as a new window, is added as `page-N`. Agents drive its page like any browser
+pane (except the ones from **+ → Temporary browser**, which are not saved): one an agent is asked to keep, or a link in a saved tab opens as a new window, is added as `page-N` (tabs agents open otherwise are temporary). Agents drive its page like any browser
 tab (`browser_*` MCP tools, `agentdeck browser … <space>/<pane>`).
 
 ## Agent presets

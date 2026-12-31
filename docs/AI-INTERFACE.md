@@ -119,7 +119,7 @@ logins: tabs share a profile in `state/browsers/tabs`, headless ones get `state/
 DevTools listen on 127.0.0.1 only; `state/browsers.json` lists the browsers.
 
 ```
-agentdeck browser open --space <space> <url>    a tab in the window (the person sees it); no --space: headless
+agentdeck browser open --space <space> <url>    a tab in the window (--keep saves it as a pane); no --space: headless
 agentdeck browser list                          tabs and headless browsers, with their DevTools ports
 agentdeck browser read <id>                     the page as text; `elements` lists what can be clicked
 agentdeck browser click <id> "Sign in"          a CSS selector or the words shown (real mouse)
