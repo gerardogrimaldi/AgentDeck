@@ -34,7 +34,7 @@ broken, and ticks it here.
 - [x] 8. Browser tabs
 - [x] 9. Consoles
 - [x] 10. Bottom bar and spending
-- [ ] 11. Inbox, board, notifications, program status
+- [x] 11. Inbox, board, notifications, program status
 - [ ] 12. Git view and Git accounts
 - [ ] 13. Keeping consoles running, console attach
 - [ ] 14. Shortcuts, Ctrl+K, settings, themes, Doctor, sync, updates
@@ -167,4 +167,20 @@ Fixed:
 Question for the maintainer:
 - On a space's Overview the branch and changes are still both in the header and in the bottom bar.
   Keep both, or leave them out of the bar there?
+
+### Round 11 (area 11: inbox, board, notifications, program status)
+
+Works: inbox groups and count, Recent, board (Ctrl+Shift+B, "Only agents", card click), a space's
+board with "Not running" (click starts), bell, OSC 9 message, OSC 7501 blocked.
+
+Fixed:
+- A console started from the CLI or by an agent that failed in its first seconds raised no alert
+  and kept no stop report.
+- A pane marked as an agent but running a plain command was missing from "Only agents".
+- A space's board repeated the space's name on every card.
+- A tab cut at the edge of the strip faded to unreadable with no count beside it.
+- A console tab's tooltip showed the path of agentdeck.exe when the program set no title.
+
+Not tried: clicking a Windows notification, pausing from the tray, the setting that makes the
+inbox button open the board, the phone's notifications.
 
