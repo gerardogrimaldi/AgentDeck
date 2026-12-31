@@ -1258,10 +1258,15 @@ impl App {
         self.sidebar_slim || self.narrow
     }
 
-    /// The space, the tab and the form being looked at.
+    /// The space, the tab and the form being looked at, and what is open over them.
     fn place(&self) -> String {
         let tab = self.selected.as_ref().and_then(|s| self.tabs.get(s));
-        format!("{:?} {tab:?} {}", self.selected, self.editor.is_some())
+        let over = [
+            self.editor.is_some(),
+            self.palette.is_open(),
+            self.settings.open,
+        ];
+        format!("{:?} {tab:?} {over:?}", self.selected)
     }
 
     /// The whole sidebar over the content, beside which there is only the strip. It closes on a
@@ -2446,7 +2451,10 @@ impl App {
             self.toggle_sidebar();
         }
         // Esc closes the sidebar lying over a console, and isn't also typed into it
-        if self.sidebar_peek.is_some()
+        if self
+            .sidebar_peek
+            .as_ref()
+            .is_some_and(|p| *p == self.place())
             && !egui::Popup::is_any_open(ui.ctx())
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
