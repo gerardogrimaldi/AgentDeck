@@ -26,6 +26,33 @@ pub const ALL: [Setup; 7] = [
     Setup::Ollama,
 ];
 
+/// AI tools AgentDeck does not install but can tell are there: (name, program).
+pub const ALSO: [(&str, &str); 16] = [
+    ("Aider", "aider"),
+    ("Cursor CLI", "cursor-agent"),
+    ("Amp", "amp"),
+    ("Kiro CLI", "kiro-cli"),
+    ("Qwen Code", "qwen"),
+    ("Kimi CLI", "kimi"),
+    ("Mistral Vibe", "vibe"),
+    ("Grok CLI", "grok"),
+    ("Goose", "goose"),
+    ("Crush", "crush"),
+    ("Cline", "cline"),
+    ("Kilo Code", "kilo"),
+    ("Droid (Factory)", "droid"),
+    ("LM Studio", "lms"),
+    ("llama.cpp", "llama-server"),
+    ("llm", "llm"),
+];
+
+/// Which of `ALSO` are installed here.
+pub fn also_installed() -> Vec<(&'static str, bool)> {
+    ALSO.iter()
+        .map(|(name, program)| (*name, which(program, Path::new(".")).is_some()))
+        .collect()
+}
+
 /// One way of installing: its name and the command as the maker's instructions give it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Method {

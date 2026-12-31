@@ -2,7 +2,6 @@
 
 use crate::kit::{GlassCombo, GlassUi};
 use crate::theme;
-use agentdeck_core::setup::Setup;
 use agentdeck_core::shortcuts as sc;
 use agentdeck_core::util::parse_duration;
 use agentdeck_core::*;
@@ -51,12 +50,8 @@ pub struct SettingsWindow {
     /// The shortcut waiting for its new keys, and what to tell about the last keys that did not work.
     capturing: Option<&'static str>,
     shortcut_msg: Option<String>,
-    /// The accounts (profiles) and who is logged in to each; filled by the app when Settings opens.
-    accounts: Vec<agentdeck_core::accounts::Account>,
     /// The command of each "+" menu entry as text (parallel to `quick_add`).
     quick_cmd: Vec<String>,
-    new_account: String,
-    new_account_codex: bool,
 }
 
 /// The phones that are paired.
@@ -436,14 +431,8 @@ pub enum Outcome {
     SavePhone(Phone),
     /// The page doesn't answer: start it again.
     RestartPhone,
-    /// Add an account (a profile with a new login folder) and open its login.
-    AddAccount(String, agentdeck_core::accounts::Agent),
-    /// Open a terminal to log in to this account.
-    LoginAccount(String, agentdeck_core::accounts::Agent),
-    /// Read who is logged in again.
-    RefreshAccounts,
-    /// The profiles editor, for the variables of an account.
-    EditProfiles,
+    /// The "AI accounts" panel.
+    AiAccounts,
     /// The box with the accounts that commit and push.
     GitAccounts,
     /// The card that installs coding agents and signs them in.
@@ -471,11 +460,6 @@ fn make_pairing(saved: &Phone) -> Result<Pairing, String> {
 }
 
 impl SettingsWindow {
-    /// The accounts to list (who is logged in to each).
-    pub fn set_accounts(&mut self, v: Vec<agentdeck_core::accounts::Account>) {
-        self.accounts = v;
-    }
-
     pub fn open(&mut self, current: &Settings) {
         self.open = true;
         // an editor installed since last time is seen
@@ -1319,109 +1303,14 @@ impl SettingsWindow {
             crate::kit::section(
                 ui,
                 "AI accounts",
-                "The Claude and Codex logins your spaces use. A space picks one in Edit space; a new task can pick its own. The accounts that commit and push are in Git accounts.",
+                "The Claude and Codex logins your agents run as. A space picks one in Edit space. The accounts that commit and push are in Git accounts.",
             );
-            if self.accounts.is_empty() {
-                ui.label(
-                    RichText::new("No accounts yet: everything runs as the login this PC already has.")
-                        .small()
-                        .color(theme::muted()),
-                );
-            }
-            for a in &self.accounts {
-                ui.horizontal(|ui| {
-                    for (dir, agent) in
-                        [(&a.claude_dir, Setup::Claude), (&a.codex_dir, Setup::Codex)]
-                    {
-                        if dir.is_some() {
-                            crate::logos::show(ui, agent, 16.0);
-                        }
-                    }
-                    ui.label(RichText::new(&a.name).strong());
-                    let text = a.login_text();
-                    ui.label(RichText::new(&text).small().color(if text == "not signed in" {
-                        theme::attention()
-                    } else {
-                        theme::muted()
-                    }));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if a.panes > 0 {
-                            let n = if a.panes == 1 { "pane" } else { "panes" };
-                            ui.label(
-                                RichText::new(format!("set on {} {n}", a.panes))
-                                    .small()
-                                    .color(theme::muted()),
-                            );
-                            return;
-                        }
-                        if a.codex_dir.is_some()
-                            && crate::kit::small_button(ui, "Log in to Codex").clicked()
-                        {
-                            outcome = Outcome::LoginAccount(
-                                a.name.clone(),
-                                agentdeck_core::accounts::Agent::Codex,
-                            );
-                        }
-                        if a.claude_dir.is_some()
-                            && crate::kit::small_button(ui, "Log in to Claude").clicked()
-                        {
-                            outcome = Outcome::LoginAccount(
-                                a.name.clone(),
-                                agentdeck_core::accounts::Agent::Claude,
-                            );
-                        }
-                    });
-                });
-            }
-            ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.new_account)
-                        .hint_text("account name, e.g. work")
-                        .desired_width(170.0),
-                );
-                for (codex, label) in [(false, "Claude"), (true, "Codex")] {
-                    let on = self.new_account_codex == codex;
-                    let button = crate::glass::action(ui, egui::Button::new(RichText::new(label).color(if on {
-                                theme::text()
-                            } else {
-                                theme::muted()
-                            }))
-                            .fill(if on {
-                                theme::accent().gamma_multiply(0.3)
-                            } else {
-                                egui::Color32::TRANSPARENT
-                            })
-                            .min_size(egui::vec2(120.0, 0.0))
-                            .corner_radius(6.0),on.then(crate::theme::accent));
-                    // the logo inside its button, beside the centered name
-                    let glyph = if codex { crate::chrome::Glyph::Codex } else { crate::chrome::Glyph::Claude };
-                    let at = egui::pos2(button.rect.left() + 20.0, button.rect.center().y);
-                    crate::chrome::paint_glyph(ui.painter(), at, 16.0, glyph);
-                    if button.clicked() {
-                        self.new_account_codex = codex;
-                    }
-                }
-                if crate::glass::enabled_action(ui, !self.new_account.trim().is_empty(), egui::Button::new("Add account…"), None)
-                    .on_hover_text("Makes the account and opens a terminal to log in to it")
+                if crate::kit::small_button(ui, "AI accounts…")
+                    .on_hover_text("Every login of this PC: name them, sign in, add or remove")
                     .clicked()
                 {
-                    outcome = Outcome::AddAccount(
-                        std::mem::take(&mut self.new_account),
-                        if self.new_account_codex {
-                            agentdeck_core::accounts::Agent::Codex
-                        } else {
-                            agentdeck_core::accounts::Agent::Claude
-                        },
-                    );
-                }
-            });
-            ui.horizontal(|ui| {
-                if crate::kit::small_button(ui, "Check who is logged in").clicked() {
-                    outcome = Outcome::RefreshAccounts;
-                }
-                if crate::kit::small_button(ui, "Edit the variables…").clicked() {
-                    outcome = Outcome::EditProfiles;
+                    outcome = Outcome::AiAccounts;
                 }
                 if crate::kit::small_button(ui, "Set up agents…").clicked() {
                     outcome = Outcome::SetUpAgents;

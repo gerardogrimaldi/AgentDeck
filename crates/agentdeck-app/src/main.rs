@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod accounts_ui;
 mod app_state;
 mod artwork;
 mod attention;
@@ -323,6 +324,12 @@ pub struct App {
     /// Temporary consoles (a shell opened in a pane's folder): they live in this window only,
     /// are never saved or restored, and end with their tab or with the program.
     temp_consoles: BTreeMap<String, std::path::PathBuf>,
+    ai_accounts: accounts_ui::AccountsBox,
+    /// Running agents whose account was just changed, waiting for how to restart them.
+    account_switch: Vec<accounts_ui::Switch>,
+    /// The environment each console was started with: the login it really runs on, whatever
+    /// the config says by now.
+    started_env: std::collections::HashMap<String, std::collections::BTreeMap<String, String>>,
     /// The tabs closed by hand, the latest last (to reopen them).
     closed_tabs: Vec<lifecycle::ClosedTab>,
     /// Ended consoles whose tab stays, to show why: they ended while the window was closed,
@@ -567,6 +574,9 @@ impl App {
             drop_offer: None,
             keep_consoles: false,
             temp_consoles: BTreeMap::new(),
+            ai_accounts: Default::default(),
+            account_switch: Vec::new(),
+            started_env: Default::default(),
             closed_tabs: Vec::new(),
             ended_kept: HashSet::new(),
             temp_seq: 0,
@@ -762,6 +772,7 @@ impl App {
                 app.note(format!("launch at login: {e:#}"), true);
             }
         }
+        app.offer_account_names();
         // consoles still running in the background host (after an update restart): pick them up
         if let Some(h) = app.home.clone() {
             for c in host::list(&h.dir) {
@@ -799,6 +810,9 @@ impl App {
             if !last["clean"].as_bool().unwrap_or(true) && app.sessions.is_empty() {
                 app.reopen = open.clone();
             }
+            // consoles outlive the window: what login each one is on does too
+            app.started_env = serde_json::from_value(read_state(&h.dir, "console_logins.json"))
+                .unwrap_or_default();
             app.claude_ids = serde_json::from_value(read_state(&h.dir, "claude_sessions.json"))
                 .unwrap_or_default();
             // the ended ones the person had stopped themselves still say so, not "an error"
@@ -866,7 +880,13 @@ impl App {
             return None;
         }
         let id = self.claude_ids.get(&format!("{space}/{pane}"))?;
-        claude_color::resumed_file(id).map(|_| id.clone())
+        // only a conversation the pane's account has: another account can't resume it
+        let spec = launch::resolve(&self.cfg, space, pane).ok()?;
+        let dir = agentdeck_core::accounts::folder_used(
+            agentdeck_core::accounts::Agent::Claude,
+            &spec.env,
+        );
+        agentdeck_core::accounts::conversation_in(&dir, id).map(|_| id.clone())
     }
 
     // ------------------------------------------------------------ data
@@ -892,8 +912,6 @@ impl App {
             "settings" => {
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
-                self.settings
-                    .set_accounts(agentdeck_core::accounts::all(&self.cfg));
             }
             "profiles" => {
                 self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
@@ -1087,7 +1105,9 @@ impl App {
                 // the label reads a small file; the repo note below is the slow part
                 let v = self.cfg.space(sid).map(|space| {
                     let pane_def = pane.and_then(|p| space.pane(p));
-                    let explicit = agentdeck_core::accounts::profile_of(space, pane_def).is_some();
+                    // ("" on a pane: it asked for this PC's login, worth saying too)
+                    let explicit = agentdeck_core::accounts::profile_of(space, pane_def).is_some()
+                        || pane_def.is_some_and(|p| p.profile.as_deref() == Some(""));
                     (
                         agentdeck_core::accounts::label(&self.cfg, space, pane_def),
                         explicit,
@@ -1097,7 +1117,16 @@ impl App {
                 v
             }
         };
-        let (label, explicit) = base?;
+        let (mut label, mut explicit) = base?;
+        // saved but not restarted: don't name the new account as if it were running
+        if pane.is_some_and(|p| self.account_pending(&format!("{sid}/{p}"))) {
+            if label.profile == "default" {
+                label.profile = "This PC's login".to_string();
+            }
+            label.profile = format!("{} after restart", label.profile);
+            label.login = None;
+            explicit = true;
+        }
         let note = self.repo_owner_note(sid);
         (explicit || note.is_some()).then_some((label, note))
     }
@@ -1496,12 +1525,17 @@ type RepoNotes =
 /// An account label and the repo-owner note, when a space or pane has either.
 type AccountNote = Option<(agentdeck_core::accounts::Label, Option<String>)>;
 
-/// The account a space or pane runs as: a small tag, "work · me@example.com".
-fn account_chip(ui: &mut egui::Ui, l: &agentdeck_core::accounts::Label) {
-    let text = match &l.login {
+/// "work · me@example.com"
+fn account_text(l: &agentdeck_core::accounts::Label) -> String {
+    match &l.login {
         Some(e) => format!("{} · {e}", l.profile),
         None => l.profile.clone(),
-    };
+    }
+}
+
+/// The account a space or pane runs as: a small tag, "work · me@example.com".
+fn account_chip(ui: &mut egui::Ui, l: &agentdeck_core::accounts::Label) {
+    let text = account_text(l);
     egui::Frame::new()
         .fill(theme::hover())
         .corner_radius(8.0)
@@ -1692,8 +1726,6 @@ impl eframe::App for App {
         if notify::take_settings() {
             let st = self.cfg.settings.clone();
             self.settings.open(&st);
-            self.settings
-                .set_accounts(agentdeck_core::accounts::all(&self.cfg));
         }
         if notify::take_paused_changed() {
             self.save_ui_state();
@@ -1712,8 +1744,6 @@ impl eframe::App for App {
                 // the internet-address notification: to Settings (the Phone card is in it)
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
-                self.settings
-                    .set_accounts(agentdeck_core::accounts::all(&self.cfg));
             } else {
                 self.show_console(&t);
             }
@@ -1986,57 +2016,9 @@ impl eframe::App for App {
         if self.settings.open {
             let out = self.settings.show(ui.ctx());
             match &out {
-                settings::Outcome::AddAccount(name, agent) => {
-                    let mut c = self.cfg.clone();
-                    match agentdeck_core::accounts::add(&mut c, name, *agent) {
-                        Ok((n, dir)) => {
-                            if self.save_config(c).is_ok() {
-                                let d = self
-                                    .cfg
-                                    .profiles
-                                    .get(&n)
-                                    .and_then(|v| v.get(agent.var()))
-                                    .cloned()
-                                    .unwrap_or_else(|| dir.display().to_string());
-                                match agentdeck_core::accounts::open_login(*agent, &d) {
-                                    Ok(()) => self.note(
-                                        format!("account {n} added: log in to {} in the window that opened", agent.name()),
-                                        false,
-                                    ),
-                                    Err(e) => self.note(format!("account {n} added, but the login window: {e:#}"), true),
-                                }
-                            }
-                        }
-                        Err(e) => self.note(format!("{e:#}"), true),
-                    }
-                    self.settings
-                        .set_accounts(agentdeck_core::accounts::all(&self.cfg));
-                }
-                settings::Outcome::LoginAccount(name, agent) => {
-                    let dir = self
-                        .cfg
-                        .profiles
-                        .get(name)
-                        .and_then(|v| v.get(agent.var()))
-                        .cloned();
-                    match dir {
-                        Some(d) => match agentdeck_core::accounts::open_login(*agent, &d) {
-                            Ok(()) => self.note(
-                                format!("log in to {} in the window that opened", agent.name()),
-                                false,
-                            ),
-                            Err(e) => self.note(format!("{e:#}"), true),
-                        },
-                        None => {
-                            self.note(format!("{name} has no {} login folder", agent.name()), true)
-                        }
-                    }
-                }
-                settings::Outcome::RefreshAccounts => {
-                    // somebody may have just logged in: read the logins again
-                    self.acct_cache.clear();
-                    self.settings
-                        .set_accounts(agentdeck_core::accounts::all(&self.cfg));
+                settings::Outcome::AiAccounts => {
+                    self.settings.open = false;
+                    self.ai_accounts.open();
                 }
                 settings::Outcome::OpenFolder => self.open_folder(),
                 settings::Outcome::SetUpAgents => {
@@ -2046,12 +2028,6 @@ impl eframe::App for App {
                 settings::Outcome::GitAccounts => {
                     self.settings.open = false;
                     self.git.open_accounts();
-                }
-                settings::Outcome::EditProfiles => {
-                    self.settings.open = false;
-                    self.editor = Some(editor::Editor::Profiles(editor::ProfilesDraft::new(
-                        &self.cfg,
-                    )));
                 }
                 _ => {}
             }
@@ -2146,6 +2122,8 @@ impl eframe::App for App {
         self.help.show(ui.ctx());
         self.rename_dialog(ui.ctx());
         self.git_accounts_box(ui.ctx());
+        self.ai_accounts_box(ui.ctx());
+        self.account_switch_box(ui.ctx());
         let was_open = self.whats_new.open;
         match self.whats_new.show(ui.ctx(), &self.updater.state()) {
             Some(whats_new::Action::Check) => self.updater.check(ui.ctx(), false),
@@ -2522,7 +2500,9 @@ impl App {
                         }
                     }
                 }
-                editor::Outcome::Save(c, msg) => {
+                editor::Outcome::Save(mut c, msg) => {
+                    agentdeck_core::accounts::ensure_all(&mut c, &self.cfg);
+                    let ran_as = self.running_accounts();
                     let new_space = match &self.editor {
                         Some(editor::Editor::Space(_)) => c
                             .spaces
@@ -2534,6 +2514,7 @@ impl App {
                     match self.save_config(c) {
                         Ok(()) => {
                             self.editor = None;
+                            self.ask_to_switch(ran_as);
                             if let Some(id) = new_space {
                                 self.selected = Some(id);
                             }

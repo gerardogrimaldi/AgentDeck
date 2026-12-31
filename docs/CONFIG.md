@@ -167,7 +167,7 @@ personal space never mix:
 
 | Field | Type | What it does |
 |---|---|---|
-| `profile` | string | the **agent account**: a profile (named set of variables) applied to every pane of the space. Put `CLAUDE_CONFIG_DIR` in it for a Claude login and `CODEX_HOME` for a Codex one. A pane's own `profile` is applied after it and wins where both set the same variable |
+| `profile` | string | the **agent account**: a profile (named set of variables) applied to every pane of the space. Put `CLAUDE_CONFIG_DIR` in it for a Claude login and `CODEX_HOME` for a Codex one. A pane's own `profile` is applied after it and wins where both set the same variable; a pane's `profile = ""` means this computer's own login |
 | `git_identity.name` | string | name on commits (`GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`) |
 | `git_identity.email` | string | email on commits (`GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_EMAIL`) |
 | `git_identity.ssh_key` | path | private key git uses over SSH (`GIT_SSH_COMMAND=ssh -i … -o IdentitiesOnly=yes`) |

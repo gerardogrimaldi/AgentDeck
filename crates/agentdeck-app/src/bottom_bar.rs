@@ -70,6 +70,8 @@ impl App {
                 .and_then(|t| t.split_once('/').map(|(_, p)| p.to_string()));
             self.account_of(s, pane.as_deref())
         });
+        // a waiting restart is never one of the things left out
+        let pending = tab.as_deref().is_some_and(|t| self.account_pending(t));
         let small = |t: String| RichText::new(t).size(theme::fs(12.5)).color(theme::muted());
         let strong = |t: String| RichText::new(t).size(theme::fs(12.5)).color(theme::text());
         let pane_of = |t: &str| self.cfg.pane_at(t).cloned();
@@ -134,15 +136,70 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 // beside a side panel the bar is narrow: the PC's load goes first, then the
                 // branch is cut
-                let wide = ui.available_width() > 640.0;
-                if stats.mem_total > 0 && parts.load && wide {
-                    ui.label(small(format!(
-                        "CPU {:.0}% · RAM {:.1}/{:.1} GB",
-                        stats.cpu,
-                        stats.mem_used as f64 / GIB,
-                        stats.mem_total as f64 / GIB
-                    )))
-                    .on_hover_ui(|ui| {
+                // What goes first when it all doesn't fit: the account, then the price chip,
+                // then the PC's load.
+                let load_text = format!(
+                    "CPU {:.0}% · RAM {:.1}/{:.1} GB",
+                    stats.cpu,
+                    stats.mem_used as f64 / GIB,
+                    stats.mem_total as f64 / GIB
+                );
+                let width =
+                    |t: &str| text_width(ui, t, egui::FontId::proportional(theme::fs(12.5)));
+                let front = tab.as_ref().filter(|t| !self.web.has(t));
+                let used = front.and_then(|t| spend.iter().find(|(k, _)| k == t));
+                // the left side without its price chip
+                let left = match (front, used) {
+                    (Some(t), used) => {
+                        let name = pane_of(t)
+                            .map(|p| p.display_name().to_string())
+                            .unwrap_or_else(|| tab_fallback(t));
+                        let more = used.map_or_else(
+                            || width("| CPU 00% · 000 MB"),
+                            // the model and the meter
+                            |(_, u)| {
+                                width(&u.model) + width("|") + width("Week 100%") + 76.0 + 30.0
+                            },
+                        );
+                        f32::from(theme::m(14.0)) + 46.0 + width(&name) + width("quiet 10s") + more
+                    }
+                    (None, _) if tab.is_some() => 300.0,
+                    (None, _) => 360.0,
+                };
+                let price = used.map_or(0.0, |(_, u)| {
+                    let chips = cost_items(u, dollars, today_total, today_tokens);
+                    let texts: Vec<&str> = chips.iter().map(|(_, t)| t.as_str()).collect();
+                    cost_chip_width(ui, &texts) + 30.0 // and the separator
+                });
+                let git = sid
+                    .as_ref()
+                    .filter(|_| parts.git)
+                    .and_then(|s| self.tasks.working(s))
+                    .map_or(0.0, |(branch, c)| {
+                        let changes = if c.files > 0 {
+                            width(&format!("{} changed +{} −{}", c.files, c.added, c.removed))
+                                + 36.0
+                        } else {
+                            0.0
+                        };
+                        width(&branch) + changes + 12.0
+                    });
+                let account = acct.as_ref().map_or(0.0, |(l, _)| {
+                    let font = egui::TextStyle::Small.resolve(ui.style());
+                    text_width(ui, &account_text(l), font) + 26.0
+                });
+                let loaded = stats.mem_total > 0 && parts.load;
+                let load = if loaded {
+                    width(&load_text) + 12.0
+                } else {
+                    0.0
+                };
+                let free = ui.available_width() - 8.0;
+                let show_load = loaded && free >= left + git + load;
+                let show_price = free >= left + git + load + price;
+                let show_account = pending || free >= left + git + load + price + account;
+                if show_load {
+                    ui.label(small(load_text)).on_hover_ui(|ui| {
                         sysstats::sparkline(ui, &stats.history, stats.mem_total, "This PC");
                     });
                 }
@@ -194,7 +251,7 @@ impl App {
                         );
                     });
                 }
-                if let Some((l, _)) = &acct {
+                if let Some((l, _)) = acct.as_ref().filter(|_| show_account) {
                     account_chip(ui, l);
                 }
                 ui.add_space(8.0);
@@ -233,6 +290,7 @@ impl App {
                             // room kept for the price chip: the model and the state go first
                             let keep = u
                                 .as_ref()
+                                .filter(|_| show_price)
                                 .map(|u| {
                                     let chips = cost_items(u, dollars, today_total, today_tokens);
                                     let texts: Vec<&str> =
@@ -273,7 +331,9 @@ impl App {
                                 fit_label(ui, RichText::new(word).size(theme::fs(12.5)).color(col));
                             }
                             if let Some(u) = u.as_ref().filter(|_| ui.available_width() >= keep) {
-                                fit_label(ui, RichText::new("|").color(theme::hover()));
+                                if show_price {
+                                    fit_label(ui, RichText::new("|").color(theme::hover()));
+                                }
                                 // most useful first: what doesn't fit is left out from the end
                                 // this session or today, a click rolls to the other; hover lists
                                 // every agent
@@ -291,7 +351,9 @@ impl App {
                                 });
                                 let texts: Vec<&str> =
                                     chips.iter().map(|(_, t)| t.as_str()).collect();
-                                let r = cost_chip(ui, &chips[cur].1, from, &texts);
+                                let r = show_price
+                                    .then(|| cost_chip(ui, &chips[cur].1, from, &texts))
+                                    .flatten();
                                 if r.as_ref().is_some_and(|r| r.clicked()) && chips.len() > 1 {
                                     chip_click = Some((
                                         chips[cur].0.to_string(),
@@ -717,6 +779,14 @@ fn cost_chip_width(ui: &egui::Ui, texts: &[&str]) -> f32 {
         })
         .fold(0.0, f32::max);
     w + ui.spacing().button_padding.x * 2.0
+}
+
+/// How wide `t` is drawn in `font`.
+fn text_width(ui: &egui::Ui, t: &str, font: egui::FontId) -> f32 {
+    ui.painter()
+        .layout_no_wrap(t.to_string(), font, theme::text())
+        .size()
+        .x
 }
 
 /// Blue, amber past 60 %, red past 85 %.

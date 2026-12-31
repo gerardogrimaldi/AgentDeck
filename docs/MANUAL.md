@@ -95,17 +95,33 @@ pane's command).
   The **⋯** menu on a pane's card also has *Duplicate* and **Delete pane…**, which asks before
   it removes the pane from the space (a running one is stopped and its tab closed; the pane's
   folder and files are not touched, and panes that waited for it stop waiting).
+- **AI accounts.** **Settings → AI accounts…** lists every Claude and Codex login of this PC
+  with who is signed in (the email only) and which panes run on it now: this PC's own login, the
+  `.claude-…` and `.codex-…` folders of your home folder, and the folders your panes set.
+  **Save name** makes one an account ("work", "personal"); **Sign in** opens a terminal to log
+  in (in Claude, type `/login`); **Add and sign in** makes a new login; **Remove** takes it out
+  of AgentDeck and leaves its folder. The first time AgentDeck finds logins without a name, it
+  asks what to call each one, **This PC's login** too. It looks in the usual folders, the
+  `.claude-…` and `.codex-…` folders of your home folder and the ones your panes use, and reads
+  only the email. When it can't tell who one is, **Check** opens a terminal on that login (in
+  Claude, type `/status`); one it missed, **Add a folder…**. The other AI tools (GitHub Copilot,
+  Gemini, Antigravity, OpenCode, Ollama, and others such as Aider, Cursor CLI or LM Studio) are listed as installed or not, with **Set up agents…**;
+  switching accounts is for Claude and Codex. Under **New account** you pick the tool: Claude
+  and Codex take a name (**Add and sign in**); the others have one account each, with
+  **Install** or **Sign in**.
 - **Accounts per space.** *Edit space → Accounts* sets who the space works as. **Agent account**
-  picks a profile (a named set of variables such as `CLAUDE_CONFIG_DIR` for a Claude login or
-  `CODEX_HOME` for a Codex one) that all the space's panes use, so one space can use your work
-  Claude and another your personal one; a pane can still choose its own. **Git name, email,
-  SSH key and GitHub login folder** make every commit and push from the space come from that
-  identity (the key file and the `gh` login stay where they are; nothing secret is saved in the
-  config). A task (worktree) of the space uses the same ones. Panes over SSH, WSL or Docker
-  don't get them. **Open config folder**, at the bottom of Settings, shows where the config and logs are. **Settings → AI accounts** lists your accounts (the profiles that name a Claude or
-  Codex login folder) with who is logged in to each (the email only); the login folders your panes set themselves are listed too, with how many panes set each; **Git accounts…** opens the ones that commit and push; **Add account…** makes a new
-  login folder and opens a terminal to log in to it (Claude: type `/login` there), **Log in to
-  Claude / Codex** does it again. The space header and the bottom bar show the account the space or
+  lists the logins by name and email; all the space's panes use it, so one space can run your
+  work Claude and another your personal one. A pane can choose its own (*Edit pane → Account*),
+  and a login folder set on the pane itself wins until you pick from that list. When you save a
+  different account for a running agent, AgentDeck asks to restart it: **Keep the conversation**
+  (Claude: it is copied to the new account, which then sees all of it; Claude itself then asks,
+  and you choose **Copy to … and continue**) or **Start a new one**.
+  **Git name, email, SSH key and GitHub login folder** make every commit and push from the space
+  come from that identity (the key file and the `gh` login stay where they are; nothing secret is
+  saved in the config). A task (worktree) of the space uses the same ones. Panes over SSH, WSL or
+  Docker don't get them. **Open config folder**, at the bottom of Settings, shows where the config
+  and logs are. **Git accounts…** opens the ones that commit and push. The space header and the
+  bottom bar show the account the space or
   pane runs as ("work · me@example.com"). If the space has a GitHub login folder and its repo
   belongs to a different GitHub owner, the header says "other account's repo" (an organization you
   belong to looks the same, so it is a hint). **New task** lets you pick the account for that task
@@ -164,6 +180,9 @@ pane's command).
 - **Finding sessions.** *Discover* (in Ctrl+K) lists the Claude Code and Codex sessions and
   Ollama models on this PC, newest first; add one as a pane in one click and it resumes in
   its folder.
+  A pane of a space with an account can still use this computer's own login (Edit pane).
+  After **Not now** the account tag says **after restart**: the console is still
+  on the old one.
 
 **Agents, MCP servers and skills.** At the bottom of the sidebar, for the selected space: its
 agents and how each is doing (working, idle, needs you; click one to go there), and the MCP
@@ -287,6 +306,8 @@ restarting). Its tab shows a spinner or a dot, with the icon faded.
 ## The bottom bar
 
 The bar under the consoles tells you about the tab in front and about this PC:
+
+In a narrow window the account goes first, then the cost chip, then the PC's CPU and memory.
 
 - **The tab:** its icon, name and what it is doing (working, done, quiet, needs you). For a
   Claude or Codex console also its model, what the session cost (or its tokens), the

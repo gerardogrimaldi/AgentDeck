@@ -127,6 +127,90 @@ fn file_field(ui: &mut egui::Ui, s: &mut String, hint: &str) {
     );
 }
 
+fn is_login_var(name: &str) -> bool {
+    name == agentdeck_core::accounts::CLAUDE_VAR || name == agentdeck_core::accounts::CODEX_VAR
+}
+
+/// The account list: the agents' logos and the account's name (who is signed in shows on
+/// hover). `by_hand`: the pane's own login folder. True when one was picked.
+fn account_combo(
+    ui: &mut egui::Ui,
+    id: &str,
+    choices: &[agentdeck_core::accounts::Choice],
+    profile: &mut String,
+    by_hand: Option<String>,
+) -> bool {
+    let chosen = choices
+        .iter()
+        .find(|c| by_hand.is_none() && c.name == *profile);
+    let shown = match &by_hand {
+        Some(_) => "Set on this pane".to_string(),
+        None => chosen.map_or_else(|| profile.clone(), account_text),
+    };
+    let mut picked = false;
+    let out = egui::ComboBox::from_id_salt(id)
+        .selected_text(shown)
+        .width(220.0)
+        .truncate()
+        .show_glass(ui, |ui| {
+            for c in choices {
+                let text = account_text(c);
+                let r = ui.pick(by_hand.is_none() && *profile == c.name, text);
+                account_logos(ui, c, r.rect);
+                if r.clicked() {
+                    *profile = c.name.clone();
+                    picked = true;
+                }
+                account_hover(r, c);
+            }
+        });
+    match chosen {
+        Some(c) => {
+            account_logos(ui, c, out.response.rect);
+            account_hover(out.response, c);
+        }
+        None => {
+            if let Some(folder) = by_hand {
+                out.response.on_hover_text(folder);
+            }
+        }
+    }
+    picked
+}
+
+/// In a pane's draft: this PC's own login, under a space that has another account.
+const PC_LOGIN: &str = "!pc";
+
+/// The room a logo takes before a name, in spaces.
+const LOGO_ROOM: &str = "      ";
+
+fn account_text(c: &agentdeck_core::accounts::Choice) -> String {
+    let logos = usize::from(c.claude.is_some()) + usize::from(c.codex.is_some());
+    format!("{}{}", LOGO_ROOM.repeat(logos), c.title)
+}
+
+fn account_logos(ui: &egui::Ui, c: &agentdeck_core::accounts::Choice, rect: egui::Rect) {
+    let glyphs = [
+        c.claude.as_ref().map(|_| crate::chrome::Glyph::Claude),
+        c.codex.as_ref().map(|_| crate::chrome::Glyph::Codex),
+    ];
+    let mut at = egui::pos2(rect.left() + 18.0, rect.center().y);
+    for glyph in glyphs.into_iter().flatten() {
+        crate::chrome::paint_glyph(ui.painter(), at, 15.0, glyph);
+        at.x += 22.0;
+    }
+}
+
+fn account_hover(r: egui::Response, c: &agentdeck_core::accounts::Choice) {
+    let who: Vec<String> = [("Claude", &c.claude), ("Codex", &c.codex)]
+        .into_iter()
+        .filter_map(|(agent, email)| email.as_ref().map(|e| format!("{agent}: {e}")))
+        .collect();
+    if !who.is_empty() {
+        r.on_hover_text(who.join("\n"));
+    }
+}
+
 fn kv_table(
     ui: &mut egui::Ui,
     id: &str,
@@ -315,6 +399,8 @@ fn save_space_template(cfg: &Config, id: &str) -> String {
 }
 
 pub struct SpaceDraft {
+    /// The accounts to choose from, read once when first shown.
+    choices: Option<Vec<agentdeck_core::accounts::Choice>>,
     original: Option<String>,
     id: String,
     name: String,
@@ -382,6 +468,7 @@ impl SpaceDraft {
             tags: String::new(),
             font_size: None,
             profile: String::new(),
+            choices: None,
             git_name: String::new(),
             git_email: String::new(),
             git_ssh_key: String::new(),
@@ -404,6 +491,7 @@ impl SpaceDraft {
     pub fn edit(s: &Space) -> SpaceDraft {
         let when = s.startup.when.clone();
         SpaceDraft {
+            choices: None,
             original: Some(s.id.clone()),
             id: s.id.clone(),
             name: s.name.clone().unwrap_or_default(),
@@ -657,20 +745,12 @@ impl SpaceDraft {
                     row(
                         ui,
                         "Agent account",
-                        "A profile: a named set of variables, e.g. CLAUDE_CONFIG_DIR (a Claude login) and CODEX_HOME (a Codex login). Make profiles in the Profiles editor.",
+                        "The Claude and Codex login this space's agents run as",
                         |ui| {
-                            egui::ComboBox::from_id_salt("space-profile")
-                                .selected_text(if self.profile.is_empty() {
-                                    "(none)".to_string()
-                                } else {
-                                    self.profile.clone()
-                                })
-                                .show_glass(ui, |ui| {
-                                    ui.pick_value(&mut self.profile, String::new(), "(none)");
-                                    for name in cfg.profiles.keys() {
-                                        ui.pick_value(&mut self.profile, name.clone(), name);
-                                    }
-                                });
+                            let choices = self
+                                .choices
+                                .get_or_insert_with(|| agentdeck_core::accounts::choices(cfg));
+                            account_combo(ui, "space-profile", choices, &mut self.profile, None);
                         },
                     );
                     row(ui, "Git name", "Name on commits made here", |ui| {
@@ -692,15 +772,11 @@ impl SpaceDraft {
                         |ui| folder_field(ui, &mut self.git_gh_config, if cfg!(windows) { "~\\.config\\gh-work" } else { "~/.config/gh-work" }),
                     );
                 });
-            if cfg.profiles.is_empty() {
-                ui.label(
-                    RichText::new(
-                        "No profiles yet: add one in Profiles to choose an agent account.",
-                    )
+            ui.label(
+                RichText::new("Add and sign in to accounts in Settings → AI accounts.")
                     .small()
                     .color(theme::muted()),
-                );
-            }
+            );
         });
         ui.add_space(6.0);
         section(ui, "Port forwards", !self.forwards.is_empty(), |ui| {
@@ -951,6 +1027,7 @@ enum ReadyKind {
 }
 
 pub struct PaneDraft {
+    choices: Option<Vec<agentdeck_core::accounts::Choice>>,
     space: String,
     original: Option<String>,
     id: String,
@@ -1088,6 +1165,7 @@ impl PaneDraft {
             flags: String::new(),
             cwd: String::new(),
             profile: String::new(),
+            choices: None,
             icon: String::new(),
             own_color: false,
             color: theme::hex(space.color.as_deref()).unwrap_or(theme::accent()),
@@ -1237,7 +1315,10 @@ impl PaneDraft {
             (None, None) => d.mode = Mode::Shell,
         }
         d.cwd = p.cwd.clone().unwrap_or_default();
-        d.profile = p.profile.clone().unwrap_or_default();
+        d.profile = match p.profile.as_deref() {
+            Some("") => PC_LOGIN.to_string(),
+            other => other.unwrap_or_default().to_string(),
+        };
         d.icon = p.icon.clone().unwrap_or_default();
         d.own_color = p.color.is_some();
         if let Some(c) = theme::hex(p.color.as_deref()) {
@@ -1351,7 +1432,11 @@ impl PaneDraft {
             }
         }
         p.cwd = Some(self.cwd.trim().to_string()).filter(|x| !x.is_empty());
-        p.profile = Some(self.profile.clone()).filter(|x| !x.is_empty());
+        p.profile = match self.profile.as_str() {
+            PC_LOGIN => Some(String::new()),
+            "" => None,
+            name => Some(name.to_string()),
+        };
         p.color = self.own_color.then(|| hex_of(self.color));
         p.open_in = self.open_in;
         p.font_size = self.font_size;
@@ -1835,21 +1920,39 @@ impl PaneDraft {
                     });
                     row(
                         ui,
-                        "Profile",
-                        "A named set of env vars (Profiles editor)",
+                        "Account",
+                        "The login this pane runs as; the first choice is its space's, else this PC's",
                         |ui| {
-                            egui::ComboBox::from_id_salt("profile")
-                                .selected_text(if self.profile.is_empty() {
-                                    "(none)".to_string()
-                                } else {
-                                    self.profile.clone()
-                                })
-                                .show_glass(ui, |ui| {
-                                    ui.pick_value(&mut self.profile, String::new(), "(none)");
-                                    for name in cfg.profiles.keys() {
-                                        ui.pick_value(&mut self.profile, name.clone(), name);
-                                    }
-                                });
+                            let choices = self
+                                .choices
+                                .get_or_insert_with(|| agentdeck_core::accounts::choices(cfg));
+                            // a folder written on the pane itself wins over any account
+                            let by_hand = self
+                                .env
+                                .iter()
+                                .find(|(k, _)| is_login_var(k))
+                                .map(|(_, v)| v.clone());
+                            // with an account on the space, "none" on a pane means that one
+                            let mut choices = choices.clone();
+                            let of_space = cfg
+                                .space(&self.space)
+                                .and_then(|s| s.profile.as_deref())
+                                .filter(|p| !p.is_empty());
+                            match (of_space, choices.first().cloned()) {
+                                (Some(p), Some(mut pc)) => {
+                                    pc.name = PC_LOGIN.to_string();
+                                    choices.insert(1, pc);
+                                    choices[0].title = format!("Same as the space ({p})");
+                                    choices[0].claude = None;
+                                    choices[0].codex = None;
+                                }
+                                // without one on the space, both mean the same
+                                _ if self.profile == PC_LOGIN => self.profile.clear(),
+                                _ => {}
+                            }
+                            if account_combo(ui, "profile", &choices, &mut self.profile, by_hand) {
+                                self.env.retain(|(k, _)| !is_login_var(k));
+                            }
                         },
                     );
                     row(

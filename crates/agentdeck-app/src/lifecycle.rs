@@ -177,6 +177,7 @@ impl App {
             match spawned {
                 Ok(sess) => {
                     self.sessions.insert(tgt.clone(), sess);
+                    self.remember_login(&tgt, &spec.env);
                     // a fresh run: its end and errors get reported again
                     self.exit_seen.remove(&tgt);
                     self.crash_seen.remove(&tgt);
@@ -774,18 +775,10 @@ impl App {
         let list = std::mem::take(&mut self.reopen);
         let mut n = 0;
         for t in &list {
-            let Some(pane) = self.cfg.pane_at(t) else {
-                continue;
-            };
-            if self.sessions.get(t).is_some_and(|s| !s.exited()) {
+            if self.cfg.pane_at(t).is_none() || self.sessions.get(t).is_some_and(|s| !s.exited()) {
                 continue;
             }
-            let fresh = pane.agent.as_ref().is_some_and(|a| {
-                a.resume.is_none() && matches!(a.kind, AgentKind::Claude | AgentKind::OllamaClaude)
-            });
-            if let Some(id) = self.claude_ids.get(t).filter(|_| fresh) {
-                self.resume_next.insert(t.clone(), id.clone());
-            }
+            // start() resumes the session it had, when that was ever saved
             self.start(t, false);
             n += 1;
         }

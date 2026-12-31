@@ -426,8 +426,6 @@ impl App {
                 self.agent_setup.run = None;
                 let st = self.cfg.settings.clone();
                 self.settings.open(&st);
-                self.settings
-                    .set_accounts(agentdeck_core::accounts::all(&self.cfg));
             }
             Some(Act::Stop) => {
                 self.agent_setup.run = None;

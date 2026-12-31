@@ -314,7 +314,12 @@ impl App {
                         } else {
                             resp.on_hover_text(*status);
                         }
-                        if let Some((l, _)) = acct.as_ref().filter(|_| show_word && room > 420.0) {
+                        // (a waiting restart shows however narrow)
+                        let waiting = |l: &agentdeck_core::accounts::Label| l.login.is_none();
+                        if let Some((l, _)) = acct
+                            .as_ref()
+                            .filter(|(l, _)| waiting(l) || (show_word && room > 420.0))
+                        {
                             account_chip(ui, l);
                         }
                     } else {

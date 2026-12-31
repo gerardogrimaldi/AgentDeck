@@ -431,7 +431,8 @@ fn validate_pane(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str) {
 
 /// What every pane is checked for, browser panes too: its profile, secrets and startup.
 fn validate_pane_common(v: &mut V, cfg: &Config, s: &Space, p: &Pane, pp: &str) {
-    if let Some(pr) = &p.profile {
+    // "" is this PC's own login
+    if let Some(pr) = p.profile.as_ref().filter(|pr| !pr.is_empty()) {
         if !cfg.profiles.contains_key(pr) {
             v.err(format!("{pp}.profile"), format!("no profile named '{pr}'"));
         }

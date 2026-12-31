@@ -173,6 +173,12 @@ pub struct Settings {
     /// config folder (the newest 10). The log can hold parts of your conversations.
     #[serde(skip_serializing_if = "is_default")]
     pub claude_debug_log: bool,
+    /// What you call this PC's own Claude login (the one used without an account).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pc_claude_name: Option<String>,
+    /// The same for this PC's own Codex login.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pc_codex_name: Option<String>,
     /// The selected space's agents, MCP servers and skills at the bottom of the sidebar.
     #[serde(skip_serializing_if = "is_true")]
     pub sidebar_tools: bool,
@@ -310,6 +316,8 @@ impl Default for Settings {
             trusted_script_folders: Vec::new(),
             agents_know_space: true,
             claude_debug_log: false,
+            pc_claude_name: None,
+            pc_codex_name: None,
             sidebar_tools: true,
             bottom_bar: true,
             hover_delay_ms: 300,

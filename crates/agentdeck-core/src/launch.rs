@@ -71,8 +71,14 @@ pub fn resolve(cfg: &Config, space_id: &str, pane_id: &str) -> Result<LaunchSpec
     if let Some(i) = &space.git_identity {
         env.extend(git_env(i));
     }
-    if let Some(pr) = &pane.profile {
-        apply_profile(&mut env, pr)?;
+    match pane.profile.as_deref() {
+        // "": this PC's own login, whatever account the space has
+        Some("") => {
+            env.remove(crate::accounts::CLAUDE_VAR);
+            env.remove(crate::accounts::CODEX_VAR);
+        }
+        Some(pr) => apply_profile(&mut env, pr)?,
+        None => {}
     }
     for (k, v) in &pane.env {
         env.insert(k.clone(), expand(v));
@@ -679,6 +685,32 @@ pub fn runnable(f: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_can_use_this_pcs_login_under_a_space_with_an_account() {
+        let cfg: Config = toml::from_str(
+            r#"
+            [profiles.other]
+            CLAUDE_CONFIG_DIR = "/x/.claude-other"
+            [[spaces]]
+            id = "a"
+            profile = "other"
+            [[spaces.panes]]
+            id = "same"
+            [[spaces.panes]]
+            id = "own"
+            profile = ""
+            "#,
+        )
+        .unwrap();
+        let dir = |pane| {
+            let spec = resolve(&cfg, "a", pane).unwrap();
+            spec.env.get("CLAUDE_CONFIG_DIR").cloned()
+        };
+        assert!(dir("same").is_some());
+        assert_eq!(dir("own"), None);
+        assert!(crate::validate::validate(&cfg).is_empty());
+    }
 
     #[test]
     fn attaching_leaves_the_session_as_it_is() {
