@@ -556,7 +556,7 @@ serves a small web page, and the phone opens it in its browser.
   with the digits, arrows and ⏎ still there for answering a menu.
   Above the phone's keyboard: Esc, Tab, ~ | / -, the arrows, a sticky Ctrl (tap it, then a letter)
   and the digits. The ⌨ key at the right switches to the phone's own keyboard (and back).
-  **Fn**, beside the space bar, opens a panel in place of the letters, with F1–F10,
+  **Fn**, beside the space bar, opens a panel above the letters, with F1–F10,
   brackets and symbols, Home, End, PgUp, PgDn, Ins and Del, and **picture or screenshot…**:
   pick one on the phone and it is pasted into the console, as Ctrl+V with a picture does on the
   PC (for Claude Code). It is made at most 2000 pixels a side, put on this PC's clipboard (what
