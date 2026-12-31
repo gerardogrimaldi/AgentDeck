@@ -439,12 +439,25 @@ fn remove_worktree(repo: &Path, dir: &Path, force: bool) -> Result<()> {
         vec!["worktree", "remove", &d]
     };
     let mut last = None;
+    // a try that could not delete everything still makes git forget the worktree: from then
+    // on what is left of the folder is ours to delete
+    let mut forgotten = false;
     for i in 0..8 {
-        match git(repo, &args) {
-            Ok(_) => return Ok(()),
+        let tried = if forgotten {
+            std::fs::remove_dir_all(dir).map_err(anyhow::Error::from)
+        } else {
+            git(repo, &args).map(drop)
+        };
+        match tried {
+            Ok(()) => return Ok(()),
             Err(e) => {
                 let busy = format!("{e:#}");
-                if !(busy.contains("Permission denied")
+                if !forgotten && last.is_some() && busy.contains("is not a working tree") {
+                    forgotten = true;
+                    continue;
+                }
+                if !(forgotten
+                    || busy.contains("Permission denied")
                     || busy.contains("failed to delete")
                     || busy.contains("being used"))
                 {
@@ -494,7 +507,8 @@ pub fn merge(cfg: &mut Config, id: &str) -> Result<String> {
     let (_, info, dir, repo) = task_parts(cfg, id)?;
     let intact = git(&dir, &["rev-parse", "--git-dir"]).is_ok();
     // a folder git lost track of may hold work nobody committed: merging doesn't delete it
-    if !intact && dir.exists() {
+    // (an empty one holds no work: it is what a half-finished removal leaves)
+    if !intact && dir.exists() && std::fs::remove_dir(&dir).is_err() {
         bail!("the task's folder lost its link to the repo: discard it instead (it deletes the folder)");
     }
     if intact && !git(&dir, &["status", "--porcelain"])?.is_empty() {
@@ -630,6 +644,74 @@ mod tests {
         let c = parse_shortstat(" 1 file changed, 1 deletion(-)");
         assert_eq!((c.files, c.added, c.removed), (1, 0, 1));
         assert_eq!(parse_shortstat(""), Changes::default());
+    }
+
+    /// A repo with one finished (committed) task in it.
+    fn repo_with_a_done_task(tag: &str) -> (PathBuf, Config, String) {
+        let root = std::env::temp_dir().join(format!("adtask-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("app");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo).unwrap();
+        git(&repo, &["config", "user.email", "t@example.com"]).unwrap();
+        git(&repo, &["config", "user.name", "t"]).unwrap();
+        let mut cfg = Config::default();
+        cfg.spaces.push(Space {
+            id: "app".into(),
+            folder: Some(repo.display().to_string()),
+            ..Default::default()
+        });
+        let t = NewTask {
+            parent: "app",
+            name: "done",
+            from: "",
+            starter: Starter::Shell,
+            shell: true,
+            account: None,
+            repo: None,
+        };
+        let id = create(&mut cfg, &t).unwrap();
+        let dir = folder_of(cfg.space(&id).unwrap()).unwrap();
+        std::fs::write(dir.join("b.txt"), "work\n").unwrap();
+        git(&dir, &["add", "."]).unwrap();
+        git(&dir, &["commit", "-q", "-m", "work"]).unwrap();
+        (dir, cfg, id)
+    }
+
+    /// Something (a virus scanner, a shell) still sits in the folder when git removes it.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_busy_for_a_moment_does_not_stop_the_merge() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let (dir, mut cfg, id) = repo_with_a_done_task("busy");
+        let mut holder = Command::new("ping")
+            .args(["-n", "3", "127.0.0.1"])
+            .current_dir(&dir)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let merged = merge(&mut cfg, &id);
+        let _ = holder.wait();
+        merged.unwrap();
+        assert!(!dir.exists() && cfg.space(&id).is_none());
+    }
+
+    #[test]
+    fn a_task_left_half_removed_can_still_be_merged_away() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let (dir, mut cfg, id) = repo_with_a_done_task("half");
+        let repo = dir.parent().unwrap().parent().unwrap().join("app");
+        git(&repo, &["merge", "-q", "--no-ff", "-m", "m", "task/done"]).unwrap();
+        // git's way of leaving it: unknown to git, the emptied folder still there
+        std::fs::remove_dir_all(&dir).unwrap();
+        git(&repo, &["worktree", "prune"]).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        merge(&mut cfg, &id).unwrap();
+        assert!(!dir.exists() && cfg.space(&id).is_none());
     }
 
     #[test]
