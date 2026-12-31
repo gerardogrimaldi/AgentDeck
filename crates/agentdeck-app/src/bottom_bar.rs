@@ -467,19 +467,16 @@ impl App {
                                     .fold((0.0, 0), |(c, n), (_, u)| {
                                         (c + u.today, n + u.today_tokens)
                                     });
-                                if parts.today && dollars && cost > 0.0 {
-                                    fit_label(
-                                        ui,
-                                        small(format!("agents today {}", usage::dollars(cost))),
-                                    );
-                                } else if parts.today && toks > 0 {
-                                    fit_label(
-                                        ui,
-                                        small(format!(
-                                            "agents today {} tokens",
-                                            usage::tokens(toks)
-                                        )),
-                                    );
+                                // the right side says what all agents used today: this
+                                // space's share is news only when other spaces used some too
+                                let shared = if dollars && cost > 0.0 {
+                                    (today_total - cost >= 0.005).then(|| usage::dollars(cost))
+                                } else {
+                                    (toks > 0 && today_tokens > toks)
+                                        .then(|| format!("{} tokens", usage::tokens(toks)))
+                                };
+                                if let Some(share) = shared.filter(|_| parts.today) {
+                                    fit_label(ui, small(format!("agents today {share}")));
                                 }
                             }
                         }
