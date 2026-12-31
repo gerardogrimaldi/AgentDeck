@@ -27,7 +27,7 @@ broken, and ticks it here.
 - [x] 2. Tasks rework: "in its own copy" in **+ → New agent**; visible Review, Merge and
       Discard on the task; also in Ctrl+K. Picture first.
 - [x] 3. Getting started, setting up agents, first run
-- [ ] 4. Spaces and panes: sidebar, cards, edit forms, templates, share, import
+- [x] 4. Spaces and panes: sidebar, cards, edit forms, templates, share, import
 - [ ] 5. AI accounts and git identities
 - [ ] 6. Startup options and where a pane runs (WSL, Docker)
 - [ ] 7. Tabs and split view
@@ -76,3 +76,13 @@ broken, and ticks it here.
   npm are the makers' own packages.
 - Not tried: Install and Sign in (they download and need your login).
 - To decide: Save and Cancel of a long form are only reachable by scrolling to the end.
+
+### Round 4 (area 4)
+
+- Fixed: a template saved as "My stack" could not be used by that name, only as `my-stack`.
+- Fixed in the manual: right-click on a space does not offer Edit space or Duplicate (they moved
+  to the space's menu; duplicating a whole space is gone).
+- Works: export leaves out secrets, sessions, identity and the home folder; import; templates;
+  pane move, duplicate, delete (asks first); Edit space; card start and temporary terminal.
+- Not tried: dragging to reorder, the Share file dialog, dropping a file on the window.
+- To decide: should "Duplicate space" come back?

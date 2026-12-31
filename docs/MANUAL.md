@@ -78,8 +78,9 @@ pane's command).
 
 ## Spaces and panes
 
-- **The sidebar** lists your spaces. Click one to open it; drag to reorder; right-click for
-  *Edit space*, *Duplicate*, *New task…* and more. A number beside a space is how many of
+- **The sidebar** lists your spaces. Click one to open it; drag to reorder; right-click one for
+  *New task…* (and to hide or show its tasks). Its **⋯**, at the top of the space, has *Edit
+  space*, *+ Add pane*, *New task…* and what starts on its own. A number beside a space is how many of
   its panes are running; an orange dot means one of them needs you.
 - **Git at a glance.** When a space's folder is a git repo, its header shows the branch and
   the work not committed yet (`main · 3 changed +40 −2`); the sidebar's tooltip says it too.
