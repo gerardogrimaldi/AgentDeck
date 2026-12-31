@@ -1307,16 +1307,14 @@ pub fn stash_do(repo: &Path, what: &str, hash: &str) -> Result<String> {
 pub fn merge(repo: &Path, id: Option<&GitIdentity>, branch: &str) -> Result<String> {
     match run(repo, id, &["merge", "--no-edit", branch_name(branch)?]) {
         Ok(out) => Ok(out.trim().lines().last().unwrap_or("merged").to_string()),
-        Err(e) if merging(repo) => Ok(format!(
-            "conflicts to resolve: {}",
-            first_line(&e.to_string())
-        )),
+        // name the files: git's own first line is only its progress ("Auto-merging …")
+        Err(_) if merging(repo) => {
+            let files = run(repo, None, &["diff", "--name-only", "--diff-filter=U"])?;
+            let files: Vec<&str> = files.lines().collect();
+            Ok(format!("conflicts to resolve: {}", files.join(", ")))
+        }
         Err(e) => Err(e),
     }
-}
-
-fn first_line(s: &str) -> &str {
-    s.lines().next().unwrap_or(s)
 }
 
 /// A merge is going on (stopped for conflicts).
@@ -1819,6 +1817,7 @@ mod tests {
         // a merge with a conflict, resolved in place
         let msg = merge(&d, Some(&id), "feature").unwrap();
         assert!(msg.starts_with("conflicts"), "{msg}");
+        assert!(!msg.contains("Auto-merging"), "{msg}");
         assert!(merging(&d));
         let st = state(&d).unwrap();
         assert_eq!(st.unstaged[0].kind, "conflict");

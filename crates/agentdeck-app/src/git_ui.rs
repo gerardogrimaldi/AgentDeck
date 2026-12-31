@@ -913,8 +913,14 @@ impl GitView {
                         self.note.lock().ok().and_then(|n| n.clone())
                     {
                         if at.elapsed() < Duration::from_secs(6) {
+                            // a merge that stopped on conflicts went half way
+                            let color = if text.starts_with("conflicts") {
+                                theme::attention()
+                            } else {
+                                theme::running()
+                            };
                             ui.add(
-                                egui::Label::new(RichText::new(text).color(theme::running()))
+                                egui::Label::new(RichText::new(text).color(color))
                                     .truncate(),
                             );
                         }
