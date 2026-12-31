@@ -1570,6 +1570,16 @@ mod tests {
         assert_eq!(counts(&v), (2, 1));
     }
 
+    /// A commit as `id`: a build machine has no git identity of its own.
+    fn commit_empty(d: &Path, id: &GitIdentity) {
+        run(
+            d,
+            Some(id),
+            &["commit", "--allow-empty", "-q", "-m", "only here"],
+        )
+        .unwrap();
+    }
+
     #[test]
     fn works_on_a_real_repo() {
         let d = std::env::temp_dir().join(format!("agentdeck-gitview-{}", std::process::id()));
@@ -1609,7 +1619,7 @@ mod tests {
         assert_eq!(only_on(&d, "feature").unwrap(), 0);
         delete_branch(&d, "feature", false).unwrap();
         create_branch(&d, "work").unwrap();
-        g(&["commit", "--allow-empty", "-q", "-m", "only here"]);
+        commit_empty(&d, &id);
         assert!(
             delete_branch(&d, "work", true).is_err(),
             "the one checked out"
