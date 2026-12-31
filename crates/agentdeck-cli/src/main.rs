@@ -1069,7 +1069,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                             }
                             (None, Some(a), _) => format!("agent {:?}", a.kind).to_lowercase(),
                             (None, None, Some(c)) => c.join(" "),
-                            _ => "shell".into(),
+                            _ => p.url.clone().unwrap_or_else(|| "shell".into()),
                         };
                         format!(
                             "{:<18} {:<8} {}{}",
