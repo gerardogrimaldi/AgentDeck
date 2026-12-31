@@ -388,7 +388,8 @@
           return chooseBase().then(function () { return api(path, opts); });
         }
         netDown();
-        throw e;
+        // what is shown of it, not the browser's own words ("Failed to fetch")
+        var no = new Error("no answer"); no.name = e && e.name; throw no;
       });
   }
 

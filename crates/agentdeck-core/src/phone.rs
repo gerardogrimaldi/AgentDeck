@@ -825,6 +825,8 @@ pub struct Ctx {
     pub public_url: Mutex<Option<String>>,
     /// When each phone was last reported using the public address.
     public_seen: Mutex<HashMap<String, Instant>>,
+    /// Set when a newer run of the page took over: what this one still streams ends.
+    closed: AtomicBool,
 }
 
 impl Ctx {
@@ -842,6 +844,7 @@ impl Ctx {
             phone: Mutex::new(Phone::default()),
             public_url: Mutex::new(None),
             public_seen: Mutex::new(HashMap::new()),
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -1740,15 +1743,16 @@ fn serve_conn(ctx: &Ctx, s: TcpStream, public: bool) {
     write_response(&mut s, &resp, cors.as_deref(), &ctx.origins());
     if resp.0 == 200 && resp.1 == STREAM {
         let target = String::from_utf8_lossy(&resp.2).into_owned();
-        stream(ctx, &mut s, &target, &token);
+        stream(ctx, &mut s, &target, &token, public);
     }
 }
 
 /// Send the console's text and state each time they change (checked 10 times a second), a line
 /// of JSON each; `{}` every 10 s when nothing changed, so a connection that died is noticed on
-/// both ends. Ends when the console is gone, the phone went away or was unpaired (checked every
-/// 10 s), or after `STREAM_MAX`.
-fn stream(ctx: &Ctx, s: &mut impl Write, target: &str, token: &str) {
+/// both ends. Ends when the console is gone, the page is switched off (or restarted, or the
+/// public address taken away), the phone went away or was unpaired (checked every 10 s), or
+/// after `STREAM_MAX`.
+fn stream(ctx: &Ctx, s: &mut impl Write, target: &str, token: &str, public: bool) {
     let started = std::time::Instant::now();
     let mut beat = std::time::Instant::now();
     let mut last = String::new();
@@ -1761,6 +1765,11 @@ fn stream(ctx: &Ctx, s: &mut impl Write, target: &str, token: &str) {
             let _ = s.write_all(b"{\"gone\":true}\n");
             break;
         };
+        // closing the listener leaves open connections alone: a live screen has to look itself
+        let p = ctx.phone();
+        if ctx.closed.load(Ordering::Relaxed) || !p.enabled || (public && !p.public) {
+            break;
+        }
         // a phone unpaired meanwhile gets nothing more
         if checked.elapsed() >= Duration::from_secs(10) {
             if !is_paired(&ctx.home, token) {
@@ -2006,6 +2015,7 @@ fn run_loop(home: PathBuf, api: Arc<dyn Consoles>, me: u64) {
                 if let Some(f) = funnel.take() {
                     f.stop();
                 }
+                ctx.closed.store(true, Ordering::Relaxed);
                 return;
             }
             let phone = crate::store::Home::found_at(&home)
