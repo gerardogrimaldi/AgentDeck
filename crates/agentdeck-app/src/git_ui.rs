@@ -50,6 +50,8 @@ pub enum GitEdit {
     DeleteAccount(agentdeck_core::logins::Change),
 }
 
+mod compare;
+
 /// Which part of the Git view is shown.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 enum Tab {
@@ -57,6 +59,7 @@ enum Tab {
     Changes,
     History,
     Stash,
+    Compare,
 }
 
 /// The history: its commits, and their lanes laid out the way that is shown (only that one is
@@ -95,6 +98,7 @@ pub struct GitView {
     edit: Option<GitEdit>,
     tab: Tab,
     tab_changed: bool,
+    compare: compare::Compare,
     log: LogSlot,
     log_at: Option<Instant>,
     /// The repo the history was last asked for (one ask per repo, not one per frame).
@@ -217,12 +221,14 @@ impl GitView {
             Tab::Changes => "changes",
             Tab::History => "history",
             Tab::Stash => "stash",
+            Tab::Compare => "compare",
         }
     }
     pub fn set_tab(&mut self, name: &str) {
         self.tab = match name {
             "history" => Tab::History,
             "stash" => Tab::Stash,
+            "compare" => Tab::Compare,
             _ => Tab::Changes,
         };
     }
@@ -454,6 +460,7 @@ impl GitView {
         self.drop_ask = None;
         self.commit = None;
         self.commit_file = None;
+        self.compare = Default::default();
         self.blame_on = false;
         self.merge3 = None;
         self.resolving = None;
@@ -962,6 +969,7 @@ impl GitView {
                 (Tab::Changes, "Changes"),
                 (Tab::History, "History"),
                 (Tab::Stash, stash_label.as_str()),
+                (Tab::Compare, "Compare"),
             ],
         );
         self.tab_changed |= before != self.tab;
@@ -973,6 +981,10 @@ impl GitView {
             }
             Tab::Stash => {
                 self.stash_view(ui, &ctx, &repo, &st, id.as_ref(), busy);
+                return;
+            }
+            Tab::Compare => {
+                self.compare_view(ui, &ctx, &repo, &st);
                 return;
             }
             Tab::Changes => {}

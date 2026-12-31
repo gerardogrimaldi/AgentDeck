@@ -397,6 +397,10 @@ In a narrow window the account goes first, then the cost chip, then the PC's CPU
     VS Code does: lanes move left as others end and keep their colour, the checked out branch in
     its own.
   - **Stash:** put your changes aside (new files too) and *Pop*, *Apply* or *Drop* them later.
+  - **Compare:** what one branch adds to another, e.g. your branch to *main* (the one it starts
+    with; pick either side). It says how many commits each is ahead, lists the files changed since
+    the two parted with their lines added and removed, and shows the diff of the one you click.
+    Only commits count: nothing is checked out or changed.
 - **Git accounts.** Your accounts on the left, the picked one's form on the right: its name, its
   icon (Person, Work, Home, Star or Heart, also shown in *Edit space*), the
   name and email for commits, how it pushes (this PC's login, *Sign in…* to GitHub in a terminal

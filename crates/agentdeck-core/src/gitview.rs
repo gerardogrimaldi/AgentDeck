@@ -1190,6 +1190,115 @@ pub fn commit_diff(repo: &Path, hash: &str, path: &str) -> Result<Vec<Line>> {
     Ok(parse_diff(&out))
 }
 
+// ---------------------------------------------------------------- compare two branches
+
+/// What `head` has that `base` doesn't.
+#[derive(Debug, Clone, Default)]
+pub struct Comparison {
+    /// Commits only on `head`.
+    pub ahead: usize,
+    /// Commits only on `base`.
+    pub behind: usize,
+    /// The files `head` changed since the two parted: each with the lines added and removed
+    /// (none for a binary file).
+    pub files: Vec<(Change, Option<(usize, usize)>)>,
+}
+
+/// Two local branches as one range, three dots: from where they parted to the tip of `head`.
+/// Full names, so a tag or a file of the same name isn't picked instead.
+fn range(base: &str, head: &str) -> Result<String> {
+    Ok(format!(
+        "refs/heads/{}...refs/heads/{}",
+        branch_name(base)?,
+        branch_name(head)?
+    ))
+}
+
+/// What a branch adds to another. Only committed work: nothing is changed or checked out.
+pub fn compare(repo: &Path, base: &str, head: &str) -> Result<Comparison> {
+    let range = range(base, head)?;
+    let counts = run(
+        repo,
+        None,
+        &["rev-list", "--left-right", "--count", &range, "--"],
+    )?;
+    let mut n = counts.split_whitespace().map(|n| n.parse().unwrap_or(0));
+    let (behind, ahead) = (n.next().unwrap_or(0), n.next().unwrap_or(0));
+    let diff = |what: &str| run(repo, None, &["diff", what, "-z", "-M", &range, "--"]);
+    Ok(Comparison {
+        ahead,
+        behind,
+        files: parse_compared(&diff("--name-status")?, &diff("--numstat")?),
+    })
+}
+
+/// `git diff --name-status -z` and `--numstat -z` of the same range, joined by path.
+fn parse_compared(status: &str, numstat: &str) -> Vec<(Change, Option<(usize, usize)>)> {
+    let mut lines = std::collections::HashMap::new();
+    let mut f = numstat.split('\0');
+    while let Some(entry) = f.next() {
+        let mut p = entry.splitn(3, '\t');
+        let (Some(a), Some(r), Some(path)) = (p.next(), p.next(), p.next()) else {
+            continue;
+        };
+        // a rename leaves the path empty: the old and new names follow
+        let path = if path.is_empty() {
+            f.next();
+            f.next().unwrap_or("")
+        } else {
+            path
+        };
+        lines.insert(path, a.parse().ok().zip(r.parse().ok()));
+    }
+    let mut files = Vec::new();
+    let mut f = status.split('\0');
+    while let Some(st) = f.next().and_then(|s| s.chars().next()) {
+        let Some(first) = f.next() else { break };
+        let (path, from) = if matches!(st, 'R' | 'C') {
+            let Some(new) = f.next() else { break };
+            (new, Some(first.to_string()))
+        } else {
+            (first, None)
+        };
+        let change = Change {
+            path: path.to_string(),
+            from,
+            kind: kind_of(st),
+        };
+        files.push((change, lines.get(path).copied().flatten()));
+    }
+    files
+}
+
+/// What `head` changed in one file of a comparison.
+pub fn compare_diff(repo: &Path, base: &str, head: &str, c: &Change) -> Result<Vec<Line>> {
+    let range = range(base, head)?;
+    let mut args = vec![
+        LITERAL,
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "-U3",
+        "-M",
+        &range,
+        "--",
+        &c.path,
+    ];
+    // a rename is two paths: without the old one the whole file reads as new
+    if let Some(f) = c.from.as_deref() {
+        args.push(f);
+    }
+    let mut lines = parse_diff(&run(repo, None, &args)?);
+    // a file only renamed, or with only its permissions changed, has nothing to show
+    if lines.is_empty() {
+        lines.push(Line::Note(match c.from.as_deref() {
+            Some(f) => format!("Only the name changed: it was {f}"),
+            None => "No line changed".into(),
+        }));
+    }
+    Ok(lines)
+}
+
 // ---------------------------------------------------------------- blame
 
 /// Who last changed each line of a file.
@@ -1485,6 +1594,26 @@ pub fn save_resolved(repo: &Path, path: &str, text: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_comparison() {
+        let status = "M\0src/a b.rs\0R087\0old.rs\0new.rs\0A\0logo.png\0";
+        let numstat = "3\t1\tsrc/a b.rs\x002\t0\t\0old.rs\0new.rs\0-\t-\tlogo.png\0";
+        let files = parse_compared(status, numstat);
+        let seen: Vec<_> = files
+            .iter()
+            .map(|(c, n)| (c.path.as_str(), c.from.as_deref(), c.kind, *n))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("src/a b.rs", None, "modified", Some((3, 1))),
+                ("new.rs", Some("old.rs"), "renamed", Some((2, 0))),
+                ("logo.png", None, "new", None),
+            ]
+        );
+        assert!(compare(Path::new("."), "--output=x", "main").is_err());
+    }
 
     #[test]
     fn reads_status() {

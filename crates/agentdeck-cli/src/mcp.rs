@@ -347,10 +347,14 @@ pub struct RepoDiffArg {
     pub space: String,
     /// Which of its repos (folder name or path); can be left out when it has only one.
     pub repo: Option<String>,
-    /// The file, as git_status gives it.
-    pub path: String,
+    /// The file, as git_status (or the comparison) gives it. Can be left out with base.
+    pub path: Option<String>,
     /// The staged side (what the next commit takes) instead of what isn't staged yet.
     pub staged: Option<bool>,
+    /// Compare branches instead: a local branch to compare with, e.g. "main".
+    pub base: Option<String>,
+    /// The branch compared with base (the one checked out, if left out).
+    pub head: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -1682,7 +1686,7 @@ impl AgentDeckMcp {
     }
 
     #[tool(
-        description = "The diff of one file of a space's repo, as text (+ added, - removed, with @@ hunks): what isn't staged yet, or with staged: true what is. A new (untracked) file shows whole."
+        description = "The diff of one file of a space's repo, as text (+ added, - removed, with @@ hunks): what isn't staged yet, or with staged: true what is. A new (untracked) file shows whole. With base (a branch, e.g. main) it compares branches instead: without path, the commits ahead and behind and the files head changed; with path, that file's diff."
     )]
     async fn git_diff(&self, Parameters(a): Parameters<RepoDiffArg>) -> Out {
         use agentdeck_core::gitview::{self, Line};
@@ -1695,15 +1699,46 @@ impl AgentDeckMcp {
             Ok(s) => s,
             Err(e) => return fail(format!("{e:#}")),
         };
-        let list = if staged { &st.staged } else { &st.unstaged };
-        let Some(c) = list.iter().find(|c| c.path == a.path) else {
-            return fail(format!(
-                "{} has no {} changes (git_status lists the files)",
-                a.path,
-                if staged { "staged" } else { "unstaged" }
-            ));
+        let lines = if let Some(base) = a.base.as_deref() {
+            let head = a.head.as_deref().unwrap_or(&st.branch);
+            let found = match gitview::compare(&repo, base, head) {
+                Ok(f) => f,
+                Err(e) => return fail(format!("{e:#}")),
+            };
+            let Some(path) = a.path.as_deref() else {
+                let files: Vec<Value> = found
+                    .files
+                    .iter()
+                    .map(|(c, n)| {
+                        json!({
+                            "path": c.path, "kind": c.kind, "from": c.from,
+                            "added": n.map(|n| n.0), "removed": n.map(|n| n.1),
+                        })
+                    })
+                    .collect();
+                return ok(json!({
+                    "base": base, "head": head, "ahead": found.ahead,
+                    "behind": found.behind, "files": files,
+                }));
+            };
+            let Some((c, _)) = found.files.iter().find(|(c, _)| c.path == path) else {
+                return fail(format!("{head} doesn't change {path} compared with {base}"));
+            };
+            gitview::compare_diff(&repo, base, head, c)
+        } else {
+            let Some(path) = a.path.as_deref() else {
+                return fail("give path (a file git_status lists), or base to compare branches");
+            };
+            let list = if staged { &st.staged } else { &st.unstaged };
+            let Some(c) = list.iter().find(|c| c.path == path) else {
+                return fail(format!(
+                    "{path} has no {} changes (git_status lists the files)",
+                    if staged { "staged" } else { "unstaged" }
+                ));
+            };
+            gitview::diff(&repo, c, staged)
         };
-        let lines = match gitview::diff(&repo, c, staged) {
+        let lines = match lines {
             Ok(l) => l,
             Err(e) => return fail(format!("{e:#}")),
         };

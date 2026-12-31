@@ -192,7 +192,7 @@ args = ["mcp"]
 | `add_discovered` | add one as a pane of a space (resumes in its folder, with the right Claude account profile) |
 | `validate` | check a whole config (TOML) without saving |
 | `list_repos` | the git repos of a space (what its Git view shows): branch, upstream, ahead/behind, staged / changed / conflict counts, a stopped merge |
-| `git_status` / `git_diff` | one repo's files staged and not, its stashes; a file's diff as text |
+| `git_status` / `git_diff` | one repo's files staged and not, its stashes; a file's diff as text; with `base`, what a branch adds to another (the files, or one file's diff) |
 | `git_stage` / `git_unstage` / `git_discard` | stage, unstage or throw away files (`git_discard` needs `confirm`) |
 | `git_commit` | commit what is staged, as the space's git identity |
 | `git_sync` | fetch, pull (fast-forward only) or push with the space's login (push needs `confirm`) |
