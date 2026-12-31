@@ -39,7 +39,7 @@ broken, and ticks it here.
 - [x] 13. Keeping consoles running, console attach
 - [x] 14. Shortcuts, Ctrl+K, settings, themes, Doctor, sync, updates
 - [x] 15. Command line and MCP (every command and tool in AI-INTERFACE.md)
-- [ ] 16. Layouts and machine monitoring
+- [x] 16. Layouts and machine monitoring
 - [ ] 17. Needs the maintainer: phone, Funnel, SSH machines, port forwards, Linux
 - [ ] 18. Old design docs (CONFIGURABLE-WORKSPACE, HERDR-*, GEAR-ICON, NEXT, IDEAS): ask which
       to delete or update
@@ -252,4 +252,21 @@ Not tried: `update`, `sync use` / `off`, `account add` / `login`, `agent install
 `open_in_editor` on a real file and `add_discovered` with a real session.
 
 Question: should the command line get `space move` (MCP has `move_item`)?
+
+### Round 16: layouts and machine monitoring
+
+Works: installing the Pulse example from its folder, switching layouts and back, its tabs,
+session cards, Search, live reload of an edited layout, the error for a broken one, local
+readings, and monitoring turned on and off for an unreachable SSH host and a missing WSL
+distro (both read "Unavailable").
+
+Fixed: labels in a package were cut off; the Machines window showed one machine and hid its
+buttons, and was titled "Remote sessions"; the two boxes of Install layout had different
+widths; "already installed" didn't say what; the manual named a gear menu entry that doesn't
+exist.
+
+Not tried: installing from GitHub or a ZIP, readings from a real SSH, WSL or Docker target.
+
+Questions: there is no way to remove an installed layout; add one? Pulse's session cards are
+each as wide as their text; should a column stretch its children?
 

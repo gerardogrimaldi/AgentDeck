@@ -316,7 +316,10 @@ pub fn install(home: &Path, name: &str, source: &str) -> Result<Value> {
     let dir = home.join("layouts");
     fs::create_dir_all(&dir)?;
     let out = dir.join(format!("{name}.json"));
-    ensure!(!out.exists(), "already installed");
+    ensure!(
+        !out.exists(),
+        "a layout called {name} is already installed (layouts/{name}.json)"
+    );
     let src = Path::new(source);
     let pkg = if let Some(url) = source.strip_prefix("https://github.com/") {
         let (url, sub) = github_zip(url)?;

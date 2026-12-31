@@ -388,9 +388,10 @@ impl App {
         let mut open = true;
         let mut action = None;
         let labels = machine_labels(&self.cfg);
-        egui::Window::new("Remote sessions")
+        egui::Window::new("Machines")
             .open(&mut open)
             .resizable(true)
+            .default_width(380.)
             // below the layout's button bar, not over it
             .default_pos(egui::pos2(24., 80.))
             .show(ctx, |ui| {
@@ -402,60 +403,64 @@ impl App {
                         action = Some(("edit", format!("{sid}/new")));
                     }
                 }
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for s in &self.cfg.spaces {
-                        for p in &s.panes {
-                            let Some(r) = &p.remote else { continue };
-                            let target = format!("{}/{}", s.id, p.id);
-                            let running = self.running.contains_key(&target);
-                            let id = telemetry::machine_id(r);
-                            ui.separator();
-                            ui.label(format!("{} / {}", s.display_name(), p.display_name()));
-                            if let Some(home) = &self.home {
-                                let kind = match telemetry::transport(r) {
-                                    "docker" => "Docker container",
-                                    "wsl" => "WSL",
-                                    _ => "SSH",
-                                };
-                                let name = labels.get(&id).cloned().unwrap_or_default();
-                                ui.small(format!("{kind} {name}"));
-                                let mut on = telemetry::enabled(&home.dir, &id);
-                                if ui
-                                    .checkbox(
-                                        &mut on,
-                                        "Collect CPU, memory and disk every 5 seconds",
-                                    )
-                                    .changed()
-                                {
-                                    if let Err(e) =
-                                        telemetry::configure(&home.dir, &self.cfg, &id, on)
+                // room for a few machines with their buttons; the list scrolls past that
+                let room = (ctx.content_rect().height() - 320.).clamp(120., 380.);
+                egui::ScrollArea::vertical()
+                    .min_scrolled_height(room)
+                    .show(ui, |ui| {
+                        for s in &self.cfg.spaces {
+                            for p in &s.panes {
+                                let Some(r) = &p.remote else { continue };
+                                let target = format!("{}/{}", s.id, p.id);
+                                let running = self.running.contains_key(&target);
+                                let id = telemetry::machine_id(r);
+                                ui.separator();
+                                ui.label(format!("{} / {}", s.display_name(), p.display_name()));
+                                if let Some(home) = &self.home {
+                                    let kind = match telemetry::transport(r) {
+                                        "docker" => "Docker container",
+                                        "wsl" => "WSL",
+                                        _ => "SSH",
+                                    };
+                                    let name = labels.get(&id).cloned().unwrap_or_default();
+                                    ui.small(format!("{kind} {name}"));
+                                    let mut on = telemetry::enabled(&home.dir, &id);
+                                    if ui
+                                        .checkbox(
+                                            &mut on,
+                                            "Collect CPU, memory and disk every 5 seconds",
+                                        )
+                                        .changed()
                                     {
-                                        ui.label(e.to_string());
+                                        if let Err(e) =
+                                            telemetry::configure(&home.dir, &self.cfg, &id, on)
+                                        {
+                                            ui.label(e.to_string());
+                                        }
+                                    }
+                                    if on {
+                                        ui.label(self.monitor.label(&id));
                                     }
                                 }
-                                if on {
-                                    ui.label(self.monitor.label(&id));
-                                }
+                                ui.horizontal(|ui| {
+                                    if ui.button("Edit").clicked() {
+                                        action = Some(("edit", target.clone()));
+                                    }
+                                    if ui.button(if running { "Stop" } else { "Start" }).clicked() {
+                                        action = Some((
+                                            if running { "stop" } else { "start" },
+                                            target.clone(),
+                                        ));
+                                    }
+                                    if self.sessions.contains_key(&target)
+                                        && ui.button("Focus").clicked()
+                                    {
+                                        action = Some(("focus", target.clone()));
+                                    }
+                                });
                             }
-                            ui.horizontal(|ui| {
-                                if ui.button("Edit").clicked() {
-                                    action = Some(("edit", target.clone()));
-                                }
-                                if ui.button(if running { "Stop" } else { "Start" }).clicked() {
-                                    action = Some((
-                                        if running { "stop" } else { "start" },
-                                        target.clone(),
-                                    ));
-                                }
-                                if self.sessions.contains_key(&target)
-                                    && ui.button("Focus").clicked()
-                                {
-                                    action = Some(("focus", target.clone()));
-                                }
-                            });
                         }
-                    }
-                });
+                    });
             });
         self.engine.machines_open = open;
         if let Some((op, target)) = action {
@@ -2237,7 +2242,7 @@ impl App {
                     }
                 });
                 ui.label("Layout name (the filename inside layouts, without .json)");
-                ui.text_edit_singleline(&mut e.install_name);
+                ui.add(egui::TextEdit::singleline(&mut e.install_name).desired_width(f32::INFINITY));
                 ui.label(
                     "Inspect the report before activating. Only enable JavaScript packages you trust.",
                 );

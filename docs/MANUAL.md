@@ -783,7 +783,7 @@ Use Theme > Desktop and images to set local backgrounds and icons, or try [Alpin
 
 ## Layouts
 
-Open the gear menu and choose Layouts to install or switch [layout packages](LAYOUT-PACKAGES.md). Choose default to return to the standard desktop.
+Open the gear menu and choose Theme: **Layout** switches between [layout packages](LAYOUT-PACKAGES.md) and **Install layout…** adds one. An active package also has a Layouts menu at the top; choose default there to return to the standard desktop. While a form or the theme editor is open, the window shows the standard desktop.
 
 In a package layout, open Machines to manage configured SSH, Docker and WSL sessions. A package composer requires review before sending terminal input. See the [layout runtime notes](LAYOUT-PACKAGES.md#compatibility-boundary) for details.
 
