@@ -12,7 +12,7 @@ use agentdeck_core::setup::Setup;
 use agentdeck_core::{Config, Space};
 use eframe::egui::{self, Color32, RichText, Sense, Vec2};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -145,7 +145,11 @@ pub struct GitView {
     new_branch: String,
     /// The last action's result: (text, failed, when).
     note: Shared<Option<(String, bool, Instant)>>,
-    busy: Arc<AtomicBool>,
+    /// Actions asked for and not finished yet; they run one at a time.
+    busy: Arc<AtomicUsize>,
+    turn: Arc<Mutex<()>>,
+    /// One finished since the view last looked.
+    acted: Arc<AtomicBool>,
     /// A file whose changes are about to be thrown away: waits for a yes.
     confirm: Option<Change>,
     /// The branch asked to be deleted, waiting for a yes: its repo, its name and how many
@@ -316,6 +320,10 @@ impl GitView {
     }
 
     fn refresh(&mut self, ctx: &egui::Context, space: &Space, cfg: &Config) {
+        // an action finished: look again now (the branch, the repo chips, the history)
+        if !self.loading.load(Ordering::Relaxed) && self.acted.swap(false, Ordering::Relaxed) {
+            (self.state_at, self.repos_at, self.log_at) = (None, None, None);
+        }
         // the space's repos: every 15 s (it reads folders)
         if self.space != space.id
             || self
@@ -477,11 +485,11 @@ impl GitView {
         ctx: &egui::Context,
         what: impl FnOnce() -> anyhow::Result<String> + Send + 'static,
     ) {
-        if self.busy.swap(true, Ordering::Relaxed) {
-            return;
-        }
+        self.busy.fetch_add(1, Ordering::Relaxed);
         let (note, busy, ctx) = (self.note.clone(), self.busy.clone(), ctx.clone());
+        let (turn, acted) = (self.turn.clone(), self.acted.clone());
         std::thread::spawn(move || {
+            let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
             let r = what();
             if let Ok(mut n) = note.lock() {
                 *n = Some(match r {
@@ -489,7 +497,8 @@ impl GitView {
                     Err(e) => (format!("{e:#}"), true, Instant::now()),
                 });
             }
-            busy.store(false, Ordering::Relaxed);
+            busy.fetch_sub(1, Ordering::Relaxed);
+            acted.store(true, Ordering::Relaxed);
             ctx.request_repaint();
         });
         self.stale();
@@ -665,7 +674,7 @@ impl GitView {
             .and_then(|s| s.clone())
             .filter(|(p, _)| *p == repo)
             .map(|(_, s)| s);
-        let busy = self.busy.load(Ordering::Relaxed);
+        let busy = self.busy.load(Ordering::Relaxed) > 0;
         // several repos: one chip each, with its branch and how many files changed
         if self.repos.len() > 1 {
             let statuses = self
@@ -788,48 +797,11 @@ impl GitView {
                     // a click on the "new branch" box must not close the list it is in
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show_glass(ui, |ui| {
-                        for b in branches {
-                            if ui.pick(b == st.branch, &b).clicked() && b != st.branch {
-                                ui.close();
-                                let (r, b2) = (repo.to_path_buf(), b.clone());
-                                self.act(&ctx, move || {
-                                    gitview::switch(&r, &b2).map(|_| format!("on {b2} now"))
-                                });
-                            }
-                        }
                         let others: Vec<String> = self
                             .branches
                             .lock()
                             .map(|b| b.iter().filter(|x| **x != st.branch).cloned().collect())
                             .unwrap_or_default();
-                        if !others.is_empty() {
-                            ui.separator();
-                            let deletable = others.clone();
-                            ui.menu_button(format!("Merge into {}", st.branch), |ui| {
-                                crate::theme::roomy_menu(ui);
-                                for b in others {
-                                    if crate::kit::button(ui, &b).clicked() {
-                                        let (r, i, b2) =
-                                            (repo.to_path_buf(), id.clone(), b.clone());
-                                        self.act(&ctx, move || gitview::merge(&r, i.as_ref(), &b2));
-                                        ui.close();
-                                    }
-                                }
-                            });
-                            ui.menu_button("Delete a branch", |ui| {
-                                crate::theme::roomy_menu(ui);
-                                for b in deletable {
-                                    if crate::kit::button(ui, &b).clicked() {
-                                        match gitview::only_on(repo.as_path(), &b) {
-                                            Ok(n) => self.deleting = Some((repo.clone(), b, n)),
-                                            Err(e) => self.act(&ctx, move || Err(e)),
-                                        }
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        }
-                        ui.separator();
                         ui.horizontal(|ui| {
                             let typed = ui.add(
                                 egui::TextEdit::singleline(&mut self.new_branch)
@@ -851,15 +823,52 @@ impl GitView {
                                 });
                             }
                         });
+                        if !others.is_empty() {
+                            let deletable = others.clone();
+                            ui.menu_button(format!("Merge into {}", st.branch), |ui| {
+                                crate::theme::roomy_menu(ui);
+                                branch_list(ui, |ui| for b in others {
+                                    if crate::kit::button(ui, &b).clicked() {
+                                        let (r, i, b2) =
+                                            (repo.to_path_buf(), id.clone(), b.clone());
+                                        self.act(&ctx, move || gitview::merge(&r, i.as_ref(), &b2));
+                                        ui.close();
+                                    }
+                                });
+                            });
+                            ui.menu_button("Delete a branch", |ui| {
+                                crate::theme::roomy_menu(ui);
+                                branch_list(ui, |ui| for b in deletable {
+                                    if crate::kit::button(ui, &b).clicked() {
+                                        match gitview::only_on(repo.as_path(), &b) {
+                                            Ok(n) => self.deleting = Some((repo.clone(), b, n)),
+                                            Err(e) => self.act(&ctx, move || Err(e)),
+                                        }
+                                        ui.close();
+                                    }
+                                });
+                            });
+                        }
+                        ui.separator();
+                        for b in branches {
+                            if ui.pick(b == st.branch, &b).clicked() && b != st.branch {
+                                ui.close();
+                                let (r, b2) = (repo.to_path_buf(), b.clone());
+                                self.act(&ctx, move || {
+                                    gitview::switch(&r, &b2).map(|_| format!("on {b2} now"))
+                                });
+                            }
+                        }
                     });
                 let sync = match (&st.upstream, st.ahead, st.behind) {
                     (None, _, _) => "no upstream yet".to_string(),
+                    (Some(u), ..) if st.gone => format!("{u} is gone from the server"),
                     (Some(u), 0, 0) => format!("in step with {u}"),
                     (Some(u), a, b) => format!("{a} to push, {b} to pull ({u})"),
                 };
                 ui.label(RichText::new(sync).small().color(theme::muted()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let has_up = st.upstream.is_some();
+                    let has_up = st.upstream.is_some() && !st.gone;
                     for (label, what, tip) in [
                         ("Push", "push", "Send your commits, as this space's account"),
                         (
@@ -1112,12 +1121,19 @@ impl GitView {
                 .desired_rows(2)
                 .desired_width(f32::INFINITY),
         );
-        let can = !st.staged.is_empty() && !self.message.trim().is_empty() && !busy;
+        let finishes = self.merging.load(Ordering::Relaxed)
+            && !st.unstaged.iter().any(|c| c.kind == "conflict");
+        let can = (!st.staged.is_empty() || finishes) && !self.message.trim().is_empty() && !busy;
         if crate::kit::button_enabled(
             ui,
             can,
             egui::Button::new(
-                RichText::new(format!("Commit {} file(s)", st.staged.len())).strong(),
+                RichText::new(if finishes && st.staged.is_empty() {
+                    "Finish the merge".to_string()
+                } else {
+                    format!("Commit {} file(s)", st.staged.len())
+                })
+                .strong(),
             ),
         )
         .on_disabled_hover_text("Stage files and write a message first")
@@ -2682,6 +2698,13 @@ impl GitView {
 }
 
 /// The letter and colour of a change kind.
+/// A submenu's branches: they scroll when there are more than fit.
+fn branch_list(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::ScrollArea::vertical()
+        .max_height((ui.ctx().content_rect().height() * 0.6).max(240.0))
+        .show(ui, add);
+}
+
 fn letter_of(kind: &str) -> (&'static str, Color32) {
     match kind {
         "new" | "untracked" => ("A", theme::running()),

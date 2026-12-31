@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
+/// Goes before the command when it takes a file: the name is meant as written, not as a
+/// pattern (discarding "app/[id]/page" also discarded "app/i/page").
+pub(crate) const LITERAL: &str = "--literal-pathspecs";
+
 /// One changed file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
@@ -29,6 +33,8 @@ pub struct State {
     pub branch: String,
     /// The branch it tracks ("origin/main"), if any.
     pub upstream: Option<String>,
+    /// The tracked branch is no longer on the server.
+    pub gone: bool,
     pub ahead: u32,
     pub behind: u32,
     /// Staged for the next commit.
@@ -131,6 +137,7 @@ fn kind_of(c: char) -> &'static str {
 pub fn parse_status(out: &str) -> State {
     let mut st = State::default();
     let mut parts = out.split('\0').peekable();
+    let mut counted = false;
     while let Some(rec) = parts.next() {
         if rec.is_empty() {
             continue;
@@ -145,6 +152,7 @@ pub fn parse_status(out: &str) -> State {
             } else if let Some(u) = h.strip_prefix("branch.upstream ") {
                 st.upstream = Some(u.into());
             } else if let Some(ab) = h.strip_prefix("branch.ab ") {
+                counted = true;
                 for x in ab.split_whitespace() {
                     if let Some(a) = x.strip_prefix('+') {
                         st.ahead = a.parse().unwrap_or(0);
@@ -186,6 +194,8 @@ pub fn parse_status(out: &str) -> State {
             _ => {}
         }
     }
+    // (a repo without a first commit has no counts either)
+    st.gone = st.upstream.is_some() && !counted;
     st
 }
 
@@ -399,12 +409,16 @@ pub fn diff(repo: &Path, c: &Change, staged: bool) -> Result<Vec<Line>> {
         }
         return Ok(v);
     }
-    let mut args = vec!["diff", "--no-color", "--no-ext-diff", "-U3"];
+    let mut args = vec![LITERAL, "diff", "--no-color", "--no-ext-diff", "-U3"];
     if staged {
         args.push("--cached");
     }
     args.push("--");
     args.push(&c.path);
+    // a rename is two paths: without the old one the whole file reads as new
+    if let (true, Some(f)) = (staged, c.from.as_deref()) {
+        args.push(f);
+    }
     Ok(parse_diff(&run(repo, None, &args)?))
 }
 
@@ -479,7 +493,7 @@ pub fn counts(lines: &[Line]) -> (usize, usize) {
 }
 
 pub fn stage(repo: &Path, path: &str) -> Result<()> {
-    run(repo, None, &["add", "--", path]).map(|_| ())
+    run(repo, None, &[LITERAL, "add", "--", path]).map(|_| ())
 }
 
 pub fn stage_all(repo: &Path) -> Result<()> {
@@ -494,13 +508,13 @@ pub fn unstage(repo: &Path, c: &Change) -> Result<()> {
         paths.push(f);
     }
     // `restore --staged` needs a first commit; `rm --cached` covers a repo without one
-    let mut args = vec!["restore", "--staged", "--"];
+    let mut args = vec![LITERAL, "restore", "--staged", "--"];
     args.extend(&paths);
     match run(repo, None, &args) {
         Ok(_) => Ok(()),
         // only in a repo without a first commit: elsewhere `rm --cached` would stage a deletion
         Err(_) if run(repo, None, &["rev-parse", "--verify", "-q", "HEAD"]).is_err() => {
-            let mut args = vec!["rm", "--cached", "-q", "--"];
+            let mut args = vec![LITERAL, "rm", "--cached", "-q", "--"];
             args.push(&c.path);
             run(repo, None, &args).map(|_| ())
         }
@@ -518,7 +532,7 @@ pub fn discard(repo: &Path, c: &Change) -> Result<()> {
         }
         return std::fs::remove_file(&p).with_context(|| format!("deleting {}", c.path));
     }
-    run(repo, None, &["restore", "--", &c.path]).map(|_| ())
+    run(repo, None, &[LITERAL, "restore", "--", &c.path]).map(|_| ())
 }
 
 /// Commit what is staged, as the space's identity. Returns git's one-line summary.
@@ -544,6 +558,10 @@ pub fn branches(repo: &Path) -> Result<Vec<String>> {
     let mut cur = Vec::new();
     let mut rest = Vec::new();
     for l in out.lines() {
+        // "(HEAD detached at …)" is where you are, not a branch to switch to or delete
+        if l.get(2..).is_some_and(|n| n.starts_with('(')) {
+            continue;
+        }
         if let Some(b) = l.strip_prefix("* ") {
             cur.push(b.trim().to_string());
         } else {
@@ -1121,7 +1139,10 @@ pub fn commit_files(repo: &Path, hash: &str) -> Result<Vec<Change>> {
         repo,
         None,
         &[
+            "-c",
+            "core.quotepath=false",
             "show",
+            "--diff-merges=first-parent",
             "--no-color",
             "--name-status",
             "--format=",
@@ -1154,7 +1175,9 @@ pub fn commit_diff(repo: &Path, hash: &str, path: &str) -> Result<Vec<Line>> {
         repo,
         None,
         &[
+            LITERAL,
             "show",
+            "--diff-merges=first-parent",
             "--no-color",
             "--no-ext-diff",
             "-M",
@@ -1410,7 +1433,7 @@ pub fn resolve(parts: &[Part], picks: &[Option<Pick>]) -> String {
 
 /// Resolve a file in conflict by deleting it (one side deleted it, and that's the one kept).
 pub fn resolve_by_deleting(repo: &Path, path: &str) -> Result<()> {
-    run(repo, None, &["rm", "-q", "--", path]).map(|_| ())
+    run(repo, None, &[LITERAL, "rm", "-q", "--", path]).map(|_| ())
 }
 
 /// Write the resolved file and, when no conflict is left in it, mark it resolved (stage it).
@@ -1596,6 +1619,65 @@ mod tests {
         assert!(delete_branch(&d, "work", false).is_err());
         delete_branch(&d, "work", true).unwrap();
         assert_eq!(branches(&d).unwrap(), ["main"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn takes_file_names_as_written_and_knows_what_is_not_a_branch() {
+        let d = std::env::temp_dir().join(format!("adgit-lit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let g = |a: &[&str]| {
+            let o = command(&d, None)
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
+                .args(["-c", "core.autocrlf=false"])
+                .args(a)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{a:?}");
+        };
+        g(&["init", "-q", "-b", "main"]);
+        std::fs::write(d.join("[id]"), "1\n").unwrap();
+        std::fs::write(d.join("i"), "1\n").unwrap();
+        g(&["add", "-A"]);
+        g(&["commit", "-q", "-m", "a"]);
+        std::fs::write(d.join("[id]"), "2\n").unwrap();
+        std::fs::write(d.join("i"), "2\n").unwrap();
+        let picked = Change {
+            path: "[id]".into(),
+            from: None,
+            kind: "modified",
+        };
+        assert_eq!(counts(&diff(&d, &picked, false).unwrap()), (1, 1));
+        stage(&d, "[id]").unwrap();
+        assert_eq!(state(&d).unwrap().staged.len(), 1);
+        unstage(&d, &picked).unwrap();
+        discard(&d, &picked).unwrap();
+        let left = state(&d).unwrap().unstaged;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].path, "i");
+        g(&["switch", "-q", "--detach"]);
+        assert_eq!(branches(&d).unwrap(), ["main"]);
+        let gone = parse_status("# branch.head f\0# branch.upstream origin/f\0");
+        assert!(gone.gone);
+        let fine = parse_status("# branch.upstream origin/f\0# branch.ab +0 -0\0");
+        assert!(!fine.gone);
+        // a merge commit, with an accented name in it
+        g(&["restore", "."]);
+        g(&["switch", "-q", "-c", "other"]);
+        std::fs::write(d.join("caf\u{e9}.txt"), "x\n").unwrap();
+        g(&["add", "-A"]);
+        g(&["commit", "-q", "-m", "b"]);
+        g(&["switch", "-q", "main"]);
+        g(&["merge", "-q", "--no-ff", "other", "-m", "merge"]);
+        let head = log(&d, 1).unwrap()[0].hash.clone();
+        let files = commit_files(&d, &head).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "caf\u{e9}.txt");
+        assert_eq!(
+            counts(&commit_diff(&d, &head, &files[0].path).unwrap()),
+            (1, 0)
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
