@@ -1178,10 +1178,8 @@ impl GitView {
             .trim_end_matches('/');
         let row = ui.horizontal(|ui| {
             ui.label(RichText::new(letter).monospace().strong().color(col));
-            let r = ui.pick(picked, RichText::new(&name));
-            if !dir.is_empty() {
-                ui.label(RichText::new(dir).small().color(theme::muted()));
-            }
+            // the buttons first, so they stand in one column; the name and folder are cut
+            // to what they leave
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if staged {
                     if crate::kit::small_button(ui, "−")
@@ -1215,8 +1213,17 @@ impl GitView {
                         self.confirm = Some(c.clone());
                     }
                 }
-            });
-            r
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                    let r = ui.pick(picked, RichText::new(&name));
+                    if !dir.is_empty() && ui.available_width() > 40.0 {
+                        ui.label(RichText::new(dir).small().color(theme::muted()));
+                    }
+                    r
+                })
+                .inner
+            })
+            .inner
         });
         let r = row.inner.on_hover_text(match &c.from {
             Some(f) => format!("{} (was {f})", c.path),
