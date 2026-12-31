@@ -990,11 +990,12 @@ fn render_element(
                 let gap = number(&v["gap"], 40.);
                 let count = children.len().min(128);
                 let width = ui.available_width().max(0.);
+                // measured with the font the text is drawn in, or words wrap and get cut off
                 let font = ui
                     .style()
                     .override_font_id
                     .clone()
-                    .unwrap_or_else(|| egui::FontId::proportional(14.));
+                    .unwrap_or_else(|| egui::TextStyle::Body.resolve(ui.style()));
                 let fixed = children
                     .iter()
                     .take(count)
