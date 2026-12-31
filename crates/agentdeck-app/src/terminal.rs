@@ -1148,6 +1148,8 @@ impl Session {
         self.fit(ui.ctx(), cols, lines, cell);
 
         let id = resp.id;
+        // which console this is, wherever it is drawn
+        let me = std::sync::Arc::as_ptr(&self.term) as *const () as usize;
         if self.held {
             // it had the keyboard: it takes it back once it is reachable again
             if resp.has_focus() {
@@ -1157,8 +1159,14 @@ impl Session {
         } else if resp.clicked() || resp.drag_started() || self.want_focus {
             resp.request_focus();
             self.want_focus = false;
+        } else if had_keyboard_last(ui, me) && nobody_has_keyboard(ui) {
+            // a dialog, the search box or the board let go of the keyboard: back to where it was
+            resp.request_focus();
         }
         let focused = resp.has_focus();
+        if focused {
+            ui.data_mut(|d| d.insert_temp(last_console(), me));
+        }
         if focused {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
@@ -2708,6 +2716,21 @@ fn box_line(p: &egui::Painter, r: Rect, c: char, color: Color32) -> bool {
         fill(cx, cy, cx + w, r.bottom());
     }
     true
+}
+
+fn last_console() -> egui::Id {
+    egui::Id::unique("last-console-with-keyboard")
+}
+
+/// Whether this console is the one that had the keyboard last.
+fn had_keyboard_last(ui: &egui::Ui, me: usize) -> bool {
+    ui.data(|d| d.get_temp::<usize>(last_console())) == Some(me)
+}
+
+/// No field or widget holds the keyboard, and no dialog or menu is open.
+fn nobody_has_keyboard(ui: &egui::Ui) -> bool {
+    ui.memory(|m| m.focused().is_none() && m.top_modal_layer().is_none())
+        && !egui::Popup::is_any_open(ui.ctx())
 }
 
 #[cfg(test)]
