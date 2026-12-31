@@ -28,7 +28,7 @@ broken, and ticks it here.
       Discard on the task; also in Ctrl+K. Picture first.
 - [x] 3. Getting started, setting up agents, first run
 - [x] 4. Spaces and panes: sidebar, cards, edit forms, templates, share, import
-- [ ] 5. AI accounts and git identities
+- [x] 5. AI accounts and git identities
 - [ ] 6. Startup options and where a pane runs (WSL, Docker)
 - [ ] 7. Tabs and split view
 - [ ] 8. Browser tabs
@@ -86,3 +86,15 @@ broken, and ticks it here.
   pane move, duplicate, delete (asks first); Edit space; card start and temporary terminal.
 - Not tried: dragging to reorder, the Share file dialog, dropping a file on the window.
 - To decide: should "Duplicate space" come back?
+
+### Round 5 (area 5)
+
+- Fixed: an account name with capitals or a space ("Work Claude") could not be saved, and left
+  an empty login folder behind.
+- Works: a space's git name, email and SSH key reach its consoles and commits; `git-account`
+  set, use, list, rm (spaces keep their copy); the Git accounts box; Settings.
+- Not tried: Add and sign in, Sign in, a GitHub login folder, restarting an agent on another
+  account (they need real logins); the AI accounts box (it shows real logins).
+- For area 9: a console that ended with an error later reads "ended" / "needs you"; `stop` on
+  it says it "didn't stop after Ctrl+C".
+- For area 14: Ctrl+K finds nothing for "account".

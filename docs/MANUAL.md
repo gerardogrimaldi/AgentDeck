@@ -99,7 +99,8 @@ pane's command).
 - **AI accounts.** **Settings → AI accounts…** lists every Claude and Codex login of this PC
   with who is signed in (the email only) and which panes run on it now: this PC's own login, the
   `.claude-…` and `.codex-…` folders of your home folder, and the folders your panes set.
-  **Save name** makes one an account ("work", "personal"); **Sign in** opens a terminal to log
+  **Save name** makes one an account ("work", "personal"; kept in lowercase, spaces
+  as `-`); **Sign in** opens a terminal to log
   in (in Claude, type `/login`); **Add and sign in** makes a new login; **Remove** takes it out
   of AgentDeck and leaves its folder. The first time AgentDeck finds logins without a name, it
   asks what to call each one, **This PC's login** too. It looks in the usual folders, the
