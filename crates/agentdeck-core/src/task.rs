@@ -158,6 +158,8 @@ pub fn init_repo(dir: &Path) -> Result<()> {
 pub enum Starter {
     Claude,
     Codex,
+    /// Any other agent, run as its program.
+    Other(crate::setup::NewAgent),
     Shell,
 }
 
@@ -354,6 +356,11 @@ pub fn create(cfg: &mut Config, t: &NewTask) -> Result<String> {
     match t.starter {
         Starter::Claude => panes.push(agent_pane(AgentKind::Claude, "claude")),
         Starter::Codex => panes.push(agent_pane(AgentKind::Codex, "codex")),
+        Starter::Other((name, program, icon)) => {
+            let mut one = Space::default();
+            one.add_agent_pane(name, program, icon);
+            panes.append(&mut one.panes);
+        }
         Starter::Shell => {}
     }
     if t.shell || t.starter == Starter::Shell {
@@ -807,6 +814,28 @@ mod tests {
         git(&dir, &["reset", "-q", "--hard", "main"]).unwrap();
         let e = push_and_pr(&cfg, &id).unwrap_err().to_string();
         assert!(e.contains("nothing to send"), "{e}");
+    }
+
+    #[test]
+    fn another_agent_can_have_a_task_of_its_own() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let (_, mut cfg, _) = repo_with_a_done_task("other");
+        let t = NewTask {
+            parent: "app",
+            name: "two",
+            from: "",
+            starter: Starter::Other(("Gemini", "gemini", "gemini")),
+            shell: false,
+            account: None,
+            repo: None,
+        };
+        let id = create(&mut cfg, &t).unwrap();
+        let panes = &cfg.space(&id).unwrap().panes;
+        assert_eq!(panes.len(), 1);
+        assert_eq!(panes[0].command, Some(vec!["gemini".to_string()]));
+        assert!(panes[0].agent.is_some());
     }
 
     #[test]

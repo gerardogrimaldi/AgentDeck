@@ -21,6 +21,8 @@ pub struct NewTaskDraft {
     pub branches: Vec<String>,
     pub from: usize,
     pub starter: Starter,
+    /// The agent besides Claude and Codex the dialog was opened for.
+    pub other: Option<agentdeck_core::setup::NewAgent>,
     pub prompt: String,
     pub shell: bool,
     /// The accounts (profiles) to choose from, and the one the space uses now (for the first line).
@@ -60,6 +62,7 @@ impl NewTaskDraft {
             repo,
             from: 0,
             starter: Starter::Claude,
+            other: None,
             prompt: String::new(),
             shell: false,
             accounts: cfg.profiles.keys().cloned().collect(),
@@ -261,21 +264,22 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
             ui.add_space(8.0);
             ui.label(RichText::new("Start in it").color(theme::muted()));
             ui.horizontal(|ui| {
-                for (s, l) in [
-                    (Starter::Claude, "Claude"),
-                    (Starter::Codex, "Codex"),
-                    (Starter::Shell, "Shell only"),
-                ] {
+                let mut starters = vec![(Starter::Claude, "Claude"), (Starter::Codex, "Codex")];
+                starters.extend(d.other.map(|a| (Starter::Other(a), a.0)));
+                starters.push((Starter::Shell, "Shell only"));
+                let w = if starters.len() > 3 { 112.0 } else { 150.0 };
+                for (s, l) in starters {
                     let on = d.starter == s;
                     let b = egui::Button::new(if on { RichText::new(l).strong() } else { RichText::new(l) })
                         .fill(if on { theme::darken(theme::accent()) } else { theme::card() })
-                        .min_size(Vec2::new(150.0, 0.0));
+                        .min_size(Vec2::new(w, 0.0));
                     let r = crate::glass::action(ui, b, on.then(theme::accent));
                     // the agent's logo inside its button, beside the centered name
                     let logo = match s {
                         Starter::Claude => Some(crate::chrome::Glyph::Claude),
                         Starter::Codex => Some(crate::chrome::Glyph::Codex),
-                        Starter::Shell => None,
+                        // (a fourth button has no room beside its name for a logo)
+                        Starter::Other(_) | Starter::Shell => None,
                     };
                     if let Some(g) = logo {
                         let at = egui::pos2(r.rect.left() + 22.0, r.rect.center().y);
@@ -286,7 +290,7 @@ pub fn new_task_ui(ctx: &egui::Context, d: &mut NewTaskDraft) -> Option<bool> {
                     }
                 }
             });
-            if d.starter != Starter::Shell && !d.accounts.is_empty() {
+            if matches!(d.starter, Starter::Claude | Starter::Codex) && !d.accounts.is_empty() {
                 ui.add_space(8.0);
                 ui.label(RichText::new("Account").color(theme::muted()));
                 let same = format!("Same as {} ({})", d.parent_name, d.space_account);

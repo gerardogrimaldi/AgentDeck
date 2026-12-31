@@ -240,6 +240,40 @@ impl App {
                     r
                 });
                 ui.visuals_mut().widgets = keep;
+                // a task: what to do with its work, always in sight (right to left)
+                let task_buttons = |ui: &mut egui::Ui, act: &mut Option<SpaceAct>| {
+                    for (label, color, hint, what) in [
+                        (
+                            "Discard…",
+                            theme::failed(),
+                            "Delete its folder and branch",
+                            None,
+                        ),
+                        (
+                            "Merge…",
+                            theme::accent(),
+                            "Into the branch it started from",
+                            Some(true),
+                        ),
+                        (
+                            "Review",
+                            theme::accent(),
+                            "Its changes and commits",
+                            Some(false),
+                        ),
+                    ] {
+                        if glass::header_action(ui, label, color, false)
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            *act = Some(match what {
+                                None => SpaceAct::Task(TaskAct::Discard),
+                                Some(true) => SpaceAct::Task(TaskAct::Merge),
+                                Some(false) => SpaceAct::Review,
+                            });
+                        }
+                    }
+                };
                 // a terminal tab is open: the button acts on that pane
                 // (Stop while it runs, Restart once it ended); the tab's × closes it.
                 let open_tab = self
@@ -283,6 +317,9 @@ impl App {
                     {
                         act = Some(SpaceAct::Start);
                     }
+                }
+                if space.task.is_some() {
+                    task_buttons(ui, &mut act);
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if let Some((name, status, col)) = &pane_head {
@@ -349,6 +386,19 @@ impl App {
                                         .color(theme::attention()),
                                 )
                                 .on_hover_text(m.as_str());
+                            }
+                        }
+                        // a task: its branch, where it goes, and what it changed so far
+                        if let Some(t) = &space.task {
+                            let way = format!("{} → {}", t.branch, t.base);
+                            on_line(ui, &way, theme::accent());
+                            if let Some(c) = self.tasks.changes(&space.id) {
+                                if c.added > 0 {
+                                    on_line(ui, &format!("+{}", c.added), theme::running());
+                                }
+                                if c.removed > 0 {
+                                    on_line(ui, &format!("−{}", c.removed), theme::failed());
+                                }
                             }
                         }
                         // its repo: the branch, and the work not committed yet
@@ -447,6 +497,13 @@ impl App {
                 ))))
             }
             Some(SpaceAct::NewTask) => self.open_new_task(&sid),
+            Some(SpaceAct::Task(a)) => self.task_action(&sid, a),
+            Some(SpaceAct::Review) => {
+                // its Overview, on the Git view
+                self.tabs.insert(sid.clone(), None);
+                self.panes_view = PanesView::Git;
+                self.save_ui_state();
+            }
             Some(SpaceAct::EditSpace) => {
                 self.editor = Some(editor::Editor::Space(Box::new(editor::SpaceDraft::edit(
                     &space,

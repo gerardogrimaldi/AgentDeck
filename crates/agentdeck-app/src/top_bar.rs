@@ -752,6 +752,7 @@ impl App {
                 let mut quick: Option<(agentdeck_core::model::QuickItem, String)> = None;
                 let mut agent: Option<(&str, &str, &str)> = None;
                 let (mut add_web, mut add_terminal) = (false, false);
+                let mut own_copy: Option<agentdeck_core::setup::NewAgent> = None;
                 // a click in the SSH box must not close the menu it is in
                 let menu = egui::Popup::menu(&plus)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
@@ -787,10 +788,32 @@ impl App {
                     for (name, program, icon) in
                         self.agents_here.iter().flat_map(|(_, v)| v.iter().copied())
                     {
-                        if menu_item(ui, chrome::Glyph::named(icon), name).clicked() {
-                            agent = Some((name, program, icon));
-                            ui.close();
-                        }
+                        // a row of the menu's own height, the button inside it
+                        let row = Vec2::new(MENU_WIDTH, 28.0);
+                        let across = egui::Layout::left_to_right(egui::Align::Center);
+                        ui.allocate_ui_with_layout(row, across, |ui| {
+                            // as tall as the other rows of the menu
+                            ui.spacing_mut().button_padding.y = 0.0;
+                            ui.spacing_mut().interact_size.y = 24.0;
+                            let w = MENU_WIDTH - 92.0 - ui.spacing().item_spacing.x;
+                            let glyph = chrome::Glyph::named(icon);
+                            if menu_item_wide(ui, glyph, name, w).clicked() {
+                                agent = Some((name, program, icon));
+                                ui.close();
+                            }
+                            let own = egui::Button::new(RichText::new("own copy").small())
+                                .stroke(egui::Stroke::new(1.0, theme::accent().gamma_multiply(0.5)))
+                                .min_size(Vec2::new(92.0, 24.0));
+                            if crate::glass::action(ui, own, None)
+                                .on_hover_text(
+                                    "Start it in a folder of its own, on a new branch (a task)",
+                                )
+                                .clicked()
+                            {
+                                own_copy = Some((name, program, icon));
+                                ui.close();
+                            }
+                        });
                     }
                     ui.separator();
                     // the SSH box, then the entries of Settings → The + menu
@@ -810,7 +833,7 @@ impl App {
                                 let box_ = ui.add(
                                     egui::TextEdit::singleline(&mut self.quick_ssh)
                                         .hint_text(item.label.as_str())
-                                        .desired_width(120.0),
+                                        .desired_width(MENU_WIDTH - 130.0),
                                 );
                                 let ready = !self.quick_ssh.trim().is_empty();
                                 let go = crate::glass::enabled_action(
@@ -835,6 +858,9 @@ impl App {
                         }
                     }
                 });
+                if let (Some(a), Some(space)) = (own_copy, &space) {
+                    self.open_new_task_for(&space.id, Some(a));
+                }
                 if let (Some((item, host)), Some(space)) = (quick, &space) {
                     self.quick_pane(&space.id, &item, &host);
                 }
@@ -1558,9 +1584,14 @@ fn sidebar_toggle(ui: &mut egui::Ui, collapsed: bool) -> egui::Response {
 
 /// A menu entry with an icon at its left: the whole row is the button.
 fn menu_item(ui: &mut egui::Ui, glyph: chrome::Glyph, label: &str) -> egui::Response {
+    menu_item_wide(ui, glyph, label, MENU_WIDTH)
+}
+
+/// A fixed width: a menu is offered much more room than its entries need.
+const MENU_WIDTH: f32 = 270.0;
+
+fn menu_item_wide(ui: &mut egui::Ui, glyph: chrome::Glyph, label: &str, w: f32) -> egui::Response {
     let h = 28.0;
-    // a fixed width: a menu is offered much more room than its entries need
-    let w = 210.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     // drawn by hand: its name for screen readers and UI automation
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, label));

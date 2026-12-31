@@ -13,7 +13,7 @@ It describes AgentDeck on Windows. There is also an experimental Linux version: 
 1. **Make a space.** Click **+** next to *Spaces* in the sidebar. Give it a name, the
    project's folder and a color.
 2. **Add panes.** A pane is one program: a shell, an agent (Claude Code, Codex, Claude with
-   an Ollama model) or a server such as `npm run dev`. In the space, click **+** at the end of the tabs. **New pane…** (first) opens the full form, which begins with a **Start from** list (Claude Code, Terminal, SSH, Codex, Dev server and your own entries) that fills it in for you. **Temporary terminal** opens a shell in the space's folder and **Temporary browser** a web page: neither is saved, and both are gone once closed. Under *New agent* are the agents installed on this PC (Claude Code, Codex, Gemini CLI, Aider and others): a click makes a pane and starts it. Then the **SSH** box (type `user@host`, or a name from your ssh config, and press Enter or *Connect*). **Settings → The + menu** adds your own after them: a name, what it makes (a terminal, Claude Code, Codex, a command, or an SSH machine), an icon, and the command or machine. They are `[[settings.quick_add]]` in the config (see CONFIG.md). An empty space also offers one-click starts on its page.
+   an Ollama model) or a server such as `npm run dev`. In the space, click **+** at the end of the tabs. **New pane…** (first) opens the full form, which begins with a **Start from** list (Claude Code, Terminal, SSH, Codex, Dev server and your own entries) that fills it in for you. **Temporary terminal** opens a shell in the space's folder and **Temporary browser** a web page: neither is saved, and both are gone once closed. Under *New agent* are the agents installed on this PC (Claude Code, Codex, Gemini CLI, Aider and others): a click makes a pane and starts it, and **own copy** beside it opens **New task** with that agent picked (see *Tasks*). Then the **SSH** box (type `user@host`, or a name from your ssh config, and press Enter or *Connect*). **Settings → The + menu** adds your own after them: a name, what it makes (a terminal, Claude Code, Codex, a command, or an SSH machine), an icon, and the command or machine. They are `[[settings.quick_add]]` in the config (see CONFIG.md). An empty space also offers one-click starts on its page.
 3. **Start it.** **Start** at the top of the space starts every pane in order; **▶** on a
    pane's card starts just that one. Each running pane gets a tab with its console.
 4. **Come back to it.** Spaces and panes are saved in `Documents\AgentDeck\agentdeck.toml`,
@@ -420,7 +420,8 @@ In a narrow window the account goes first, then the cost chip, then the PC's CPU
 A **task** gives an agent its own copy of the repo on its own branch, so two agents never
 edit the same files.
 
-1. Right-click a space (or use its **⋯**) → **New task…**. A task belongs to **one git
+1. In the space, **+** at the end of the tabs → **own copy** beside an agent. Or right-click the
+   space (or use its **⋯**) → **New task…**, or **Ctrl+K** → *New task in …*. A task belongs to **one git
    repository**. AgentDeck finds the repos of the space by itself (its folder if it is one, the
    repos one level under a projects folder, the folder of each pane); with several, the dialog
    has a **Repository** list. Two repos can each have a task of the same name: they show as
@@ -431,7 +432,8 @@ edit the same files.
    starts the agent there.
 3. The task sits **under its space** in the sidebar with its branch, the lines changed
    (`+4 −1`) and what its agent is doing. Double-click the space to hide or show its tasks.
-4. **Right-click the task** to *Open in editor*, *Merge into its branch…*, *Push and open
+4. **Open the task** and its header has **Review** (the Git view on its folder: the changes not
+   committed yet and the history), **Merge…** and **Discard…**. **Right-click the task** to *Open in editor*, *Merge into its branch…*, *Push and open
    a PR…*, open a *New console in this task*, or discard it. Merging and discarding ask
    first; a merge with uncommitted work or conflicts changes nothing.
 

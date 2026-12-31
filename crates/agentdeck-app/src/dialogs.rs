@@ -397,7 +397,7 @@ impl App {
                 match agentdeck_core::task::init_repo(&f) {
                     Ok(()) => {
                         // on to the New task dialog, now that there is a repository
-                        self.open_new_task(&sid);
+                        self.open_new_task_for(&sid, self.task_agent);
                     }
                     Err(e) => self.note(format!("{e:#}"), true),
                 }

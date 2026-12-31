@@ -24,7 +24,7 @@ broken, and ticks it here.
 ## Areas
 
 - [x] 1. Tasks: bugs (merge, discard, PR, open in editor, several repos, CLI, MCP)
-- [ ] 2. Tasks rework: "in its own copy" in **+ → New agent**; visible Review, Merge and
+- [x] 2. Tasks rework: "in its own copy" in **+ → New agent**; visible Review, Merge and
       Discard on the task; also in Ctrl+K. Picture first.
 - [ ] 3. Getting started, setting up agents, first run
 - [ ] 4. Spaces and panes: sidebar, cards, edit forms, templates, share, import
@@ -59,3 +59,10 @@ broken, and ticks it here.
 - Works: several repos, same name in two repos, merge and discard from the window and the CLI.
 - Needs the maintainer: a real pull request on GitHub; Open in editor (opens your editor).
 - Not tried yet: the first message to an agent (needs a signed-in Claude or Codex).
+
+### Round 2 (area 2)
+
+- Chosen: an "own copy" button beside each agent in the + menu (opens New task with that agent
+  picked); Review, Merge and Discard in a task's header. Built, plus New task in Ctrl+K.
+- Review shows the Git view of the task's folder: there is no single diff of the whole task
+  against its base branch yet.

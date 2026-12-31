@@ -21,6 +21,7 @@ pub enum Action {
     AskMany,
     Machines,
     MachineTerminal(String),
+    NewTask(String),
 }
 
 impl Action {
@@ -39,6 +40,10 @@ impl Action {
             Action::AskMany => app.open_ask(),
             Action::Machines => app.open_machines(),
             Action::MachineTerminal(id) => app.machine_console(id, None),
+            Action::NewTask(s) => {
+                app.select(s);
+                app.open_new_task(s);
+            }
         }
     }
 }
@@ -73,6 +78,13 @@ pub fn actions(cfg: &Config, running: &BTreeMap<String, PaneLive>) -> Vec<Item> 
                 label: format!("Stop {name}"),
                 hint: "all its panes".into(),
                 action: Action::Stop(s.id.clone()),
+            });
+        }
+        if s.task.is_none() {
+            v.push(Item {
+                label: format!("New task in {name}"),
+                hint: "its own copy of the repo".into(),
+                action: Action::NewTask(s.id.clone()),
             });
         }
         for p in &s.panes {

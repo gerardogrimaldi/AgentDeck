@@ -356,6 +356,8 @@ pub struct App {
     ask: Option<AskDraft>,
     /// A space with no git repository, waiting for the yes of "create one?" (space id, name).
     init_repo_ask: Option<(String, String)>,
+    /// The agent "own copy" was clicked on, for the New task dialog about to open.
+    task_agent: Option<agentdeck_core::setup::NewAgent>,
     /// A pane waiting for the yes of "Delete pane…" (space, pane).
     delete_pane: Option<(String, String)>,
     /// A script Ctrl+clicked in a console, waiting in its box (run / editor / folder), and the
@@ -597,6 +599,7 @@ impl App {
             picture_ask: None,
             picture_always: false,
             init_repo_ask: None,
+            task_agent: None,
             popped: Default::default(),
             popped_at: Default::default(),
             web_titles: Default::default(),
@@ -1249,6 +1252,13 @@ impl App {
 
     /// The New task dialog for a space (a note when its folder isn't a git repo).
     fn open_new_task(&mut self, id: &str) {
+        self.open_new_task_for(id, None);
+    }
+
+    /// The same, with an agent already picked.
+    fn open_new_task_for(&mut self, id: &str, agent: Option<agentdeck_core::setup::NewAgent>) {
+        use agentdeck_core::task::Starter;
+        self.task_agent = agent;
         let Some(s) = self.cfg.space(id) else { return };
         let s = match s.parent().and_then(|p| self.cfg.space(p)) {
             Some(parent) => parent.clone(), // a task's own menu: a sibling task
@@ -1260,7 +1270,14 @@ impl App {
             return;
         }
         match tasks_ui::NewTaskDraft::for_space(&s, &self.cfg) {
-            Ok(d) => self.tasks.new = Some(d),
+            Ok(mut d) => {
+                match agent {
+                    Some((_, "claude", _)) | None => {}
+                    Some((_, "codex", _)) => d.starter = Starter::Codex,
+                    Some(a) => (d.starter, d.other) = (Starter::Other(a), Some(a)),
+                }
+                self.tasks.new = Some(d);
+            }
             Err(e) => self.note(e, true),
         }
     }
@@ -2214,6 +2231,8 @@ enum SpaceAct {
     PaneRestart,
     NewPane,
     NewTask,
+    Task(TaskAct),
+    Review,
     EditSpace,
     Autostart,
 }
