@@ -268,7 +268,7 @@ impl GitView {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 egui::ScrollArea::vertical()
                     .id_salt("git-compare-files")
-                    .auto_shrink([false, false])
+                    .auto_shrink([false, this.stacked])
                     .show_rows(ui, 28.0, found.files.len(), |ui, range| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         for (c, n) in &found.files[range] {

@@ -710,10 +710,20 @@ impl GitView {
             self.editor = cfg.settings.editor.clone();
         }
         // a short window scrolls the page: the lists and the diff keep a height worth using
-        egui::ScrollArea::vertical()
-            .id_salt("git-page")
-            .auto_shrink([false, false])
-            .show(ui, |ui| self.show_inner(ui, space, cfg));
+        // its scrollbar goes in the panel's right margin: the page stays as wide as the header
+        // over it, with the bar or without
+        let mut page = ui.available_rect_before_wrap();
+        let width = page.width();
+        page.max.x += ui.spacing().scroll.allocated_width();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("git-page")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_max_width(width);
+                    self.show_inner(ui, space, cfg);
+                });
+        });
         self.edit.take()
     }
 
@@ -1072,7 +1082,7 @@ impl GitView {
         egui::ScrollArea::vertical()
             .id_salt("git-files")
             .max_height(list_h)
-            .auto_shrink([false, false])
+            .auto_shrink([false, self.stacked])
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("Staged ({})", st.staged.len())).strong());
@@ -1390,10 +1400,15 @@ impl GitView {
             // room for both, the page scrolling in a short window
             let height = avail.y.max(least_height);
             let list_h = (height * list_part).round();
-            ui.allocate_ui_with_layout(Vec2::new(avail.x, list_h), down, |ui| list(self, ui));
+            let used = ui
+                .allocate_ui_with_layout(Vec2::new(avail.x, list_h), down, |ui| list(self, ui))
+                .response
+                .rect
+                .height();
             ui.separator();
-            // less the separator and the gaps, or the page scrolls by a few points
-            let rest = Vec2::new(avail.x, height - list_h - 34.0);
+            // what is left of the window (less the separator and the gaps), so the page only
+            // scrolls when that is too little to read in
+            let rest = Vec2::new(avail.x, (avail.y - used - 34.0).max(240.0));
             ui.allocate_ui_with_layout(rest, down, |ui| shown(self, ui));
             return;
         }
@@ -1546,7 +1561,7 @@ impl GitView {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 egui::ScrollArea::vertical()
                     .id_salt("git-history")
-                    .auto_shrink([false, false])
+                    .auto_shrink([false, this.stacked])
                     .show_rows(ui, row_h, commits.len(), |ui, range| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         // as wide as the rows on screen need (at most 10 lanes): the subjects
