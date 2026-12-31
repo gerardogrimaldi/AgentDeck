@@ -1604,15 +1604,9 @@ fn account_text(l: &agentdeck_core::accounts::Label) -> String {
 
 /// The account a space or pane runs as: a small tag, "work · me@example.com".
 fn account_chip(ui: &mut egui::Ui, l: &agentdeck_core::accounts::Label) {
-    let text = account_text(l);
-    egui::Frame::new()
-        .fill(theme::hover())
-        .corner_radius(8.0)
-        .inner_margin(egui::Margin::symmetric(7, 1))
-        .show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(text).small().color(theme::muted())).truncate());
-        })
-        .response
+    // plain text, like the folder beside it: a filled box read as a button that isn't one
+    let text = RichText::new(account_text(l)).small().color(theme::muted());
+    ui.add(egui::Label::new(text).truncate())
         .on_hover_text("The account its agents log in as");
 }
 

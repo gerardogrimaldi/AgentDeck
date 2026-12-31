@@ -357,7 +357,8 @@ impl App {
                             .as_ref()
                             .filter(|(l, _)| waiting(l) || (show_word && room > 420.0))
                         {
-                            account_chip(ui, l);
+                            on_line(ui, &account_text(l), theme::muted())
+                                .on_hover_text("The account its agents log in as");
                         }
                     } else {
                         // only the room left of the buttons: whatever does not fit is cut, never
@@ -378,7 +379,8 @@ impl App {
                         });
                         // the account it runs as, and a note when the repo is another account's
                         if let Some((l, mismatch)) = &acct {
-                            account_chip(ui, l);
+                            on_line(ui, &account_text(l), theme::muted())
+                                .on_hover_text("The account its agents log in as");
                             if let Some(m) = mismatch {
                                 ui.label(
                                     RichText::new("⚠ other account's repo")
