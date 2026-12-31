@@ -104,11 +104,12 @@ pub fn pump(
             _ => {}
         }
     }
-    // Windows redraws a console when it is resized: one row more, then the real size
+    // Windows redraws a console when it is resized: one column less, then the real size (never
+    // a row more: that redraw is taller than the terminal and scrolls it, a line off from then on)
     let (cols, rows) = size();
     {
         let mut w = wr.lock().map_err(|_| anyhow::anyhow!("lock"))?;
-        write_frame(&mut *w, RESIZE, &size_frame(cols, rows.saturating_add(1)))?;
+        write_frame(&mut *w, RESIZE, &size_frame(cols.saturating_sub(1), rows))?;
         write_frame(&mut *w, RESIZE, &size_frame(cols, rows))?;
     }
 
@@ -505,8 +506,8 @@ mod tests {
         .unwrap();
         assert_eq!(ended, Ended::Detached);
         let got = host.join().unwrap();
-        // the size is sent (one row more, then the real one) to make the console redraw
-        assert_eq!(got[0], (RESIZE, size_frame(120, 41)));
+        // the size is sent (one column less, then the real one) to make the console redraw
+        assert_eq!(got[0], (RESIZE, size_frame(119, 40)));
         assert_eq!(got[1], (RESIZE, size_frame(120, 40)));
         // what was typed before Ctrl+\\ arrived, in order, and nothing after it
         let typed_in: Vec<u8> = got
