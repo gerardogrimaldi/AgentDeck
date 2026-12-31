@@ -75,6 +75,18 @@ struct Console {
 }
 
 impl Console {
+    /// Ended on purpose (its tab closed, a new run, `close` from a command): the program is
+    /// killed and the pseudo console closed with it. Killing alone ends only the launcher,
+    /// and what it started lives on while anyone (an open window) still holds the console.
+    fn end(&self) {
+        self.ending.store(true, Ordering::SeqCst);
+        if let Ok(mut k) = self.killer.lock() {
+            let _ = k.kill();
+        }
+        let master = self.master.lock().ok().and_then(|mut m| m.take());
+        drop(master);
+    }
+
     fn running(&self) -> bool {
         self.exit.lock().map(|e| e.is_none()).unwrap_or(false)
     }
@@ -440,10 +452,7 @@ impl Host {
                     .ok()
                     .and_then(|mut m| m.remove(&hello.target));
                 if let Some(c) = c {
-                    c.ending.store(true, Ordering::SeqCst);
-                    if let Ok(mut k) = c.killer.lock() {
-                        let _ = k.kill();
-                    }
+                    c.end();
                 }
                 write_frame(&mut conn, REPLY, &serde_json::to_vec(&Answer::Ok(()))?)?;
             }
@@ -501,10 +510,7 @@ impl Host {
             .ok()
             .and_then(|mut m| m.remove(&h.target))
         {
-            old.ending.store(true, Ordering::SeqCst);
-            if let Ok(mut k) = old.killer.lock() {
-                let _ = k.kill();
-            }
+            old.end();
         }
         let pty = native_pty_system();
         let pair = pty
@@ -723,10 +729,7 @@ impl Host {
                     }
                 }
                 CLOSE => {
-                    c.ending.store(true, Ordering::SeqCst);
-                    if let Ok(mut k) = c.killer.lock() {
-                        let _ = k.kill();
-                    }
+                    c.end();
                     if let Ok(mut m) = self.consoles.lock() {
                         if m.get(target).is_some_and(|x| Arc::ptr_eq(x, &c)) {
                             m.remove(target);
