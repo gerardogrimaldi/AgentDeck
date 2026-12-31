@@ -1023,7 +1023,8 @@ impl AgentDeckMcp {
             let starter = match a.agent.as_deref().unwrap_or("claude") {
                 "codex" => task::Starter::Codex,
                 "shell" => task::Starter::Shell,
-                _ => task::Starter::Claude,
+                "claude" => task::Starter::Claude,
+                other => anyhow::bail!("no agent '{other}' for a task: claude, codex or shell"),
             };
             let id = task::create(
                 &mut cfg,

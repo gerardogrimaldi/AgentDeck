@@ -35,12 +35,13 @@ impl App {
                 });
             }
             TaskAct::Discard => {
-                let (dirty, commits) =
-                    agentdeck_core::task::discard_loses(&self.cfg, id).unwrap_or((0, 0));
-                let lose = match (dirty, commits) {
-                    (0, 0) => "Nothing in it is lost: it has no changes.".to_string(),
-                    (d, c) => format!(
+                let lose = match agentdeck_core::task::discard_loses(&self.cfg, id) {
+                    Ok((0, 0)) => "Nothing in it is lost: it has no changes.".to_string(),
+                    Ok((d, c)) => format!(
                         "This throws away {d} changed file(s) and {c} commit(s) not merged. It can't be undone."
+                    ),
+                    Err(e) => format!(
+                        "AgentDeck can't tell what would be lost ({e:#}). Look in its folder first: it can't be undone."
                     ),
                 };
                 self.tasks.confirm = Some(Confirm {

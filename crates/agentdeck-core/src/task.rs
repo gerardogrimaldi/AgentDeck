@@ -2,17 +2,27 @@
 //! agents working on different things never edit the same files. Created next to the repo
 //! (`<repo>-tasks/<name>`), shown nested under its space, merged back or discarded when done.
 
-use crate::{Agent, AgentKind, Config, Pane, PaneKind, Space, TaskInfo};
+use crate::{Agent, AgentKind, Config, GitIdentity, Pane, PaneKind, Space, TaskInfo};
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Run git in `dir`; its output (trimmed) or its error message.
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    git_as(dir, None, args)
+}
+
+/// The same as a space's git identity (author, SSH key, GitHub login): for what writes or sends.
+fn git_as(dir: &Path, id: Option<&GitIdentity>, args: &[&str]) -> Result<String> {
     let mut c = Command::new("git");
     c.arg("-C").arg(dir).args(args);
     // only looking: never take the index lock (a commit at the same moment would fail on it)
     c.env("GIT_OPTIONAL_LOCKS", "0");
+    // never stop for a question nobody can answer from the window
+    c.env("GIT_TERMINAL_PROMPT", "0");
+    if let Some(i) = id {
+        c.envs(crate::launch::git_env(i));
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -504,7 +514,7 @@ fn task_parts(cfg: &Config, id: &str) -> Result<(Space, TaskInfo, PathBuf, PathB
 /// worktree, branch and space. Refuses when there's work not committed, when the repo's
 /// checkout is on another branch, or when the merge conflicts (nothing is left half-done).
 pub fn merge(cfg: &mut Config, id: &str) -> Result<String> {
-    let (_, info, dir, repo) = task_parts(cfg, id)?;
+    let (task, info, dir, repo) = task_parts(cfg, id)?;
     let intact = git(&dir, &["rev-parse", "--git-dir"]).is_ok();
     // a folder git lost track of may hold work nobody committed: merging doesn't delete it
     // (an empty one holds no work: it is what a half-finished removal leaves)
@@ -536,7 +546,8 @@ pub fn merge(cfg: &mut Config, id: &str) -> Result<String> {
             bail!("the repo's folder has changes not committed: commit or stash them first");
         }
         let msg = format!("Merge {}", info.branch);
-        if let Err(e) = git(&repo, &["merge", "--no-ff", "-m", &msg, &info.branch]) {
+        let args = ["merge", "--no-ff", "-m", &msg, &info.branch];
+        if let Err(e) = git_as(&repo, task.git_identity.as_ref(), &args) {
             let _ = git(&repo, &["merge", "--abort"]);
             bail!("the merge has conflicts, nothing was changed ({e})");
         }
@@ -586,13 +597,23 @@ pub fn discard(cfg: &mut Config, id: &str) -> Result<String> {
 
 /// What discarding would throw away: changed files not committed, and commits not merged.
 pub fn discard_loses(cfg: &Config, id: &str) -> Result<(usize, usize)> {
-    let (_, info, dir, _) = task_parts(cfg, id)?;
+    let (_, info, dir, repo) = task_parts(cfg, id)?;
+    let intact = git(&dir, &["rev-parse", "--git-dir"]).is_ok();
+    let empty = std::fs::read_dir(&dir).map_or(true, |mut d| d.next().is_none());
+    if !intact && !empty {
+        bail!("the task's folder lost its link to the repo, so what is in it can't be counted");
+    }
     let dirty = git(&dir, &["status", "--porcelain"])
         .map(|o| o.lines().filter(|l| !l.is_empty()).count())
         .unwrap_or(0);
+    // of the task's branch, which is what gets deleted (its folder may be on another one)
     let commits = git(
-        &dir,
-        &["rev-list", "--count", &format!("{}..HEAD", info.base)],
+        &repo,
+        &[
+            "rev-list",
+            "--count",
+            &format!("{}..{}", info.base, info.branch),
+        ],
     )
     .ok()
     .and_then(|n| n.parse().ok())
@@ -602,8 +623,9 @@ pub fn discard_loses(cfg: &Config, id: &str) -> Result<(usize, usize)> {
 
 /// Push the task's branch and open a pull request for it with the GitHub CLI.
 pub fn push_and_pr(cfg: &Config, id: &str) -> Result<String> {
-    let (_, info, dir, _) = task_parts(cfg, id)?;
-    git(&dir, &["push", "-u", "origin", &info.branch])?;
+    let (task, info, dir, _) = task_parts(cfg, id)?;
+    let who = task.git_identity.as_ref();
+    git_as(&dir, who, &["push", "-u", "origin", &info.branch])?;
     let mut c = Command::new("gh");
     c.current_dir(&dir).args([
         "pr",
@@ -614,6 +636,9 @@ pub fn push_and_pr(cfg: &Config, id: &str) -> Result<String> {
         "--head",
         &info.branch,
     ]);
+    if let Some(i) = who {
+        c.envs(crate::launch::git_env(i));
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -712,6 +737,41 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         merge(&mut cfg, &id).unwrap();
         assert!(!dir.exists() && cfg.space(&id).is_none());
+    }
+
+    #[test]
+    fn a_merge_is_made_as_the_spaces_git_identity() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let (_, mut cfg, id) = repo_with_a_done_task("who");
+        let repo = repo_root(cfg.space("app").unwrap()).unwrap();
+        cfg.space_mut(&id).unwrap().git_identity = Some(crate::model::GitIdentity {
+            name: Some("Space Person".into()),
+            email: Some("space@example.com".into()),
+            ..Default::default()
+        });
+        merge(&mut cfg, &id).unwrap();
+        assert_eq!(
+            git(&repo, &["log", "-1", "--format=%an <%ae>"]).unwrap(),
+            "Space Person <space@example.com>"
+        );
+    }
+
+    #[test]
+    fn discarding_says_what_is_lost_even_off_its_branch() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let (dir, cfg, id) = repo_with_a_done_task("lose");
+        assert_eq!(discard_loses(&cfg, &id).unwrap(), (0, 1));
+        // the agent moved the folder elsewhere: the task's branch still goes with a discard
+        git(&dir, &["checkout", "-q", "--detach", "main"]).unwrap();
+        assert_eq!(discard_loses(&cfg, &id).unwrap(), (0, 1));
+        // git lost track of a folder with files in it: nothing can be counted
+        std::fs::remove_file(dir.join(".git")).unwrap();
+        std::fs::write(dir.join("c.txt"), "x").unwrap();
+        assert!(discard_loses(&cfg, &id).is_err());
     }
 
     #[test]

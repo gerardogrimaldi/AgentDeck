@@ -2840,10 +2840,12 @@ fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
         TaskCmd::Discard { task: id, yes } => {
             let mut cfg = home.load()?;
             if !yes {
-                let (dirty, commits) = task::discard_loses(&cfg, &id)?;
-                bail!(
-                    "this throws away {dirty} changed file(s) and {commits} commit(s) not merged: add --yes"
-                );
+                match task::discard_loses(&cfg, &id) {
+                    Ok((dirty, commits)) => bail!(
+                        "this throws away {dirty} changed file(s) and {commits} commit(s) not merged: add --yes"
+                    ),
+                    Err(e) => bail!("{e:#}: add --yes to delete it anyway"),
+                }
             }
             close_space_consoles(home, &cfg, &id);
             let msg = task::discard(&mut cfg, &id)?;
