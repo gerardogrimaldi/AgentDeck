@@ -425,12 +425,15 @@ impl App {
                                 }
                             } else if let Some((cpu, mem)) = stats.per.get(t).filter(|_| parts.load)
                             {
-                                fit_label(ui, RichText::new("|").color(theme::hover()));
+                                let load = format!("CPU {:.0}% · {}", cpu, sysstats::bytes(*mem));
+                                // no separator with nothing after it
+                                let font = egui::FontId::proportional(theme::fs(12.5));
+                                let need = text_width(ui, &load, font) + 30.0;
+                                let r = (need <= ui.available_width()).then(|| {
+                                    ui.label(RichText::new("|").color(theme::hover()));
+                                    ui.label(small(load))
+                                });
                                 let h = stats.per_history.get(t).cloned().unwrap_or_default();
-                                let r = fit_label(
-                                    ui,
-                                    small(format!("CPU {:.0}% · {}", cpu, sysstats::bytes(*mem))),
-                                );
                                 if let Some(r) = r {
                                     r.on_hover_ui(|ui| {
                                         sysstats::sparkline(ui, &h, 0, "This console's programs");
