@@ -80,7 +80,7 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
-    /// Open a space (or one pane) in the AgentDeck window (Windows Terminal when set so), dependencies first.
+    /// Open a space (or one pane) in the AgentDeck window (on Windows, Windows Terminal when set so), dependencies first.
     Start {
         target: Target,
         /// Only panes marked autostart (whole space only).
@@ -141,7 +141,7 @@ enum Cmd {
     /// background, type into it, wait until it goes quiet, read what it shows.
     #[command(subcommand)]
     Console(ConsoleCmd),
-    /// Browsers agents can drive (Edge, through its DevTools): a browser tab inside AgentDeck or a
+    /// Browsers agents can drive (Edge on Windows, Chrome or Chromium elsewhere, through DevTools): a browser tab inside AgentDeck or a
     /// headless one. Open, read, click, type, run JavaScript, take a picture.
     #[command(subcommand)]
     Browser(BrowserCmd),
@@ -1384,6 +1384,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 if embedded && live::app_running() {
                     home.push_request(&store::Request::Stop {
                         target: t.to_string(),
+                        force: false,
                     })?;
                     ok(
                         json,
@@ -1392,6 +1393,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     return Ok(ExitCode::SUCCESS);
                 }
             }
+            // tell the window first, so it doesn't report the end as a crash
+            if let (Some(t), true, true) = (&target, force, live::app_running()) {
+                home.push_request(&store::Request::Stop {
+                    target: t.to_string(),
+                    force: true,
+                })?;
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+            }
             let mut l = live::Live::new()?;
             let n = match (&target, all) {
                 (_, true) => l.stop_space(None),
@@ -1399,7 +1408,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 (Some(t), _) => l.stop_space(Some(&t.space)),
                 (None, false) => bail!("give a <space>[/<pane>] or --all"),
             };
-            ok(json, format!("stopped {n} process(es)"));
+            // 0 here with --force: the window closed it already
+            let message = match (&target, force, n) {
+                (Some(t), true, 0) => format!("stopped {t}"),
+                _ => format!("stopped {n} process(es)"),
+            };
+            ok(json, message);
         }
         Cmd::Console(c) => return console_cmd(&home, json, c),
         Cmd::Browser(c) => return browser_cmd(&home, json, c),

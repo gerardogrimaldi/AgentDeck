@@ -193,7 +193,7 @@ It applies to programs run on this PC: panes over SSH, in WSL or in Docker do no
 | `command` | string[] | default shell | argv; mutually exclusive with `agent` |
 | `agent` | table | — | agent preset (below) |
 | `env` | table | `{}` | extra env vars |
-| `env_from` | table | `{}` | `NAME = "secret:<credential name>"` — read from Windows Credential Manager at launch; store it with `cmdkey /generic:<credential name> /user:agentdeck /pass` |
+| `env_from` | table | `{}` | `NAME = "secret:<credential name>"` — read from the system's secret store at launch. Windows: `cmdkey /generic:<credential name> /user:agentdeck /pass`. Linux: `secret-tool store --label="AgentDeck <credential name>" agentdeck <credential name>`. macOS: `security add-generic-password -a agentdeck -s <credential name> -w` |
 | `profile` | string | — | merges a named env set |
 | `color`, `icon` | string | space's | tab color, and its picture instead of the one for what it runs (`server`, `shell`, `check`, `play`, `git`, `web`, `ssh`, an agent's name) (Claude Code panes: kept in step with the session's `/color`, nearest of its 8 colors) |
 | `font_size` | number | space's, then theme's | terminal font size in points (spaces have it too) |

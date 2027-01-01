@@ -264,8 +264,8 @@ pub fn open_gh_login(dir: &str) -> Result<()> {
     let dir = expand(dir);
     let _ = std::fs::create_dir_all(&dir);
     let script = format!(
-        "$env:GH_CONFIG_DIR='{}'; gh auth login --git-protocol https",
-        dir.replace('\'', "''")
+        "{}gh auth login --git-protocol https",
+        crate::accounts::set_var("GH_CONFIG_DIR", &dir)
     );
     #[cfg(windows)]
     {
@@ -285,10 +285,7 @@ pub fn open_gh_login(dir: &str) -> Result<()> {
         Ok(())
     }
     #[cfg(not(windows))]
-    {
-        let _ = script;
-        anyhow::bail!("signing in from here is for Windows")
-    }
+    crate::util::open_terminal(&script)
 }
 
 #[cfg(test)]

@@ -16,8 +16,8 @@ It describes AgentDeck on Windows. There is also an experimental Linux version: 
    an Ollama model) or a server such as `npm run dev`. In the space, click **+** at the end of the tabs. **New pane…** (first) opens the full form, which begins with a **Start from** list (Claude Code, Terminal, SSH, Codex, Dev server and your own entries) that fills it in for you. **Temporary terminal** opens a shell in the space's folder and **Temporary browser** a web page: neither is saved, and both are gone once closed. Under *New agent* are the agents installed on this PC (Claude Code, Codex, Gemini CLI, Aider and others): a click makes a pane and starts it, and **own copy** beside it opens **New task** with that agent picked (see *Tasks*). Then the **SSH** box (type `user@host`, or a name from your ssh config, and press Enter or *Connect*). **Settings → The + menu** adds your own after them: a name, what it makes (a terminal, Claude Code, Codex, a command, or an SSH machine), an icon, and the command or machine. They are `[[settings.quick_add]]` in the config (see CONFIG.md). An empty space also offers start cards on its page (Claude Code, Codex, Shell, Dev server): each opens the form already filled in.
 3. **Start it.** **Start** at the top of the space starts every pane in order; **▶** on a
    pane's card starts just that one. Each running pane gets a tab with its console.
-4. **Come back to it.** Spaces and panes are saved in `Documents\AgentDeck\agentdeck.toml`,
-   so they survive reinstalling. Already have `.bat` launchers? Drop them on the window to
+4. **Come back to it.** Spaces and panes are saved in `Documents\AgentDeck\agentdeck.toml`
+   (on Linux `~/.config/agentdeck/agentdeck.toml`), so they survive reinstalling. Already have `.bat` launchers? Drop them on the window to
    import them.
 
 ## AgentDeck on Linux
@@ -46,6 +46,14 @@ What differs from Windows:
   window (they use a headless Chrome or Chromium, if one is installed).
 - On Wayland desktops there's no show/hide hotkey, and AgentDeck runs through XWayland.
 - On GNOME, the tray icon needs the AppIndicator extension.
+- **Sign in** opens your desktop's terminal (`$TERMINAL`, GNOME Terminal, Konsole, kitty and
+  others).
+- Secrets come from the desktop keyring, through `secret-tool` (package `libsecret-tools`).
+  Notifications use `notify-send` (package `libnotify-bin`).
+- A theme that follows light or dark mode reads the desktop's `color-scheme` setting.
+- `import` reads Windows launchers (`.bat`, `.cmd`, `.ps1`), not shell scripts.
+- With NVIDIA's driver, AgentDeck sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` so browser tabs
+  aren't black, and consoles inherit it.
 
 ## When a console stops with an error
 

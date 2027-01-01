@@ -88,7 +88,11 @@ impl ThemeDraft {
         ui.checkbox(
             &mut self.auto,
             if cfg!(windows) {
-                "Follow Windows light or dark mode"
+                if cfg!(windows) {
+                    "Follow Windows light or dark mode"
+                } else {
+                    "Follow the desktop's light or dark mode"
+                }
             } else {
                 "Follow the system's light or dark mode"
             },
@@ -134,7 +138,7 @@ impl ThemeDraft {
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Outcome {
         crate::editor::pinned_title(ui, "Theme");
         ui.label(
-            RichText::new("Every color, font and size of the window. Changes preview live; Save writes a file in Documents\\AgentDeck\\themes.")
+            RichText::new("Every color, font and size of the window. Changes preview live; Save writes a file in the themes folder of AgentDeck's config folder.")
                 .small()
                 .color(theme::muted()),
         );

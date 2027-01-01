@@ -228,7 +228,7 @@ pub fn run(home: &Path, target: &str) -> Result<i32> {
     let info =
         running(home).context("AgentDeck's consoles are not running (open AgentDeck first)")?;
     let guard = term::Raw::enter().context(if cfg!(windows) {
-        "attach needs a terminal (run it in Windows Terminal, PowerShell or cmd)"
+        "attach needs a terminal (run it in one, not through a pipe)"
     } else {
         "attach needs a terminal"
     })?;

@@ -778,11 +778,19 @@ pub fn login_command(agent: Agent) -> (&'static str, &'static [&'static str]) {
     }
 }
 
-/// The PowerShell text that runs the login of `agent` with its folder variable set to `dir`.
+/// Shell text that sets `var` for what follows in the login window.
+pub(crate) fn set_var(var: &str, value: &str) -> String {
+    if cfg!(windows) {
+        format!("$env:{var}='{}'; ", value.replace('\'', "''"))
+    } else {
+        format!("export {var}='{}'; ", value.replace('\'', "'\\''"))
+    }
+}
+
+/// The shell text (PowerShell on Windows, sh elsewhere) that runs the login of `agent` with its folder variable set to `dir`.
 pub fn login_script(agent: Agent, dir: &str) -> String {
     let (prog, args) = login_command(agent);
-    let dir = expand(dir).replace('\'', "''");
-    let mut s = format!("$env:{}='{}'; ", agent.var(), dir);
+    let mut s = set_var(agent.var(), &expand(dir));
     s.push_str(prog);
     for a in args {
         s.push(' ');
@@ -802,7 +810,7 @@ pub fn open_login(agent: Agent, dir: &str) -> Result<()> {
 /// /status in it), or Codex's status command.
 pub fn open_check(agent: Agent, dir: Option<&str>) -> Result<()> {
     let mut script = match dir {
-        Some(d) => format!("$env:{}='{}'; ", agent.var(), expand(d).replace('\'', "''")),
+        Some(d) => set_var(agent.var(), &expand(d)),
         None => String::new(),
     };
     script.push_str(match agent {
@@ -853,10 +861,7 @@ fn run_in_window(script: String) -> Result<()> {
         Ok(())
     }
     #[cfg(not(windows))]
-    {
-        let _ = script;
-        bail!("logging in from here is for Windows")
-    }
+    crate::util::open_terminal(&script)
 }
 
 /// The profile a pane runs as: its own, else its space's.
@@ -1077,6 +1082,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn the_login_script_sets_the_folder_and_runs_the_agent() {
         assert_eq!(
             login_script(Agent::Claude, "C:\\a b\\it's"),
@@ -1085,6 +1091,15 @@ mod tests {
         assert_eq!(
             login_script(Agent::Codex, "D:\\x"),
             "$env:CODEX_HOME='D:\\x'; codex login"
+        );
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn the_login_script_quotes_the_folder_for_sh() {
+        assert_eq!(
+            login_script(Agent::Codex, "/tmp/it's a"),
+            "export CODEX_HOME='/tmp/it'\\''s a'; codex login"
         );
     }
 

@@ -34,7 +34,11 @@ pub fn import_file(path: &Path) -> Result<Imported> {
         .as_deref()
     {
         Some("ps1") => Ok(import_ps1(&text, stem)),
-        _ => import_bat(&text, stem, &dir),
+        Some("bat") | Some("cmd") => import_bat(&text, stem, &dir),
+        _ => anyhow::bail!(
+            "{} is not a .bat, .cmd or .ps1 file: only those can be imported",
+            path.display()
+        ),
     }
 }
 

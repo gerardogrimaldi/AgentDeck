@@ -987,9 +987,18 @@ impl AgentDeckMcp {
         description = "Stop a space or pane. Inside the window: Ctrl+C first, then forced after stop_timeout (force: true kills now)."
     )]
     async fn stop(&self, Parameters(a): Parameters<StopArg>) -> Out {
+        if a.force && live::app_running() {
+            // tell the window first, so it doesn't report the end as a crash
+            let _ = self.home.push_request(&Request::Stop {
+                target: a.target.clone(),
+                force: true,
+            });
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+        }
         if !a.force && live::app_running() {
             return match self.home.push_request(&Request::Stop {
                 target: a.target.clone(),
+                force: false,
             }) {
                 Ok(()) => ok(
                     json!({ "ok": true, "message": "asked the window to stop it (Ctrl+C, then force)" }),

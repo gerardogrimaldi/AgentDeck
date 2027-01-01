@@ -332,6 +332,9 @@ pub enum Request {
     },
     Stop {
         target: String,
+        /// Close right away, without asking with Ctrl+C first.
+        #[serde(default)]
+        force: bool,
     },
     Show {
         target: String,

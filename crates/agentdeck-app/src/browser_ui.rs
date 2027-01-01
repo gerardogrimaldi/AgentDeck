@@ -373,8 +373,8 @@ pub struct Browsers {
     pub tabs: BTreeMap<String, WebTab>,
     /// The DevTools port of the tabs' browser, once it runs.
     port: Option<u16>,
-    #[cfg_attr(not(feature = "browser"), allow(dead_code))]
-    #[cfg_attr(target_os = "linux", allow(dead_code))] // there: on the GTK thread
+    // (on Linux the pages are on the GTK thread)
+    #[cfg_attr(any(not(feature = "browser"), target_os = "linux"), allow(dead_code))]
     ctx: Option<engine::Context>,
     /// WebView2 isn't there (or failed): why, said once.
     pub broken: Option<String>,
@@ -765,9 +765,12 @@ impl Browsers {
                 self.dirty = true;
             }
             Err(e) => {
-                let msg = format!(
-                    "Browser tabs need WebView2 (the Edge engine that comes with Windows): {e}"
-                );
+                let needs = if cfg!(windows) {
+                    "WebView2 (the Edge engine that comes with Windows)"
+                } else {
+                    "WebKitGTK (libwebkit2gtk-4.1)"
+                };
+                let msg = format!("Browser tabs need {needs}: {e}");
                 w.failed = Some(msg.clone());
                 self.broken = Some(msg);
             }

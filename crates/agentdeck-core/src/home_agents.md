@@ -87,7 +87,7 @@ log in as another account; `--repo <name>` picks the repository when the space h
 
 ## A browser to use
 
-AgentDeck gives agents a browser (Edge, through its DevTools): a tab in a space of the window,
+AgentDeck gives agents a browser (Edge on Windows, Chrome or Chromium elsewhere, through DevTools): a tab in a space of the window,
 where the person sees it, or a headless one. Use it to check a web app you build.
 
 ```

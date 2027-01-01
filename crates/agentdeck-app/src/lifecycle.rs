@@ -230,6 +230,11 @@ impl App {
     /// Stop a pane or a whole space. Terminals inside the window get Ctrl+C first (per
     /// the pane's stop_signal) and are force-killed after stop_timeout.
     pub(crate) fn stop(&mut self, target: &str) {
+        self.stop_how(target, false)
+    }
+
+    /// `force`: close right away, without Ctrl+C. Either way it was asked for: not a crash.
+    pub(crate) fn stop_how(&mut self, target: &str, force: bool) {
         let targets: Vec<String> = if target.contains('/') {
             vec![target.to_string()]
         } else {
@@ -268,7 +273,7 @@ impl App {
                 continue;
             }
             let pane = self.cfg.pane_at(&t).cloned();
-            let gentle = pane.as_ref().is_some_and(|p| p.stops_with_ctrl_c());
+            let gentle = !force && pane.as_ref().is_some_and(|p| p.stops_with_ctrl_c());
             match self.sessions.get(&t) {
                 // (one that already failed only waits for Enter: nothing to ask politely)
                 Some(sess) if !sess.exited() && gentle && crate::crash_code(sess).is_none() => {
@@ -501,7 +506,7 @@ impl App {
                     target,
                     autostart_only,
                 } => self.start(&target, autostart_only),
-                store::Request::Stop { target } => self.stop(&target),
+                store::Request::Stop { target, force } => self.stop_how(&target, force),
                 store::Request::Restart { target } => self.restart_tab(&target),
                 store::Request::Usage => write_state(&h.dir, "usage.json", &self.usage_report()),
                 store::Request::Split {
