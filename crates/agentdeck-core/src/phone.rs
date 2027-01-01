@@ -1986,6 +1986,43 @@ pub fn run(home: PathBuf, api: Arc<dyn Consoles>) {
     });
 }
 
+/// The page's settings. An AgentDeck left running through an update (the console host, which
+/// keeps the consoles) can't read a settings file with something newer in it: the page's own
+/// section is read on its own then, or the page would go off without a word. Something unknown
+/// inside that section keeps it off, as it may be a new limit on who gets in.
+fn page_settings(home: &Path, said: &mut bool) -> crate::model::Phone {
+    let h = crate::store::Home::found_at(home);
+    let why = match h.load() {
+        Ok(c) => {
+            *said = false;
+            return c.settings.phone;
+        }
+        Err(e) => format!("{e:#}"),
+    };
+    let own = std::fs::read_to_string(h.config_path())
+        .ok()
+        .and_then(|t| own_section(&t));
+    if !*said {
+        *said = true;
+        let then = match own {
+            Some(_) => "the page goes by its own section",
+            None => "the page is off",
+        };
+        crate::log::write(
+            home,
+            "phone",
+            &format!("the settings can't be read, so {then}: {why}"),
+        );
+    }
+    own.unwrap_or_default()
+}
+
+/// `[settings.phone]` of a settings file, whatever the rest of it says.
+fn own_section(text: &str) -> Option<crate::model::Phone> {
+    let file: toml::Table = toml::from_str(text).ok()?;
+    file.get("settings")?.get("phone")?.clone().try_into().ok()
+}
+
 fn run_loop(home: PathBuf, api: Arc<dyn Consoles>, me: u64) {
     let born = Instant::now();
     {
@@ -2003,6 +2040,8 @@ fn run_loop(home: PathBuf, api: Arc<dyn Consoles>, me: u64) {
         // the last error of each address that couldn't be listened on: said once, not every
         // two seconds while it stays the same
         let mut failing: HashMap<SocketAddr, String> = HashMap::new();
+        // an unreadable settings file is said once
+        let mut unreadable = false;
         loop {
             // a newer run took over: let go of everything this one serves
             if RUN.load(Ordering::SeqCst) != me {
@@ -2018,10 +2057,7 @@ fn run_loop(home: PathBuf, api: Arc<dyn Consoles>, me: u64) {
                 ctx.closed.store(true, Ordering::Relaxed);
                 return;
             }
-            let phone = crate::store::Home::found_at(&home)
-                .load()
-                .map(|c| c.settings.phone)
-                .unwrap_or_default();
+            let phone = page_settings(&home, &mut unreadable);
             if let Ok(mut p) = ctx.phone.lock() {
                 *p = phone.clone();
             }
@@ -2096,7 +2132,7 @@ fn run_loop(home: PathBuf, api: Arc<dyn Consoles>, me: u64) {
                 crate::log::write(&home, "phone", "the internet address turned itself off");
                 want_public = false;
             }
-            if !want_public {
+            if !(phone.enabled && phone.public) {
                 let _ = std::fs::remove_file(public_since_path(&home));
             }
             // a Funnel an older AgentDeck left on in the background: taken down, once
@@ -2274,6 +2310,18 @@ fn run_loop(home: PathBuf, api: Arc<dyn Consoles>, me: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_reads_its_section_past_newer_settings() {
+        let on =
+            "[settings]\nfrom_a_newer_one = 1\n[settings.phone]\nenabled = true\nport = 7001\n";
+        let phone = own_section(on).expect("its own section");
+        assert!(phone.enabled);
+        assert_eq!(phone.port, 7001);
+        // something unknown in the section itself may limit who gets in
+        assert!(own_section("[settings.phone]\nenabled = true\nonly_me = true\n").is_none());
+        assert!(own_section("not toml [").is_none());
+    }
 
     struct Fake {
         typed: Mutex<Vec<(String, Vec<u8>, bool)>>,

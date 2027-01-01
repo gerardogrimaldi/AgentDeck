@@ -719,6 +719,9 @@ impl App {
                 app.updater.check(ctx, up.auto_install);
             }
         }
+        if let Some(h) = &app.home {
+            phone_revive::watch(&h.dir);
+        }
         // what the window remembers (state/ui.json), read once
         let ui_saved: serde_json::Value = app
             .home
