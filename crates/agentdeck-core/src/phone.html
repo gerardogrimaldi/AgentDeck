@@ -677,10 +677,45 @@
         .catch(function (e) { if (e.message !== "unpaired") stateEl.textContent = e.message; });
     });
   }
+  // how many characters of a ruled line fit across the screen (0: unknown, leave lines alone)
+  function ruleColumns() {
+    var probe = document.createElement("span"); probe.textContent = new Array(41).join("\u2500");
+    outEl.appendChild(probe);
+    var one = probe.getBoundingClientRect().width / 40; outEl.removeChild(probe);
+    var st = getComputedStyle(outEl);
+    var room = outEl.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight);
+    return one > 0 && room > 0 ? Math.floor(room / one) : 0;
+  }
+  // A program draws its ruled lines as wide as the console on the PC: here they would wrap onto
+  // two or three rows, so their long rules are cut to fit. `parts` are a line's texts; only a line
+  // that is mostly rule is touched.
+  function fitRules(parts, cols) {
+    var line = parts.join(""), over = Array.from(line.replace(/\s+$/, "")).length - cols;
+    if (!cols || over <= 0) return parts;
+    var re = /([\u2500\u2501\u2504\u2505\u2508\u2509\u254c\u254d\u2550_=-])\1{7,}/g;
+    var rules = [], ruled = 0;
+    parts.forEach(function (t, i) {
+      var m; re.lastIndex = 0;
+      while ((m = re.exec(t))) { rules.push({ i: i, at: m.index, len: m[0].length, cut: 0 }); ruled += m[0].length; }
+    });
+    if (ruled * 2 < line.trim().length) return parts;
+    while (over > 0) {   // from the longest first, so they end up even
+      var best = null;
+      rules.forEach(function (r) { if (r.len - r.cut > 2 && (!best || r.len - r.cut > best.len - best.cut)) best = r; });
+      if (!best) break;
+      best.cut++; over--;
+    }
+    var out = parts.slice();
+    for (var k = rules.length - 1; k >= 0; k--) {   // from the end, so earlier places stay right
+      var r = rules[k], t = out[r.i];
+      out[r.i] = t.slice(0, r.at) + t.slice(r.at, r.at + r.len - r.cut) + t.slice(r.at + r.len);
+    }
+    return out;
+  }
   // the console's text in its colors (runs of [text, fg, bg, flags] per line), with the cursor
   function paintRuns(runs, cur) {
     var frag = document.createDocumentFragment();
-    var cl = cur ? cur[0] : -1, cc = cur ? cur[1] : -1;
+    var cl = cur ? cur[0] : -1, cc = cur ? cur[1] : -1, cols = ruleColumns();
     function span(t, r) {
       if (!r[1] && !r[2] && !r[3]) return document.createTextNode(t);
       var e = document.createElement("span"); e.textContent = t;
@@ -692,7 +727,12 @@
     }
     for (var li = 0; li < runs.length; li++) {
       var col = 0, placed = li !== cl;
-      runs[li].forEach(function (r) {
+      var line = runs[li];
+      if (li !== cl) {   // the cursor's line keeps its columns
+        var texts = fitRules(line.map(function (r) { return r[0]; }), cols);
+        line = line.map(function (r, i) { return [texts[i], r[1], r[2], r[3]]; });
+      }
+      line.forEach(function (r) {
         var chars = Array.from(r[0]);
         if (!placed && cc >= col && cc < col + chars.length) {
           var k = cc - col;
@@ -715,6 +755,8 @@
   // the console's text, with its cursor (line, column) as a block
   function paint(text, cur, runs) {
     if (runs && runs.length) { paintRuns(runs, cur); return; }
+    var cols = ruleColumns();
+    text = text.split("\n").map(function (l, i) { return cur && i === cur[0] ? l : fitRules([l], cols)[0]; }).join("\n");
     if (!cur) { outEl.textContent = text; return; }
     var lines = text.split("\n"), li = cur[0], col = cur[1];
     if (li >= lines.length) { outEl.textContent = text; return; }
@@ -734,7 +776,7 @@
     stateEl.textContent = stateWord(j.state, currentAgent);
     stateEl.className = "tag " + (j.state === "quiet" && !currentAgent ? "idle" : j.state);
     // colors count too: a menu's highlight can move without the text changing
-    var key = j.text + "|" + (j.cursor ? j.cursor.join(",") : "") + "|" + (j.runs ? JSON.stringify(j.runs) : "");
+    var key = outEl.clientWidth + "|" + j.text + "|" + (j.cursor ? j.cursor.join(",") : "") + "|" + (j.runs ? JSON.stringify(j.runs) : "");
     if (key !== lastText) {
       lastText = key; paint(j.text, j.cursor, j.runs);
       if (stick) outEl.scrollTop = outEl.scrollHeight;

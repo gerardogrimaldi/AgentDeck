@@ -571,6 +571,7 @@ serves a small web page, and the phone opens it in its browser.
   pick one on the phone and it is pasted into the console, as Ctrl+V with a picture does on the
   PC (for Claude Code). It is made at most 2000 pixels a side, put on this PC's clipboard (what
   was copied there before is replaced) and the console gets Alt+V.
+  Ruled lines drawn as wide as the PC's console are shortened to the phone's screen.
 - **Put it on the Home Screen.** The page offers it at the top of the list: *Show me how* names the
   buttons (on an iPhone: Share, then *Add to Home Screen*). It then opens full screen, like an app.
   A phone only shows its own install question for secure (HTTPS) pages, so on a plain address
