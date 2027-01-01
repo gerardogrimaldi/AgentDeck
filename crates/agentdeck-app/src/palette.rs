@@ -162,7 +162,11 @@ pub fn actions(cfg: &Config, running: &BTreeMap<String, PaneLive>) -> Vec<Item> 
     });
     v.push(Item {
         label: "Open config folder".into(),
-        hint: "Documents\\AgentDeck".into(),
+        hint: if cfg!(windows) {
+            "Documents\\AgentDeck".into()
+        } else {
+            "~/.config/agentdeck".into()
+        },
         action: Action::OpenFolder,
     });
     // the manual, by section

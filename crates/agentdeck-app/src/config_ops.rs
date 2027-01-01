@@ -74,6 +74,7 @@ impl App {
             .ctx
             .system_theme()
             .map(|t| t == egui::Theme::Light)
+            .or_else(|| desktop_light(self.cfg.settings.theme_auto))
             .or(self.system_light);
         if light != self.system_light {
             let before = self.theme_name().to_owned();
@@ -84,7 +85,10 @@ impl App {
                 if !first {
                     let mode = if light == Some(true) { "light" } else { "dark" };
                     let name = self.theme_name().to_owned();
-                    self.note(format!("Windows is in {mode} mode: theme '{name}'"), false);
+                    self.note(
+                        format!("The system is in {mode} mode: theme '{name}'"),
+                        false,
+                    );
                 }
             }
         }
@@ -384,4 +388,40 @@ impl App {
             }
         }
     }
+}
+
+/// The desktop's light or dark mode where the window system doesn't tell (Linux): asked from
+/// `gsettings` every few seconds, in the background, once a theme follows it.
+#[cfg(target_os = "linux")]
+fn desktop_light(wanted: bool) -> Option<bool> {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    static MODE: AtomicU8 = AtomicU8::new(0); // 0 not known, 1 dark, 2 light
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    if !wanted {
+        return None;
+    }
+    STARTED.call_once(|| {
+        std::thread::spawn(|| loop {
+            let out = std::process::Command::new("gsettings")
+                .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+                .output();
+            if let Ok(o) = out {
+                if o.status.success() {
+                    let dark = String::from_utf8_lossy(&o.stdout).contains("dark");
+                    MODE.store(if dark { 1 } else { 2 }, Ordering::Relaxed);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        });
+    });
+    match MODE.load(Ordering::Relaxed) {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn desktop_light(_wanted: bool) -> Option<bool> {
+    None
 }

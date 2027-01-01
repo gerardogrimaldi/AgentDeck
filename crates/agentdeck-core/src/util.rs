@@ -274,6 +274,45 @@ pub fn paste_safe(text: &str) -> String {
     text.replace("\x1b[201~", "").replace("\x1b[200~", "")
 }
 
+/// Open the desktop's terminal running the sh text `script`, then a shell, so what it said can
+/// be read. The script sets its own variables: some terminals don't pass ours on.
+#[cfg(not(windows))]
+pub fn open_terminal(script: &str) -> anyhow::Result<()> {
+    let full = format!("{script}; exec \"${{SHELL:-sh}}\"");
+    if cfg!(target_os = "macos") {
+        anyhow::bail!("open a terminal and run: {script}");
+    }
+    let chosen = std::env::var("TERMINAL").unwrap_or_default();
+    // (program, what goes before the command to run)
+    let terminals: [(&str, &[&str]); 12] = [
+        ("xdg-terminal-exec", &[]),
+        (chosen.as_str(), &["-e"]),
+        ("x-terminal-emulator", &["-e"]),
+        ("gnome-terminal", &["--"]),
+        ("konsole", &["-e"]),
+        ("xfce4-terminal", &["-x"]),
+        ("kitty", &[]),
+        ("alacritty", &["-e"]),
+        ("foot", &[]),
+        ("ghostty", &["-e"]),
+        ("wezterm", &["start", "--"]),
+        ("xterm", &["-e"]),
+    ];
+    for (program, before) in terminals {
+        if program.is_empty() {
+            continue;
+        }
+        let mut c = std::process::Command::new(program);
+        c.args(before).args(["sh", "-c", &full]);
+        if let Ok(mut child) = c.spawn() {
+            // reaped when it closes
+            std::thread::spawn(move || child.wait());
+            return Ok(());
+        }
+    }
+    anyhow::bail!("no terminal program was found. Open one and run: {script}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

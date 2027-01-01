@@ -7,6 +7,8 @@ For 64-bit (x86-64) desktops: Ubuntu 22.04 or newer and others of its age.
        sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 libxkbcommon-x11-0 libgl1 libegl1 \
          libx11-xcb1 libxcursor1 libxi6 libxrandr2 git
 
+   For secrets and notifications, also `libsecret-tools` and `libnotify-bin`.
+
 2. In the unpacked folder, run `./install.sh` (no sudo). AgentDeck appears in your applications
    menu. Your configuration is created in `~/.config/agentdeck/`.
 

@@ -2779,7 +2779,7 @@ impl GitView {
                 Some(u) => (u.to_string(), server),
                 // a folder asks for no login
                 None if server == "a folder" => ("no login needed".into(), server),
-                None => ("whichever login Windows has saved".into(), server),
+                None => ("whichever login this PC has saved".into(), server),
             },
         };
         let mut rows = vec![

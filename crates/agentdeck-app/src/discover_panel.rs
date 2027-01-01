@@ -86,7 +86,7 @@ impl DiscoverDraft {
     pub fn ui(&mut self, ui: &mut egui::Ui, cfg: &Config) -> Outcome {
         crate::editor::pinned_title(ui, "Discover");
         ui.label(
-            RichText::new("Sessions, local models, SSH hosts (~/.ssh/config) and WSL distributions on this PC. Add one as a pane: sessions resume in their own folder, with the right Claude account.")
+            RichText::new("Sessions, local models, SSH hosts (~/.ssh/config) and, on Windows, WSL distributions. Add one as a pane: sessions resume in their own folder, with the right Claude account.")
                 .small()
                 .color(theme::muted()),
         );

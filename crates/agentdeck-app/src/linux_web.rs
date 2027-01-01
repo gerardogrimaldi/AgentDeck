@@ -28,8 +28,11 @@ pub fn init() -> bool {
     if std::env::var_os("DISPLAY").is_none() {
         return false;
     }
-    // GTK must use X11 too: a page can only be a child of a window of the same kind
-    std::env::set_var("GDK_BACKEND", "x11");
+    // GTK must use X11 too: a page can only be a child of a window of the same kind. Said to
+    // GDK itself, not with GDK_BACKEND: consoles would inherit that and their programs with it.
+    if std::env::var("GDK_BACKEND").is_ok_and(|v| !v.contains("x11")) {
+        std::env::remove_var("GDK_BACKEND");
+    }
     // WebKitGTK draws nothing but black with NVIDIA's driver and its DMA-BUF renderer
     // ("Failed to create GBM buffer"). A value you set yourself is kept.
     const DMABUF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
@@ -42,6 +45,7 @@ pub fn init() -> bool {
     let started = std::thread::Builder::new()
         .name("gtk".into())
         .spawn(move || {
+            gtk::gdk::set_allowed_backends("x11");
             if gtk::init().is_err() {
                 let _ = tx.send(false);
                 return;
