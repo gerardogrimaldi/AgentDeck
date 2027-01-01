@@ -19,3 +19,5 @@ on Linux yet. `./install.sh --uninstall` removes it and keeps your spaces.
   window (they use a headless Chrome or Chromium, if one is installed).
 - On Wayland desktops there's no show/hide hotkey, and AgentDeck runs through XWayland.
 - On GNOME, the tray icon needs the AppIndicator extension.
+- With NVIDIA's driver, AgentDeck sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` so browser tabs aren't
+  black. Consoles you open inherit it. To choose yourself, set it before starting AgentDeck.
