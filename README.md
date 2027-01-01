@@ -198,11 +198,18 @@ until then, release files are unsigned and each is published with its SHA-256 ch
 
 ## Privacy
 
-AgentDeck does not collect or transmit personal data. The only network requests it makes on its
-own are to api.github.com and github.com, to check for and download new versions of AgentDeck;
-this can be disabled under Settings > Updates. Spaces, settings and themes are stored locally in
-`Documents\AgentDeck`. Programs run inside AgentDeck connect to their own services as usual;
-AgentDeck does not inspect or relay their traffic.
+AgentDeck does not collect personal data and sends nothing to its maintainer. On its own it
+contacts api.github.com and github.com, to check for and download new versions of AgentDeck;
+this can be disabled under Settings > Updates.
+
+The phone page is off until you turn it on. It shows your consoles to the phones you pair and
+takes what they type, over your local network or Tailscale (or, only if you also turn that on, a
+public Tailscale Funnel address). Its notifications go through your phone's push service, such as
+Apple's or Google's.
+
+Spaces, settings and themes are stored locally in `Documents\AgentDeck`. Programs run inside
+AgentDeck connect to their own services as usual; AgentDeck does not inspect or relay their
+traffic.
 
 ## License
 
