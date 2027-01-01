@@ -436,6 +436,22 @@ pub fn apply(ctx: &egui::Context, t: &Theme) -> Vec<String> {
                 defs.families.entry(fam).or_default().push("symbols".into());
             }
         }
+        // a second face for the few symbols some Linux symbol fonts lack (⎇), and last the
+        // built-in console font, which has the arrows (↻ ↑ ↶)
+        if let Some(bytes) = system_font(MORE_SYMBOL_FONTS) {
+            defs.font_data
+                .insert("more-symbols".into(), Arc::new(FontData::from_owned(bytes)));
+            for fam in [FontFamily::Proportional, FontFamily::Monospace] {
+                defs.families
+                    .entry(fam)
+                    .or_default()
+                    .push("more-symbols".into());
+            }
+        }
+        defs.families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .push("Hack".into());
         for (spec, family, label) in [
             (&t.font.ui, FontFamily::Proportional, "ui"),
             (&t.font.mono, FontFamily::Monospace, "mono"),
@@ -558,6 +574,8 @@ const SYMBOL_FONTS: &[&str] = &[
     "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
     "/usr/share/fonts/truetype/ancient-scripts/Symbola_hint.ttf",
 ];
+/// Linux only: a common desktop font with symbols Noto Sans Symbols 2 has not.
+const MORE_SYMBOL_FONTS: &[&str] = &["/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf"];
 /// A bold face for **bold** text, per system.
 const BOLD_FONTS: &[&str] = &[
     "%WINDIR%\\Fonts\\segoeuib.ttf",
