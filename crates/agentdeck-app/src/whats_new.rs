@@ -75,7 +75,7 @@ impl WhatsNew {
                 ui.set_max_width(560.0);
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("⟳")
+                        RichText::new("↻")
                             .size(crate::theme::fs(20.0))
                             .color(theme::accent()),
                     );

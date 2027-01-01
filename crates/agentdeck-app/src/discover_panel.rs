@@ -97,7 +97,7 @@ impl DiscoverDraft {
                     .hint_text("Filter…")
                     .desired_width(180.0),
             );
-            if crate::glass::action(ui, egui::Button::new("⟳"), None)
+            if crate::glass::action(ui, egui::Button::new("↻"), None)
                 .on_hover_text("Search again")
                 .clicked()
             {

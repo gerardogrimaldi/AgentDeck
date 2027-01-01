@@ -177,6 +177,9 @@ impl App {
             match spawned {
                 Ok(sess) => {
                     self.sessions.insert(tgt.clone(), sess);
+                    // a stop still waiting was for the run before: it must not close this one
+                    self.pending_kills.retain(|(k, _)| *k != tgt);
+                    self.pending_nudges.retain(|(k, _)| *k != tgt);
                     self.remember_login(&tgt, &spec.env);
                     // a fresh run: its end and errors get reported again
                     self.exit_seen.remove(&tgt);
