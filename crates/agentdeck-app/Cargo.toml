@@ -35,8 +35,11 @@ rquickjs = { version = "0.15.0", features = ["loader"] }
 [build-dependencies]
 winresource = "0.1.34"
 
-# the tray icon on Linux (StatusNotifierItem, over the zbus the app already has)
 [target.'cfg(target_os = "linux")'.dependencies]
+# OpenGL on X11 and Wayland. Without these the window's visual does not match the GL config,
+# and NVIDIA refuses to start (EGL BadConfig).
+eframe = { version = "0.38.1", default-features = false, features = ["x11", "wayland"] }
+# the tray icon on Linux (StatusNotifierItem, over the zbus the app already has)
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 # the global hotkey (X11)
 x11rb = "0.13.2"
