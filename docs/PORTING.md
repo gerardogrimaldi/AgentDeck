@@ -55,7 +55,7 @@ Windows-only, to fence off or replace:
 2. Make it usable: login shell as default shell, `xdg-open`/`open`, config folders per system,
    the Firewall and Tailscale helpers hidden off Windows.
 3. Tray, notifications, browser tabs per system.
-4. Release assets and the updater.
+4. Release assets and the updater. Done on Linux (v0.1.92); not on macOS.
 
 The window can be opened with no screen through Xvfb and software OpenGL (in the container:
 `xvfb imagemagick libgl1 libegl1 libgl1-mesa-dri libxkbcommon-x11-0 libxcursor1 libxrandr2
