@@ -103,8 +103,8 @@ pub fn restart(ctx: &egui::Context) {
 
 /// Restart, giving the new window these arguments too.
 pub fn restart_with(ctx: &egui::Context, args: &[&str]) {
-    if let Ok(exe) = std::env::current_exe() {
-        // current_exe() still names the original path, which now holds the new version
+    if let Ok(exe) = agentdeck_core::util::current_exe() {
+        // this still names the original path, which now holds the new version
         // --after-update: the new window waits for this one to finish closing
         if std::process::Command::new(&exe)
             .arg("--after-update")

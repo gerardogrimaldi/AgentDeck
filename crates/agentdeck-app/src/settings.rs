@@ -332,7 +332,7 @@ fn check_firewall(
         *f = None;
     }
     std::thread::spawn(move || {
-        let found = match (phone.enabled, std::env::current_exe()) {
+        let found = match (phone.enabled, agentdeck_core::util::current_exe()) {
             (true, Ok(exe)) => {
                 agentdeck_core::firewall::check(&exe, &agentdeck_core::phone::addresses(&phone))
             }
@@ -1002,7 +1002,7 @@ impl SettingsWindow {
                                 *f = None;
                             }
                             std::thread::spawn(move || {
-                                if let Ok(exe) = std::env::current_exe() {
+                                if let Ok(exe) = agentdeck_core::util::current_exe() {
                                     agentdeck_core::firewall::allow(&exe, &profiles);
                                     let found = agentdeck_core::firewall::check(
                                         &exe,

@@ -35,7 +35,7 @@ impl Consoles for ViaHost {
     fn restart(&self, target: &str) -> Result<(), String> {
         let home = agentdeck_core::Home::found_at(&self.0);
         let cfg = home.load().map_err(|e| format!("{e:#}"))?;
-        let cli = std::env::current_exe()
+        let cli = agentdeck_core::util::current_exe()
             .map_err(|e| e.to_string())?
             .with_file_name(agentdeck_core::util::CLI_EXE);
         let _ = console::close(&self.0, target);

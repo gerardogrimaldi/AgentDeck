@@ -1,4 +1,4 @@
-//! Self-update from GitHub Releases (Windows).
+//! Self-update from GitHub Releases (Windows and Linux).
 //!
 //! 1. `check()` asks the GitHub API for the latest release of this repo and compares versions.
 //! 2. `download()` fetches `AgentDeck-vX.Y.Z-windows-x64.zip` and verifies it against the
@@ -8,6 +8,9 @@
 //!    become `*.exe.old-<version>` and the new ones are copied in; on any error the old ones are
 //!    put back. The running window keeps the old version until it restarts.
 //! 4. `cleanup_old()` removes the `*.exe.old*` copies on a later start (locked ones are skipped).
+//!
+//! On Linux the download is the release's `.tar.gz`, and each new program is renamed over the
+//! old one (a running program keeps its own copy). `util::current_exe` still finds it by name.
 //!
 //! Only this repository is ever contacted; only HTTPS; no personal data is sent.
 
@@ -19,7 +22,21 @@ use std::path::{Path, PathBuf};
 
 pub const REPO: &str = "gerardogrimaldi/AgentDeck";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
+#[cfg(windows)]
 const BINARIES: [&str; 2] = ["agentdeck.exe", "agentdeck-app.exe"];
+#[cfg(not(windows))]
+const BINARIES: [&str; 2] = ["agentdeck", "agentdeck-app"];
+
+/// How the release file for this system ends; None where AgentDeck can't update itself.
+fn asset_suffix() -> Option<&'static str> {
+    if cfg!(windows) {
+        Some("-windows-x64.zip")
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some("-linux-x64.tar.gz")
+    } else {
+        None
+    }
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Available {
@@ -154,16 +171,19 @@ pub fn check() -> Result<Option<Available>> {
     if rel.draft || rel.prerelease || !is_newer(&rel.tag_name, CURRENT) {
         return Ok(None);
     }
-    // releases are built for Windows only so far (docs/PORTING.md, step 4): nothing to offer
-    // elsewhere, rather than Windows programs
-    if !cfg!(windows) {
+    // nothing to offer where no release is built (macOS, ARM Linux)
+    let Some(suffix) = asset_suffix() else {
         return Ok(None);
-    }
-    let zip = rel
-        .assets
-        .iter()
-        .find(|a| a.name.ends_with("-windows-x64.zip"))
-        .with_context(|| format!("release {} has no Windows zip", rel.tag_name))?;
+    };
+    // (the Linux archive is also there without a version in its name: not that one)
+    let wanted = format!("AgentDeck-{}{suffix}", rel.tag_name);
+    let Some(zip) = rel.assets.iter().find(|a| a.name == wanted) else {
+        // the Linux build is added a few minutes after the release appears
+        if cfg!(windows) {
+            bail!("release {} has no Windows zip", rel.tag_name);
+        }
+        return Ok(None);
+    };
     let sha = rel
         .assets
         .iter()
@@ -213,7 +233,11 @@ pub fn download(av: &Available, dir: &Path, progress: &dyn Fn(u64, u64)) -> Resu
         .with_config()
         .limit(512 * 1024 * 1024)
         .reader();
-    let path = dir.join(format!("AgentDeck-{}.zip", av.tag));
+    let path = dir.join(format!(
+        "AgentDeck-{}{}",
+        av.tag,
+        asset_suffix().unwrap_or(".zip")
+    ));
     let mut file = std::fs::File::create(&path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -242,6 +266,7 @@ fn hex(b: &[u8]) -> String {
 }
 
 /// Extract the two binaries from the zip into `dir/new`.
+#[cfg(windows)]
 pub fn extract(zip_path: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
     let out = dir.join("new");
     let _ = std::fs::remove_dir_all(&out);
@@ -275,7 +300,81 @@ pub fn extract(zip_path: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(got)
 }
 
+/// Extract the two binaries from the `.tar.gz` into `dir/new`, with the system's `tar`.
+#[cfg(not(windows))]
+pub fn extract(archive: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
+    let out = dir.join("new");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out)?;
+    let status = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(archive)
+        .arg("-C")
+        .arg(&out)
+        .status()
+        .context("running tar")?;
+    if !status.success() {
+        bail!("tar could not unpack the download");
+    }
+    // the programs are in the one folder the archive holds
+    let folder = std::fs::read_dir(&out)?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .context("the update archive is empty")?;
+    BINARIES
+        .iter()
+        .map(|b| {
+            let f = folder.join(b);
+            if !f.is_file() {
+                bail!("the update archive has no {b}");
+            }
+            Ok(f)
+        })
+        .collect()
+}
+
+/// Rename each new program over the old one, which is kept until both are in place.
+#[cfg(not(windows))]
+pub fn install(new_files: &[PathBuf], install_dir: &Path, old_version: &str) -> Result<()> {
+    let mut kept: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let result = (|| -> Result<()> {
+        for src in new_files {
+            let name = src.file_name().context("bad file")?.to_string_lossy();
+            let target = install_dir.join(&*name);
+            let fresh = install_dir.join(format!("{name}.new"));
+            std::fs::copy(src, &fresh).with_context(|| format!("writing {}", fresh.display()))?;
+            if target.exists() {
+                let old = install_dir.join(format!("{name}.old-{old_version}"));
+                std::fs::copy(&target, &old)
+                    .with_context(|| format!("keeping a copy of {}", target.display()))?;
+                kept.push((old, target.clone()));
+            }
+            std::fs::rename(&fresh, &target)
+                .with_context(|| format!("writing {}", target.display()))?;
+        }
+        Ok(())
+    })();
+    for src in new_files {
+        if let Some(name) = src.file_name() {
+            let _ =
+                std::fs::remove_file(install_dir.join(format!("{}.new", name.to_string_lossy())));
+        }
+    }
+    if let Err(e) = result {
+        for (old, target) in &kept {
+            let _ = std::fs::rename(old, target);
+        }
+        return Err(e.context("update rolled back; the previous version is still installed"));
+    }
+    for (old, _) in kept {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
+}
+
 /// Swap the new binaries into `install_dir` (the folder of the running program).
+#[cfg(windows)]
 pub fn install(new_files: &[PathBuf], install_dir: &Path, old_version: &str) -> Result<()> {
     let stamp = format!(
         "{old_version}-{}",
@@ -537,7 +636,7 @@ pub fn cleanup_old(install_dir: &Path) -> usize {
 
 /// Folder of the running program (where the binaries are installed).
 pub fn install_dir() -> Result<PathBuf> {
-    let exe = std::env::current_exe()?;
+    let exe = crate::util::current_exe()?;
     Ok(exe.parent().context("no parent folder")?.to_path_buf())
 }
 
@@ -693,6 +792,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn an_update_replaces_both_programs() {
+        let base = std::env::temp_dir().join(format!("agentdeck-targz-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (pack, inst) = (base.join("pack/AgentDeck-v9"), base.join("inst"));
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::create_dir_all(&inst).unwrap();
+        for b in BINARIES {
+            std::fs::write(pack.join(b), "new").unwrap();
+            std::fs::write(inst.join(b), "old").unwrap();
+        }
+        let archive = base.join("a.tar.gz");
+        let made = std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(base.join("pack"))
+            .arg("AgentDeck-v9")
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let files = extract(&archive, &base.join("work")).unwrap();
+        install(&files, &inst, "1.0.0").unwrap();
+        for b in BINARIES {
+            assert_eq!(std::fs::read_to_string(inst.join(b)).unwrap(), "new");
+        }
+        assert_eq!(
+            std::fs::read_dir(&inst).unwrap().count(),
+            2,
+            "nothing left over"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn versions() {
         assert_eq!(parse_version("v1.2.3"), Some((1, 2, 3)));
@@ -705,6 +839,7 @@ mod tests {
         assert!(!is_newer("garbage", "0.1.0"));
     }
 
+    #[cfg(windows)]
     #[test]
     fn extract_install_rollback_cleanup() {
         let base = std::env::temp_dir().join(format!("agentdeck-upd-{}", std::process::id()));

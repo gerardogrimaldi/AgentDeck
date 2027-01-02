@@ -808,7 +808,7 @@ impl App {
         let st = app.cfg.settings.startup.clone();
         let delay = util::parse_duration(&st.startup_delay).unwrap_or_default();
         app.pending_autostart = Some(Instant::now() + delay);
-        if let Ok(exe) = std::env::current_exe() {
+        if let Ok(exe) = agentdeck_core::util::current_exe() {
             if let Err(e) = autostart::sync_launch_with_windows(st.launch_with_windows, &exe) {
                 app.note(format!("launch at login: {e:#}"), true);
             }
@@ -1360,7 +1360,7 @@ impl App {
 
     pub fn run_doctor(&mut self) {
         if let Some(h) = &self.home {
-            let exe_dir = std::env::current_exe()
+            let exe_dir = agentdeck_core::util::current_exe()
                 .ok()
                 .and_then(|e| e.parent().map(|p| p.to_path_buf()));
             self.doctor = Some(agentdeck_core::doctor::run(h, exe_dir.as_deref()));
@@ -2230,7 +2230,7 @@ impl eframe::App for App {
                     != self.cfg.settings.startup.launch_with_windows;
                 self.edit(|c| c.settings = *new);
                 if changed_login {
-                    if let Ok(exe) = std::env::current_exe() {
+                    if let Ok(exe) = agentdeck_core::util::current_exe() {
                         match autostart::sync_launch_with_windows(
                             self.cfg.settings.startup.launch_with_windows,
                             &exe,
