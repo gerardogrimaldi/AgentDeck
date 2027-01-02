@@ -646,6 +646,7 @@ pub fn work_dir() -> Result<PathBuf> {
     let mut b = [0u8; 8];
     getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
     let dir = std::env::temp_dir().join(format!("agentdeck-update-{}", hex(&b)));
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut make = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
