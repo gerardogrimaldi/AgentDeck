@@ -645,6 +645,37 @@ pub fn work_dir() -> PathBuf {
     std::env::temp_dir().join("agentdeck-update")
 }
 
+/// Size and time of each program in `dir`: they change when AgentDeck is updated.
+pub fn programs_stamp(dir: &Path) -> Vec<Option<(u64, std::time::SystemTime)>> {
+    BINARIES
+        .iter()
+        .map(|b| {
+            let m = std::fs::metadata(dir.join(b)).ok()?;
+            Some((m.len(), m.modified().ok()?))
+        })
+        .collect()
+}
+
+/// The version of the program now in `dir`, if it is newer than this one: AgentDeck was
+/// updated from outside this window (`agentdeck update`, the installer).
+pub fn newer_installed(dir: &Path) -> Option<String> {
+    let mut cmd = std::process::Command::new(dir.join(crate::util::CLI_EXE));
+    cmd.arg("--version");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(crate::util::CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().ok().filter(|o| o.status.success())?;
+    newer_version(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The version in `agentdeck --version`'s answer, if newer than this build.
+fn newer_version(answer: &str) -> Option<String> {
+    let v = answer.split_whitespace().last()?;
+    is_newer(v, CURRENT).then(|| v.to_string())
+}
+
 /// check → download → extract → install. Returns the installed version, or None if up to date.
 pub fn update_now(progress: &dyn Fn(u64, u64)) -> Result<Option<String>> {
     let Some(av) = check()? else { return Ok(None) };
@@ -825,6 +856,14 @@ mod tests {
             "nothing left over"
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn notices_a_newer_program() {
+        assert_eq!(newer_version("agentdeck 999.0.0\n"), Some("999.0.0".into()));
+        assert_eq!(newer_version(&format!("agentdeck {CURRENT}\n")), None);
+        assert_eq!(newer_version("agentdeck 0.0.1"), None);
+        assert_eq!(newer_version(""), None);
     }
 
     #[test]

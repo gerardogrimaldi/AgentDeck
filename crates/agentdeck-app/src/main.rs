@@ -711,6 +711,7 @@ impl App {
             if let Ok(dir) = agentdeck_core::update::install_dir() {
                 agentdeck_core::update::cleanup_old(&dir);
             }
+            app.updater.watch(ctx);
         }
         if let (false, Some(h)) = (store, &app.home) {
             let up = &app.cfg.settings.updates;
