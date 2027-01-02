@@ -128,6 +128,9 @@ impl Home {
         if !self.config_path().exists() {
             write_atomic(&self.config_path(), &render(&Config::default())?)?;
         }
+        let state = self.dir.join("state");
+        fs::create_dir_all(&state)?;
+        crate::util::only_mine(&state, 0o700);
         Ok(())
     }
 
@@ -163,6 +166,32 @@ impl Home {
             Err(e) => {
                 let _ = fs::write(self.error_path(), format!("{e:#}\n"));
                 Err(e.context(format!("{} is invalid", path.display())))
+            }
+        }
+    }
+
+    /// Wait for the right to change the settings. Hold it from before [`Home::load`] until after
+    /// [`Home::save`]: two writers that each load, change and save lose one's change without it.
+    pub fn lock(&self) -> Result<ConfigLock> {
+        let dir = self.dir.join("state");
+        fs::create_dir_all(&dir)?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join("config.lock"))
+            .context("opening the settings lock")?;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(ConfigLock(file)),
+                Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(20))
+                }
+                Err(fs::TryLockError::WouldBlock) => {
+                    bail!("something else is changing the settings; try again")
+                }
+                Err(fs::TryLockError::Error(e)) => return Err(e).context("locking the settings"),
             }
         }
     }
@@ -305,7 +334,9 @@ impl Home {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        fs::copy(path, dir.join(format!("agentdeck-{now}.toml")))?;
+        let copy = dir.join(format!("agentdeck-{now}.toml"));
+        fs::copy(path, &copy)?;
+        crate::util::only_mine(&copy, 0o600);
         let mut files: Vec<PathBuf> = fs::read_dir(&dir)?
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| {
@@ -321,6 +352,9 @@ impl Home {
         Ok(())
     }
 }
+
+/// The right to change the settings (see [`Home::lock`]); let go when dropped.
+pub struct ConfigLock(#[allow(dead_code)] fs::File);
 
 /// Something the CLI asks the open window to do.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -409,7 +443,10 @@ pub fn render(cfg: &Config) -> Result<String> {
 }
 
 pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<()> {
-    let tmp = path.with_extension("toml.tmp");
+    // a name of its own: writers at once must not take each other's half-written file
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("{}-{n}.tmp", std::process::id()));
     fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
     fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
     Ok(())
@@ -495,6 +532,28 @@ machine = "box"
         assert!(validate(&c).is_empty());
         c.spaces[0].panes[0].remote.as_mut().unwrap().machine = Some("gone".into());
         assert!(!validate(&c).is_empty());
+    }
+
+    #[test]
+    fn writers_at_once_lose_nothing() {
+        let home = temp_home("turns");
+        home.save(&Config::default()).unwrap();
+        std::thread::scope(|s| {
+            for i in 0..12 {
+                let home = &home;
+                s.spawn(move || {
+                    let _lock = home.lock().unwrap();
+                    let mut c = home.load().unwrap();
+                    c.spaces.push(crate::model::Space {
+                        id: format!("s{i}"),
+                        ..Default::default()
+                    });
+                    home.save(&c).unwrap();
+                });
+            }
+        });
+        assert_eq!(home.load().unwrap().spaces.len(), 12);
+        let _ = fs::remove_dir_all(&home.dir);
     }
 
     #[test]

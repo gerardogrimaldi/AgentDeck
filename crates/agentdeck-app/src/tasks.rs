@@ -122,6 +122,7 @@ impl App {
             let mut last = String::new();
             for attempt in 0..6 {
                 std::thread::sleep(Duration::from_millis(if attempt == 0 { 600 } else { 900 }));
+                let Ok(_lock) = h.lock() else { continue };
                 let Ok(mut cfg) = h.load() else { continue };
                 let r = match c.kind {
                     tasks_ui::ConfirmKind::Merge => agentdeck_core::task::merge(&mut cfg, &c.task),

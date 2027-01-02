@@ -97,7 +97,7 @@ pub fn list(home: &Path) -> Vec<Subscription> {
 fn save(home: &Path, v: &[Subscription]) -> Result<()> {
     std::fs::create_dir_all(home.join("state"))?;
     let tmp = subs_path(home).with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(v)?)?;
+    crate::util::write_private(&tmp, serde_json::to_string_pretty(v)?.as_bytes())?;
     std::fs::rename(tmp, subs_path(home))?;
     Ok(())
 }
@@ -183,7 +183,7 @@ fn vapid_key(home: &Path) -> Result<signature::EcdsaKeyPair> {
     let doc = signature::EcdsaKeyPair::generate_pkcs8(alg, &rng)
         .map_err(|_| anyhow::anyhow!("couldn't make a key"))?;
     std::fs::create_dir_all(home.join("state"))?;
-    std::fs::write(vapid_path(home), doc.as_ref())?;
+    crate::util::write_private(&vapid_path(home), doc.as_ref())?;
     signature::EcdsaKeyPair::from_pkcs8(alg, doc.as_ref())
         .map_err(|_| anyhow::anyhow!("couldn't read the key it made"))
 }

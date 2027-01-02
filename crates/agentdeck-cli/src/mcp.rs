@@ -737,6 +737,10 @@ impl AgentDeckMcp {
         description = "Create or update a space. To rename, pass previous_id. Existing panes are kept unless replace_panes is true."
     )]
     async fn upsert_space(&self, Parameters(a): Parameters<UpsertSpaceArg>) -> Out {
+        let _lock = match self.home.lock() {
+            Ok(l) => l,
+            Err(e) => return fail(e),
+        };
         let mut cfg = match self.load() {
             Ok(c) => c,
             Err(e) => return fail(e),
@@ -770,6 +774,10 @@ impl AgentDeckMcp {
         description = "Create or update a pane in a space. To rename, pass previous_id (dependencies are updated)."
     )]
     async fn upsert_pane(&self, Parameters(a): Parameters<UpsertPaneArg>) -> Out {
+        let _lock = match self.home.lock() {
+            Ok(l) => l,
+            Err(e) => return fail(e),
+        };
         let mut cfg = match self.load() {
             Ok(c) => c,
             Err(e) => return fail(e),
@@ -810,6 +818,10 @@ impl AgentDeckMcp {
             Ok(t) => t,
             Err(e) => return fail(e),
         };
+        let _lock = match self.home.lock() {
+            Ok(l) => l,
+            Err(e) => return fail(e),
+        };
         let mut cfg = match self.load() {
             Ok(c) => c,
             Err(e) => return fail(e),
@@ -836,6 +848,10 @@ impl AgentDeckMcp {
     async fn move_item(&self, Parameters(a): Parameters<MoveArg>) -> Out {
         let t: Target = match a.target.parse() {
             Ok(t) => t,
+            Err(e) => return fail(e),
+        };
+        let _lock = match self.home.lock() {
+            Ok(l) => l,
             Err(e) => return fail(e),
         };
         let mut cfg = match self.load() {
@@ -870,6 +886,10 @@ impl AgentDeckMcp {
         description = "Change any field by dotted path on a space, a pane or \"settings\": e.g. [\"startup.restart=on-failure\", \"color=#FF8800\", \"tags+=web\", \"-icon\"]. Values are JSON when they parse, else strings."
     )]
     async fn set(&self, Parameters(a): Parameters<SetArg>) -> Out {
+        let _lock = match self.home.lock() {
+            Ok(l) => l,
+            Err(e) => return fail(e),
+        };
         let mut cfg = match self.load() {
             Ok(c) => c,
             Err(e) => return fail(e),
@@ -908,6 +928,10 @@ impl AgentDeckMcp {
         description = "Create or update a profile (a named set of env vars panes can use, e.g. CLAUDE_CONFIG_DIR per account). Never put secrets here; use pane env_from = secret:<credential>."
     )]
     async fn set_profile(&self, Parameters(a): Parameters<ProfileArg>) -> Out {
+        let _lock = match self.home.lock() {
+            Ok(l) => l,
+            Err(e) => return fail(e),
+        };
         let mut cfg = match self.load() {
             Ok(c) => c,
             Err(e) => return fail(e),
@@ -1032,6 +1056,7 @@ impl AgentDeckMcp {
         let home = self.home.clone();
         let r = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
             use agentdeck_core::task;
+            let lock = home.lock()?;
             let mut cfg = home.load()?;
             let starter = match a.agent.as_deref().unwrap_or("claude") {
                 "codex" => task::Starter::Codex,
@@ -1052,6 +1077,7 @@ impl AgentDeckMcp {
                 },
             )?;
             home.save(&cfg)?;
+            drop(lock);
             let s = cfg
                 .space(&id)
                 .cloned()
@@ -2318,7 +2344,14 @@ impl AgentDeckMcp {
             return fail(e);
         }
         if switched || cfg.settings.theme != name {
-            let mut c = cfg;
+            let _lock = match self.home.lock() {
+                Ok(l) => l,
+                Err(e) => return fail(e),
+            };
+            let mut c = match self.load() {
+                Ok(c) => c,
+                Err(e) => return fail(e),
+            };
             c.settings.theme = name.clone();
             if let Err(e) = self.save(&c) {
                 return fail(e);
@@ -2341,6 +2374,10 @@ impl AgentDeckMcp {
         description = "Add a discovered session (or Ollama model) as a pane of a space: resumes it in its folder, with the right Claude config profile."
     )]
     async fn add_discovered(&self, Parameters(a): Parameters<AddFoundArg>) -> Out {
+        let _lock = match self.home.lock() {
+            Ok(l) => l,
+            Err(e) => return fail(e),
+        };
         let mut cfg = match self.load() {
             Ok(c) => c,
             Err(e) => return fail(e),

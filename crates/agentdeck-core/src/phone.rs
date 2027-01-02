@@ -2125,6 +2125,7 @@ fn run_loop(home: PathBuf, api: Arc<dyn Consoles>, me: u64) {
             if want_public && public_expired(&home, phone.public_hours) {
                 // its time is up: turned off in the settings, as if by hand
                 let h = crate::store::Home::found_at(&home);
+                let _lock = h.lock();
                 if let Ok(mut c) = h.load() {
                     c.settings.phone.public = false;
                     let _ = h.save(&c);
