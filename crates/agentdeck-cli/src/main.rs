@@ -1292,8 +1292,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                         format!("asked the AgentDeck window to start {target}"),
                     );
                 } else {
-                    let app =
-                        std::env::current_exe()?.with_file_name(agentdeck_core::util::APP_EXE);
+                    let app = agentdeck_core::util::current_exe()?
+                        .with_file_name(agentdeck_core::util::APP_EXE);
                     let mut cmd = std::process::Command::new(&app);
                     cmd.args(["--start", &target.to_string()]);
                     if autostart_only {
@@ -1308,7 +1308,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            let exe = std::env::current_exe()?;
+            let exe = agentdeck_core::util::current_exe()?;
             let running = live::Live::new()?.running_targets();
             let windows = launch::start(
                 &cfg,
@@ -1636,7 +1636,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
         }
         Cmd::Doctor => {
-            let exe_dir = std::env::current_exe()
+            let exe_dir = agentdeck_core::util::current_exe()
                 .ok()
                 .and_then(|e| e.parent().map(|p| p.to_path_buf()));
             let checks = agentdeck_core::doctor::run(&home, exe_dir.as_deref());
@@ -1882,7 +1882,7 @@ fn agent_knows_space(home: &Home, cfg: &Config, space: &str, pane: &str) -> Vec<
     {
         return out;
     }
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = agentdeck_core::util::current_exe() else {
         return out;
     };
     let cwd = resolve(cfg, space, pane).map(|r| r.cwd).ok();
@@ -2107,7 +2107,7 @@ fn claude_statusline(home: &Home, cfg: &Config, space: &str, pane: &str) -> Opti
             s
         }
     };
-    let exe = std::env::current_exe().ok()?;
+    let exe = agentdeck_core::util::current_exe().ok()?;
     let command = format!("{} statusline --dir {}", slash(&exe), slash(&dir));
     let file = home.dir.join("state").join("claude-statusline.json");
     let body = json!({ "statusLine": { "type": "command", "command": command, "padding": 0 } });
@@ -2481,7 +2481,7 @@ fn console_cmd(home: &Home, json: bool, c: ConsoleCmd) -> Result<ExitCode> {
         }
         ConsoleCmd::Start { target, prompt } => {
             let cfg = home.load()?;
-            console::start_pane(home, &cfg, &target, &std::env::current_exe()?)?;
+            console::start_pane(home, &cfg, &target, &agentdeck_core::util::current_exe()?)?;
             if let Some(p) = prompt {
                 // let the agent come up and settle before typing
                 let w = console::wait(
@@ -2816,7 +2816,7 @@ fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
             home.save(&cfg)?;
             let s = cfg.space(&id).cloned().context("the task vanished")?;
             if !no_start {
-                let exe = std::env::current_exe()?;
+                let exe = agentdeck_core::util::current_exe()?;
                 for p in &s.panes {
                     agentdeck_core::console::start_pane(
                         home,

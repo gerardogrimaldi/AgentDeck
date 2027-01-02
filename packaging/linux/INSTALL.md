@@ -12,8 +12,8 @@ For 64-bit (x86-64) desktops: Ubuntu 22.04 or newer and others of its age.
 2. In the unpacked folder, run `./install.sh` (no sudo). AgentDeck appears in your applications
    menu. Your configuration is created in `~/.config/agentdeck/`.
 
-To update, download the newer file and run its `install.sh`: AgentDeck doesn't update itself
-on Linux yet. `./install.sh --uninstall` removes it and keeps your spaces.
+To update, press **Update** next to the gear when it shows, or run `agentdeck update`, then
+restart AgentDeck. Versions before 0.1.92 can't: download the newer file and run its `install.sh`. `./install.sh --uninstall` removes it and keeps your spaces.
 
 ## What differs from Windows
 

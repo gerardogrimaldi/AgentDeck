@@ -341,7 +341,7 @@ impl agentdeck_core::phone::Consoles for PhoneApi {
     fn restart(&self, target: &str) -> std::result::Result<(), String> {
         let home = agentdeck_core::Home::found_at(&self.0.home);
         let cfg = home.load().map_err(|e| format!("{e:#}"))?;
-        let cli = std::env::current_exe()
+        let cli = agentdeck_core::util::current_exe()
             .map_err(|e| e.to_string())?
             .with_file_name(agentdeck_core::util::CLI_EXE);
         let (program, args, cwd) = agentdeck_core::console::pane_command(&home, &cfg, target, &cli)
@@ -841,7 +841,7 @@ fn bracketed_paste(b: &[u8]) -> Option<bool> {
 
 /// The running host, started if needed.
 pub fn ensure(home: &Path) -> Result<Info> {
-    agentdeck_core::console::ensure(home, &std::env::current_exe()?)
+    agentdeck_core::console::ensure(home, &agentdeck_core::util::current_exe()?)
 }
 
 /// A connection to one console in the host. Dropping it leaves the console running.

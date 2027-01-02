@@ -958,7 +958,7 @@ impl AgentDeckMcp {
                     Err(e) => fail(e),
                 };
             }
-            let app = std::env::current_exe()
+            let app = agentdeck_core::util::current_exe()
                 .map(|e| e.with_file_name(agentdeck_core::util::APP_EXE))
                 .unwrap_or_default();
             let mut cmd = std::process::Command::new(&app);
@@ -973,7 +973,7 @@ impl AgentDeckMcp {
                 Err(e) => fail(format!("could not open {}: {e}", app.display())),
             };
         }
-        let exe = std::env::current_exe().unwrap_or_default();
+        let exe = agentdeck_core::util::current_exe().unwrap_or_default();
         let running = live::Live::new()
             .map(|mut l| l.running_targets())
             .unwrap_or_default();
@@ -1056,7 +1056,7 @@ impl AgentDeckMcp {
                 .space(&id)
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("the task vanished"))?;
-            let exe = std::env::current_exe()?;
+            let exe = agentdeck_core::util::current_exe()?;
             for p in &s.panes {
                 console::start_pane(&home, &cfg, &format!("{id}/{}", p.id), &exe)?;
             }
@@ -1141,7 +1141,12 @@ impl AgentDeckMcp {
         let home = self.home.clone();
         let r = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
             let cfg = home.load()?;
-            console::start_pane(&home, &cfg, &a.target, &std::env::current_exe()?)?;
+            console::start_pane(
+                &home,
+                &cfg,
+                &a.target,
+                &agentdeck_core::util::current_exe()?,
+            )?;
             if let Some(p) = a.prompt {
                 let w = console::wait(
                     &home.dir,
@@ -1236,7 +1241,7 @@ impl AgentDeckMcp {
                 a.args.join(" ")
             ));
         }
-        let exe = match std::env::current_exe() {
+        let exe = match agentdeck_core::util::current_exe() {
             Ok(e) => e,
             Err(e) => return fail(e),
         };
@@ -1837,7 +1842,7 @@ impl AgentDeckMcp {
                 Err(e) => fail(e),
             };
         }
-        let app = std::env::current_exe()
+        let app = agentdeck_core::util::current_exe()
             .map(|e| e.with_file_name(agentdeck_core::util::APP_EXE))
             .unwrap_or_default();
         match std::process::Command::new(&app)

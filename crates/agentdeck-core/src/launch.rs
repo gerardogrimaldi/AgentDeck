@@ -629,7 +629,7 @@ pub fn start(
 
 /// The `agentdeck` CLI: next to the current program, else on PATH.
 pub fn cli_exe() -> Option<PathBuf> {
-    if let Ok(me) = std::env::current_exe() {
+    if let Ok(me) = crate::util::current_exe() {
         if me.file_stem().and_then(|s| s.to_str()) == Some("agentdeck") {
             return Some(me);
         }

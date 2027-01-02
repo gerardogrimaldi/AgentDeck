@@ -274,6 +274,17 @@ pub fn paste_safe(text: &str) -> String {
     text.replace("\x1b[201~", "").replace("\x1b[200~", "")
 }
 
+/// The running program's path. On Linux, once an update has renamed a new file over it, the
+/// system reports "… (deleted)": the path without that holds the new version.
+pub fn current_exe() -> std::io::Result<std::path::PathBuf> {
+    let exe = std::env::current_exe()?;
+    #[cfg(target_os = "linux")]
+    if let Some(p) = exe.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        return Ok(p.into());
+    }
+    Ok(exe)
+}
+
 /// Open the desktop's terminal running the sh text `script`, then a shell, so what it said can
 /// be read. The script sets its own variables: some terminals don't pass ours on.
 #[cfg(not(windows))]

@@ -36,8 +36,9 @@ desktops.
 3. In the unpacked folder run `./install.sh` (no sudo). The programs go to `~/.local/bin`, and
    AgentDeck appears in your applications menu.
 
-**To update**, download the newer file and run its `install.sh`: AgentDeck doesn't update itself
-on Linux yet. **To remove it**, run `./install.sh --uninstall`; your spaces and settings stay.
+**To update**, press **Update** next to the gear when it shows (or run `agentdeck update`), then
+restart AgentDeck. It downloads the release, checks its SHA-256 and replaces the two programs.
+Versions before 0.1.92 can't do this: download the newer file and run its `install.sh`. **To remove it**, run `./install.sh --uninstall`; your spaces and settings stay.
 
 What differs from Windows:
 
