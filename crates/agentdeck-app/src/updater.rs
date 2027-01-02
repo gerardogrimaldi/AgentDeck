@@ -100,7 +100,10 @@ impl Updater {
 
     fn run_install(&self, av: Available, ctx: &egui::Context) {
         self.set(State::Installing(0, av.size), ctx);
-        let dir = update::work_dir();
+        let dir = match update::work_dir() {
+            Ok(d) => d,
+            Err(e) => return self.set(State::Failed(format!("{e:#}")), ctx),
+        };
         let me = self.clone();
         let c2 = ctx.clone();
         let progress = move |done: u64, total: u64| me.set(State::Installing(done, total), &c2);

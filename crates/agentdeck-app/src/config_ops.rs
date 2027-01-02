@@ -112,7 +112,12 @@ impl App {
     /// Change the config and save it (validated + backed up by core).
     pub(crate) fn edit(&mut self, f: impl FnOnce(&mut Config)) {
         let Some(h) = self.home.clone() else { return };
-        let mut c = self.cfg.clone();
+        let _lock = match h.lock() {
+            Ok(l) => l,
+            Err(e) => return self.note(format!("not saved: {e:#}"), true),
+        };
+        // the file as it is now: something else may have changed it since the window read it
+        let mut c = h.load().unwrap_or_else(|_| self.cfg.clone());
         f(&mut c);
         c.apply_machines();
         match h.save(&c) {
@@ -133,6 +138,7 @@ impl App {
         let Some(h) = self.home.clone() else {
             return Err(vec!["no config folder".into()]);
         };
+        let _lock = h.lock().map_err(|e| vec![format!("{e:#}")])?;
         match h.save(&c) {
             Ok(()) => {
                 self.cfg = c;

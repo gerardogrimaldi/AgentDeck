@@ -177,7 +177,8 @@ impl EventListener for Listener {
                     }
                 }
             }
-            Event::ClipboardStore(_, s) => {
+            // (not from replayed history: reopening a console must not change the clipboard)
+            Event::ClipboardStore(_, s) if !self.replaying.load(Ordering::Relaxed) => {
                 if let Ok(mut c) = self.clipboard.lock() {
                     *c = Some(s);
                 }

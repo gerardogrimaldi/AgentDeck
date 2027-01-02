@@ -640,9 +640,22 @@ pub fn install_dir() -> Result<PathBuf> {
     Ok(exe.parent().context("no parent folder")?.to_path_buf())
 }
 
-/// Folder for downloads.
-pub fn work_dir() -> PathBuf {
-    std::env::temp_dir().join("agentdeck-update")
+/// A new folder for one download, private to this user. One with a fixed name in `/tmp` could
+/// be made first by another user, who could then swap the programs before they are installed.
+pub fn work_dir() -> Result<PathBuf> {
+    let mut b = [0u8; 8];
+    getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
+    let dir = std::env::temp_dir().join(format!("agentdeck-update-{}", hex(&b)));
+    let mut make = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        make.mode(0o700);
+    }
+    // fails if it is already there: never someone else's
+    make.create(&dir)
+        .with_context(|| format!("making {}", dir.display()))?;
+    Ok(dir)
 }
 
 /// Size and time of each program in `dir`: they change when AgentDeck is updated.
@@ -679,7 +692,7 @@ fn newer_version(answer: &str) -> Option<String> {
 /// check → download → extract → install. Returns the installed version, or None if up to date.
 pub fn update_now(progress: &dyn Fn(u64, u64)) -> Result<Option<String>> {
     let Some(av) = check()? else { return Ok(None) };
-    let dir = work_dir();
+    let dir = work_dir()?;
     let zip = download(&av, &dir, progress)?;
     let files = extract(&zip, &dir)?;
     let target = install_dir()?;
@@ -864,6 +877,20 @@ mod tests {
         assert_eq!(newer_version(&format!("agentdeck {CURRENT}\n")), None);
         assert_eq!(newer_version("agentdeck 0.0.1"), None);
         assert_eq!(newer_version(""), None);
+    }
+
+    #[test]
+    fn each_download_gets_a_private_folder() {
+        let (a, b) = (work_dir().unwrap(), work_dir().unwrap());
+        assert_ne!(a, b);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&a).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        let _ = std::fs::remove_dir(a);
+        let _ = std::fs::remove_dir(b);
     }
 
     #[test]

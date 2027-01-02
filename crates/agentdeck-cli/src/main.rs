@@ -800,6 +800,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             autostart,
             template,
         }) => {
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             if cfg.space(&id).is_some() {
                 bail!("space '{id}' already exists (use `agentdeck set {id} …` to change it)");
@@ -883,6 +884,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Space(SpaceCmd::Import { file, id, folder }) => {
             let text = std::fs::read_to_string(&file)
                 .with_context(|| format!("reading {}", file.display()))?;
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             let r = agentdeck_core::share::import_spaces(
                 &mut cfg,
@@ -940,6 +942,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             port,
             identity,
         }) => {
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             let s = cfg
                 .space_mut(&space)
@@ -991,6 +994,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             );
         }
         Cmd::Forward(ForwardCmd::Rm { space, local }) => {
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             let s = cfg
                 .space_mut(&space)
@@ -1049,6 +1053,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let (s, p) = pane
                 .split_once('/')
                 .context("name the pane as space/pane")?;
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             let id = cfg.move_pane(s, p, &to).map_err(anyhow::Error::msg)?;
             home.save(&cfg)?;
@@ -1089,6 +1094,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::Pane(PaneCmd::Add(a)) => {
             let a = *a;
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             let space_id = a.space.clone();
             let pane = build_pane(a)?;
@@ -1155,6 +1161,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             );
         }
         Cmd::Account(AccountCmd::Add { name, agent }) => {
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             let (n, dir) = agentdeck_core::accounts::add(&mut cfg, &name, agent.into())?;
             home.save(&cfg)?;
@@ -1190,6 +1197,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             });
         }
         Cmd::Profile(ProfileCmd::Set { name, vars }) => {
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             let entry = cfg.profiles.entry(name.clone()).or_default();
             for kv in vars {
@@ -1206,6 +1214,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             ok(json, format!("profile '{name}' saved"));
         }
         Cmd::Profile(ProfileCmd::Rm { name }) => {
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             if cfg.profiles.remove(&name).is_none() {
                 bail!("no profile '{name}'");
@@ -1214,6 +1223,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             ok(json, format!("profile '{name}' removed"));
         }
         Cmd::Set { target, changes } => {
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             let ops: Vec<Op> = changes.iter().map(|c| parse_op(c)).collect::<Result<_>>()?;
             apply_to_target(&mut cfg, &target, &ops)?;
@@ -1221,6 +1231,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             ok(json, format!("updated {target}"));
         }
         Cmd::Autostart { target, state } => {
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             let v = matches!(state, OnOff::On).to_string();
             apply_to_target(
@@ -1238,6 +1249,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             );
         }
         Cmd::Rm { target, yes } => {
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             if !yes {
                 bail!("this removes {target} from the config; run again with --yes (a backup is kept)");
@@ -1506,6 +1518,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 ..Default::default()
             };
             if write {
+                let _lock = home.lock()?;
                 let mut cfg = home.load()?;
                 for mut s in spaces {
                     let base = s.id.clone();
@@ -1542,6 +1555,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let _ = save_claude_limits(&dir, std::io::stdin(), console.as_deref());
         }
         Cmd::Discover { add, space } => {
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             let found = discover::discover(&cfg);
             if let Some(which) = add {
@@ -1610,7 +1624,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     },
                 ),
                 Some(av) => {
-                    let dir = agentdeck_core::update::work_dir();
+                    let dir = agentdeck_core::update::work_dir()?;
                     let last = std::cell::Cell::new(0u64);
                     let progress = |done: u64, total: u64| {
                         let pct = (done * 100).checked_div(total).unwrap_or(0);
@@ -2198,6 +2212,7 @@ fn theme_cmd(home: &Home, cmd: ThemeCmd, json: bool) -> Result<()> {
         }
         ThemeCmd::Use { name } => {
             th::load(&home.dir, &name)?;
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             cfg.settings.theme = name.clone();
             home.save(&cfg)?;
@@ -2795,6 +2810,7 @@ fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
             account,
             repo,
         } => {
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             let starter = match agent {
                 StarterArg::Claude => task::Starter::Claude,
@@ -2814,6 +2830,7 @@ fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
                 },
             )?;
             home.save(&cfg)?;
+            drop(_lock);
             let s = cfg.space(&id).cloned().context("the task vanished")?;
             if !no_start {
                 let exe = agentdeck_core::util::current_exe()?;
@@ -2854,6 +2871,7 @@ fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
             );
         }
         TaskCmd::Merge { task: id } => {
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             close_space_consoles(home, &cfg, &id);
             let msg = task::merge(&mut cfg, &id)?;
@@ -2866,6 +2884,7 @@ fn task_cmd(home: &Home, json: bool, c: TaskCmd) -> Result<ExitCode> {
             ok(json, msg);
         }
         TaskCmd::Discard { task: id, yes } => {
+            let _lock = home.lock()?;
             let mut cfg = home.load()?;
             if !yes {
                 match task::discard_loses(&cfg, &id) {

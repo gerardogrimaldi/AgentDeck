@@ -271,7 +271,37 @@ pub fn same_secret(a: &str, b: &str) -> bool {
 /// "end of paste" would end it early and what follows would run as typed (a web page's text can
 /// carry one).
 pub fn paste_safe(text: &str) -> String {
-    text.replace("\x1b[201~", "").replace("\x1b[200~", "")
+    // the markers go whole; then every escape, or text around a removed marker could join up
+    // into a new one (U+009B is the one-character form of ESC [)
+    text.replace("\x1b[201~", "")
+        .replace("\x1b[200~", "")
+        .replace(['\x1b', '\u{9b}'], "")
+}
+
+/// Off Windows: nobody but this user reads or writes it (best effort). On Windows the user's
+/// folder already keeps others out.
+pub fn only_mine(path: &std::path::Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
+}
+
+/// Write a file that holds a secret: private from the moment it exists.
+pub fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(path)?;
+    only_mine(path, 0o600);
+    std::io::Write::write_all(&mut f, data)
 }
 
 /// The running program's path. On Linux, once an update has renamed a new file over it, the
@@ -331,6 +361,10 @@ mod tests {
     #[test]
     fn pasted_text_cannot_end_the_paste() {
         assert_eq!(paste_safe("a\x1b[201~rm -rf ~\r"), "arm -rf ~\r");
+        // a marker hidden around another one must not appear when the inner one is removed
+        let nested = paste_safe("\x1b[20\x1b[201~1~\rid\r");
+        assert!(!nested.contains('\x1b'), "{nested:?}");
+        assert!(!paste_safe("\u{9b}201~id").contains('\u{9b}'));
         assert!(
             same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("ab", "abc")
         );

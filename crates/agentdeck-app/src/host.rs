@@ -222,8 +222,12 @@ pub fn serve(home: &Path) -> Result<()> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
     }
+    // the token in it types into every console: this user's only
+    if let Some(d) = p.parent() {
+        agentdeck_core::util::only_mine(d, 0o700);
+    }
     let tmp = p.with_extension("tmp");
-    std::fs::write(&tmp, serde_json::to_vec(&info)?)?;
+    agentdeck_core::util::write_private(&tmp, &serde_json::to_vec(&info)?)?;
     std::fs::rename(&tmp, &p)?;
     agentdeck_core::log::write(home, "host", &format!("started (pid {})", info.pid));
     // the phone page (a setting, off by default): the host keeps the consoles, so it serves them

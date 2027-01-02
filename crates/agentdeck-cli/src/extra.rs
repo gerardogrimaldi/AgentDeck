@@ -166,6 +166,7 @@ pub(crate) enum GitAccountCmd {
 }
 
 pub(crate) fn git_account(home: &Home, cmd: GitAccountCmd, json: bool) -> Result<()> {
+    let _lock = home.lock()?;
     let mut cfg = home.load()?;
     match cmd {
         GitAccountCmd::List => out(json, serde_json::to_value(&cfg.git_logins)?, || {
@@ -341,6 +342,7 @@ fn known(cfg: &agentdeck_core::Config, id: &str) -> Result<Machine> {
 }
 
 pub(crate) fn machine(home: &Home, cmd: MachineCmd, json: bool) -> Result<()> {
+    let lock = home.lock()?;
     let mut cfg = home.load()?;
     match cmd {
         MachineCmd::List => out(json, serde_json::to_value(&cfg.machines)?, || {
@@ -389,6 +391,7 @@ pub(crate) fn machine(home: &Home, cmd: MachineCmd, json: bool) -> Result<()> {
             ok(json, format!("removed machine '{id}'"));
         }
         MachineCmd::Test { id } | MachineCmd::Sessions { id } => {
+            drop(lock);
             let m = known(&cfg, &id)?;
             match remote::probe(&m) {
                 Probe::Sessions(list) => {
