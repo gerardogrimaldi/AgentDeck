@@ -45,9 +45,33 @@ impl Updater {
         matches!(self.state(), State::Checking | State::Installing(..))
     }
 
+    /// Notice an update made outside this window (`agentdeck update`, the installer) and offer
+    /// the restart for it. Looks at the program files every few seconds.
+    pub fn watch(&self, ctx: &egui::Context) {
+        let Ok(dir) = update::install_dir() else {
+            return;
+        };
+        let me = self.clone();
+        let ctx = ctx.clone();
+        let mut seen = update::programs_stamp(&dir);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let now = update::programs_stamp(&dir);
+            // while this window installs, it reports the result itself
+            if now == seen || me.busy() {
+                continue;
+            }
+            seen = now;
+            if let Some(v) = update::newer_installed(&dir) {
+                me.set(State::Ready(v), &ctx);
+            }
+        });
+    }
+
     /// Look for a new version; with `then_install`, install it right away.
     pub fn check(&self, ctx: &egui::Context, then_install: bool) {
-        if self.busy() {
+        // an installed version waiting for its restart stays offered
+        if self.busy() || matches!(self.state(), State::Ready(_)) {
             return;
         }
         self.set(State::Checking, ctx);

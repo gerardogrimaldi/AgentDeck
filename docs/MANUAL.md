@@ -37,7 +37,8 @@ desktops.
    AgentDeck appears in your applications menu.
 
 **To update**, press **Update** next to the gear when it shows (or run `agentdeck update`), then
-restart AgentDeck. It downloads the release, checks its SHA-256 and replaces the two programs.
+restart AgentDeck (the window offers **Restart to update**, also after an update made in a
+terminal). It downloads the release, checks its SHA-256 and replaces the two programs.
 Versions before 0.1.92 can't do this: download the newer file and run its `install.sh`. **To remove it**, run `./install.sh --uninstall`; your spaces and settings stay.
 
 What differs from Windows:
